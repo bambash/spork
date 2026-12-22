@@ -122,7 +122,7 @@ A request can name a model that is not loaded. When the engine of that model is 
 By default only Basalt models load on demand. To choose the engines, use **Load on demand** under **Gateway and network settings** on the **Settings** page.
 
 When another model is loaded, Spork swaps the models: it waits up to 30 seconds for the requests in
-flight, unloads the loaded model, and loads the one that the request names. If a reply still runs
+flight, unloads the loaded model, and loads the requested one. If a reply still runs
 then, the request gets the error `model_busy`, and the loaded model stays. A swap never unloads a
 pinned model.
 

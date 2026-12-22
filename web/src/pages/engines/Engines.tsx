@@ -54,7 +54,7 @@ import { ReleaseDetails } from "./ReleaseDetails";
 import styles from "./Engines.module.css";
 import { FolderSettings } from "./FolderSettings";
 import { RepositoryPanel } from "./RepositoryPanel";
-import { hasNoRepository, offersReleases, useEngineRepository } from "./repoData";
+import { hasNoRepository, notInstalledHere, offersReleases, useEngineRepository } from "./repoData";
 
 /** The engine that the page recommends. In demo mode it is the pretend engine, and Basalt otherwise. */
 const RECOMMENDED_ENGINE = "basalt";
@@ -300,7 +300,9 @@ function RecommendedCard({
 /**
  * One other engine: a row with its name and state. Its parts open in place,
  * and a problem opens it once. A failed read, and a running or failed
- * install, show above the row, outside its closed part.
+ * install, show above the row, outside its closed part. An engine that Spork
+ * does not install on this system, and that has no copy, shows one line
+ * instead of a row: a row would open to nothing.
  */
 function EngineRow({
   engine,
@@ -332,7 +334,9 @@ function EngineRow({
   const readAtMount = useEngineRepository(engine.id, installs);
   const releasesAtMount = useEngineReleases(engine.id, installs && offersReleases(readAtMount.data));
   const [open, setOpen] = useState(
-    () => asked || rowProblems(engine, readAtMount, undefined) + (releasesAtMount.isError ? 1 : 0) > 0,
+    () =>
+      asked ||
+      rowProblems(engine, readAtMount, undefined) + (offersReleases(readAtMount.data) && releasesAtMount.isError ? 1 : 0) > 0,
   );
   // The change of the address is seen during the render: an address that names the row opens it. A change to no name closes nothing.
   const [askedSeen, setAskedSeen] = useState(asked);
@@ -355,6 +359,15 @@ function EngineRow({
     }
     setOpen(next);
   };
+
+  // An engine that Spork cannot install here, and that has no copy, offers nothing to open.
+  if (installs && engine.state === EngineStateNotFound && notInstalledHere(readAtMount.data)) {
+    return (
+      <p id={`engine-${engine.id}`} tabIndex={-1} className={styles.quiet}>
+        {t("engines.notHere", { engine: engine.name })}
+      </p>
+    );
+  }
 
   return (
     <>
@@ -437,7 +450,8 @@ function scrollToFolders(): void {
  * A row scrolls to its top; the recommended card scrolls only into view, so
  * the title and the tabs stay in sight. The motion stops when the person asks
  * for less motion. jsdom has no scrollIntoView. The second move of an address
- * only scrolls: the focus stays where it is.
+ * takes the focus only when nothing holds it, so a person who has moved on is
+ * not pulled back.
  */
 function goToEngine(id: string, focus = true): void {
   const button = document.getElementById(`engine-${id}-button`);
@@ -583,7 +597,8 @@ export function Engines() {
     }
     waitingSettle.current = false;
     if (!interacted.current) {
-      goToEngine(askedId, false);
+      // A row that became a line took the focus with it: nothing holds it now, and the line takes it.
+      goToEngine(askedId, document.activeElement === document.body);
     }
     stopWatching.current();
   }, [askedId, drawn]);

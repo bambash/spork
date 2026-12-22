@@ -219,6 +219,15 @@ func (m *Manager) fitCheck(entry ModelEntry, fe fit.Engine, resolved engine.Opti
 		m.fitStageAt(model, "settings")
 		settings, bad := fitSettings(entry.Engine, resolved, mach.GPUShareBytes, schema)
 		in := fit.Input{Engine: fe, Model: entry.Fit, Settings: settings, Machine: mach}
+		// The catalog and the library both reach the rule here, so a label
+		// before a download and after it agree (D1459).
+		if m.fitGPUOnly != nil {
+			in.Model.GPUOnlyBytes = m.fitGPUOnly(in.Model)
+		}
+		if m.fitMachineKept != nil {
+			profile, ok := m.fitMachineKept()
+			in.Machine.DedicatedGPU = ok && profile.MemoryKind == apitypes.MachineMemoryDiscrete
+		}
 		coef := *m.fitCoef
 		m.fitStageAt(model, "evaluate")
 		verdict := m.fitEvaluate(in, coef)

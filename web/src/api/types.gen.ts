@@ -752,6 +752,12 @@ export interface CatalogMemory {
    */
   latent_dim: number /* int64 */;
   /**
+   * GPUOnlyBytes is the least size of the weights that the engine always
+   * keeps in the GPU memory, with its default settings. It is 0 when it is
+   * not known. The fit check then assumes that a part can stay in RAM.
+   */
+  gpu_only_bytes: number /* int64 */;
+  /**
    * Provenance is the source of the facts.
    */
   provenance: CatalogProvenance;
@@ -3479,6 +3485,11 @@ export const FitReasonPageFileBelowShare: FitReason = "page_file_below_share";
  */
 export const FitReasonSettingNotModeled: FitReason = "setting_not_modeled";
 /**
+ * FitReasonWeightsGPUOnly: the weights that the engine keeps in the GPU
+ * memory are larger than it.
+ */
+export const FitReasonWeightsGPUOnly: FitReason = "weights_gpu_only";
+/**
  * FitPlanUse says whether the engine's own plan changed a verdict.
  */
 export type FitPlanUse = string;
@@ -3730,6 +3741,10 @@ export const FitNextStepOpenDoctor: FitNextStep = "open_doctor";
  * The codes of FitNextStep.
  */
 export const FitNextStepExpectSlower: FitNextStep = "expect_slower";
+/**
+ * The codes of FitNextStep.
+ */
+export const FitNextStepChooseModel: FitNextStep = "choose_model";
 
 //////////
 // source: fleet.go
@@ -3948,6 +3963,14 @@ export interface Instance {
    * for a load that replaces none.
    */
   replaces?: InstanceReplaces;
+  /**
+   * StopUnconfirmed is set while Spork cannot confirm that the engine of
+   * this instance has ended. The state is then stopped or failed, and Spork
+   * starts no model until a stop of this instance works. It is left out for
+   * every other instance. It does not depend on the code of Failure: an
+   * instance that failed on its own keeps its code.
+   */
+  stop_unconfirmed?: InstanceStopUnconfirmed;
 }
 /**
  * InstanceReplaces is the loaded model that a load replaces.
@@ -3970,6 +3993,28 @@ export interface InstanceReplaces {
    */
   unload: ReplaceUnload;
 }
+/**
+ * InstanceStopUnconfirmed says what is known about an engine whose end Spork
+ * could not confirm.
+ */
+export interface InstanceStopUnconfirmed {
+  /**
+   * Retrying says that a stop of the instance runs again now.
+   */
+  retrying: boolean;
+  /**
+   * Message names the cause, the processes that may still run, how to check
+   * them, and the next step, for people to read.
+   */
+  message: string;
+}
+/**
+ * BusyReasonStopUnconfirmed is the value of the detail "reason" of CodeBusy
+ * when a load is refused because Spork could not confirm that the engine of
+ * the named instance has ended. Every other refusal with CodeBusy has no
+ * reason.
+ */
+export const BusyReasonStopUnconfirmed = "stop_unconfirmed";
 /**
  * ReplaceUnload is how far the unload of the replaced model is: one of the
  * ReplaceUnload constants.
@@ -4129,6 +4174,7 @@ export const FailureEndedWhileAway = "ended_while_away";
  * FailureStopFailed: Spork could not confirm that the engine process
  * ended. The process may still run, and no other model starts until a
  * stop of this instance confirms the end. The state is stopped.
+ * Instance.StopUnconfirmed says whether that is still so.
  */
 export const FailureStopFailed = "stop_failed";
 /**
@@ -4875,7 +4921,8 @@ export interface ModelSettingsRequest {
  * could not confirm the end of the engine of an instance: that engine
  * may still use the memory, and a stop of that instance tries again.
  * The detail names the instance as "instance", unless its start is so
- * new that it has no ID yet. The status is 409.
+ * new that it has no ID yet. The detail "reason" is then
+ * BusyReasonStopUnconfirmed. The status is 409.
  */
 export const CodeBusy = "busy";
 /**
@@ -8048,6 +8095,12 @@ export interface ControlSettings {
    * made over HTTPS.
    */
   can_change: boolean;
+  /**
+   * Addresses is network.addresses in the config file: the further
+   * addresses at which other devices reach this machine. It is empty when
+   * none is saved, and never null. A change takes effect at the next start.
+   */
+  addresses: string[];
 }
 /**
  * LANFallbackNoPassword: no workbench password was set at the start.
@@ -8106,6 +8159,14 @@ export interface ControlSettingsRequest {
    * Port is the TCP port, from 1 to 65535.
    */
   port: number /* int */;
+  /**
+   * Addresses, when present, replaces network.addresses: the further
+   * private IPv4 addresses at which other devices reach this machine, each
+   * once. An empty list removes them. Absent keeps the saved list. A list
+   * that the rules refuse gets 400 with the field addresses, and nothing
+   * is saved.
+   */
+  addresses?: string[];
 }
 /**
  * The values of the detail "field" of an error of PUT
@@ -8117,6 +8178,11 @@ export const ControlFieldHost = "host";
  * /api/v1/settings/control.
  */
 export const ControlFieldPort = "port";
+/**
+ * The values of the detail "field" of an error of PUT
+ * /api/v1/settings/control.
+ */
+export const ControlFieldAddresses = "addresses";
 
 //////////
 // source: setup.go

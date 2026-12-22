@@ -1,7 +1,7 @@
 # Spork design
 
-Spork runs Basalt on RTX Spark and on Linux x86-64 with an RTX Blackwell GPU, and loads the
-model that a request names. This document defines the
+Spork runs Basalt on RTX Spark and on Linux x86-64 with an RTX Blackwell GPU, and loads
+models on demand. This document defines the
 product and architecture. See [decisions/](decisions/README.md) for the decisions and
 their reasons, [roadmap.md](roadmap.md) for the plan,
 [field-notes.md](field-notes.md) for the machine knowledge, and [brand.md](brand.md) for
@@ -824,6 +824,8 @@ On Linux the GPU memory, RAM, and disk limits apply. The commit limit applies on
 
 Basalt sizes its RAM tier itself when no cap is set. The fit model then leaves the tier unknown, and the label is at most tight. One case is measured: one pack of 61.9 GB loaded at the 80 GB split with no cap, and its weights fit on the GPU (FN-46). The rule extends this to smaller packs with the same conditions. The fit model counts the tier as the most RAM that a recorded load locked, as a soft term, so it can make a label tight but never will not fit. A resident cache keeps the tier unknown.
 
+Basalt keeps a part of some packs in RAM, and it keeps all text weights of other packs in the GPU memory. The catalog gives the least size of those weights for a pack where it is known. On a GPU with its own memory, a pack whose number is larger than the GPU memory will not fit. For any other pack, and on a machine that shares its memory, the rule does not run (D1459).
+
 The disk limit reads the disk of the models folder and the disk of the home folder, and counts the one with less free space. A disk with no reading is left out. The place of an engine's cache is not recorded, so either disk can hold it.
 
 `GET /api/v1/catalog/fit` rates the catalog variants before a download. It uses the machine reading, the proposed settings, and the rules of the library labels, and it treats the files as on the disk. The setup page compares the download size with the free space of the models disk by itself. The setup page shows the label, and a pick that will not fit is not the first pick while another one can be downloaded.
@@ -839,7 +841,7 @@ Model knowledge is **data, not code**: a versioned catalog with a schema.
 - An entry names a family, its variants, where to download them, the engine and recipe
   defaults, the memory facts, measured speeds, and the provenance of each claim
   (device, memory share, driver, engine version, date).
-- The memory facts of a variant are its context length and cache shape, as the metadata of its files states them. A variant without them gets no label before a download.
+- The memory facts of a variant are its context length and cache shape, as the metadata of its files states them. They can also hold the size of the weights that the engine must keep in the GPU memory. A variant without them gets no label before a download.
 - A rule matches on architecture, quantisation, engine and engine capabilities. It sets
   recipe values and gives the reason. Each rule says whether it was verified on hardware.
 - The catalog ships inside the binary. A newer signed copy can be fetched. A broken

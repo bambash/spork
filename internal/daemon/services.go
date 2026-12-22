@@ -98,6 +98,10 @@ type wiring struct {
 	// keptMachine records the machine profile that any caller reads. buildFleet
 	// sets it.
 	keptMachine *machineRecord
+	// catalog is the embedded catalog, or nil when it does not parse. buildFleet
+	// sets it with catalogErr, the error of the parse.
+	catalog    *catalog.Catalog
+	catalogErr error
 	// library is the model library of the model folders. buildFleet sets
 	// it. It is nil in demo mode, which has pretend models.
 	library *modelLibrary
@@ -461,11 +465,10 @@ func buildServices(ctx context.Context, w *wiring) error {
 	// inside the binary, so demo mode has it too. Its download sources
 	// follow the name rules of the Hub client, so each is one that the
 	// download route takes.
-	cat, err := catalog.Embedded(catalog.Names{RepoID: hubclient.ValidRepoID, FilePath: hubclient.ValidFilePath})
-	if err != nil {
-		return fmt.Errorf("read the embedded catalog: %w", err)
+	if w.catalogErr != nil {
+		return fmt.Errorf("read the embedded catalog: %w", w.catalogErr)
 	}
-	w.services.Catalog = cat
+	w.services.Catalog = w.catalog
 
 	// The saved launch settings of each model. The fleet keeps them and
 	// uses them for every start that names no settings.
@@ -657,6 +660,16 @@ func buildFleet(w *wiring) (*fleet.Manager, error) {
 		w.fitCoef = &coef
 	}
 	w.keptMachine = &machineRecord{read: w.services.Machine.Read}
+	// The catalog is read once, here, and the catalog route uses it later. The
+	// fleet asks it for the weights that the engine keeps in the GPU memory. A
+	// catalog that does not parse gives the fleet no lookup, so no label
+	// changes.
+	cat, catErr := catalog.Embedded(catalog.Names{RepoID: hubclient.ValidRepoID, FilePath: hubclient.ValidFilePath})
+	w.catalog, w.catalogErr = cat, catErr
+	var gpuOnly func(fit.Model) int64
+	if cat != nil {
+		gpuOnly = cat.GPUOnlyBytes
+	}
 	mgr, err := fleet.New(fleet.Deps{
 		Engines:     registry,
 		Models:      modelSource,
@@ -677,6 +690,7 @@ func buildFleet(w *wiring) (*fleet.Manager, error) {
 		FitCoefficients: w.fitCoef,
 		Samples:         w.vitalsHistory,
 		MachineKept:     w.keptMachine.Kept,
+		GPUOnlyBytes:    gpuOnly,
 	})
 	if err != nil {
 		if errors.Is(err, fleet.ErrStateNotRead) {

@@ -75,7 +75,7 @@ import {
 } from "../api/types.gen";
 import { markSecret } from "./fetchLog";
 
-/** The repository settings of the three engines, as a daemon with no setting saved answers them. Invented values. */
+/** The repository settings of the three engines, as a daemon with no setting saved answers them. The channels are those of Windows on Arm, where Spork installs all three. Invented values. */
 export function fakeEngineRepositories(): Record<string, EngineRepository> {
   const entry = (engine: string, name: string, trust: string, hasChannel: boolean): EngineRepository => ({
     channels: [],
@@ -91,8 +91,8 @@ export function fakeEngineRepositories(): Record<string, EngineRepository> {
   });
   return {
     basalt: entry("basalt", "example/basalt", EngineRepoVerified, true),
-    llamacpp: entry("llamacpp", "example/llama.cpp", EngineRepoNotAccepted, false),
-    vllm: entry("vllm", "example/vllm", EngineRepoNotAccepted, false),
+    llamacpp: entry("llamacpp", "example/llama.cpp", EngineRepoNotAccepted, true),
+    vllm: entry("vllm", "example/vllm", EngineRepoNotAccepted, true),
   };
 }
 
@@ -1028,6 +1028,7 @@ export class FakeDaemon {
     },
     password_set: false,
     can_change: true,
+    addresses: [],
   };
   /** The bodies of PUT /api/v1/settings/control. */
   readonly controlPuts: unknown[] = [];
@@ -2483,7 +2484,9 @@ export class FakeDaemon {
     }
     const host = typeof parsed["host"] === "string" ? parsed["host"] : "";
     const port = typeof parsed["port"] === "number" ? parsed["port"] : 0;
-    this.control = { ...this.control, host, port, lan: host !== "127.0.0.1" };
+    // As the daemon does, an absent list keeps the saved one.
+    const addresses = Array.isArray(parsed["addresses"]) ? parsed["addresses"].map(String) : this.control.addresses;
+    this.control = { ...this.control, host, port, lan: host !== "127.0.0.1", addresses };
     return json(200, this.#controlNow());
   }
 

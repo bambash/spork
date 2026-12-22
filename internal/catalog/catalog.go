@@ -22,6 +22,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/fit"
 )
 
 // embedded is the catalog file that ships inside the binary.
@@ -127,6 +128,43 @@ func (c *Catalog) Read(context.Context) apitypes.Catalog {
 	return c.data
 }
 
+// GPUOnlyBytes returns the least size of the weights that the engine always
+// keeps in the GPU memory, for a model of the catalog. It returns 0 for any
+// other model, which means not known. A model is the one of the catalog when
+// its format, its quantization, its exact size, its context length and its
+// cache shape are the same. The name of the file itself is not compared. The
+// quantization is compared, and the library reads it from the end of the file
+// name. A file renamed so that its quantization differs gets no number. That
+// is the safe direction: the label then stays as it is.
+func (c *Catalog) GPUOnlyBytes(m fit.Model) int64 {
+	if c == nil {
+		return 0
+	}
+	for _, f := range c.data.Families {
+		for _, v := range f.Variants {
+			if v.Download == nil || v.Memory == nil || v.Memory.GPUOnlyBytes <= 0 {
+				continue
+			}
+			if sameModel(v, m) {
+				return v.Memory.GPUOnlyBytes
+			}
+		}
+	}
+	return 0
+}
+
+// sameModel reports whether the model m has the facts of the variant v, as the
+// fleet reads them from the catalog: the same fields, with the same values.
+func sameModel(v apitypes.CatalogVariant, m fit.Model) bool {
+	mem := v.Memory
+	geom := fit.Geometry{
+		Layers: mem.Layers, KVLayers: mem.KVLayers, KVHeads: mem.KVHeads,
+		KeyDim: mem.KeyDim, ValueDim: mem.ValueDim, LatentDim: mem.LatentDim,
+	}
+	return m.Format == v.Format && m.Quant == v.Quant && m.SizeBytes == v.Download.SizeBytes &&
+		m.ContextTokens == mem.ContextTokens && m.Geometry == geom
+}
+
 // checker checks a decoded catalog. It keeps the first problem, with the
 // path of the field in the file.
 type checker struct {
@@ -199,6 +237,9 @@ func (k *checker) variant(path string, v *apitypes.CatalogVariant) {
 	}
 	if v.Memory != nil {
 		k.memory(path+".memory", *v.Memory)
+		if v.Download != nil && v.Memory.GPUOnlyBytes > v.Download.SizeBytes {
+			k.fail(path+".memory.gpu_only_bytes", "is %d, more than the %d bytes of the download", v.Memory.GPUOnlyBytes, v.Download.SizeBytes)
+		}
 	}
 	if v.Measurements == nil {
 		v.Measurements = []apitypes.CatalogMeasurement{}
@@ -257,6 +298,9 @@ func (k *checker) memory(path string, m apitypes.CatalogMemory) {
 	}
 	if m.KVLayers > m.Layers {
 		k.fail(path+".kv_layers", "is %d, more than the %d layers", m.KVLayers, m.Layers)
+	}
+	if m.GPUOnlyBytes < 0 || m.GPUOnlyBytes > maxSizeBytes {
+		k.fail(path+".gpu_only_bytes", "is %d, want 0 to %d", m.GPUOnlyBytes, maxSizeBytes)
 	}
 	k.provenance(path+".provenance", m.Provenance)
 }

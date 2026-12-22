@@ -57,6 +57,36 @@ func TestFitSettingsBasalt(t *testing.T) {
 	}
 }
 
+// TestBasaltSettingsDrafterChanged checks which settings turn the drafter off
+// or pick another one. A spec that does not parse is a change, and it adds no
+// invalid key, so the verdict keeps its other terms.
+func TestBasaltSettingsDrafterChanged(t *testing.T) {
+	tests := []struct {
+		name string
+		opts engine.Options
+		want bool
+	}{
+		{"no key", engine.Options{}, false},
+		{"spec 0", engine.Options{"spec": engine.Int(0)}, true},
+		{"spec 1", engine.Options{"spec": engine.Int(1)}, true},
+		{"spec 2", engine.Options{"spec": engine.Int(2)}, false},
+		{"spec 16", engine.Options{"spec": engine.Int(16)}, false},
+		{"drafter set", engine.Options{"drafter": engine.String("other")}, true},
+		{"spec that does not parse", engine.Options{"spec": engine.String("on")}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, bad := fitSettings(engine.Basalt, tt.opts, 0, engine.Schema{})
+			if got.DrafterChanged != tt.want {
+				t.Errorf("DrafterChanged = %v, want %v", got.DrafterChanged, tt.want)
+			}
+			if len(bad) != 0 {
+				t.Errorf("invalid keys %v, want none", bad)
+			}
+		})
+	}
+}
+
 // TestFitSettingsBasaltWithoutACacheType checks that an unset cache type stays
 // unset. The fit model's assumed type is not sent as a fact.
 func TestFitSettingsBasaltWithoutACacheType(t *testing.T) {

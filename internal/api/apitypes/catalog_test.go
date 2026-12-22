@@ -48,7 +48,7 @@ func TestCatalogWireForm(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantMemory := `{"context_tokens":32768,"layers":32,"kv_layers":8,"kv_heads":8,"key_dim":128,"value_dim":128,` +
-		`"latent_dim":0,"provenance":{"field_note":"","source":"Example notes"}}`
+		`"latent_dim":0,"gpu_only_bytes":0,"provenance":{"field_note":"","source":"Example notes"}}`
 	if string(m) != wantMemory {
 		t.Errorf("memory:\n got %s\nwant %s", m, wantMemory)
 	}

@@ -138,6 +138,9 @@ func (m *Manager) start(ctx context.Context, req StartRequest, note startNote) (
 			return apitypes.Instance{}, 0, errBusy(note.evict)
 		}
 		if err := m.stopFor(ctx, note.evict, apitypes.StopReasonSwap); err != nil {
+			if m.stuck(note.evict) {
+				return apitypes.Instance{}, 0, errUnconfirmed(note.evict)
+			}
 			return apitypes.Instance{}, 0, err
 		}
 	}
@@ -552,11 +555,13 @@ func (m *Manager) keepFailedStart(in *instance, stopErr error) {
 	now := m.clock.Now()
 	failure := m.failure(in, apitypes.FailureStopFailed, nil, maskText(in.Key, stopFailedMessage(in.identity.PID, stopErr)))
 	stoppedAt := now.UTC()
+	// The text reads the process table, so it is built with no lock held.
+	text := m.unconfirmedText(in, stopErr)
 
 	m.mu.Lock()
 	m.pending = nil
 	in.stopAsked = true
-	in.stopErr = stopErr
+	in.setUnconfirmed(stopErr, text)
 	in.snap.State = apitypes.InstanceStopped
 	in.snap.StoppedAt = &stoppedAt
 	in.snap.Failure = failure

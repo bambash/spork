@@ -4,16 +4,16 @@
 
 [![Built by Varroa](https://img.shields.io/badge/built_by-Varroa-1f2328)](https://varroa.dev)
 
-Spork runs the [Basalt](https://github.com/jesdga95/basalt) engine, loads the model that a
-request names, and serves it over the OpenAI and Anthropic APIs. RTX Spark with Windows 11
+Spork runs the [Basalt](https://github.com/jesdga95/basalt) engine, loads models on demand,
+and serves them over the OpenAI and Anthropic APIs. RTX Spark with Windows 11
 on Arm is the first target. Spork also runs Basalt on Linux x86-64 with an RTX Blackwell GPU,
 including under WSL2.
 
 Spork does the following:
 
-- **Load on demand:** Loads a Basalt model when a request names it.
+- **Load on demand:** Loads a Basalt model on the first request for it.
 - **Swap:** Unloads the loaded model, when its replies end within 30 seconds, to make room for the
-  one that a request names. A pinned model stays loaded.
+  requested one. A pinned model stays loaded.
 - **Engines:** Installs and updates Basalt. On RTX Spark, Spork also runs
   [llama.cpp](https://github.com/ggml-org/llama.cpp) and
   [vLLM](https://github.com/devjeonghwan/vllm-for-rtx-spark).

@@ -133,4 +133,5 @@ const (
 	FitNextStepWatchFirstLoad     FitNextStep = "watch_first_load"
 	FitNextStepOpenDoctor         FitNextStep = "open_doctor"
 	FitNextStepExpectSlower       FitNextStep = "expect_slower"
+	FitNextStepChooseModel        FitNextStep = "choose_model"
 )

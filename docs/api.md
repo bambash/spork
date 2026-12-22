@@ -105,7 +105,7 @@ it adds `context_length`, `context_window`, `max_output_tokens`, `max_completion
 
 A request for a model that is not loaded, of an engine in `gateway.on_demand_engines`, loads the
 model and waits. When another model is loaded, Spork swaps the models: it waits up to 30 seconds for
-the requests in flight, unloads the loaded model, and loads the one that the request names. If a
+the requests in flight, unloads the loaded model, and loads the requested one. If a
 reply still runs then, the request gets the error `model_busy`, and the loaded model stays.
 
 A swap never unloads a pinned model.
@@ -296,7 +296,7 @@ Any other value of `while`, a repeated parameter, and a query that cannot be rea
 
 | Code | Status | Meaning |
 |---|---|---|
-| `busy` | 409 | Another instance has the place. A replacement is refused with it when the named instance is not the loaded one. The detail `instance` is the ID of the instance. |
+| `busy` | 409 | Another instance has the place, or Spork could not confirm that an earlier engine ended. A replacement is refused with it when the named instance is not the loaded one. The detail `instance` is the ID of the instance. The detail `reason` is `stop_unconfirmed` when Spork could not confirm that an earlier engine ended. A queued replacement that fails later with this code has no detail. |
 | `model_pinned` | 409 | The loaded model is pinned. A replacement needs `replace_pinned`. |
 | `model_wont_fit` | 409 | The model does not fit with these launch settings. The detail `limit` names the binding limit, when there is one. |
 
@@ -319,7 +319,26 @@ An instance in the state `stopped` has a `failure` only with one of these codes:
 | `left_running` | A new daemon found a process that it could not prove to be its engine, and left it running. The process can still hold memory. The message names its process ID. It does not block a load. |
 | `stop_failed` | Spork could not confirm that the engine ended. No other model loads until a stop confirms it. |
 
+An instance in the state `stopped` or `failed` has the field `stop_unconfirmed` while Spork cannot confirm that its engine ended. Spork then starts no model.
+
+| Field | Meaning |
+|---|---|
+| `retrying` | A stop of the instance runs again now. |
+| `message` | The cause, the processes that may still run, how to check them, and the next step. |
+
+`DELETE /api/v1/fleet/instances/{id}` tries the stop again and answers 200. The field is left out once a stop works. Spork ends only a process that it can prove is its own.
+
 After a restart of the daemon, an instance can have the state `starting` with a `ready_at`. Spork then cannot read the key file of the running engine, and `detail` says so. The instance becomes `ready` when the file can be read.
+
+### Fields of the workbench address
+
+`GET` and `PUT /api/v1/settings/control` read and save the workbench address. A change takes effect
+at the next start of Spork. A `PUT` without `addresses` keeps the saved list, and `addresses` is `[]`
+when the list is empty.
+
+| Field | Meaning |
+|---|---|
+| `addresses` | `network.addresses`: the other IPv4 addresses at which other devices reach this machine, such as the address of Windows in front of WSL2. Each is a private address, and there are at most 8. A `PUT` with a list that the rules refuse gets `400`, the code of the rule, such as `invalid_address`, and the detail `field` set to `addresses`. Nothing is saved. |
 
 ### Fields of the usage history
 

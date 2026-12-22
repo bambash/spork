@@ -525,6 +525,7 @@ export const table = {
   "serve.fit.reason.plan_gpu_busy": "The plan of the engine was made while the GPU was busy.",
   "serve.fit.reason.no_context_fits": "Even the shortest context does not fit.",
   "serve.fit.reason.limit_ignores_context": "A shorter context does not help with this limit.",
+  "serve.fit.reason.weights_gpu_only": "The weights that Basalt must keep in the GPU memory are larger than the GPU memory of this machine.",
   "serve.fit.step.shorter_context": "Set the context to {tokens} tokens or fewer.",
   "serve.fit.step.smaller_model": "Choose a smaller quantization of this model.",
   "serve.fit.step.free_ram": "Close programs that use a lot of memory, then open this row again.",
@@ -541,6 +542,7 @@ export const table = {
   "serve.fit.step.watch_first_load": "You can load it. Watch the memory on the Home page during the first load.",
   "serve.fit.step.open_doctor": "Open the Doctor page to see which reading is missing.",
   "serve.fit.step.expect_slower": "To keep it all in memory, close other programs or choose a smaller quantization.",
+  "serve.fit.step.choose_model": "Choose another model. A shorter context does not help.",
   "serve.fit.trail.title": "How Spork checked",
   "serve.fit.trail.intro": "Each limit adds the memory that the load needs and compares it with what the machine has.",
   "serve.fit.trail.sum": "{sum} of {capacity}",
@@ -1007,6 +1009,7 @@ export const table = {
   "engines.unknown": "Not known",
   "engines.notFound.hint": "Install it here, or use a copy that is already on this machine.",
   "engines.notFound.copyOnly": "Spork uses a copy that is already on this machine.",
+  "engines.notHere": "Spork does not install {engine} on this system yet.",
   "engines.release.openAccept": "Open Details and sources to accept the repository",
   "engines.models": "Models on this machine for this engine: {count}",
   "engines.openModelsTab": "Open the On this machine tab",
@@ -1764,6 +1767,8 @@ export const table = {
   "settings.workbench.port": "Port",
   "settings.workbench.port.hint": "A number from 1 to 65535. It cannot be the port of the gateway.",
   "settings.workbench.port.notNumber": "Type the port as a whole number, such as 8765.",
+  "settings.workbench.addresses": "Other addresses of this machine (optional)",
+  "settings.workbench.addresses.hint": "For a forwarded port, such as a port that a router forwards to this machine. Separate addresses with a comma.",
   "settings.workbench.nextStart": "A change takes effect at the next start of Spork.",
   "settings.workbench.https.title": "Other devices use HTTPS",
   "settings.workbench.https.body":
@@ -2238,6 +2243,8 @@ export type StringKey = keyof typeof table;
  * `{name}` marks as the entry of the table.
  */
 export const linuxTable: Readonly<Partial<Record<StringKey, string>>> = {
+  "settings.workbench.addresses.hint":
+    "For a forwarded port, such as a port that the host of WSL2 or a router forwards to this machine. Separate addresses with a comma.",
   "machine.ram": "RAM",
   "home.plate.gpu": "GPU memory",
   "home.plate.ram": "RAM",
