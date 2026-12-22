@@ -24,6 +24,10 @@ type (
 	CoreClass = apitypes.MachineCoreClass
 	// Windows is apitypes.MachineWindows.
 	Windows = apitypes.MachineWindows
+	// Linux is apitypes.MachineLinux.
+	Linux = apitypes.MachineLinux
+	// MemoryKind is apitypes.MachineMemoryKind.
+	MemoryKind = apitypes.MachineMemoryKind
 	// GPU is apitypes.MachineGPU.
 	GPU = apitypes.MachineGPU
 	// ListedDevice is apitypes.MachineListedDevice.
@@ -69,4 +73,9 @@ const (
 	VerdictSparkUntested = apitypes.MachineVerdictSparkUntested
 	VerdictNotSpark      = apitypes.MachineVerdictNotSpark
 	VerdictUnknown       = apitypes.MachineVerdictUnknown
+	OSWindows            = apitypes.MachineOSWindows
+	OSLinux              = apitypes.MachineOSLinux
+	MemoryUnified        = apitypes.MachineMemoryUnified
+	MemoryDiscrete       = apitypes.MachineMemoryDiscrete
+	MemoryKindUnknown    = apitypes.MachineMemoryUnknown
 )

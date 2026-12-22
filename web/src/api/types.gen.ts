@@ -6220,10 +6220,37 @@ export interface StorageDuplicate {
  * zero for a value that was read. In JSON the missing part is left out and
  * the reason is there.
  * A list is never nil. It is empty when it has no entry.
+ * The facts of the system and the kind of memory are not parts: they are
+ * plain values, and a value that Spork could not read is left out. Linux is
+ * a stated exception to the rule above. It has no Absent field, because the
+ * system decides whether it exists: it is set on Linux and left out on every
+ * other system.
  * The profile holds no serial number, no host name, no user name and no
  * network address, and the reader reads none of them.
  */
 export interface MachineProfile {
+  /**
+   * OS is the system that the profile describes: MachineOSWindows,
+   * MachineOSLinux, or another name that runtime.GOOS gives. Read always
+   * sets it.
+   */
+  os: string;
+  /**
+   * Architecture is the processor architecture of the system, such as
+   * "arm64" or "amd64". On Windows it is the architecture that Windows runs
+   * on, not the one that Spork was built for. It is left out when not read.
+   */
+  architecture?: string;
+  /**
+   * MemoryKind says whether the GPU has memory of its own, or shares the
+   * memory of the CPU. Read always sets it.
+   */
+  memory_kind: MachineMemoryKind;
+  /**
+   * Linux holds the facts of Linux. It is set on Linux and left out on every
+   * other system.
+   */
+  linux?: MachineLinux;
   /**
    * Device names the machine.
    */
@@ -6414,7 +6441,8 @@ export interface MachineProcessor {
   /**
    * CoreClasses divides Cores by efficiency class, the fastest class
    * first. It has one entry when Windows puts every core in one class:
-   * Windows then knows no fast and no efficient cores.
+   * Windows then knows no fast and no efficient cores. On Linux it always
+   * has one entry, with every core, because Linux gives no class.
    */
   core_classes: MachineCoreClass[];
 }
@@ -6433,6 +6461,61 @@ export interface MachineCoreClass {
    */
   cores: number /* int */;
 }
+/**
+ * The values of MachineProfile.OS for the two systems that have a name here.
+ * Another system gives its name in runtime.GOOS.
+ */
+export const MachineOSWindows = "windows";
+/**
+ * The values of MachineProfile.OS for the two systems that have a name here.
+ * Another system gives its name in runtime.GOOS.
+ */
+export const MachineOSLinux = "linux";
+/**
+ * MachineLinux holds the facts of Linux that the profile reads. A text is
+ * empty when Spork cannot read it.
+ */
+export interface MachineLinux {
+  /**
+   * Distribution is the name of the distribution, such as "Ubuntu". It is
+   * the NAME of the file os-release.
+   */
+  distribution: string;
+  /**
+   * Version is the version of the distribution, such as "24.04". It is
+   * empty for a distribution that has no version number.
+   */
+  version: string;
+  /**
+   * Kernel is the version of the kernel, such as "6.8.0". Spork keeps the
+   * numbers only: a person can add any text to the name of a kernel.
+   */
+  kernel: string;
+  /**
+   * WSL2 is true when the kernel is the one of WSL2, the Linux of Windows
+   * on the computer. Under WSL2, the profile reads no device, and the memory
+   * that Linux sees is the memory of the virtual machine.
+   */
+  wsl2: boolean;
+}
+/**
+ * MachineMemoryKind says whether the GPU has memory of its own.
+ */
+export type MachineMemoryKind = string;
+/**
+ * MachineMemoryUnified: the CPU and the GPU share one memory.
+ */
+export const MachineMemoryUnified: MachineMemoryKind = "unified";
+/**
+ * MachineMemoryDiscrete: the GPU has memory of its own.
+ */
+export const MachineMemoryDiscrete: MachineMemoryKind = "discrete";
+/**
+ * MachineMemoryUnknown: Spork cannot tell. A machine with no GPU that
+ * reports a memory size, an Arm64 machine with a second such GPU, and an
+ * Arm64 machine on Linux without WSL2 have this kind.
+ */
+export const MachineMemoryUnknown: MachineMemoryKind = "unknown";
 /**
  * The values of MachineWindows.Architecture that have a name. They are the names
  * that Go uses, as in the output of "spork version".
