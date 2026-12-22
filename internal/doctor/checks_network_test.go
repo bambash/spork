@@ -10,7 +10,6 @@ import (
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/config"
 	"github.com/bambash/spork/internal/machine"
-	"github.com/bambash/spork/internal/winsys"
 )
 
 // TestNetworkWSL2 checks the three rows of the check: under WSL2, not under
@@ -33,14 +32,14 @@ func TestNetworkWSL2(t *testing.T) {
 		{"WSL2", fixedProfile(underWSL), apitypes.DoctorInfo,
 			"Under the default network of WSL2, another device needs a forwarded port on Windows."},
 		{"not WSL2", fixedProfile(notUnderWSL), apitypes.DoctorOK,
-			"Spork does not run under WSL2, so its network needs no forwarded port."},
+			"Spork does not run under WSL2, so WSL2 needs no forwarded port."},
 		{"profile not read", failing, apitypes.DoctorInfo,
 			"Spork could not read the system, so it cannot tell whether it runs under WSL2."},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			check := networkWSL2(c.profile)
-			if check.ID != "network.wsl2" || check.Title != "Other devices can reach Spork" || check.Group != GroupEnv {
+			if check.ID != "network.wsl2" || check.Title != "The network under WSL2" || check.Group != GroupEnv {
 				t.Errorf("check = %s %q in %s, want network.wsl2 with its title in the environment group", check.ID, check.Title, check.Group)
 			}
 			r := check.Run(context.Background())
@@ -123,20 +122,24 @@ func TestRegistryAddsTheWSL2NetworkCheckOnlyWhenNeeded(t *testing.T) {
 func TestTheWSL2NetworkNoteKeepsTheGrade(t *testing.T) {
 	deps := testDeps(t)
 	deps.GOOS = "linux"
-	deps.Env = fakeEnv{}
 	deps.Config = config.Default()
 	deps.Config.Gateway.Host, deps.Config.Gateway.LAN = "192.168.1.20", true
 	profile := rtxLinuxProfile()
 	profile.Linux.WSL2 = true
 	deps.Profile = func(context.Context) (machine.Profile, error) { return profile, nil }
-	deps.Memory = func() (winsys.MemoryStatus, error) {
-		return winsys.MemoryStatus{PhysicalTotalBytes: 32 << 30, PhysicalAvailableBytes: 20 << 30,
-			CommitChargeBytes: 5 << 30, CommitLimitBytes: 40 << 30,
-			Linux: &winsys.LinuxMemory{SwapTotalBytes: 8 << 30, SwapFreeBytes: 8 << 30}}, nil
+	// The doctor holds the check alone, taken from the registry by its ID. Other
+	// checks of the registry read their own sources, and this test does not
+	// depend on them.
+	var check *Check
+	for _, c := range Registry(deps) {
+		if c.ID == "network.wsl2" {
+			check = &c
+		}
 	}
-	// The machine checks alone, plus the check of the network. The Spork group
-	// reads the real folders of the home, so the test leaves it out.
-	d, err := NewWith(deps, machineChecks(deps)...)
+	if check == nil {
+		t.Fatal("the registry has no network.wsl2 for this config")
+	}
+	d, err := NewWith(deps, *check)
 	if err != nil {
 		t.Fatal(err)
 	}

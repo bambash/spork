@@ -37,7 +37,7 @@ func reachedFromOthers(host string, lan bool) bool {
 // finding is information, and it lowers no grade.
 func networkWSL2(profile *profileSource) Check {
 	return Check{
-		ID: "network.wsl2", Title: "Other devices can reach Spork", Group: GroupEnv,
+		ID: "network.wsl2", Title: "The network under WSL2", Group: GroupEnv,
 		Run: func(ctx context.Context) Result {
 			p, err := profile.get(ctx)
 			wsl2, known := underWSL2(p)
@@ -47,12 +47,13 @@ func networkWSL2(profile *profileSource) Check {
 					Summary: "Spork could not read the system, so it cannot tell whether it runs under WSL2."}
 			case !wsl2:
 				return Result{Status: apitypes.DoctorOK,
-					Summary: "Spork does not run under WSL2, so its network needs no forwarded port."}
+					Summary: "Spork does not run under WSL2, so WSL2 needs no forwarded port."}
 			}
 			return Result{Status: apitypes.DoctorInfo,
 				Summary: "Under the default network of WSL2, another device needs a forwarded port on Windows.",
 				Explanation: "Forward the port on Windows, and name the address of Windows in network.addresses. " +
-					"With the mirrored network of WSL2, you need neither. The guide shows the steps: " + networkGuide + "."}
+					"With the mirrored network of WSL2, you need neither. Spork cannot tell which network WSL2 uses, " +
+					"so this note also shows with the mirrored network. The guide shows the steps: " + networkGuide + "."}
 		},
 	}
 }
