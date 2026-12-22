@@ -14,7 +14,7 @@ import { Status } from "../ui/Badge";
 import { Ticket } from "../ui/Ticket";
 import { Pass } from "./Pass";
 import { isCurrent } from "./Rail";
-import { RAIL_QUERY, Shell } from "./Shell";
+import { RAIL_QUERY, Shell, type ShellProps } from "./Shell";
 
 // Every style sheet of the workbench, as text.
 const sheets = import.meta.glob<string>("../**/*.css", {
@@ -23,13 +23,13 @@ const sheets = import.meta.glob<string>("../**/*.css", {
   eager: true,
 });
 
-function renderShell(path = "/") {
+function renderShell(path = "/", props: Partial<Omit<ShellProps, "children">> = {}) {
   const location = memoryLocation({ path, record: true });
   const view = render(
     <Router hook={location.hook}>
       <PrefsProvider>
         <ApiProvider api={testApi().api}>
-          <Shell>
+          <Shell {...props}>
             <p>The page</p>
           </Shell>
         </ApiProvider>
@@ -283,6 +283,34 @@ describe("the navigation drawer", () => {
     const drawer = screen.getByRole("dialog", { name: "Navigation" });
     await user.click(within(drawer).getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  // jsdom does no layout, so this reads the structure that the layout needs.
+  test("keeps the rail in a box of its own, beside the readings", async () => {
+    const user = userEvent.setup();
+    renderShell();
+    await user.click(openButton());
+    const drawer = screen.getByRole("dialog", { name: "Navigation" });
+    const machine = within(drawer).getByRole("link", { name: /^Machine/ });
+    const rail = within(drawer).getByRole("navigation", { name: "Main" }).parentElement;
+    const box = rail?.parentElement;
+    expect(box).not.toBe(machine.parentElement);
+    expect(box?.parentElement).toBe(machine.parentElement);
+    expect(box).not.toContainElement(machine);
+  });
+
+  test("reaches every page, then the sign-out, then the readings with Tab", async () => {
+    const user = userEvent.setup();
+    renderShell("/", { version: "0.9.4", onSignOut: () => undefined });
+    await user.click(openButton());
+    const drawer = screen.getByRole("dialog", { name: "Navigation" });
+    const stops = focusableWithin(drawer);
+    const links = within(within(drawer).getByRole("navigation", { name: "Main" })).getAllByRole("link");
+    expect(stops.filter((stop) => links.includes(stop))).toEqual(links);
+    expect(stops.slice(-2)).toEqual([
+      within(drawer).getByRole("button", { name: "Sign out" }),
+      within(drawer).getByRole("link", { name: /^Machine/ }),
+    ]);
   });
 });
 

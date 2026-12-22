@@ -26,7 +26,7 @@ export interface LoadWait {
   readonly message: Outgoing;
   /** The instance to follow, as the answer gave it. Null until the answer. */
   readonly instance: Instance | null;
-  /** True when this page asked for the load. Stop then cancels it. */
+  /** True when this page asked for the load. Stop cancels it only while it waits behind the running model. */
   readonly started: boolean;
   /** True once the instance list held the instance. */
   readonly seen: boolean;
@@ -40,7 +40,11 @@ export type WaitView =
   | { readonly kind: "ready"; readonly instance: Instance }
   | { readonly kind: "refused"; readonly failure: LoadFailure }
   | { readonly kind: "failed"; readonly instance: Instance }
-  | { readonly kind: "stopped"; readonly instance: Instance | null };
+  | { readonly kind: "stopped"; readonly instance: Instance | null }
+  /** A stop before the answer of the start: the answer has not come yet. */
+  | { readonly kind: "stopping" }
+  /** The load was in the list and is gone now: the daemon ended it. */
+  | { readonly kind: "gone" };
 
 /**
  * Returns what the page shows of a wait. The first rule that holds decides.
@@ -55,15 +59,20 @@ export function waitView(
     if (load.pending === null && load.failed?.model === wait.model.id) {
       return wait.stopped ? { kind: "stopped", instance: null } : { kind: "refused", failure: load.failed };
     }
+    // A stop before the answer: the answer may still cancel the load. When the request is over without an
+    // instance, the wait ends as stopped.
+    if (wait.stopped) {
+      return load.pending === null ? { kind: "stopped", instance: null } : { kind: "stopping" };
+    }
     return { kind: "waiting", state: rowStateOf({ id: wait.model.id }, instances, load.pending) };
   }
   const listed = instances.find((instance) => instance.id === wait.instance?.id);
-  // An instance that the list has not shown yet is still the one the answer gave.
-  const current = listed ?? (wait.seen ? null : wait.instance);
-  if (current === null) {
-    // A queued load is not kept across a restart of the daemon, so a load that was seen and is gone has ended.
-    return { kind: "stopped", instance: wait.instance };
+  if (listed === undefined && wait.seen) {
+    // The list held this load and no longer does, so the daemon has ended it. A queued load is not kept across a restart.
+    return { kind: "gone" };
   }
+  // An instance that the list has not shown yet is still the one the answer gave.
+  const current = listed ?? wait.instance;
   if (current.state === InstanceFailed) {
     return { kind: "failed", instance: current };
   }

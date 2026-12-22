@@ -149,12 +149,18 @@ export function Shell({
         hideTitle
         variant="drawer"
       >
-        <Rail
-          version={version}
-          update={sporkUpdate}
-          onSignOut={onSignOut}
-          onNavigate={() => setDrawerOpen(false)}
-        />
+        {/* The box keeps the row of the rail as high as the rail. The rail has
+            a minimum height in percent, which counts as zero while the drawer
+            sizes its rows. Without the box, a short window squeezes the row,
+            and the rail runs over the readings below it. */}
+        <div>
+          <Rail
+            version={version}
+            update={sporkUpdate}
+            onSignOut={onSignOut}
+            onNavigate={() => setDrawerOpen(false)}
+          />
+        </div>
         <Machine layout="stack" onNavigate={() => setDrawerOpen(false)} />
       </Dialog>
     </div>

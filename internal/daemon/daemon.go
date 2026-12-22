@@ -263,7 +263,7 @@ func run(ctx context.Context, opts Options, sys system) error {
 	if err := buildServices(runCtx, w); err != nil {
 		endRun()
 		_ = w.shutdownWithin(shutdownGrace)
-		return err
+		return startError(err)
 	}
 
 	srv := &http.Server{

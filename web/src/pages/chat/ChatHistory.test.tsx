@@ -453,10 +453,11 @@ describe("the chat page with the store", () => {
   test("with no model, a kept conversation shows, and Send is off", async () => {
     const { daemon, chats } = readyStore();
     daemon.instances = [];
+    daemon.models = [];
     const stored = chats.add({ title: "Waiting", messages: [{ role: "user", content: "Still here", thinking: "", ended: "" }] });
     await renderAt(daemon, chats, `/chat/${stored.id}`);
     expect(await screen.findByText("Still here")).toBeInTheDocument();
-    expect(screen.getByText(/No model is ready\./)).toBeInTheDocument();
+    expect(await screen.findByText(/No model is on this machine\./)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
   });
 

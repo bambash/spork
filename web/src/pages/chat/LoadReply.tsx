@@ -2,11 +2,12 @@ import { useT, type Translate } from "../../strings";
 import { Link } from "../../ui/Link";
 import { Notice } from "../../ui/Notice";
 import { Spinner } from "../../ui/Spinner";
-import { AdviceActionModels, type Instance } from "../../api/types.gen";
+import { AdviceActionModels, InstanceLoading, InstanceQueued, InstanceReady, InstanceStarting, type Instance } from "../../api/types.gen";
 import { FailureAdvice } from "../serve/FailureAdvice";
 import { adviceOf } from "../serve/advice";
+import { messageOf } from "../serve/Serve";
 import { failureText } from "../serve/refusal";
-import { replacedNoteOf } from "../serve/swap";
+import { cancelNoteOf, replacedNoteOf } from "../serve/swap";
 import { EngineLog } from "../models/EngineLog";
 import { RowProgress } from "../models/RowProgress";
 import { stateText } from "../models/rows";
@@ -18,11 +19,31 @@ export function saidOf(t: Translate, view: WaitView): string {
   return view.kind === "waiting" ? stateText(t, view.state) : "";
 }
 
+/**
+ * The sentence on what is loaded. A cancel that the page sent has its own note, from its answer and the list.
+ * Any other instance uses the list as it is now.
+ */
+function loadedNote(t: Translate, instance: Instance | null, instances: readonly Instance[], cancelled: Instance | null): string | null {
+  if (cancelled !== null && instance !== null && cancelled.id === instance.id) {
+    const note = cancelNoteOf(t, cancelled, instances);
+    if (note !== null) {
+      return note;
+    }
+  }
+  return loadedNoteOf(t, instance, instances);
+}
+
 /** Props of the place of the reply during a wait. */
 export interface LoadReplyProps {
   readonly wait: LoadWait;
   readonly view: WaitView;
   readonly instances: readonly Instance[];
+  /** The error of the newest cancel, or null. It says that the load did not cancel. */
+  readonly cancelError: unknown;
+  /** The answer of the newest cancel, or null. Its note says what the cancel did. */
+  readonly cancelled: Instance | null;
+  /** True while a cancel of this load is out. Until its answer the load is stopping: it does not keep loading. */
+  readonly cancelling: boolean;
 }
 
 /**
@@ -30,11 +51,29 @@ export interface LoadReplyProps {
  * state of the load, and why the load stopped or failed. It does not announce
  * the state: the hidden status of the page does that.
  */
-export function LoadReply({ wait, view, instances }: LoadReplyProps) {
+export function LoadReply({ wait, view, instances, cancelError, cancelled, cancelling }: LoadReplyProps) {
   const t = useT();
   // The text is still in the box after a stop or a failure, unless it came from the log.
   const kept = wait.message.from === "draft" || wait.message.from === "edit";
   const keptNote = kept ? <p className={styles.quiet}>{t("chat.load.kept")}</p> : null;
+  // A cancel that is out: the load is stopping, and nothing says that it keeps loading until the answer comes.
+  if (cancelling && wait.started && (view.kind === "stopped" || view.kind === "stopping")) {
+    return (
+      <li className={styles.reply}>
+        <p className={styles.quiet}>
+          <Spinner size={14} /> {t("chat.load.stopping")}
+        </p>
+        {keptNote}
+      </li>
+    );
+  }
+  // A cancel that failed says so. The load goes on, and the message is not sent.
+  const cancelNotice =
+    wait.started && cancelError !== null && cancelError !== undefined ? (
+      <Notice kind="failure" live title={t("models.load.cancelFailed")}>
+        {messageOf(t, cancelError)}
+      </Notice>
+    ) : null;
 
   switch (view.kind) {
     case "waiting":
@@ -92,12 +131,59 @@ export function LoadReply({ wait, view, instances }: LoadReplyProps) {
         </li>
       );
     }
+    case "stopping":
+      // The answer of the start is still out. The wait ends with the answer: a cancel is sent only if the list allows it.
+      return (
+        <li className={styles.reply}>
+          <p className={styles.quiet}>
+            <Spinner size={14} /> {t("chat.load.stopping")}
+          </p>
+          {keptNote}
+        </li>
+      );
+    case "gone":
+      // The list held the load and no longer does. The page claims nothing about the load itself.
+      return (
+        <li className={styles.reply}>
+          <p className={styles.quiet}>{t("chat.load.ended")}</p>
+          {loadedNote(t, null, instances, cancelled) === null ? null : (
+            <p className={styles.quiet}>{loadedNote(t, null, instances, cancelled)}</p>
+          )}
+          {keptNote}
+        </li>
+      );
     case "stopped": {
-      const note = loadedNoteOf(t, view.instance, instances);
+      const { instance } = view;
+      // A model that is ready is a fact: the load finished, and nothing was stopped.
+      if (instance !== null && instance.state === InstanceReady) {
+        return (
+          <li className={styles.reply}>
+            <p className={styles.quiet}>{loadedNote(t, instance, instances, cancelled)}</p>
+            {keptNote}
+          </li>
+        );
+      }
+      // A load that this page started and that still waits or loads: Stop cancelled nothing, and the load goes on.
+      const going =
+        instance !== null &&
+        (instance.state === InstanceQueued || instance.state === InstanceStarting || instance.state === InstanceLoading);
+      if (wait.started && going) {
+        return (
+          <li className={styles.reply}>
+            <p className={styles.quiet}>
+              <Spinner size={14} /> {t("chat.load.goesOn", { model: wait.model.name })}
+            </p>
+            {cancelNotice}
+            {keptNote}
+          </li>
+        );
+      }
+      const note = loadedNote(t, instance, instances, cancelled);
       return (
         <li className={styles.reply}>
           <p className={styles.quiet}>{t("chat.load.stopped")}</p>
           {note === null ? null : <p className={styles.quiet}>{note}</p>}
+          {cancelNotice}
           {keptNote}
         </li>
       );
