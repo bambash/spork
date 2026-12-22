@@ -78,7 +78,6 @@ export function ModelStep({
   const fit = useCatalogFit(
     catalogOn && features.includes(FIT_FEATURE) && engines.some((engine) => engine.state === EngineStateWorking),
     loaded,
-    false,
   );
   const toDiscover = (
     <Button variant="primary" onClick={() => navigate("/models/discover")}>

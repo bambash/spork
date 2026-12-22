@@ -6,6 +6,16 @@ import { describe, expect, test, vi } from "vitest";
 import { Disclosure } from "./Disclosure";
 
 describe("Disclosure", () => {
+  test("a name suffix ends the name of the button and is hidden from the eye", () => {
+    render(
+      <Disclosure label="Memory fit" status="Tight" nameSuffix="for Heron 7B">
+        <p>Field</p>
+      </Disclosure>,
+    );
+    const button = screen.getByRole("button", { name: "Memory fit Tight for Heron 7B" });
+    expect(button.querySelector(".visually-hidden")).toHaveTextContent("for Heron 7B");
+  });
+
   test("starts closed and hides its content", () => {
     render(
       <Disclosure label="Advanced settings">
