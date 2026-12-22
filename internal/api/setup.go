@@ -136,11 +136,17 @@ func (st *setupStore) save(in apitypes.SetupRequest, skipped []apitypes.SetupSte
 // does not decode, or that is too large, gives a *store.DamagedError, and a
 // file that cannot be read gives a *store.NotReadError.
 func (st *setupStore) read(file *store.File) (apitypes.SetupState, error) {
-	if info, err := os.Lstat(st.path); err == nil && !info.Mode().IsRegular() {
+	// A path that cannot be stat'ed, such as one under a regular file, is not
+	// a file that a retry can read. Only a missing file goes on to the read.
+	info, err := os.Lstat(st.path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return apitypes.SetupState{}, errSetupNotFile
+	}
+	if err == nil && !info.Mode().IsRegular() {
 		return apitypes.SetupState{}, errSetupNotFile
 	}
 	var state apitypes.SetupState
-	err := file.Read(func(data []byte) error {
+	err = file.Read(func(data []byte) error {
 		var err error
 		state, err = parseSetup(data)
 		return err
