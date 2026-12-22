@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"syscall"
 )
@@ -84,7 +85,12 @@ func (m fdMode) hasAccessList() (bool, error) {
 	return hasAccessList(m.f)
 }
 
+// chown sets the group. The system call takes an int. A group above MaxInt32
+// is not set here: the group is then not kept, and the file stays owner only.
 func (m fdMode) chown(gid uint32) error {
+	if gid > math.MaxInt32 {
+		return errGroupNotKept
+	}
 	return m.f.Chown(-1, int(gid))
 }
 
