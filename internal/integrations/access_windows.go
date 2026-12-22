@@ -29,7 +29,11 @@ func systemRights() accessRights {
 			}
 			return sddlPrefix + text, nil
 		},
-		restore: restoreAccessList,
+		restore:   restoreAccessList,
+		ownerOnly: accessOwnerOnly,
+		// Windows keeps no group and no mode that can be compared, so two
+		// access lists never have rights in common that Spork can state.
+		common: func(a, b string) (string, bool) { return "", false },
 	}
 }
 

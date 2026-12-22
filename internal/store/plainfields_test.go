@@ -139,16 +139,36 @@ type scope struct {
 	folder  string
 	imports map[string]string
 	fset    *token.FileSet
+	// params are the type parameters of the declaration that is walked. A
+	// name of a parameter is not a type of the product code.
+	params map[string]bool
 }
 
+// outsideTypes lists the types of packages outside this module that hold no
+// field that can hold text. A key is the import path and the name, as
+// path.Name. A type of another package that is not listed fails the guard.
+var outsideTypes = map[string]bool{"time.Time": true, "time.Duration": true}
+
 // named walks a declared type once. Every declaration of the name is walked.
+// A name without a declaration is an error: the guard cannot list its fields.
 func (w *fieldWalk) named(key string) error {
 	if w.seen[key] {
 		return nil
 	}
 	w.seen[key] = true
+	if len(w.g[key]) == 0 {
+		return fmt.Errorf("type %s cannot be resolved: the guard cannot list its fields", key)
+	}
 	for _, d := range w.g[key] {
-		sc := scope{folder: key[:strings.LastIndex(key, ".")], imports: d.imports, fset: d.fset}
+		params := map[string]bool{}
+		if d.spec.TypeParams != nil {
+			for _, field := range d.spec.TypeParams.List {
+				for _, name := range field.Names {
+					params[name.Name] = true
+				}
+			}
+		}
+		sc := scope{folder: key[:strings.LastIndex(key, ".")], imports: d.imports, fset: d.fset, params: params}
 		if err := w.expr(sc, key, d.spec.Type); err != nil {
 			return err
 		}
@@ -173,20 +193,48 @@ func (w *fieldWalk) expr(sc scope, prefix string, e ast.Expr) error {
 		}
 		return w.expr(sc, prefix, t.Value)
 	case *ast.Ident:
-		if builtinTypes[t.Name] {
+		if sc.params[t.Name] || builtinTypes[t.Name] {
 			return nil
 		}
 		return w.named(sc.folder + "." + t.Name)
+	case *ast.IndexExpr:
+		// A generic type with one argument. The argument is walked too.
+		if err := w.expr(sc, prefix, t.X); err != nil {
+			return err
+		}
+		return w.expr(sc, prefix, t.Index)
+	case *ast.IndexListExpr:
+		// A generic type with several arguments.
+		if err := w.expr(sc, prefix, t.X); err != nil {
+			return err
+		}
+		for _, index := range t.Indices {
+			if err := w.expr(sc, prefix, index); err != nil {
+				return err
+			}
+		}
+		return nil
+	case *ast.InterfaceType:
+		// An interface, such as any, holds no field that the guard can list.
+		return nil
 	case *ast.SelectorExpr:
 		x, ok := t.X.(*ast.Ident)
 		if !ok {
-			return nil
+			return fmt.Errorf("the type %s cannot be listed: the guard cannot list its fields", callText(sc.fset, t))
 		}
 		p, ok := sc.imports[x.Name]
-		if !ok || !strings.HasPrefix(p, modulePrefix) {
+		if !ok {
+			return fmt.Errorf("the type %s has an import that no import of its file gives: the guard cannot list its fields", callText(sc.fset, t))
+		}
+		if strings.HasPrefix(p, modulePrefix) {
+			return w.named(strings.TrimPrefix(p, modulePrefix) + "." + t.Sel.Name)
+		}
+		if outsideTypes[p+"."+t.Sel.Name] {
 			return nil
 		}
-		return w.named(strings.TrimPrefix(p, modulePrefix) + "." + t.Sel.Name)
+		return fmt.Errorf("the type %s of another package is not listed in outsideTypes: the guard cannot list its fields", callText(sc.fset, t))
+	default:
+		return fmt.Errorf("the type %s cannot be listed: the guard cannot list its fields", callText(sc.fset, e))
 	case *ast.StructType:
 		for _, f := range t.Fields.List {
 			if jsonHidden(f.Tag) {
@@ -285,8 +333,10 @@ func checkPlainFields(root string, writers []plainWriter, listed []string) (miss
 // callersOf returns each use of the plain function fn in the non-test files of
 // the folder of file, in the order of the walk. A call gives its text, and a
 // use as a value gives the bare name. Each use has the form `<file>
-// <function>: <text>`. The function has to be a plain function; a method is
-// not supported. The declaration of fn does not count.
+// <owner>: <text>`. The owner is the function that holds the use, or `var
+// <name>` for a use in the value of a package variable. The function has to
+// be a plain function; a method is not supported. The declaration of fn does
+// not count.
 func callersOf(root, file, fn string) ([]string, error) {
 	dir := filepath.Join(root, filepath.FromSlash(path.Dir(file)))
 	entries, err := os.ReadDir(dir)
@@ -309,15 +359,12 @@ func callersOf(root, file, fn string) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		for _, decl := range f.Decls {
-			fd, ok := decl.(*ast.FuncDecl)
-			if !ok || fd.Body == nil {
-				continue
-			}
-			owner := funcName(fd)
+		// scan finds the calls of fn in n, and the uses of fn as a value. owner
+		// names the declaration that holds n.
+		scan := func(owner string, n ast.Node) {
 			called := map[*ast.Ident]bool{}
 			selected := map[*ast.Ident]bool{}
-			ast.Inspect(fd.Body, func(n ast.Node) bool {
+			ast.Inspect(n, func(n ast.Node) bool {
 				switch n := n.(type) {
 				case *ast.SelectorExpr:
 					selected[n.Sel] = true
@@ -329,13 +376,37 @@ func callersOf(root, file, fn string) ([]string, error) {
 				}
 				return true
 			})
-			ast.Inspect(fd.Body, func(n ast.Node) bool {
+			ast.Inspect(n, func(n ast.Node) bool {
 				id, ok := n.(*ast.Ident)
 				if ok && id.Name == fn && !called[id] && !selected[id] {
 					out = append(out, fmt.Sprintf("%s %s: %s", rel, owner, fn))
 				}
 				return true
 			})
+		}
+		for _, decl := range f.Decls {
+			switch d := decl.(type) {
+			case *ast.FuncDecl:
+				if d.Body != nil {
+					scan(funcName(d), d.Body)
+				}
+			case *ast.GenDecl:
+				// A package variable runs its value when the package starts, so
+				// a value that calls fn is a caller too.
+				if d.Tok != token.VAR {
+					continue
+				}
+				for _, spec := range d.Specs {
+					vs := spec.(*ast.ValueSpec)
+					for i, value := range vs.Values {
+						name := vs.Names[0].Name
+						if i < len(vs.Names) {
+							name = vs.Names[i].Name
+						}
+						scan("var "+name, value)
+					}
+				}
+			}
 		}
 	}
 	return out, nil
@@ -473,5 +544,85 @@ func TestCallersOfFindsAValueUse(t *testing.T) {
 	want := []string{"internal/x/x.go M.use: write(d)", "internal/x/x.go M.keep: write"}
 	if !slices.Equal(got, want) {
 		t.Errorf("callers = %q, want %q", got, want)
+	}
+}
+
+// TestGuardWalksAGenericType checks that a generic type is walked with its
+// arguments. The fields of the type and the fields of each argument count.
+func TestGuardWalksAGenericType(t *testing.T) {
+	const opt = "package x\n\ntype Opt[T any] struct{ V T }\n\ntype Item struct{ X int }\n"
+	tests := []struct {
+		name string
+		src  string
+		want int // missing lines
+	}{
+		{"one argument", opt + "\ntype Root struct{ O Opt[Item] }\n", 3},
+		{"two arguments", "package x\n\ntype Pair[A any, B any] struct {\n\tFirst A\n\tSecond B\n}\n\n" +
+			"type Item struct{ X int }\n\ntype Other struct{ Y int }\n\ntype Root struct{ P Pair[Item, Other] }\n", 5},
+		{"a generic in a slice and in a map", opt + "\ntype Root struct {\n\tS []Opt[Item]\n\tM map[string]Opt[Item]\n}\n", 4},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := plantRepo(t, map[string]string{"internal/x/types.go": tt.src})
+			writers := []plainWriter{{allowedWriter{"internal/x/save.go", "save", nil, "test fixture"}, "internal/x.Root", nil}}
+			missing, _, err := checkPlainFields(root, writers, nil)
+			if err != nil {
+				t.Fatalf("check the plain fields: %v", err)
+			}
+			if len(missing) != tt.want {
+				t.Errorf("missing lines = %d, want %d", len(missing), tt.want)
+			}
+		})
+	}
+}
+
+// TestGuardFailsForATypeItCannotResolve checks that a field type which the
+// guard cannot resolve is an error, and that a listed type of another package
+// passes.
+func TestGuardFailsForATypeItCannotResolve(t *testing.T) {
+	tests := []struct {
+		name    string
+		field   string
+		wantErr bool
+	}{
+		{"a name with no declaration", "M Missing", true},
+		{"a type of a missing package of the module", "O y.Other", true},
+		{"an import name that no import gives", "Z z.Other", true},
+		{"a type of another module that is not in outsideTypes", "E ext.Thing", true},
+		{"a function type", "F func()", true},
+		{"a time type, which is in outsideTypes", "T time.Time", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			src := "package x\n\nimport (\n\t\"time\"\n\ty \"github.com/bambash/spork/internal/y\"\n\text \"example.com/ext\"\n)\n\n" +
+				"type Root struct{ " + tt.field + " }\n"
+			root := plantRepo(t, map[string]string{"internal/x/types.go": src})
+			writers := []plainWriter{{allowedWriter{"internal/x/save.go", "save", nil, "test fixture"}, "internal/x.Root", nil}}
+			_, _, err := checkPlainFields(root, writers, nil)
+			if (err != nil) != tt.wantErr {
+				t.Errorf("error = %v, want an error: %t", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+// TestCallersOfFindsAPackageVariable checks that a use in the value of a
+// package variable counts as a caller. A variable that holds a function literal
+// that calls the writer counts too. A list that does not name the caller fails.
+func TestCallersOfFindsAPackageVariable(t *testing.T) {
+	src := "package x\n\nfunc write(data []byte) error { return nil }\n\n" +
+		"var keep = write\n\nvar run = func(d []byte) error {\n\treturn write(d)\n}\n"
+	root := plantRepo(t, map[string]string{"internal/x/x.go": src})
+	got, err := callersOf(root, "internal/x/x.go", "write")
+	if err != nil {
+		t.Fatalf("callersOf: %v", err)
+	}
+	want := []string{"internal/x/x.go var keep: write", "internal/x/x.go var run: write(d)"}
+	if !slices.Equal(got, want) {
+		t.Errorf("callers = %q, want %q", got, want)
+	}
+	writers := []plainWriter{{allowedWriter{"internal/x/x.go", "write", nil, "test fixture"}, "", []string{"internal/x/x.go var other: write"}}}
+	if msgs := checkPlainEntries(root, writers); len(msgs) != 1 {
+		t.Errorf("messages = %d, want 1: %q", len(msgs), msgs)
 	}
 }

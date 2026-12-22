@@ -48,6 +48,33 @@ func systemRights() accessRights {
 			defer f.Close()
 			return applyMode(fdMode{f: f}, want)
 		},
+		ownerOnly: func(path string) (bool, error) {
+			f, err := openNoFollow(path)
+			if err != nil {
+				return false, err
+			}
+			defer f.Close()
+			mode, _, err := fdMode{f: f}.stat()
+			if err != nil {
+				return false, err
+			}
+			return mode == 0o600, nil
+		},
+		common: func(a, b string) (string, bool) {
+			ra, err := parseModeRecord(a)
+			if err != nil {
+				return "", false
+			}
+			rb, err := parseModeRecord(b)
+			if err != nil {
+				return "", false
+			}
+			both, ok := commonMode(ra, rb)
+			if !ok {
+				return "", false
+			}
+			return both.text(), true
+		},
 	}
 }
 

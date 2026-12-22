@@ -128,6 +128,27 @@ func applyMode(f modeFile, want modeRecord) error {
 	return nil
 }
 
+// commonMode returns the rights that both records give, and false when that
+// cannot be told. Equal known groups give the modes that both have, with that
+// group. Otherwise the group bits must equal the bits for others in both
+// records: then the group makes no difference, and the result takes the group
+// of b.
+func commonMode(a, b modeRecord) (modeRecord, bool) {
+	if a.hasGroup && b.hasGroup && a.gid == b.gid {
+		return modeRecord{mode: a.mode & b.mode, gid: a.gid, hasGroup: true}, true
+	}
+	if groupBitsMatchOthers(a.mode) && groupBitsMatchOthers(b.mode) {
+		return modeRecord{mode: a.mode & b.mode, gid: b.gid, hasGroup: b.hasGroup}, true
+	}
+	return modeRecord{}, false
+}
+
+// groupBitsMatchOthers reports whether the group bits of mode equal the bits
+// for others. Then a group of the file gives no right that the mode does not.
+func groupBitsMatchOthers(mode fs.FileMode) bool {
+	return mode>>3&7 == mode&7
+}
+
 // closeMode makes the file owner only after a failure. It returns cause when
 // the file is owner only, and errRightsNotKnown when that cannot be proven.
 func closeMode(f modeFile, cause error) error {
