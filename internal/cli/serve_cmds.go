@@ -491,7 +491,8 @@ func newLoadCmd(deps *serveDeps) *cobra.Command {
 			"time: pass --replace to unload the loaded model first, after its replies end.\n\n" +
 			"Ctrl+C ends the wait only, and Spork goes on loading the model. The one exception: " +
 			"Ctrl+C during the wait of a load that this command sent with --replace cancels that " +
-			"load, before Spork unloads the loaded model.",
+			"load, before Spork unloads the loaded model. After Spork has begun to unload the " +
+			"loaded model, Ctrl+C cancels nothing, and Spork goes on loading the new model.",
 		Args:              usageArgs(1, 1),
 		ValidArgsFunction: completeModels(deps, libraryRefs),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -857,10 +858,20 @@ func loadMissing(last apitypes.Instance) error {
 }
 
 // pastCancel is the end of the wait for a load that a cancel must not claim:
-// it has started, it is ready, or it ended by itself. It returns nil for a
-// load that is queued, or that is stopping and never was ready.
+// it has started, it is ready, or it ended by itself. A queued load whose
+// unload has started goes on, so the wait ends with the load going on. It
+// returns nil for a queued load whose unload has not started, and for a load
+// that is stopping and never was ready.
 func pastCancel(in apitypes.Instance) error {
 	switch in.State {
+	case apitypes.InstanceQueued:
+		r := in.Replaces
+		if r == nil || r.Unload == apitypes.ReplaceUnloadNotStarted {
+			return nil
+		}
+		return serveError{exit: exitInterrupted, code: codeInterrupted,
+			message: fmt.Sprintf("Stopped waiting. Spork had begun to unload %s, so it goes on loading %s. Stop it with spork unload %s. Then no model is loaded.",
+				plain(r.ModelName), displayName(in), plain(in.Model))}
 	case apitypes.InstanceStarting, apitypes.InstanceLoading:
 		return interruptedLoad(in)
 	case apitypes.InstanceReady:
@@ -899,8 +910,9 @@ func cancelFailed(last apitypes.Instance, err error) (apitypes.Instance, error) 
 }
 
 // interruptedWait ends a wait that a Ctrl+C ended. Only a load that this command
-// sent with --replace is canceled, and only while it is still queued. Any other
-// load goes on in the daemon.
+// sent with --replace is canceled, and only while it is still queued and its
+// unload has not started. Any other load goes on in the daemon. A queued load
+// whose unload has started goes on too, and the wait ends with exit 130.
 //
 // The last poll may be old, so the command reads the fleet once more before it
 // cancels. It sends no cancel for a load that is past queued, and none when it
@@ -952,6 +964,9 @@ func interruptedWait(api fleetAPI, last apitypes.Instance, sentReplace bool) (ap
 		return answer, err
 	}
 	name := plain(last.Replaces.ModelName)
+	// The texts below are for a stopping answer. Another request stopped the
+	// load after its unload began, or the daemon is older. A queued answer
+	// whose unload began was ended by pastCancel above, with exit 130.
 	if answer.Replaces != nil {
 		switch answer.Replaces.Unload {
 		case apitypes.ReplaceUnloadStarted:
