@@ -137,6 +137,12 @@ func (m *Manager) save() error {
 // saved returns the form of the instance in the state file. The caller
 // holds the mutex of the Manager.
 func (in *instance) saved() savedInstance {
+	// A key file that cannot be read keeps the record as it was read, so that
+	// the next daemon finds a ready engine. After a stop was asked for, the
+	// file says stopping, as for every instance.
+	if in.record != nil && !in.stopAsked {
+		return *in.record
+	}
 	snap := cloneSnapshot(in.snap)
 	// The requests in flight belong to the daemon that runs. The next
 	// daemon starts with none.
@@ -204,7 +210,7 @@ func (m *Manager) restore() error {
 
 	changed := false
 	seen := make(map[string]bool, len(state.Instances))
-	var list, attached []*instance
+	var list, attached, held []*instance
 	for _, saved := range state.Instances {
 		if saved.Instance.ID == "" || seen[saved.Instance.ID] {
 			changed = true
@@ -232,12 +238,18 @@ func (m *Manager) restore() error {
 			changed = true
 		case isActive(in.snap.State):
 			boot := in.boot
-			if m.takeOver(in) {
+			switch m.takeOver(in) {
+			case tookOver:
 				attached = append(attached, in)
 				// A take-over can save the boot ID of now, also when the tree
 				// stays empty.
 				changed = m.recordTree(in) || in.boot != boot || changed
-			} else {
+			case takeHeld:
+				// The state file keeps the record as it was read. The
+				// instance waits in its own goroutine: see awaitKey.
+				m.holdForKey(in, saved)
+				held = append(held, in)
+			case takeEnded:
 				changed = true
 			}
 		case in.stopErr != nil:
@@ -261,17 +273,19 @@ func (m *Manager) restore() error {
 	m.mu.Unlock()
 	m.sweep(m.list)
 	for _, in := range left {
-		first := in.identity
-		first.Group = "" // A wait on a group would keep its name in use.
-		ids := append([]proc.Identity{first}, in.tree...)
-		m.work.Add(1)
-		go m.watchLeft(in, ids)
+		m.followLeft(in)
 	}
 	// A watcher starts once the list holds its instance: a watcher that sees
 	// its engine end changes the list.
 	for _, in := range attached {
 		m.work.Add(1)
 		go m.watch(in)
+	}
+	// An instance that waits for its key file starts its wait here, once the
+	// list holds it, as a watcher does.
+	for _, in := range held {
+		m.work.Add(1)
+		go m.awaitKey(in)
 	}
 	if !changed {
 		return nil
@@ -280,6 +294,16 @@ func (m *Manager) restore() error {
 		m.log.Warn("the fleet could not save its state file after it read it", "error", err.Error())
 	}
 	return nil
+}
+
+// followLeft starts the watch of the processes that the fleet left running of
+// an instance. The caller counts nothing: followLeft does.
+func (m *Manager) followLeft(in *instance) {
+	first := in.identity
+	first.Group = "" // A wait on a group would keep its name in use.
+	ids := append([]proc.Identity{first}, in.tree...)
+	m.work.Add(1)
+	go m.watchLeft(in, ids)
 }
 
 // asidePrefix starts the name of a state file that was moved aside. The name
@@ -383,6 +407,10 @@ func (m *Manager) restored(saved savedInstance) *instance {
 	return in
 }
 
+// endedAwayMessage is the message of an instance whose engine ended while no
+// daemon ran.
+const endedAwayMessage = "The engine ended while the Spork daemon did not run."
+
 // endRestored ends an instance that an earlier daemon left as running and
 // that the fleet does not take over, and marks it as stopped with the
 // reason. why says in a few words why the fleet does not take the engine
@@ -394,6 +422,12 @@ func (m *Manager) restored(saved savedInstance) *instance {
 // A record that does not prove its processes gets no signal: see leaveRestored.
 func (m *Manager) endRestored(in *instance, why string) {
 	log := m.log.With("instance", in.id, "pid", in.identity.PID)
+	// The text of the info lines below. A stop asked for while the key file
+	// could not be read has its own text: its engine did not end by itself.
+	endLog := "an engine of the daemon before this one has ended while no daemon ran"
+	if why == heldStopWhy {
+		endLog = "a stop was asked for while the key file of an engine could not be read; the fleet ends the wait"
+	}
 	proven := m.stampProves(in)
 	if !proven && len(m.leftOf(in)) > 0 {
 		m.leaveRestored(in, leftUnproven)
@@ -402,7 +436,7 @@ func (m *Manager) endRestored(in *instance, why string) {
 	failure := &apitypes.InstanceFailure{
 		Class:   string(engine.ExitUnknown),
 		Code:    apitypes.FailureEndedWhileAway,
-		Message: "The engine ended while the Spork daemon did not run.",
+		Message: endedAwayMessage,
 		LogTail: []string{},
 	}
 	gone := true
@@ -421,7 +455,7 @@ func (m *Manager) endRestored(in *instance, why string) {
 		case err == nil || unchecked || errors.Is(err, proc.ErrIdentityMismatch):
 			// The engine has ended. A process that has its ID now is not
 			// ours to stop.
-			log.Info("an engine of the daemon before this one has ended while no daemon ran")
+			log.Info(endLog)
 		default:
 			// Alive answers yes when the system cannot say, and Stop can
 			// then fail, as it does for a group that is not empty. One try
@@ -434,7 +468,7 @@ func (m *Manager) endRestored(in *instance, why string) {
 				"error", err.Error())
 		}
 	} else {
-		log.Info("an engine of the daemon before this one has ended while no daemon ran")
+		log.Info(endLog)
 	}
 	ended := false
 	if gone && !alive {
@@ -475,7 +509,7 @@ const endedWithEarlierBoot = "The process of the engine ended with the earlier r
 // system. It asks and stops nothing: a process with the same ID and creation
 // stamp is another process.
 func (m *Manager) endedBeforeBoot(in *instance) {
-	const message = "The engine ended while the Spork daemon did not run."
+	const message = endedAwayMessage
 	if in.stopErr != nil {
 		in.stopErr = nil
 		if in.snap.Failure != nil && in.snap.Failure.Code != apitypes.FailureStopFailed {
@@ -522,7 +556,7 @@ func (m *Manager) confirmRestored(in *instance) {
 		m.leaveRestored(in, leftUnproven)
 		return
 	}
-	code, message := apitypes.FailureEndedWhileAway, "The engine ended while the Spork daemon did not run."
+	code, message := apitypes.FailureEndedWhileAway, endedAwayMessage
 	// Without a proof, no process of the record gets a signal.
 	unchecked := !proven && in.identity.Group != ""
 	alive := proven && m.procs.Alive(in.identity)
