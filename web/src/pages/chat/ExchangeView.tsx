@@ -79,9 +79,11 @@ function Thinking({ text, live }: ThinkingProps) {
 /** Props of one exchange: its message and its reply. */
 export interface ExchangeViewProps {
   readonly exchange: Exchange;
-  /** True for the last exchange: its actions always show, and its reply can be tried again. */
+  /** True for the last exchange: its message can be edited, its reply can be tried again, and its actions always show under a reply. */
   readonly last: boolean;
+  /** True while no action can send: a reply streams, an edit is open, or nothing can be sent. */
   readonly streaming: boolean;
+  readonly onEdit: (exchange: Exchange) => void;
   readonly onSendAgain: (exchange: Exchange) => void;
   readonly onTryAgain: (exchange: Exchange) => void;
   readonly clipboard: ClipboardWriter | undefined;
@@ -95,6 +97,7 @@ export const ExchangeView = memo(function ExchangeView({
   exchange,
   last,
   streaming,
+  onEdit,
   onSendAgain,
   onTryAgain,
   clipboard,
@@ -129,6 +132,17 @@ export const ExchangeView = memo(function ExchangeView({
           ) : null}
           <div className={styles.actions} data-shown={(last && unanswered) || undefined}>
             <CopyButton text={exchange.prompt} target={promptRef} clipboard={clipboard} />
+            {last ? (
+              <Button
+                size="small"
+                variant="quiet"
+                aria-label={t("action.editAndSend")}
+                disabled={streaming}
+                onClick={() => onEdit(exchange)}
+              >
+                {t("action.edit")}
+              </Button>
+            ) : null}
           </div>
         </li>
       )}

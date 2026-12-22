@@ -331,6 +331,27 @@ func TestInstanceStart(t *testing.T) {
 	}
 }
 
+func TestInstanceStartPassesIgnoreUnsupported(t *testing.T) {
+	h, stub := newFleetHarness(t)
+	stub.startOut = stubInstance(apitypes.InstanceStarting)
+	rec := h.serve(request(http.MethodPost, "/api/v1/fleet/instances", withBearer(h.token),
+		withJSON(`{"model":"demo-brioche-27b","ignore_unsupported":true}`)))
+	wantStatus(t, rec, http.StatusAccepted)
+	if len(stub.started) != 1 || !stub.started[0].IgnoreUnsupported {
+		t.Errorf("the fleet got %+v, want one start that ignores the support check", stub.started)
+	}
+}
+
+func TestModelWithoutAMarkHasNoUnsupportedKey(t *testing.T) {
+	body, err := json.Marshal(apitypes.Model{ID: "demo-mirepoix-9b", Name: "Mirepoix 9B", Kind: apitypes.ModelKindModel})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(body), `"unsupported"`) {
+		t.Errorf("a model without a mark carries the key unsupported: %s", body)
+	}
+}
+
 func TestInstanceStartWithoutOptions(t *testing.T) {
 	h, stub := newFleetHarness(t)
 	stub.startOut = stubInstance(apitypes.InstanceStarting)
@@ -416,6 +437,7 @@ func TestInstanceStartPassesTheErrorOfTheFleet(t *testing.T) {
 		{apitypes.CodePrepJobRunning, http.StatusConflict, map[string]any{"job": "p-0123456789ab"}, map[string]any{"job": "p-0123456789ab"}},
 		{apitypes.CodeModelNotFound, http.StatusNotFound, map[string]any{"model": "nothing"}, map[string]any{"model": "nothing"}},
 		{apitypes.CodeModelIsDraft, http.StatusConflict, map[string]any{"model": "gguf-heron-draft-1a2b3c4d"}, map[string]any{"model": "gguf-heron-draft-1a2b3c4d"}},
+		{apitypes.CodeModelNotSupported, http.StatusConflict, map[string]any{"model": "gguf-osprey-1a2b3c4d", "architecture": "osprey"}, map[string]any{"model": "gguf-osprey-1a2b3c4d", "architecture": "osprey"}},
 		{apitypes.CodeEngineUnknown, http.StatusUnprocessableEntity, map[string]any{"engine": "basalt"}, map[string]any{"engine": "basalt"}},
 		{
 			apitypes.CodeLaunchRefused, http.StatusUnprocessableEntity,

@@ -9,6 +9,30 @@ import (
 	"github.com/bambash/spork/internal/engine"
 )
 
+// TestRealCopyArchitectures reads the architecture names of a real copy. The
+// name is invented, so the copy must not know it: the answer is known and the
+// name is missing. It runs no program beyond what Probe runs.
+func TestRealCopyArchitectures(t *testing.T) {
+	dir := os.Getenv("SPORK_TEST_LLAMACPP_DIR")
+	if dir == "" {
+		t.Skip("SPORK_TEST_LLAMACPP_DIR is not set")
+	}
+	a := New(Deps{})
+	ctx := context.Background()
+	inst, err := a.Probe(ctx, dir)
+	if err != nil {
+		t.Fatalf("Probe: %v", err)
+	}
+	const invented = "osprey"
+	missing, known := engine.NewArchitectureReader().Missing(ctx, a, inst, []string{invented})
+	if !known {
+		t.Fatal("the copy gave no answer about an invented architecture")
+	}
+	if len(missing) != 1 || missing[0] != invented {
+		t.Errorf("missing = %v, want [%s]", missing, invented)
+	}
+}
+
 // TestRealCopy probes a real copy of llama.cpp and reads its option table. It
 // runs the program with --version and with --help and with nothing else: no
 // model, no server. CI does not set the variable. The test logs no path.

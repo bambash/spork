@@ -128,11 +128,21 @@ func checkpointEntry(dir string, info *checkpoint.Info) fleet.ModelEntry {
 			ContextLength: contextTokens(info.ContextLength),
 			Vision:        info.HasVision,
 		},
-		Title:     title,
-		SizeBytes: info.DiskBytes,
-		Fit:       checkpointFit(info),
-		Kind:      checkpointKind(info),
+		Title:        title,
+		SizeBytes:    info.DiskBytes,
+		Fit:          checkpointFit(info),
+		Kind:         checkpointKind(info),
+		Architecture: checkpointArchitecture(info),
 	}
+}
+
+// checkpointArchitecture returns the one architecture that config.json names,
+// or empty when it names none, or more than one.
+func checkpointArchitecture(info *checkpoint.Info) string {
+	if len(info.Architectures) != 1 {
+		return ""
+	}
+	return validArchitectureOf(info.Architectures[0])
 }
 
 // checkpointKind returns the kind of a checkpoint. A folder is a draft only

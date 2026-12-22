@@ -4,12 +4,29 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/bambash/spork/internal/engine"
 )
+
+// TestArchitectureTable checks that the names of a Basalt copy are read from
+// its program, and that the anchors are there.
+func TestArchitectureTable(t *testing.T) {
+	a := New(Options{})
+	exe := filepath.Join(t.TempDir(), "bin", ExecutableName)
+	table := a.ArchitectureTable(engine.Installation{Engine: engine.Basalt, Executable: exe})
+	if !slices.Equal(table.Files, []string{exe}) {
+		t.Errorf("files = %v, want the program only", table.Files)
+	}
+	for _, name := range []string{"qwen4exp", "deepseek41", "gemma4"} {
+		if !slices.Contains(table.Anchors, name) {
+			t.Errorf("anchors %v lack %q", table.Anchors, name)
+		}
+	}
+}
 
 func TestCapabilitiesOfTheRecordedBuild(t *testing.T) {
 	a, runner := buildAdapter(t, wholeCopy("/"))

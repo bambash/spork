@@ -62,8 +62,9 @@ var limitSteps = map[fit.LimitCode]apitypes.FitNextStep{
 // reason. A limit that is tight only by a cache that grows with the
 // conversations shows the context at which that cache fits, or no step when no
 // context does. A context that fits the same cache types shows a shorter
-// context. Otherwise the step of the limit applies.
-func shownOf(v fit.Verdict, ctxs []fit.ContextFit, eng fit.Engine, launch fitLaunch) apitypes.FitShown {
+// context. Otherwise the step of the limit applies. On Linux a binding commit
+// limit shows the free RAM step, never the page file step.
+func shownOf(v fit.Verdict, ctxs []fit.ContextFit, eng fit.Engine, launch fitLaunch, sys fit.System) apitypes.FitShown {
 	var out apitypes.FitShown
 	if launch.ContextKnown {
 		tokens := launch.ContextTokens
@@ -101,6 +102,10 @@ func shownOf(v fit.Verdict, ctxs []fit.ContextFit, eng fit.Engine, launch fitLau
 			return out
 		}
 		if step, ok := limitSteps[l.Code]; ok {
+			if sys == fit.SystemLinux && l.Code == fit.LimitCommit {
+				// The page file is a Windows setting, so Linux gets the general step.
+				step = apitypes.FitNextStepFreeRAM
+			}
 			out.NextStep = &step
 			return out
 		}

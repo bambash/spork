@@ -15,6 +15,31 @@ import (
 // nothing else: it never starts a server and never loads a model.
 const hardwareEnv = "SPORK_TEST_BASALT_DIR"
 
+// TestRealInstallArchitectures reads the architecture names of a real copy. The
+// name is invented, so the copy must not know it: the answer is known and the
+// name is missing. It runs no program beyond what Probe runs.
+func TestRealInstallArchitectures(t *testing.T) {
+	dir := os.Getenv(hardwareEnv)
+	if dir == "" {
+		t.Skipf("%s is not set", hardwareEnv)
+	}
+	a := New(Options{})
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	inst, err := a.Probe(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const invented = "osprey"
+	missing, known := engine.NewArchitectureReader().Missing(ctx, a, inst, []string{invented})
+	if !known {
+		t.Fatal("the copy gave no answer about an invented architecture")
+	}
+	if len(missing) != 1 || missing[0] != invented {
+		t.Errorf("missing = %v, want [%s]", missing, invented)
+	}
+}
+
 func TestRealInstall(t *testing.T) {
 	dir := os.Getenv(hardwareEnv)
 	if dir == "" {

@@ -21,6 +21,9 @@ func MachineFrom(p apitypes.MachineProfile, v *apitypes.Vitals, role apitypes.Ma
 	if v == nil {
 		return m
 	}
+	if v.Memory.System == apitypes.MemorySystemLinux {
+		m.System = SystemLinux
+	}
 	m.AvailableRAMBytes = copyInt(v.Memory.AvailableBytes)
 	m.CommitChargeBytes = copyInt(v.Memory.CommitChargeBytes)
 	m.CommitLimitBytes = copyInt(v.Memory.CommitLimitBytes)
@@ -68,6 +71,12 @@ func MachineFromSamples(samples []apitypes.Vitals, since time.Time, role apitype
 	m.CommitChargeBytes = worstOf(window, func(s apitypes.Vitals) *int64 { return s.Memory.CommitChargeBytes }, true)
 	m.CommitLimitBytes = worstOf(window, func(s apitypes.Vitals) *int64 { return s.Memory.CommitLimitBytes }, false)
 	m.DiskFreeBytes = worstOf(window, func(s apitypes.Vitals) *int64 { return diskFree(s, role) }, false)
+	for _, s := range window {
+		if s.Memory.System == apitypes.MemorySystemLinux {
+			m.System = SystemLinux
+			break
+		}
+	}
 	return m, true
 }
 

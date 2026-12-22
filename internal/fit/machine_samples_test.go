@@ -26,6 +26,41 @@ func sampleAt(at time.Time, avail, commit, limit, home int64, gpuTotal, winTotal
 	}
 }
 
+// TestMachineFromSamplesSystem checks that one Linux sample in the window makes
+// the machine Linux, and that a sample without a system is Windows.
+func TestMachineFromSamplesSystem(t *testing.T) {
+	at := func(d time.Duration, linux bool) apitypes.Vitals {
+		s := sampleAt(sampleStart.Add(d), 20480*mib, 10240*mib, 129526*mib, 512000*mib, ptr(int64(81920*mib)), ptr(int64(46000*mib)))
+		if linux {
+			s.Memory.System = apitypes.MemorySystemLinux
+		}
+		return s
+	}
+
+	cases := []struct {
+		name    string
+		samples []apitypes.Vitals
+		since   time.Time
+		want    System
+	}{
+		{"no system", []apitypes.Vitals{at(0, false)}, sampleStart, SystemWindows},
+		{"one Linux sample in the window", []apitypes.Vitals{at(0, false), at(time.Second, true)}, sampleStart, SystemLinux},
+		// The Linux sample is before since, so the window holds Windows only.
+		{"Linux sample before the window", []apitypes.Vitals{at(0, true), at(time.Second, false)}, sampleStart.Add(time.Second / 2), SystemWindows},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m, ok := MachineFromSamples(tc.samples, tc.since, apitypes.MachineFolderModels)
+			if !ok {
+				t.Fatal("no window")
+			}
+			if m.System != tc.want {
+				t.Errorf("system %q, want %q", m.System, tc.want)
+			}
+		})
+	}
+}
+
 var sampleStart = time.Date(2026, time.December, 21, 10, 0, 0, 0, time.UTC)
 
 // TestMachineFromSamplesWorstValues checks that each live counter takes its

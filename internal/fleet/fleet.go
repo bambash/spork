@@ -157,6 +157,9 @@ type StartRequest struct {
 	// Options are the launch settings by option name, as decoded JSON: a
 	// value is a string, a number or a boolean.
 	Options map[string]any
+	// IgnoreUnsupported skips the check that the engine copy knows the
+	// architecture of the model. A load on demand never sets it.
+	IgnoreUnsupported bool
 }
 
 // Serving describes one instance in the state ready, for the gateway.
@@ -225,6 +228,9 @@ type Manager struct {
 	// facts holds the facts that the owner set for each model, for the
 	// model list of the gateway.
 	facts *savedFacts
+	// archs reads the architecture names of the engine copies. It keeps
+	// what it read in memory.
+	archs *engine.ArchitectureReader
 
 	// ctx ends when the Manager closes. The watchers run under it.
 	ctx    context.Context
@@ -447,6 +453,7 @@ func New(deps Deps) (*Manager, error) {
 		readMachine: deps.Machine,
 		advise:      deps.Advise,
 		marks:       map[string]loadMark{},
+		archs:       engine.NewArchitectureReader(),
 	}
 	if m.advise == nil {
 		m.advise = advisor.Advise
@@ -526,9 +533,10 @@ func (m *Manager) Models(ctx context.Context) ([]apitypes.Model, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list the models: %w", err)
 	}
+	unsupported := m.unsupportedAmong(ctx, entries)
 	out := make([]apitypes.Model, 0, len(entries))
 	for _, e := range entries {
-		out = append(out, apitypes.Model{
+		model := apitypes.Model{
 			ID:            e.Ref.ID,
 			Name:          e.Title,
 			Engine:        string(e.Engine),
@@ -540,7 +548,12 @@ func (m *Manager) Models(ctx context.Context) ([]apitypes.Model, error) {
 			Path:          e.Ref.Path,
 			Kind:          wireKind(e.Kind),
 			GeneralType:   e.GeneralType,
-		})
+			Architecture:  e.Architecture,
+		}
+		if u := unsupported[e.Ref.ID]; u != nil {
+			model.Unsupported = u.wire()
+		}
+		out = append(out, model)
 	}
 	return out, nil
 }

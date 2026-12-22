@@ -53,21 +53,35 @@ func TestHandlerRoutes(t *testing.T) {
 	}
 }
 
-func TestIndexCarriesSecurityHeaders(t *testing.T) {
-	rec := httptest.NewRecorder()
-	NewHandler(testBuild()).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
-
-	csp := rec.Header().Get("Content-Security-Policy")
-	for _, want := range []string{"default-src 'self'", "script-src 'self'", "frame-ancestors 'none'", "connect-src 'self'"} {
-		if !strings.Contains(csp, want) {
-			t.Errorf("Content-Security-Policy lacks %q: %s", want, csp)
+// The API server sets the security headers on every answer, the files of the
+// workbench included. The handler sets none of them, so it never replaces a
+// value of the server.
+func TestHandlerSetsNoSecurityHeader(t *testing.T) {
+	h := NewHandler(testBuild())
+	for _, path := range []string{"/", "/models/qwen", "/assets/app-abc12.js", "/favicon.svg"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s: status = %d, want 200", path, rec.Code)
+		}
+		for _, name := range []string{"Content-Security-Policy", "X-Frame-Options", "X-Content-Type-Options", "Referrer-Policy"} {
+			if got := rec.Header().Values(name); len(got) != 0 {
+				t.Errorf("GET %s: %s = %q, want none from the handler", path, name, got)
+			}
 		}
 	}
-	if got := rec.Header().Get("X-Frame-Options"); got != "DENY" {
-		t.Errorf("X-Frame-Options = %q, want DENY", got)
-	}
-	if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
-		t.Errorf("X-Content-Type-Options = %q, want nosniff", got)
+}
+
+// The notice page of a build without the workbench is served under the
+// document policy, which allows no inline style and no inline script.
+func TestMissingBuildPageHasNoInlineStyleOrScript(t *testing.T) {
+	rec := httptest.NewRecorder()
+	NewHandler(fstest.MapFS{".gitkeep": {Data: []byte("keep")}}).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	body := rec.Body.String()
+	for _, forbidden := range []string{"style=", "<style", "<script"} {
+		if strings.Contains(body, forbidden) {
+			t.Errorf("the notice page holds %q, which the document policy forbids", forbidden)
+		}
 	}
 }
 
