@@ -1,0 +1,28 @@
+/* The list of a menu. It is fixed to the window, so a scrolled list does not clip it. */
+.menu {
+  position: fixed;
+  z-index: var(--z-dropdown);
+  display: grid;
+  min-width: 9rem;
+  padding: var(--space-1);
+  background: var(--surface);
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius-control);
+}
+
+/* brand.md 3.3: only a dialog has a shadow, so the list has none. */
+.item {
+  min-height: 2.25rem;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: calc(var(--radius-control) - 2px);
+  background: transparent;
+  color: var(--ink);
+  font: var(--type-body);
+  text-align: start;
+  cursor: pointer;
+}
+
+.item:is(:hover, :focus-visible) {
+  background: var(--hover);
+}

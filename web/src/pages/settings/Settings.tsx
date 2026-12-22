@@ -7,6 +7,7 @@ import { Link } from "../../ui/Link";
 import { Section } from "../../ui/Section";
 import { isNotAvailable } from "../serve/fleet";
 import { CertificateCard } from "./CertificateCard";
+import { ConversationsCard } from "./ConversationsCard";
 import { GatewaySettings, GatewayStatus } from "./GatewayCard";
 import { useGatewaySettings } from "./gateway";
 import { KeysCard } from "./KeysCard";
@@ -95,6 +96,7 @@ export function Settings() {
         <KeysCard />
       </Section>
       <UpdatesCard />
+      <ConversationsCard />
       <p className={styles.quiet}>
         {t("settings.setup.line")} <Link href="/setup">{t("settings.setup.run")}</Link>
       </p>

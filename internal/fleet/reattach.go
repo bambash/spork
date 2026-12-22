@@ -92,6 +92,10 @@ func sameProgram(recorded, name string) bool {
 	return len(name) == shortNameLength && strings.HasPrefix(recorded, name)
 }
 
+// sameBoot reports whether the process of a record started in this run of the
+// system. Its process ID and creation stamp then name one process.
+func (m *Manager) sameBoot(in *instance) bool { return in.boot != "" && in.boot == m.boot }
+
 // takeOver decides what becomes of a record of the state file whose
 // instance an earlier daemon left active. It returns true when the fleet has
 // taken the engine over: the instance is ready, with its adapter, key,
@@ -100,10 +104,11 @@ func sameProgram(recorded, name string) bool {
 //
 // The fleet takes over only an engine that it proves to be its own and that
 // serves: the record is ready, the process with the saved process ID and
-// creation time runs the saved program, the adapter exists, the key file
-// reads, and the engine answers as ready on the saved port with that key.
-// The question to the port comes last, so the fleet sends nothing to a port
-// before it has proven that its own engine holds it.
+// creation time runs in the same run of the system as the record, or else
+// runs the saved program, the adapter exists, the key file reads, and the
+// engine answers as ready on the saved port with that key. The question to
+// the port comes last, so the fleet sends nothing to a port before it has
+// proven that its own engine holds it.
 //
 // A process whose identity is not proven is left alone. An engine whose
 // identity is proven and that fails a later check is stopped. It runs in
@@ -135,13 +140,18 @@ func (m *Manager) takeOver(in *instance) bool {
 		}
 		log.Warn("the fleet cannot check the program of an engine of the daemon before this one; it leaves the process alone", attrs...)
 		m.leaveRestored(in, fmt.Sprintf(
-			"Spork could not check that the process %d is the engine that it started, so it left that process alone.", in.identity.PID))
+			"Spork could not check that the process %d is the engine that it started, so it left that process running. The process can still hold GPU memory. End it yourself if it is the engine.", in.identity.PID))
 		return false
-	case !sameProgram(in.program, name):
+	case !sameProgram(in.program, name) && !m.sameBoot(in):
 		log.Warn("the process with the saved identity runs another program; the fleet leaves it alone", "program", name)
 		m.leaveRestored(in, fmt.Sprintf(
-			"The process %d runs another program than the engine that Spork started, so Spork left it alone.", in.identity.PID))
+			"The process %d runs another program than the engine that Spork started, so Spork left it running. The process can still hold GPU memory. End it yourself if it is the engine.", in.identity.PID))
 		return false
+	case !sameProgram(in.program, name):
+		// A launcher can replace itself with another program. The process ID
+		// and the creation stamp stay, and in this run of the system they
+		// prove the process.
+		log.Info("the first process of an engine replaced its program; its identity proves it", "program", name)
 	}
 	adapter, err := m.engines.Get(in.engineID)
 	if err != nil {
@@ -194,8 +204,9 @@ func (m *Manager) takeOver(in *instance) bool {
 
 // leaveRestored marks a record of the state file as stopped with the code
 // ended_while_away and the message, and leaves its process alone: nothing
-// proves that the process is the engine of the record. The files of the
-// record go, because they can hold a key.
+// proves that the process is the engine of the record. The message says that
+// the process still runs. The files of the record go, because they can hold a
+// key.
 func (m *Manager) leaveRestored(in *instance, message string) {
 	stoppedAt := m.clock.Now().UTC()
 	in.snap.State = apitypes.InstanceStopped

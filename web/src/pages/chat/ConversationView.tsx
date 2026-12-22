@@ -1,4 +1,13 @@
-import { useCallback, useId, useLayoutEffect, useRef, type FormEvent, type KeyboardEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 
 import { useT } from "../../strings";
 import { Button, IconButton } from "../../ui/Button";
@@ -16,8 +25,10 @@ import styles from "./ConversationView.module.css";
  * conversation state, so the page above can feed it from any source.
  */
 export interface ConversationViewProps {
-  /** The model that gets the next message. */
-  readonly modelName: string;
+  /** The name of the model that gets the next message, or null when none is ready. */
+  readonly modelName: string | null;
+  /** False when no message can be sent: the model is off, or the page cannot write. */
+  readonly canSend: boolean;
   readonly exchanges: readonly Exchange[];
   readonly streaming: boolean;
   /** The text of the box. It belongs to the page, not to the conversation. */
@@ -28,7 +39,12 @@ export interface ConversationViewProps {
   readonly onStop: () => void;
   readonly onSendAgain: (exchange: Exchange) => void;
   readonly onTryAgain: (exchange: Exchange) => void;
-  readonly onNewConversation: () => void;
+  /** Starts a new conversation. Null hides the button in the header: the list has one then. */
+  readonly onNewConversation: (() => void) | null;
+  /** Drawn above the box: a notice of a save, or the reason that nothing can be sent. */
+  readonly note?: ReactNode;
+  /** True when the box takes the focus, such as after a new conversation. */
+  readonly takeFocus: boolean;
   readonly scroller: LogScroller;
   readonly clipboard: ClipboardWriter | undefined;
 }
@@ -36,6 +52,7 @@ export interface ConversationViewProps {
 /** The conversation: a header line, the log, and the message box at the bottom of the window. */
 export function ConversationView({
   modelName,
+  canSend,
   exchanges,
   streaming,
   draft,
@@ -45,6 +62,8 @@ export function ConversationView({
   onSendAgain,
   onTryAgain,
   onNewConversation,
+  note,
+  takeFocus,
   scroller,
   clipboard,
 }: ConversationViewProps) {
@@ -62,8 +81,16 @@ export function ConversationView({
     }
   }, [empty, exchanges, draft, keepAtEnd]);
 
+  // The box takes the focus when the page says so. It is an effect on the prop, because
+  // a dialog can give the focus back in a later commit than the change of conversation.
+  useEffect(() => {
+    if (takeFocus) {
+      inputRef.current?.focus();
+    }
+  }, [takeFocus]);
+
   const submit = (): void => {
-    if (streaming || draft.trim() === "") {
+    if (!canSend || streaming || draft.trim() === "") {
       return;
     }
     goToEnd(false);
@@ -96,11 +123,6 @@ export function ConversationView({
     logRef.current?.focus({ preventScroll: true });
   };
 
-  const newConversation = (): void => {
-    onNewConversation();
-    inputRef.current?.focus();
-  };
-
   // Enter sends, and Shift+Enter makes a new line. An Enter that ends the
   // composition of an input method sends nothing.
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
@@ -128,18 +150,22 @@ export function ConversationView({
     <div className={styles.conversation} data-empty={empty || undefined}>
       {empty ? null : (
         <div className={styles.header}>
-          <CutText className={styles.model} text={modelName} />
-          <Button size="small" variant="quiet" className={styles.fresh} disabled={streaming} onClick={newConversation}>
-            {t("action.newConversation")}
-          </Button>
+          {modelName === null ? <span /> : <CutText className={styles.model} text={modelName} />}
+          {onNewConversation === null ? null : (
+            <Button size="small" variant="quiet" className={styles.fresh} disabled={streaming} onClick={onNewConversation}>
+              {t("action.newConversation")}
+            </Button>
+          )}
         </div>
       )}
 
       {empty ? (
-        <div className={styles.hero}>
-          <h2 className={styles.heroName}>{modelName}</h2>
-          <p>{t("chat.empty.hint")}</p>
-        </div>
+        modelName === null ? null : (
+          <div className={styles.hero}>
+            <h2 className={styles.heroName}>{modelName}</h2>
+            <p>{t("chat.empty.hint")}</p>
+          </div>
+        )
       ) : (
         <ol
           ref={logRef}
@@ -155,7 +181,7 @@ export function ConversationView({
               key={exchange.id}
               exchange={exchange}
               last={index === exchanges.length - 1}
-              streaming={streaming}
+              streaming={streaming || !canSend}
               onSendAgain={sendAgain}
               onTryAgain={tryAgain}
               clipboard={clipboard}
@@ -172,6 +198,7 @@ export function ConversationView({
             </Button>
           </div>
         ) : null}
+        {note}
         <form onSubmit={onSubmit} onKeyDown={onFormKeyDown}>
           <TextArea
             ref={inputRef}
@@ -190,7 +217,7 @@ export function ConversationView({
                   <IconStop />
                 </IconButton>
               ) : (
-                <IconButton label={t("action.send")} variant="primary" type="submit">
+                <IconButton label={t("action.send")} variant="primary" type="submit" disabled={!canSend}>
                   <IconSend />
                 </IconButton>
               )

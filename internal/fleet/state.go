@@ -54,10 +54,14 @@ type savedInstance struct {
 	// needs this fact (proc.StopOptions).
 	FromStart bool `json:"from_start"`
 	// Program is the file name of the program of the engine process. A
-	// later daemon takes the engine over only while the process with the
-	// saved identity runs this program. A record of an earlier version has
-	// none.
+	// later daemon checks it only where Boot does not prove the process. A
+	// record of an earlier version has none.
 	Program string `json:"program,omitempty"`
+	// Boot names the run of the system in which the process started. While
+	// it is equal to the one of now, Process alone proves the process. It is
+	// left out on a system that needs none, and a record of an earlier
+	// version has none.
+	Boot string `json:"boot,omitempty"`
 	// Root is the folder of the engine copy that the instance runs from.
 	Root string `json:"root,omitempty"`
 	// Stop is the stop rule of the plan.
@@ -130,6 +134,7 @@ func (in *instance) saved() savedInstance {
 		Process:   in.identity,
 		FromStart: in.fromStart,
 		Program:   in.program,
+		Boot:      in.boot,
 		Root:      in.root,
 		Stop:      in.stopRule,
 		LogFile:   in.logFile,
@@ -174,6 +179,9 @@ func (m *Manager) restore() {
 		seen[saved.Instance.ID] = true
 		in := m.restored(saved)
 		switch {
+		case (isActive(in.snap.State) || in.stopErr != nil) && m.fromEarlierBoot(in):
+			m.endedBeforeBoot(in)
+			changed = true
 		case isActive(in.snap.State):
 			if m.takeOver(in) {
 				attached = append(attached, in)
@@ -232,6 +240,7 @@ func (m *Manager) restored(saved savedInstance) *instance {
 		identity:  saved.Process,
 		fromStart: saved.FromStart,
 		program:   saved.Program,
+		boot:      saved.Boot,
 		root:      saved.Root,
 		stopRule:  saved.Stop,
 		logFile:   saved.LogFile,
@@ -327,6 +336,49 @@ func (m *Manager) endRestored(in *instance, why string) {
 	if gone {
 		m.removeFiles(in)
 	}
+}
+
+// fromEarlierBoot reports whether the process of a record started in an
+// earlier run of the system. Such a process has ended, whatever runs under
+// its ID now.
+func (m *Manager) fromEarlierBoot(in *instance) bool {
+	return in.boot != "" && m.boot != "" && in.boot != m.boot
+}
+
+// endedWithEarlierBoot is the message of a failed instance whose stop was not
+// confirmed, when the system started again. The process ended then, and no
+// stop ran.
+const endedWithEarlierBoot = "The process of the engine ended with the earlier run of the system."
+
+// endedBeforeBoot ends a record whose process ended with an earlier run of the
+// system. It asks and stops nothing: a process with the same ID and creation
+// stamp is another process.
+func (m *Manager) endedBeforeBoot(in *instance) {
+	const message = "The engine ended while the Spork daemon did not run."
+	if in.stopErr != nil {
+		in.stopErr = nil
+		if in.snap.Failure != nil && in.snap.Failure.Code != apitypes.FailureStopFailed {
+			// The instance failed on its own, and no stop ran after the restart
+			// of the system. The message says only how the process ended.
+			in.snap.Failure.Message = endedWithEarlierBoot
+		} else {
+			confirmEndLocked(in, apitypes.FailureEndedWhileAway, message)
+		}
+	}
+	if isActive(in.snap.State) {
+		stoppedAt := m.clock.Now().UTC()
+		in.snap.State = apitypes.InstanceStopped
+		in.snap.StoppedAt = &stoppedAt
+		in.snap.Failure = &apitypes.InstanceFailure{
+			Class:   string(engine.ExitUnknown),
+			Code:    apitypes.FailureEndedWhileAway,
+			Message: message,
+			LogTail: []string{},
+		}
+	}
+	m.removeFiles(in)
+	m.log.With("instance", in.id, "pid", in.identity.PID).Info(
+		"the system started again after an engine of an earlier daemon; the fleet leaves the process that has its ID now alone")
 }
 
 // groupUncheckedNote ends the message of an engine whose group the fleet

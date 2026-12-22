@@ -15,12 +15,14 @@ import (
 
 // TestMain makes the test program stand in for the Spork program in the
 // tests that start a real process. The fleet starts the Spork program in
-// two ways, and the test program answers to both:
+// three ways, and the test program answers to each:
 //
 //   - with the hidden command of the fake engine as its first argument, it
 //     runs the fake engine and no test;
 //   - with the hidden command of the stop helper, it asks a process to stop
-//     and runs no test.
+//     and runs no test;
+//   - with the command replaceCommand, it replaces itself with the program
+//     that follows, as a launcher that uses exec does, and runs no test.
 //
 // No test starts any other program.
 func TestMain(m *testing.M) {
@@ -33,9 +35,27 @@ func TestMain(m *testing.M) {
 			os.Exit(code)
 		case stopHelperCommand:
 			os.Exit(stopHelper(os.Args[2:]))
+		case replaceCommand:
+			os.Exit(replaceProgram(os.Args[2:]))
 		}
 	}
 	os.Exit(m.Run())
+}
+
+// replaceCommand is the hidden command that makes the test program replace
+// itself with another program. A real launcher does so on Linux, with exec.
+const replaceCommand = "replace-program"
+
+// replaceProgram replaces this process with the program args[0], as a launcher
+// that uses exec does. It returns only when that fails.
+func replaceProgram(args []string) int {
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, "the replacement needs a program")
+		return 2
+	}
+	err := syscall.Exec(args[0], args, os.Environ())
+	fmt.Fprintln(os.Stderr, err)
+	return 1
 }
 
 // stopHelper is the body of the stop helper: the call that the hidden
