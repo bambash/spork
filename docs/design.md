@@ -246,7 +246,7 @@ The admin token file is read before the daemon serves. A token file that cannot 
 
 A state file of the fleet that was read and is damaged is moved aside
 as `state\fleet.unreadable-<UTC time>.json`, and the instance folders stay until a start
-reads a good state file. See decision D110.
+reads a good state file. When the file cannot be moved, the daemon does not start (`state_unreadable`), and the file stays. See decision D110.
 
 ### 2.4 The control plane
 
