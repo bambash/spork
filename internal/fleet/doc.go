@@ -40,10 +40,11 @@
 // exists, the key file reads, and the engine answers as ready on the saved
 // port. The question to the port comes after the identity check, so the
 // fleet sends nothing to a port that it has not proven to be held by its
-// engine. A process whose identity is not proven is left alone. A proven
-// engine that fails a later check is stopped, and so is an engine that had
-// not finished its load. Close leaves a ready engine running and stops an
-// engine that is still loading.
+// engine. Without a proof, the fleet leaves the process running and marks the
+// instance with the code left_running. A proven engine that fails a later
+// check is stopped, and so is a proven engine that had not finished its load.
+// Close leaves a ready engine running and stops an engine that is still
+// loading.
 //
 // The record also names the processes that the engine started. When the
 // first process ended while no daemon ran, the fleet ends those that it can

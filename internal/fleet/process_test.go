@@ -684,6 +684,85 @@ func TestANewFleetEndsARecordedWorkerOfAnEngineThatEnded(t *testing.T) {
 	}
 }
 
+// rewriteFirstRecord changes the first record of the state file with change,
+// as a record that an earlier daemon saved with another state would read.
+func rewriteFirstRecord(t *testing.T, layout config.Layout, change func(in *savedInstance)) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(layout.StateDir(), stateFileName))
+	if err != nil {
+		t.Fatalf("read the state file: %v", err)
+	}
+	var state stateFile
+	if err := json.Unmarshal(data, &state); err != nil {
+		t.Fatalf("decode the state file: %v", err)
+	}
+	change(&state.Instances[0])
+	writeState(t, layout, state.Instances...)
+}
+
+// A new daemon leaves a real engine process alone when the record holds no
+// boot ID: nothing proves that the process is the engine. The test ends its
+// own child by the identity it recorded, also when an assertion fails.
+// Windows needs no boot ID, so the test is for Linux only.
+func TestANewFleetLeavesARealProcessWithoutABootIDAlone(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("only Linux needs a boot ID for a proof")
+	}
+	layout := newLayout(t)
+	first := newRealHarness(t, layout, false)
+	ready := first.start(map[string]any{"load-time": 0.3}, apitypes.InstanceReady)
+	id := first.procs.lastID(t)
+	t.Cleanup(func() {
+		// The identity is the one of the child that this test started.
+		_ = first.procs.Stop(context.Background(), id, proc.StopOptions{FromStart: true})
+	})
+	first.close()
+	rewriteFirstRecord(t, layout, func(in *savedInstance) {
+		in.Instance.State = apitypes.InstanceLoading
+		in.Boot = ""
+	})
+
+	second := newRealHarnessOnPort(t, layout, false, ready.Port)
+	got, _ := second.m.Get(ready.ID)
+	if got.Failure == nil || got.Failure.Code != apitypes.FailureLeftRunning {
+		t.Fatalf("failure = %+v, want the code %s; the log:\n%s", got.Failure, apitypes.FailureLeftRunning, second.logs.String())
+	}
+	if !second.procs.Alive(id) {
+		t.Fatal("the fleet ended a process that it could not prove")
+	}
+	if err := first.procs.Stop(t.Context(), id, proc.StopOptions{FromStart: true}); err != nil {
+		t.Fatalf("Stop of the test's own child: %v", err)
+	}
+	second.waitFor(ready.ID, func(in apitypes.Instance) bool {
+		return in.Failure != nil && in.Failure.Code == apitypes.FailureEndedWhileAway
+	})
+}
+
+// A new daemon stops a real engine process that the record proves. It is the
+// one case that runs on every system: Windows proves a record by its start
+// time, and Linux by the boot ID that the record saved.
+func TestANewFleetStopsARealProvenProcess(t *testing.T) {
+	layout := newLayout(t)
+	first := newRealHarness(t, layout, false)
+	ready := first.start(map[string]any{"load-time": 0.3}, apitypes.InstanceReady)
+	id := first.procs.lastID(t)
+	t.Cleanup(func() {
+		// The identity is the one of the child that this test started.
+		_ = first.procs.Stop(context.Background(), id, proc.StopOptions{FromStart: true})
+	})
+	first.close()
+	rewriteFirstRecord(t, layout, func(in *savedInstance) {
+		in.Instance.State = apitypes.InstanceLoading
+	})
+
+	second := newRealHarnessOnPort(t, layout, false, ready.Port)
+	got := second.waitFor(ready.ID, func(in apitypes.Instance) bool { return in.Failure != nil })
+	if got.Failure.Code != apitypes.FailureDaemonRestarted {
+		t.Fatalf("failure = %+v, want the code %s; the log:\n%s", got.Failure, apitypes.FailureDaemonRestarted, second.logs.String())
+	}
+	second.wantGone(id)
+}
+
 // Close leaves a ready engine running, and a second fleet on the same home,
 // as a daemon that starts again, takes it over. A stop in the second fleet
 // ends the engine.
