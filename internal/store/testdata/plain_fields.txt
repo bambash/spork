@@ -139,6 +139,7 @@ internal/api/apitypes.UsageHour.OutputTokens int64
 internal/api/apitypes.UsageHour.PromptTokens int64
 internal/api/apitypes.UsageHour.Requests int64
 internal/api/apitypes.UsageHour.Seconds float64
+internal/api/client.RunInfo.Boot string
 internal/api/client.RunInfo.ControlAddr string
 internal/api/client.RunInfo.Created int64
 internal/api/client.RunInfo.GatewayAddr string
@@ -321,6 +322,7 @@ internal/prep.Record.SourceFiles []FileStamp
 internal/prep.Record.SourceTitle string
 internal/prep.Record.StartedAt time.Time
 internal/prep.Record.State string
+internal/prep.running.Boot string
 internal/prep.running.JobID string
 internal/prep.running.Process proc.Identity
 internal/prep.running.Published bool

@@ -558,6 +558,9 @@ func newHarness(t *testing.T, run func(context.Context, proc.Spec) int, edit fun
 		OnEnd:      func(j apitypes.PrepJob) { h.ended <- j },
 		Clock:      h.clock,
 		Environ:    func() []string { return append([]string(nil), hostileEnv...) },
+		// An empty boot ID makes the service bootless, as on Windows: the tests of
+		// the converter keep their meaning on every system.
+		BootID: func() (string, error) { return "", nil },
 		NewID: func() string {
 			n++
 			return fmt.Sprintf("p-%012x", n)
