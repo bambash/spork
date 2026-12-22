@@ -39,7 +39,6 @@ export const table = {
 
   // Navigation labels. They are also the page titles.
   "nav.home": "Home",
-  "nav.serve": "Serve",
   "nav.chat": "Chat",
   "nav.models": "Models",
   "nav.discover": "Discover",
@@ -81,10 +80,6 @@ export const table = {
     flavoured: "The kitchen, at a glance",
     literal: "This machine, at a glance",
   },
-  "page.serve.strapline": {
-    flavoured: "The line",
-    literal: "Loaded models, recipes and the gateway",
-  },
   "page.chat.strapline": { flavoured: "Table talk", literal: "Talk to a loaded model" },
   "page.models.strapline": { flavoured: "The pantry", literal: "Models on this machine" },
   "page.discover.strapline": { flavoured: "The menu", literal: "Catalog" },
@@ -112,8 +107,6 @@ export const table = {
   // What each page will hold. The "not built yet" page shows it.
   "page.home.summary":
     "What is being served now, machine vitals, memory, the Doctor grade, and what needs attention.",
-  "page.serve.summary":
-    "Loaded models, recipes, the effective command line, logs, the gateway and its keys.",
   "page.chat.summary": "A conversation with a loaded model, with reasoning and images.",
   "page.models.summary": "The library of models: families, variants, details and launch.",
   "page.discover.summary": "The catalog, Hugging Face search and downloads.",
@@ -155,6 +148,7 @@ export const table = {
   "home.plate.ram": "Windows RAM",
   "home.plate.hint":
     "One bar for each limit: the GPU memory share and Windows RAM. Commit charge is the memory that Windows has promised, against the most it can promise.",
+  "home.plate.hintNoCommit": "One bar for each limit: the GPU memory and the RAM.",
   "home.vitals.title": "Vitals",
   "home.vitals.empty": "No readings yet.",
   "home.vitals.hint": "Live readings of the machine appear here.",
@@ -331,7 +325,7 @@ export const table = {
   "setup.model.fit.willNotFit": "Spork expects this model to fail to load. You can still download it.",
   "setup.model.fit.settling": "Spork has no fresh memory reading yet, so it cannot say whether this model fits.",
   "setup.load.named": "Load {model}",
-  "setup.load.choose": "Choose another model on Serve",
+  "setup.load.choose": "Choose another model on Models",
   "setup.load.noEngine": "Loading needs an engine.",
   "setup.load.failed": "The model did not load.",
   "setup.reply.prompt": "Say hello in one sentence.",
@@ -403,21 +397,12 @@ export const table = {
   // Serve.
   "serve.instance.title": "Running model",
   "serve.instance.empty": "Nothing is loaded.",
-  "serve.instance.hint": "Load a model from the list below. It shows here with its state and its load progress.",
+  "serve.instance.hint": "Load a model from the table. It shows here with its state and its load progress.",
   "serve.fleet.reading": "Reading the running model",
   "serve.fleet.failed": "The running model could not be read.",
   "serve.notAvailable.title": "Serving is not available",
   "serve.notAvailable.body":
     "Model serving is unavailable. Start Spork again. Check the daemon log for a start failure.",
-  "serve.notAvailable.short": "Model serving is unavailable.",
-  "serve.models.title": "Models to serve",
-  "serve.models.caption": "Models that this Spork can serve",
-  "serve.models.reading": "Reading the list of models",
-  "serve.models.failed": "The list of models could not be read.",
-  "serve.models.empty": "No model to load yet.",
-  "serve.filter.label": "Filter models",
-  "serve.filter.hint": "Matches the name, the engine, or the format.",
-  "serve.filter.none": "No model matches the filter.",
   "serve.context.tokens": "{amount} tokens",
   "serve.demo": "Demo",
   "serve.oneAtATime": "Spork serves one model at a time. Unload the running model to load another.",
@@ -587,9 +572,9 @@ export const table = {
   "chat.checking": "Checking for a ready model",
   "chat.fleetFailed": "The state of the loaded models could not be read.",
   "chat.none.title": "No model is ready.",
-  "chat.none.hint": "Load a model on Serve. When it is ready, you can talk to it here.",
+  "chat.none.hint": "Load a model on Models. When it is ready, you can talk to it here.",
   "chat.loading.title": "The model is still loading.",
-  "chat.loading.hint": "The conversation can start when the model is ready. Serve shows the progress.",
+  "chat.loading.hint": "The conversation can start when the model is ready. Models shows the progress.",
   "chat.empty.hint": "Write a message to start the conversation.",
   "chat.log.label": "Conversation",
   "chat.you": "You",
@@ -870,6 +855,7 @@ export const table = {
   "prep.notice.source": "The source model files do not change.",
   "prep.notice.converterDownload": "Spork downloads the converter when the first prep starts.",
   "prep.notice.ramUnknown": "Spork could not read the free memory.",
+  "prep.notice.ramFloorUnmeasured": "Little memory is free. Spork has not measured how much a conversion needs on Linux, so it can run out of memory.",
   "prep.notice.spaceUnknown": "Spork could not read the free space of the models folder.",
   "prep.blocker.prep_no_engine": "Install Basalt on the Engines page first.",
   "prep.blocker.prep_recipe_not_found": "Spork has no recipe with this ID.",
@@ -881,7 +867,7 @@ export const table = {
   "prep.blocker.prep_job_ended": "This prep job has already ended.",
   "prep.blocker.prep_no_models_folder": "Choose a models folder under Folders first.",
   "prep.blocker.prep_output_exists": "The models folder already holds a pack named {name}. Spork never replaces a pack.",
-  "prep.blocker.prep_model_loaded": "A model is loaded. Unload it on the Serve page first.",
+  "prep.blocker.prep_model_loaded": "A model is loaded. Unload it on the Models page first.",
   "prep.blocker.prep_ram_low": "Windows has {available} of free memory. Prep needs {need}.",
   "prep.blocker.prep_no_space": "The models folder has {free} free. Prep needs {need}.",
   "prep.blocker.prep_source_unreadable": "Spork cannot read the file {file} of this model.",
@@ -931,7 +917,7 @@ export const table = {
   "prep.job.failure.converter_missing": "Spork has no converter for this Basalt version.",
   "prep.job.failure.publish_failed": "Spork could not add the pack to the models folder.",
   "prep.job.failure.output_exists": "A pack with this name appeared in the models folder. Spork kept it and removed the new one.",
-  "prep.job.failure.model_loaded": "A model was loaded before the converter started, so prep stopped. Unload the model on the Serve page, then start prep again.",
+  "prep.job.failure.model_loaded": "A model was loaded before the converter started, so prep stopped. Unload the model on the Models page, then start prep again.",
   "prep.job.failure.internal_error": "Spork failed. The daemon log has the cause.",
   "prep.job.failure.unknown": "Spork could not finish prep. The daemon log has the cause.",
   "prep.job.warning.unknown": "Spork reports a warning about this pack.",
@@ -1142,7 +1128,6 @@ export const table = {
   "action.load": "Load",
   "action.unload": "Unload",
   "action.openChat": "Open Chat",
-  "action.openServe": "Open Serve",
   "action.reloadLog": "Reload log",
   "action.send": "Send",
   "action.stop": "Stop",
@@ -1270,7 +1255,7 @@ export const table = {
   "bench.willMeasure": "The benchmark measures the loaded model, {model} on {engine}. It does not load or unload a model.",
   "bench.nothingLoaded.title": "Nothing is loaded",
   "bench.nothingLoaded.body": "A benchmark measures the model that is loaded now. Load a model first.",
-  "bench.nothingLoaded.link": "Load a model on the Serve page",
+  "bench.nothingLoaded.link": "Load a model on the Models page",
   "bench.startFailed": "The benchmark did not start.",
   "bench.cancelFailed": "The benchmark was not cancelled.",
   "bench.saving": "Saving the result",
@@ -1370,7 +1355,7 @@ export const table = {
     "Spork changes the settings of another program only after you see the change. It keeps a copy of the file first, and Undo puts the copy back.",
   "integrations.gateway": "Gateway address: {url}",
   "integrations.notFound.title": "Agents that are not on this machine ({count})",
-  "integrations.noModel": "Load a model on Serve first. The setup writes the name of the loaded model.",
+  "integrations.noModel": "Load a model on Models first. The setup writes the name of the loaded model.",
   "integrations.empty": "Spork knows no integrations yet.",
   "integrations.state.ready": "Found, not set up",
   "integrations.state.applied": "Set up",
@@ -1637,6 +1622,7 @@ export const table = {
   "models.row.why": "See why",
   "models.row.why.named": "See why {model} did not load",
   "models.panel.failure": "Why {model} did not load",
+  "models.running.unlisted": "{model} runs. Its row is not in the table, so Unload is here.",
   "models.load.one": "Spork keeps one model loaded. Load on another model unloads the loaded one first, after its replies end.",
   "models.load.locked": "Another model is loading or unloading. Wait until it ends.",
   "models.load.keepOpen": "Keep this window open until the load starts.",
@@ -1765,10 +1751,8 @@ export const table = {
   "serve.summary.context": "Context length: {context}.",
   "serve.summary.engineMissing": "{engine} is not installed, so this model cannot load yet.",
   "serve.models.noEngine": "Spork needs an engine first. Basalt is the recommended engine.",
-  "serve.models.noModel": "Download a model, or add a folder that already holds models.",
   "serve.models.onlyDrafts":
     "Spork found only draft models. A draft model runs only beside another model, so it does not load alone.",
-  "serve.models.drafts": "Draft models not listed here, because they do not load alone: {count}",
   "action.openEngines": "Open Engines",
 
   // The plain labels of the launch settings. The engine's own name stays beside each.
@@ -1861,7 +1845,7 @@ export const table = {
   "notify.unknown.title": "Spork has a notice",
   "notify.unknown.body": "This page is older than Spork and cannot show it. Reload the page to read it.",
   "notify.loadFailed.title": "{model_name} did not load",
-  "notify.loadFailed.body": "The Serve page has the cause and the next step.",
+  "notify.loadFailed.body": "The Models page has the cause and the next step.",
   "notify.downloadFinished.title": "Download finished: {repo}",
   "notify.downloadFinished.body": "The model is in the library now.",
   "notify.downloadFailed.title": "Download failed: {repo}",
@@ -2167,3 +2151,27 @@ export const table = {
 
 /** A key of the string table. */
 export type StringKey = keyof typeof table;
+
+/**
+ * The words of the keys whose fact differs on Linux. A key that is absent
+ * reads the same on every system. Each entry is literal and holds the same
+ * `{name}` marks as the entry of the table.
+ */
+export const linuxTable: Readonly<Partial<Record<StringKey, string>>> = {
+  "machine.ram": "RAM",
+  "home.plate.gpu": "GPU memory",
+  "home.plate.ram": "RAM",
+  "home.plate.hint":
+    "One bar for each limit: the GPU memory and the RAM. Commit charge is the memory that the system has promised, against the most it can promise.",
+  "serve.fit.limitName.windows_ram": "Free RAM",
+  "serve.fit.limitName.commit_limit": "Commit limit",
+  "serve.fit.limit.windows_ram.over": "The system does not have enough free RAM.",
+  "serve.fit.limit.windows_ram.tight": "The free RAM is nearly used up.",
+  "serve.fit.limit.commit_limit.over": "The system cannot commit this much memory.",
+  "serve.fit.limit.commit_limit.tight": "The memory that the system can commit is nearly used up.",
+  "settings.gateway.lan.body":
+    "With this address, every machine that reaches this one on the network can send requests to the loaded model with an API key. Clients use the IP address, not the name of this machine.",
+  "prep.notice.power": "Keep the machine on and awake until the conversion ends. Spork does not keep it awake.",
+  "prep.blocker.prep_ram_low": "The system has {available} of free memory. Prep needs {need}.",
+  "prep.blocker.prep_name_reserved": "The name {name} is reserved. Spork cannot write a pack with it.",
+};

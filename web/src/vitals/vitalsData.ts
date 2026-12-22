@@ -5,9 +5,10 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 
+import { type ApiClient } from "../api/client";
 import { useApiClient, useSessionState, useTopic } from "../api/provider";
 import { queryKeys } from "../api/queries";
-import { TopicVitals, type Vitals, type VitalsHistoryResponse } from "../api/types.gen";
+import { MemorySystemLinux, TopicVitals, type Vitals, type VitalsHistoryResponse } from "../api/types.gen";
 import type { SparkPoint } from "../ui/spark/sparkLine";
 
 /** The span of the history, in milliseconds: ten minutes, as the daemon keeps. */
@@ -140,6 +141,15 @@ export interface VitalsHistory {
   readonly updatedAt: number;
 }
 
+/** The query of the history route. The masthead and useOnLinux share it, so one request serves both. */
+function historyQuery(client: ApiClient) {
+  return {
+    queryKey: queryKeys.vitalsHistory,
+    queryFn: ({ signal }: { signal: AbortSignal }) =>
+      client.request<VitalsHistoryResponse>("GET", "/vitals/history", { signal }),
+  };
+}
+
 /**
  * Returns the vitals samples of the last ten minutes, oldest first: the
  * history route, then each vitals.sample event. While the document is
@@ -152,8 +162,7 @@ export function useVitalsHistory(): VitalsHistory {
   const state = useSessionState();
   const visible = usePageVisible();
   const history = useQuery({
-    queryKey: queryKeys.vitalsHistory,
-    queryFn: ({ signal }) => client.request<VitalsHistoryResponse>("GET", "/vitals/history", { signal }),
+    ...historyQuery(client),
     enabled: state.kind === "signedIn" && visible,
   });
 
@@ -183,6 +192,43 @@ export function useVitalsHistory(): VitalsHistory {
     samples: history.data?.samples ?? NO_SAMPLES,
     updatedAt: Math.max(history.dataUpdatedAt, history.errorUpdatedAt),
   };
+}
+
+/**
+ * Returns true when any sample names Linux as the system of its memory. A
+ * sample whose memory was not read names no system, so it changes no word.
+ */
+export function onLinux(samples: readonly Vitals[]): boolean {
+  return samples.some((sample) => sample.memory.system === MemorySystemLinux);
+}
+
+/**
+ * Returns true when the history or a live sample names Linux. It shares the
+ * history query of the masthead, so one request serves both. It reads the
+ * session, so a page that mounts it on a direct load, or after a sign-in,
+ * reads the history itself. The select returns a boolean, so a new sample
+ * renders the caller again only when the answer changes.
+ *
+ * A failed history read leaves the cache without data, and the events of the
+ * stream are then dropped. A live sample that names Linux still answers, so
+ * the words follow the daemon. The answer lives in the hook, so a caller that
+ * unmounts forgets it.
+ */
+export function useOnLinux(): boolean {
+  const client = useApiClient();
+  const signedIn = useSessionState().kind === "signedIn";
+  const [liveLinux, setLiveLinux] = useState(false);
+  useTopic(TopicVitals, (event) => {
+    if (onLinux([event.data as Vitals])) {
+      setLiveLinux(true);
+    }
+  });
+  const query = useQuery({
+    ...historyQuery(client),
+    enabled: signedIn,
+    select: (data: VitalsHistoryResponse) => onLinux(data.samples),
+  });
+  return (query.data ?? false) || liveLinux;
 }
 
 /** The samples of the last ten minutes, oldest first. See useVitalsHistory. */

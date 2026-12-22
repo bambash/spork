@@ -13,7 +13,7 @@ describe("textOf", () => {
       kind: "load_failed",
       params: { model_name: "Mirepoix 9B", class: "crash" },
       title: "Mirepoix 9B did not load",
-      body: "The Serve page has the cause and the next step.",
+      body: "The Models page has the cause and the next step.",
     },
     {
       name: "a download that finished",
@@ -37,7 +37,7 @@ describe("textOf", () => {
   test("gives a load that ran out of memory the same body as any other class", () => {
     const memory = textOf(t, fakeNotification({ params: { model_name: "Mirepoix 9B", class: "out_of_memory" } }));
     const crash = textOf(t, fakeNotification({ params: { model_name: "Mirepoix 9B", class: "crash" } }));
-    expect(memory.body).toBe("The Serve page has the cause and the next step.");
+    expect(memory.body).toBe("The Models page has the cause and the next step.");
     expect(memory.body).toBe(crash.body);
   });
 
@@ -55,7 +55,7 @@ describe("textOf", () => {
 
 describe("targetPath", () => {
   test.each([
-    { kind: "load_failed", target: "serve", path: "/serve" },
+    { kind: "load_failed", target: "serve", path: "/models" },
     { kind: "download_finished", target: "models", path: "/models" },
     { kind: "download_failed", target: "discover", path: "/discover" },
   ])("leads $kind to its page", ({ kind, target, path }) => {

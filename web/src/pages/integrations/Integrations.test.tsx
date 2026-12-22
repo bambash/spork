@@ -71,9 +71,9 @@ describe("the Integrations page", () => {
     const claude = await card("Claude Code");
     expect(within(claude).getByText("/home/example/.claude/settings.json")).toBeInTheDocument();
     expect(
-      await screen.findByText("Load a model on Serve first. The setup writes the name of the loaded model."),
+      await screen.findByText("Load a model on Models first. The setup writes the name of the loaded model."),
     ).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Open Serve" })).toHaveAttribute("href", "/serve");
+    expect(screen.getByRole("link", { name: "Open Models" })).toHaveAttribute("href", "/models");
   });
 
   test("the not-found card has no Preview and no Apply", async () => {

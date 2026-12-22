@@ -61,6 +61,8 @@ numbers, select **How Spork checked** in the panel.
 
 - While a model is loaded, Spork uses the memory readings from before that load.
 
+On Linux, Spork leaves out a limit that the system does not have. It checks the commit limit only when the system enforces it.
+
 ## API keys
 
 While no API key exists, a program on this machine can use the gateway without a key. Once a key
@@ -118,11 +120,11 @@ a pinned model. While the model loads:
   `Retry-After: 10`, and the load goes on.
 
 A request for a model of another engine gets the error `model_not_on_demand`. Load that model on the
-**Serve** page first. A key with the scope `inference` cannot start a load.
+**Models** page first. A key with the scope `inference` cannot start a load.
 
 ## Idle unload and pins
 
-The **Serve** page has a section named **When Spork unloads a model**. It is closed until you select it. It holds two rules:
+The **Models** page has a section named **When Spork unloads a model**. It is closed until you select it. It holds two rules:
 
 - **Unload when idle** unloads a model when no request has reached it for the time that you set,
   up to one day. It is off until you set it. A request in flight counts as a use.
@@ -215,11 +217,11 @@ measurement that [Field notes](../field-notes.md) FN-46 records.
 | Basalt | `resident-budget-gib` | 8 | Windows sees 29 to 32 GiB of RAM (96 GB given to the GPU). |
 | Basalt | `resident-budget-gib` | 16 | Windows sees 45 to 48 GiB of RAM (80 GB given to the GPU), and the model is larger than the GPU share. |
 
-Other memory splits get no proposal. A model without a proposal shows none on the **Serve** page.
+Other memory splits get no proposal. A model without a proposal shows none on the **Models** page.
 When Spork cannot tell whether the machine is an RTX Spark, or cannot read the model files, the
-**Serve** page says so.
+**Models** page says so.
 
-Spork shows a proposal on the **Serve** page, beside each field of the model settings. A proposal
+Spork shows a proposal on the **Models** page, beside each field of the model settings. A proposal
 shows its value, the value that it replaces, and its field note.
 
 When you load a model, Spork uses the first of items 1 to 3 that has any setting, as a whole, and

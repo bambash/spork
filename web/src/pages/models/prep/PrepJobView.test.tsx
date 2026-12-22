@@ -55,7 +55,7 @@ describe("FinishedJob", () => {
     );
     expect(
       screen.getByText(
-        "A model was loaded before the converter started, so prep stopped. Unload the model on the Serve page, then start prep again.",
+        "A model was loaded before the converter started, so prep stopped. Unload the model on the Models page, then start prep again.",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText("Spork could not finish prep. The daemon log has the cause.")).not.toBeInTheDocument();

@@ -579,7 +579,15 @@ func TestNoAnswerOfAnyRouteSetsACookie(t *testing.T) {
 	s.srv.services.ModelDelete = &fakeModelDelete{}
 	s.srv.services.ModelStorage = &fakeModelStorage{}
 	s.srv.services.EngineCopies = &stubEngineCopies{}
-	s.srv.services.Catalog = &fakeCatalog{}
+	// The catalog holds one variant with memory facts, so the route of one
+	// variant answers with a success.
+	s.srv.services.Catalog = &fakeCatalog{out: apitypes.Catalog{SchemaVersion: 1, Version: 1, Families: []apitypes.CatalogFamily{{
+		ID: "heron-7b", Variants: []apitypes.CatalogVariant{{
+			ID: "heron-7b-q4", Format: "gguf", Quant: "Q4_K_M", Engine: "llamacpp",
+			Download: &apitypes.CatalogDownload{SizeBytes: 4 << 30},
+			Memory:   &apitypes.CatalogMemory{ContextTokens: 32768, Layers: 32, KVLayers: 32, KVHeads: 8, KeyDim: 128, ValueDim: 128},
+		}},
+	}}}}
 	s.srv.services.ModelSettings = &stubModelSettings{out: fakeEngineSettings(t)}
 	s.srv.services.EngineInstalls = &stubEngineInstalls{}
 	s.srv.services.Prep = &stubPrep{}
@@ -715,6 +723,7 @@ func TestNoAnswerOfAnyRouteSetsACookie(t *testing.T) {
 		request(http.MethodGet, "/api/v1/library/storage", at, withBearer(s.token)),
 		request(http.MethodGet, "/api/v1/catalog", at, withBearer(s.token)),
 		request(http.MethodGet, "/api/v1/catalog/fit", at, withBearer(s.token)),
+		request(http.MethodGet, "/api/v1/catalog/fit/heron-7b-q4", at, withBearer(s.token)),
 		request(http.MethodGet, "/api/v1/notifications", at, withBearer(s.token)),
 		request(http.MethodPost, "/api/v1/notifications/"+note.ID+"/read", at, withBearer(s.token)),
 		request(http.MethodPost, "/api/v1/notifications/read", at, withBearer(s.token)),

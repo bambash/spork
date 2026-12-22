@@ -3489,11 +3489,13 @@ export interface FitRequest {
 }
 /**
  * FitAnswer is the answer of POST /api/v1/models/{id}/fit: the verdict of one
- * load with the settings of the request.
+ * load with the settings of the request. It is also the answer of
+ * GET /api/v1/catalog/fit/{id}, with the settings of a start that has none.
  */
 export interface FitAnswer {
   /**
-   * Model is the ID of the model.
+   * Model is the ID of the model. On the catalog route it is the ID of the
+   * catalog variant.
    */
   model: string;
   /**
@@ -3572,7 +3574,8 @@ export type FitUnavailable = string;
 export const FitUnavailablePrepRunning: FitUnavailable = "prep_running";
 /**
  * FitUnavailableEngineNotChecked: no copy of the engine is kept in this run
- * of the daemon. The fit route never searches for one.
+ * of the daemon. The library routes never search for one. The catalog
+ * routes can search for one.
  */
 export const FitUnavailableEngineNotChecked: FitUnavailable = "engine_not_checked";
 /**
@@ -7130,6 +7133,11 @@ export const PrepNoticeRAMUnknown = "ram_unknown";
  */
 export const PrepNoticeSpaceUnknown = "space_unknown";
 /**
+ * PrepNoticeRAMFloorUnmeasured says that little RAM is free, on a system where the need of a
+ * conversion is not measured. The start is not stopped.
+ */
+export const PrepNoticeRAMFloorUnmeasured = "ram_floor_unmeasured";
+/**
  * PrepFailureCancelled means that the user cancelled the job.
  */
 export const PrepFailureCancelled = "cancelled";
@@ -7333,7 +7341,7 @@ export interface PrepPlan {
    */
   free_bytes: number | null;
   /**
-   * NeedRAMBytes is the free RAM that a start needs.
+   * NeedRAMBytes is the free RAM that a start needs, or 0 when the need is not known.
    */
   need_ram_bytes: number /* int64 */;
   /**

@@ -250,7 +250,7 @@ describe("the setup page: the steps", () => {
     await waitFor(() => expect(daemon.starts).toEqual([{ model: "demo-chat" }]));
   });
 
-  test("a refused load shows the daemon's words and Open Serve", async () => {
+  test("a refused load shows the daemon's words and Open Models", async () => {
     const user = userEvent.setup();
     const daemon = readyToLoad();
     daemon.models = [{ ...fakeModel, engine: "fake" }];
@@ -260,7 +260,7 @@ describe("the setup page: the steps", () => {
     await user.click(screen.getByRole("button", { name: "Load Demo Chat 1B" }));
     expect(await screen.findByText("The model did not load.")).toBeInTheDocument();
     expect(screen.getByText("Spork could not start the model.")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Open Serve" })).toHaveAttribute("href", "/serve");
+    expect(screen.getByRole("link", { name: "Open Models" })).toHaveAttribute("href", "/models");
   });
 
   test("the reply step sends the prompt and shows the reply", async () => {
@@ -523,8 +523,8 @@ describe("the setup page: the fit of the model to load", () => {
     const load = stepOf("4. Load the model");
     expect(await within(load).findByText("Will not fit")).toBeInTheDocument();
     expect(within(load).getByText("Spork expects this load to fail. You can still load it.")).toBeInTheDocument();
-    // One Serve link only: the existing one.
-    expect(within(load).getAllByRole("link", { name: /Serve/ })).toHaveLength(1);
+    // One Models link only: the existing one.
+    expect(within(load).getAllByRole("link", { name: /Models/ })).toHaveLength(1);
     await user.click(within(load).getByRole("button", { name: "Load Demo Chat 1B" }));
     await waitFor(() => expect(daemon.starts).toEqual([{ model: "demo-chat" }]));
   });

@@ -422,7 +422,7 @@ retention. There is no database (decision D7).
     that the owner set. Spork does not know whether an engine serves tool calls, so the
     list never names `tools`.
 - The owner sets the longest reply, images, reasoning and the reasoning levels of each
-  model on the Serve page (`GET/PUT/DELETE /api/v1/models/{id}/facts`), kept in
+  model on the Models page (`GET/PUT/DELETE /api/v1/models/{id}/facts`), kept in
   `state\model-facts.json`: at most 512 models and 256 KiB, the oldest change leaves
   first. They change no launch setting. The list reads every fact at each request, so a
   saved fact, a saved launch setting, a load, an unload and a scan of the library show
@@ -740,6 +740,8 @@ The disk limit reads the disk of the models folder and the disk of the home fold
 
 `GET /api/v1/catalog/fit` rates the catalog variants before a download. It uses the machine reading, the proposed settings, and the rules of the library labels, and it treats the files as on the disk. The setup page compares the download size with the free space of the models disk by itself. The setup page shows the label, and a pick that will not fit is not the first pick while another one can be downloaded.
 
+`GET /api/v1/catalog/fit/{id}` returns the verdict of one variant with its arithmetic, from the same rule. Both routes can search for an engine copy that is not kept. One search runs at a time, a search that finds none stands for 10 seconds, and a request that waits stops with its context.
+
 ### 5.3 Catalog and rules
 
 Model knowledge is **data, not code**: a versioned catalog with a schema.
@@ -850,7 +852,7 @@ classified reason and the log tail.
 - **Load on demand** of the gateway loads only models of the engines in
   `gateway.on_demand_engines`, Basalt by default. It unloads the model that runs, of any
   engine, by the eviction rule above, so a pin protects a model that must stay.
-- **Idle unload**: one idle time for every model, off until the user sets it on the Serve page. A request in flight counts as a use. A pinned model is never unloaded for idleness and never evicted; a person can still unload it. The fleet names the reason of a stop that it made by itself.
+- **Idle unload**: one idle time for every model, off until the user sets it on the Models page. A request in flight counts as a use. A pinned model is never unloaded for idleness and never evicted; a person can still unload it. The fleet names the reason of a stop that it made by itself.
 - **Re-attach** after a daemon restart: a ready engine is taken over when its identity is
   proven, its adapter exists, the fleet's own key file reads, and the engine answers as
   ready on its port. The process ID and the creation time must match the state file. On
@@ -973,7 +975,7 @@ conversation is written with them. A guard test reads the product code. It fails
 
 The guard reads the source and not the values. It does not see a secret that is put into a field that is already listed.
 
-A write to the settings file of another program goes through an owner-only temporary file. The next Apply or Undo for that file removes a temporary file that a crash left. The file keeps its access rights, except while it holds a gateway key: then it is owner only, and Undo puts the old rights back. The integrations journal holds the record of the rights, so it is a secret file.
+A write to the settings file of another program goes through an owner-only temporary file. The next Apply or Undo for that file removes a temporary file that a crash left. The file keeps its access rights, except while it holds a gateway key: then it is owner only, and Undo puts the old rights back. On Linux the rights are the mode and the group. When Spork cannot keep the group, and the group makes a difference, the file stays owner only and the answer says so. The same holds for a file with a Linux access list. Spork sets the rights only on the file that it wrote: a link, or a file with other content, in its place is not changed. The integrations journal holds the record of the rights, so it is a secret file.
 
 ### 7.4 Network traffic
 
@@ -1010,9 +1012,8 @@ and scripts are in the binary. It is the same in the native window and in a brow
 | Area | Purpose |
 |---|---|
 | Home | The loaded model, the numbers of today, usage by day and by model, the gateway address, the inspection grade; the machine vitals and the memory plate one step away |
-| Models | The library: families, variants, details, launch |
+| Models | The library: families, variants, details, load and unload, launch settings, effective command line, engine log, idle unload rules |
 | Discover | The catalog, Hugging Face search, downloads |
-| Serve | Loaded models, recipes, effective command line, logs, the gateway and keys |
 | Chat | Talk to a loaded model, with reasoning and images. A list opens the kept conversations |
 | Bench | Benchmarks, history, comparisons |
 | Engines | Installs, versions, updates, rollback |
@@ -1187,3 +1188,4 @@ edit old rows; supersede them.
 | D105 | 2026-12-21 | Adds to D30 and D31. A workbench session is a credential for one run of the daemon. The browser turns the session token into two HMAC keys that Web Crypto makes not extractable, keeps them in IndexedDB, and drops the token. The daemon makes a run challenge at each start, in memory only, and gives it with the session proof to a caller that names a session. A credential is the public session ID, a dot, and the access signature of the run and the host. The access key differs from the session proof key, because the ping route signs any challenge with the proof key. Ending every session at each start was not chosen. A tab that is open during the update signs out once. | A copied token opened the workbench after a stop. Ending every session at each start asks for a sign-in after each restart and update, which is a new step. An ECDSA key pair adds a public key to both sign-in routes, a renewal and a route, and it stops nothing more in this attack. |
 | D106 | 2026-12-21 | An adapter takes the prompt progress of a build from an option that is newer than the request field. The gateway does not count a progress chunk as the first byte. | No help text names a request field, and a version number alone does not describe a fork. A build between the two shows no progress, which is safe. A progress chunk is not a token, and the first-token time and the speed on the Usage page come from the first byte. |
 | D107 | 2026-12-21 | Adds to D88 and D102. On Linux, Doctor leaves out the checks of Windows facts. It warns about the commit limit only when the overcommit mode was read and is 2. | A check that can only say that the system is not Windows helps no one. With the default mode, a charge above the limit is normal. |
+| D108 | 2026-12-22 | Adds to D98. The record of the rights on Linux holds the group. A file whose group or access list cannot be kept stays owner only, unless the group makes no difference. Spork sets the rights only on the file that it wrote: a link, or a file with other content, is not changed. | The rename gives the file the group of the writer. A change by path can reach another file. |
