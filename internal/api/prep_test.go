@@ -17,6 +17,7 @@ import (
 	"github.com/bambash/spork/internal/config"
 	"github.com/bambash/spork/internal/prep"
 	"github.com/bambash/spork/internal/proc"
+	"github.com/bambash/spork/internal/store"
 )
 
 // stubPrep is the conversion service of a test. It records each call.
@@ -412,5 +413,24 @@ func TestTwoPrepStartsAtOnce(t *testing.T) {
 	defer cancel()
 	if err := svc.Close(stopCtx); err != nil {
 		t.Errorf("Close: %v", err)
+	}
+}
+
+// TestPrepRoutesNameTheUnreadFile: while the prep state cannot be read, each of
+// the four prep reads answers 503 state_unreadable with the name of the file.
+// A start is not among them: its own answer is tested with the start routes.
+func TestPrepRoutesNameTheUnreadFile(t *testing.T) {
+	stub := &stubPrep{err: &store.NotReadError{File: `state\prep.json`, Err: errors.New("held by another program")}}
+	h := newHarness(t, func(o *Options) { o.Services.Prep = stub })
+	requests := prepRequests(h)
+	for _, i := range []int{0, 1, 2, 4} {
+		rec := h.serve(requests[i])
+		info := wantError(t, rec, http.StatusServiceUnavailable, apitypes.CodeStateUnreadable)
+		if info.Message == "" || !strings.Contains(rec.Body.String(), `"file":"state\\prep.json"`) {
+			t.Errorf("route %d: body = %s, want the file in the detail", i, rec.Body.String())
+		}
+		if strings.Contains(rec.Body.String(), "held by another program") {
+			t.Errorf("route %d: body = %s, want no cause of the file", i, rec.Body.String())
+		}
 	}
 }
