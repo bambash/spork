@@ -143,6 +143,50 @@ func TestASlowBodyOfARefusedRequestIsEnded(t *testing.T) {
 	}
 }
 
+// A body that stops after many bytes is ended by the idle limit. The grace is
+// a minute here, so only the idle limit can end the body in the test's time.
+// Both routes answer 408 and close the connection, and the engine sees nothing.
+func TestABodyThatStopsAfterManyBytesIsEnded(t *testing.T) {
+	for _, path := range []string{"/v1/chat/completions", "/v1/messages"} {
+		t.Run(path, func(t *testing.T) {
+			e := gatewaytest.NewEngine(t, model, gatewaytest.Key)
+			e.Clock.Free()
+			r := newRig(t, []gateway.Target{targetOf("inst-1", model, e, gatewaytest.Key)}, func(o *gateway.Options) {
+				o.BodyGrace = time.Minute
+				o.BodyIdle = slowGrace
+			})
+			conn := dial(t, r.port)
+			if _, err := io.WriteString(conn, requestHeadAt(path, r.port, 64<<10)+strings.Repeat("a", 32<<10)); err != nil {
+				t.Fatal(err)
+			}
+			br := bufio.NewReader(conn)
+			resp, err := http.ReadResponse(br, nil)
+			if err != nil {
+				t.Fatalf("read the answer: %v", err)
+			}
+			body, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusRequestTimeout {
+				t.Fatalf("status = %d, want 408: %s", resp.StatusCode, body)
+			}
+			if path == "/v1/chat/completions" {
+				if _, _, code := openAIError(t, string(body)); code != "request_timeout" {
+					t.Errorf("error code = %q, want request_timeout", code)
+				}
+			}
+			if _, err := br.ReadByte(); !errors.Is(err, io.EOF) {
+				t.Errorf("after the answer the connection gave %v, want EOF", err)
+			}
+			if n := len(e.Requests()); n != 0 {
+				t.Errorf("the engine saw %d requests of a body that never ended", n)
+			}
+			gatewaytest.Eventually(t, "the budget is back at zero", func() bool {
+				return gateway.HeldBytes(r.gw) == 0
+			})
+		})
+	}
+}
+
 // A slow body that is refused by its route ends in the Anthropic shape too.
 func TestASlowBodyIsEndedInTheAnthropicShape(t *testing.T) {
 	r, e := graceRig(t)
@@ -281,6 +325,9 @@ func TestAReplyMayTakeLongerThanTheBodyGrace(t *testing.T) {
 func TestNewRefusesBadOptions(t *testing.T) {
 	if _, err := gateway.New(gateway.Options{Targets: &staticTargets{}, BodyGrace: -time.Second}); err == nil {
 		t.Error("New accepted a negative body grace")
+	}
+	if _, err := gateway.New(gateway.Options{Targets: &staticTargets{}, BodyIdle: -time.Second}); err == nil {
+		t.Error("New accepted a negative body idle time")
 	}
 	if _, err := gateway.New(gateway.Options{Targets: &staticTargets{}}); err != nil {
 		t.Errorf("New refused the default body grace: %v", err)

@@ -3,6 +3,7 @@ package gateway_test
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"io"
 	"net"
 	"net/http"
@@ -191,8 +192,59 @@ func TestALongReplyHoldsNoBody(t *testing.T) {
 	})
 }
 
+// TestASmallRequestPassesWhileLargeBodiesFillTheBudget holds two large bodies
+// that fill all but the reserve of the budget. A small request still passes,
+// and a third large body is refused at once. The bodies hold 3.5 MiB: two
+// chunk boundaries, 2 MiB and 1.5 MiB, that the bytes sent reach.
+func TestASmallRequestPassesWhileLargeBodiesFillTheBudget(t *testing.T) {
+	e := gatewaytest.NewEngine(t, model, gatewaytest.Key)
+	e.Clock.Free()
+	r := newRig(t, []gateway.Target{targetOf("inst-1", model, e, gatewaytest.Key)}, func(o *gateway.Options) {
+		o.BodyLimit = 2 << 20
+		o.BufferLimit = 4 << 20
+	})
+	const large = 3584 << 10
+
+	first := dial(t, r.port)
+	if _, err := io.WriteString(first, requestHeadAt("/v1/chat/completions", r.port, 2<<20)+strings.Repeat("a", 2<<20-1)); err != nil {
+		t.Fatal(err)
+	}
+	second := dial(t, r.port)
+	if _, err := io.WriteString(second, requestHeadAt("/v1/chat/completions", r.port, 2<<20)+strings.Repeat("a", 1536<<10-1)); err != nil {
+		t.Fatal(err)
+	}
+	gatewaytest.Eventually(t, "the two large bodies hold the budget up to the reserve", func() bool {
+		return gateway.HeldBytes(r.gw) == large
+	})
+
+	if resp, _ := r.send(http.MethodPost, "/v1/chat/completions", padded(model, 10)); resp.StatusCode != http.StatusOK {
+		t.Fatalf("a small request: status = %d, want 200", resp.StatusCode)
+	}
+
+	third := dial(t, r.port)
+	if _, err := io.WriteString(third, requestHeadAt("/v1/chat/completions", r.port, 2<<20)); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(third), nil)
+	if err != nil {
+		t.Fatalf("a third large body: read the answer: %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("a third large body: status = %d, want 503: %s", resp.StatusCode, body)
+	}
+	if got := resp.Header.Get("Retry-After"); got != "10" {
+		t.Errorf("Retry-After = %q, want 10", got)
+	}
+	if _, _, code := openAIError(t, string(body)); code != "gateway_busy" {
+		t.Errorf("error code = %q, want gateway_busy", code)
+	}
+}
+
 // TestNewRefusesBadBufferLimit checks the limit of the budget against the body
-// limit: it may not be negative, and it must be larger than the body limit.
+// limit: it may not be negative, and its part for large bodies, the limit less
+// one eighth, must be larger than the body limit.
 func TestNewRefusesBadBufferLimit(t *testing.T) {
 	for _, tt := range []struct {
 		name    string
@@ -203,6 +255,7 @@ func TestNewRefusesBadBufferLimit(t *testing.T) {
 		{"negative", -1, 0, true},
 		{"equal to the body limit", 64 << 10, 64 << 10, true},
 		{"smaller than the body limit", 32 << 10, 64 << 10, true},
+		{"larger than the body limit only with its reserve", 70 << 10, 64 << 10, true},
 		{"larger than the body limit", 96 << 10, 64 << 10, false},
 		{"the default", 0, 0, false},
 	} {
@@ -311,6 +364,72 @@ func TestTheBudgetIsBackAtZeroAfterEachEnd(t *testing.T) {
 			gatewaytest.Eventually(t, "the budget is back at zero", func() bool {
 				return gateway.HeldBytes(r.gw) == 0
 			})
+		})
+	}
+}
+
+// TestTheBudgetIsBackAtZeroAfterAWait ends a request while it waits for a load,
+// and checks that its body is given back while the load is still held. The
+// gate stays closed, so the load never ends on its own.
+func TestTheBudgetIsBackAtZeroAfterAWait(t *testing.T) {
+	tests := []struct {
+		name string
+		// replacing says that the wait is for a replacement: alpha runs and
+		// its instance is held, so the request waits for beta.
+		replacing bool
+		// end ends the wait, and returns the status of the answer, 0 when
+		// the client left.
+		end    func(f *fakeFleet, cancel context.CancelFunc)
+		status int
+	}{
+		{"a client that leaves during a load wait", false,
+			func(_ *fakeFleet, cancel context.CancelFunc) { cancel() }, 0},
+		{"a client that leaves during a replacement", true,
+			func(_ *fakeFleet, cancel context.CancelFunc) { cancel() }, 0},
+		{"a replacement that is canceled", true,
+			func(f *fakeFleet, _ context.CancelFunc) {
+				f.change(func(f *fakeFleet) { f.loading = nil })
+			}, http.StatusServiceUnavailable},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gate := make(chan struct{})
+			t.Cleanup(func() { close(gate) })
+			f := newFakeFleet(t, modelAlpha, modelBeta)
+			f.change(func(f *fakeFleet) { f.gate = gate })
+			f.freeAll()
+			if tt.replacing {
+				f.run(modelAlpha.ID, "inst-alpha")
+				f.startLoad(modelBeta.ID, "inst-beta")
+			}
+			r, d := demandRig(t, f, func(o *gateway.DemandOptions) { o.LoadWait = time.Minute })
+			if tt.replacing {
+				t.Cleanup(d.Hold("inst-alpha"))
+			}
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			answer := make(chan int, 1)
+			go func() {
+				status, _, _, _ := postJSON(ctx, r.base+"/v1/chat/completions", chatBody("beta-3b", false, 4))
+				answer <- status
+			}()
+			gatewaytest.Eventually(t, "the request waits for the load", func() bool {
+				return gateway.Waiting(d) == 1 && gateway.HeldBytes(r.gw) > 0
+			})
+
+			tt.end(f, cancel)
+			gatewaytest.Eventually(t, "the budget is back at zero while the load is held", func() bool {
+				return gateway.HeldBytes(r.gw) == 0
+			})
+			select {
+			case status := <-answer:
+				if status != tt.status {
+					t.Errorf("status = %d, want %d", status, tt.status)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("the request did not end after its wait ended")
+			}
 		})
 	}
 }

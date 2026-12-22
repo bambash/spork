@@ -25,15 +25,18 @@ func (w *deadlineRecorder) SetReadDeadline(t time.Time) error {
 }
 
 // TestPacedBodyMovesTheDeadline checks the rate of the time limit: each 64 KiB
-// that arrive give the body one second more, after the grace.
+// that arrive give the body one second more, after the grace. The idle limit
+// is an hour here, so it does not end the body first.
 func TestPacedBodyMovesTheDeadline(t *testing.T) {
 	w := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
 	start := time.Now()
 	p := &pacedBody{
 		r:     bytes.NewReader(make([]byte, 128<<10)),
 		rc:    http.NewResponseController(w),
+		now:   time.Now,
 		start: start,
 		grace: 30 * time.Second,
+		idle:  time.Hour,
 	}
 	buf := make([]byte, 64<<10)
 	for range 3 {
@@ -52,6 +55,77 @@ func TestPacedBodyMovesTheDeadline(t *testing.T) {
 	}
 	if got := w.deadlines[2].Sub(w.deadlines[0]); got != 2*time.Second {
 		t.Errorf("after 128 KiB the deadline moved %v, want 2s", got)
+	}
+}
+
+// TestTheIdleLimitEndsBeforeTheTotal checks the earlier of the two deadlines.
+// The total one grows with the bytes, so after a long body it is far away; the
+// idle one is thirty seconds after the read. Without the idle limit the second
+// case would get the total deadline, 990 seconds after the start.
+func TestTheIdleLimitEndsBeforeTheTotal(t *testing.T) {
+	start := time.Unix(1_000_000, 0)
+	tests := []struct {
+		name string
+		now  time.Duration // the time since start at the read
+		got  int64         // the bytes that arrived before the read
+		want time.Duration // the deadline, since start
+	}{
+		{"at the start", 0, 0, 30 * time.Second},
+		{"after 60 MiB that arrived at 2 s", 2 * time.Second, 60 << 20, 32 * time.Second},
+		{"no byte at 10 s", 10 * time.Second, 0, 30 * time.Second},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+			p := &pacedBody{
+				r:     bytes.NewReader([]byte{'x'}),
+				rc:    http.NewResponseController(w),
+				now:   func() time.Time { return start.Add(tt.now) },
+				start: start,
+				grace: 30 * time.Second,
+				idle:  30 * time.Second,
+				got:   tt.got,
+			}
+			if _, err := p.Read(make([]byte, 1)); err != nil && !errors.Is(err, io.EOF) {
+				t.Fatal(err)
+			}
+			if len(w.deadlines) != 1 {
+				t.Fatalf("deadlines set = %d, want 1", len(w.deadlines))
+			}
+			if got := w.deadlines[0].Sub(start); got != tt.want {
+				t.Errorf("deadline = %v after the start, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+// recordingReader records the size of each read that it gets.
+type recordingReader struct {
+	sizes []int
+}
+
+func (r *recordingReader) Read(b []byte) (int, error) {
+	r.sizes = append(r.sizes, len(b))
+	return 0, io.EOF
+}
+
+// TestPacedBodyAsksForOneStep checks that one read passes at most readStep
+// bytes to the reader, however large its buffer is.
+func TestPacedBodyAsksForOneStep(t *testing.T) {
+	rr := &recordingReader{}
+	p := &pacedBody{
+		r:     rr,
+		rc:    http.NewResponseController(httptest.NewRecorder()),
+		now:   time.Now,
+		start: time.Now(),
+		grace: time.Minute,
+		idle:  time.Hour,
+	}
+	if _, err := p.Read(make([]byte, 256<<10)); !errors.Is(err, io.EOF) {
+		t.Fatal(err)
+	}
+	if len(rr.sizes) != 1 || rr.sizes[0] != readStep {
+		t.Errorf("the reader got reads of %v bytes, want one of %d", rr.sizes, readStep)
 	}
 }
 
@@ -84,9 +158,10 @@ func TestNoReadDeadlineWithoutABody(t *testing.T) {
 // readBody. The deadlines that the writer records must move later as the bytes
 // arrive, and the last one must be the zero time, which clears the deadline.
 // Without pacedBody no deadline is recorded, and without the reset the last
-// one is not zero.
+// one is not zero. The idle limit is an hour, so the total rule alone sets the
+// deadlines.
 func TestReadBodyMovesTheDeadlineAndClearsIt(t *testing.T) {
-	g, err := New(Options{Targets: noTargets{}, Logger: slog.New(slog.DiscardHandler)})
+	g, err := New(Options{Targets: noTargets{}, Logger: slog.New(slog.DiscardHandler), BodyIdle: time.Hour})
 	if err != nil {
 		t.Fatal(err)
 	}
