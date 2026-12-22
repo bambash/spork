@@ -158,14 +158,15 @@ The table is in layer order: entry points first, leaf packages last.
 | `internal/winsys` | Thin Win32 bindings with stubs for other systems, and the memory and disk reads of Linux. No policy. |
 | `internal/api/apitypes` | The wire types. TypeScript types are generated from them. |
 | `internal/units` | The text of a size, as the command line and the messages that Go writes show it. The workbench has the same rule in its own code, and one file of cases, which both test suites read, proves that the two agree. |
+| `internal/modelname` | The names that a request can use in the `model` field: the order of the names, the shape of a short name, and the name that the model list shows for each model. It imports nothing from Spork. |
 | `internal/version` | The build identity. |
 | `web/` | The workbench source (TypeScript). |
 
 Dependency rules:
 
 1. A package imports only packages **below** it in this table.
-2. `events`, `httpguard`, `api/proof`, `webui`, `winsys`, `apitypes`, `units` and
-   `version` import nothing from Spork. `store` imports `winsys` and nothing else from
+2. `events`, `httpguard`, `api/proof`, `webui`, `winsys`, `apitypes`, `units`,
+   `modelname` and `version` import nothing from Spork. `store` imports `winsys` and nothing else from
    Spork: a file that holds a secret must be private from the moment it exists, whatever
    the access list of its folder is, and on Windows only a Win32 call can create it so.
 3. Adapters do not import each other.
@@ -443,6 +444,19 @@ reads a good state file. When the file cannot be moved, the daemon does not star
   `model_not_on_demand` at once, also when it asks for a stream, with no `Retry-After`.
   An empty list turns the load on demand off. The Settings page changes the list, and
   the gateway follows it at the next request (decision D44).
+- The `model` field resolves in this order, and the first step that matches wins (D1064):
+  1. The model ID or the served name of a loaded instance. A name that another listed
+     model has as its short name gets 409 `model_ambiguous`.
+  2. The model ID of a model in the library.
+  3. The served name or the short name of exactly one ordinary model.
+  4. The same name of two or more ordinary models: 409 `model_ambiguous`. Nothing loads
+     or stops.
+  5. The served name of exactly one draft, and of no ordinary model: the draft refusal.
+  6. Nothing: `model_not_found`, or `no_model_running` when nothing is loaded. While the
+     file of the short names cannot be read, 503 `state_unreadable`.
+  The short name is a fact of the model that the owner sets, in the facts file (D47). The
+  gateway writes the served name into a request that used a short name, because the
+  engine knows only the served name (D1064-2). The rule lives in `internal/modelname`.
 - A load on demand that fails answers 503 with the code `model_load_failed`. The error
   object holds the failure class and code of the fleet as `failure_class` and
   `failure_code`, the time as `failed_at`, and one sentence that names no path, host or

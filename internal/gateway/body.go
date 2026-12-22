@@ -59,6 +59,15 @@ func (b *bodyBudget) give(n int64) {
 	b.used -= n
 }
 
+// adjust changes the bytes in use by delta, which can be negative. It has
+// no limit: a change of a body that is held is small (see heldBody.replace),
+// and a refusal here would drop a request that was admitted.
+func (b *bodyBudget) adjust(delta int64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.used += delta
+}
+
 // heldBody is a request body in chunks. Read gives each chunk back to the
 // budget once the caller has read it, so a reply that runs on holds no
 // prompt. The transport can still read while the request ends, so mu guards
@@ -98,6 +107,54 @@ func (b *heldBody) Read(p []byte) (int, error) {
 		b.off = 0
 	}
 	return n, nil
+}
+
+// replace puts text in the place of the bytes from..to of a body that nobody
+// has read yet. The budget follows the change: it counts the capacity of the
+// chunks, as Read and Close give it back, so the difference of the capacity
+// before and after is charged or given. The change is never refused, since
+// the text is at most a few bytes longer than the name it replaces. size
+// follows the change, so the content length of the forwarded request is
+// right.
+func (b *heldBody) replace(from, to int64, text []byte) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed || from < 0 || to < from || to > b.size {
+		return
+	}
+	before := capOf(b.chunks)
+	out := appendRange(nil, b.chunks, 0, from)
+	if len(text) > 0 {
+		out = append(out, append([]byte(nil), text...))
+	}
+	out = appendRange(out, b.chunks, to, b.size)
+	b.chunks = out
+	b.size += int64(len(text)) - (to - from)
+	b.budget.adjust(capOf(out) - before)
+}
+
+// appendRange appends the bytes lo..hi of the chunks to out, as slices of the
+// chunks. An empty part is not appended.
+func appendRange(out [][]byte, chunks [][]byte, lo, hi int64) [][]byte {
+	var start int64
+	for _, c := range chunks {
+		end := start + int64(len(c))
+		a, z := max(lo, start), min(hi, end)
+		if a < z {
+			out = append(out, c[a-start:z-start])
+		}
+		start = end
+	}
+	return out
+}
+
+// capOf returns the sum of the capacities of the chunks.
+func capOf(chunks [][]byte) int64 {
+	var n int64
+	for _, c := range chunks {
+		n += int64(cap(c))
+	}
+	return n
 }
 
 // Close drops the bytes that are not read yet and gives their chunks back.

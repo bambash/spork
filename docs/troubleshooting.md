@@ -553,6 +553,7 @@ Check these in order:
    list or for a load. Create a key with `--scope inference+models`.
 5. **The model name.** `model_not_found` (404) means that no loaded model has the name in the
    `model` field. `GET /v1/models` lists the names.
+   - `model_ambiguous` (409) means that two models have the name. Send one of the model IDs in the message.
 6. **From another machine.** `forbidden_host` (403) means that the client used a host name: use the
    IP address of the machine. Check that the gateway listens on a network address, that a key
    exists, and that the Windows firewall allows the port.

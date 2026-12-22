@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -388,5 +389,43 @@ func TestScanBodyRefusesAnUnclosedNest(t *testing.T) {
 	checkAgainstReference(t, body, [][]byte{body})
 	if _, err := scanBody([][]byte{body}); !errors.Is(err, errTooDeep) {
 		t.Fatalf("err = %v, want errTooDeep", err)
+	}
+}
+
+// TestScanBodyFindsTheModelText checks the range of the last top-level model
+// text: it holds the text with its quotes, whatever the chunks of the body.
+func TestScanBodyFindsTheModelText(t *testing.T) {
+	bodies := []struct {
+		body, want string
+	}{
+		{`{"model":"coder"}`, `"coder"`},
+		{`{"model": "coder" , "stream":true}`, `"coder"`},
+		{`{"model":"first","messages":[{"model":"nested"}],"model":"tern-9b"}`, `"tern-9b"`},
+		{`{"mod\u0065l":"x","model":"a\"b\u00e9"}`, `"a\"b\u00e9"`},
+		{`{"messages":"model","model":""}`, `""`},
+	}
+	for _, tt := range bodies {
+		data := []byte(tt.body)
+		layouts := map[string][][]byte{"one chunk": {data}}
+		single := make([][]byte, 0, len(data))
+		for i := range data {
+			single = append(single, data[i:i+1])
+		}
+		layouts["single bytes"] = single
+		for i := 0; i <= len(data); i++ {
+			layouts[fmt.Sprintf("a cut at %d", i)] = [][]byte{data[:i], data[i:]}
+		}
+		for name, chunks := range layouts {
+			got, err := scanBody(chunks)
+			if err != nil {
+				t.Fatalf("%s: body %q: %v", name, tt.body, err)
+			}
+			if !got.named {
+				t.Fatalf("%s: body %q: not named", name, tt.body)
+			}
+			if text := tt.body[got.modelFrom:got.modelTo]; text != tt.want {
+				t.Errorf("%s: body %q: the range holds %q, want %q", name, tt.body, text, tt.want)
+			}
+		}
 	}
 }

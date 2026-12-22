@@ -140,6 +140,30 @@ The **Models** page has a section named **When Spork unloads a model**. It is cl
 - **Keep <model> loaded** pins the model. Spork never unloads a pinned model for idleness, and never
   to load another model on demand. You can still unload it yourself.
 
+## Name a model in a request
+
+A request names a model in its `model` field. You can use one of these names:
+
+| Name | Example | Where it comes from |
+|---|---|---|
+| Served name | `example-model-7b` | The name of the model file or folder. A loaded model answers to it. |
+| Model ID | `lib/example-model-7b` | The ID of the model in the library. |
+| Short name | `coder` | A name that you set for the model. It is optional. |
+
+Use the model ID or the short name when two models share a served name. A name that fits two
+models gets the error `model_ambiguous`. Send one of the model IDs that the error lists.
+
+To set a short name:
+
+1. Send `PUT /api/v1/models/{id}/facts` with the admin token. Put the short name in `alias`.
+2. Send the other fields as well, such as `"max_output_tokens": null`. The `PUT` replaces every fact
+   that you set for the model.
+3. Check the answer. `request_name` shows the name that a request sends for the model.
+4. Send `GET /v1/models`. The `id` of the model is now the short name.
+
+A short name must be 1 to 64 lower case letters, digits, dots or dashes. It must start and end with a
+letter or a digit. No other model can have the same name, and a draft model takes none.
+
 ## Send a request
 
 These examples use `curl.exe`, which Windows 11 includes. They send the body from a file, which

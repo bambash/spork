@@ -29,6 +29,7 @@ func (f *waitFleet) Models(context.Context) ([]Model, error)              { retu
 func (f *waitFleet) Swap(context.Context, string, string) (string, error) { return "", nil }
 func (f *waitFleet) CheckLoad(context.Context, string) error              { return nil }
 func (f *waitFleet) PrepareLoad(context.Context, string) error            { return nil }
+func (f *waitFleet) AliasOwner(string) (string, error)                    { return "", nil }
 
 func (f *waitFleet) Ready(id string) (bool, error) {
 	f.mu.Lock()

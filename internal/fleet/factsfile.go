@@ -204,6 +204,25 @@ func (s *savedFacts) get(modelID string) OwnerFacts {
 	return s.models[modelID].Facts.clone()
 }
 
+// aliasOwner returns the ID of the model whose short name is name, or an
+// empty text. Two models with one short name, which a file can hold after
+// a model arrives, give the smaller ID, so the answer does not depend on
+// the order of the map.
+func (s *savedFacts) aliasOwner(name string) string {
+	if name == "" {
+		return ""
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	owner := ""
+	for id, entry := range s.models {
+		if entry.Facts.Alias == name && (owner == "" || id < owner) {
+			owner = id
+		}
+	}
+	return owner
+}
+
 // set replaces the facts of the model and writes the file. Facts with
 // nothing set remove the entry. When the file would hold more than factsMax
 // models, or more than factsMaxBytes, the facts of the other models that
