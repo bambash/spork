@@ -310,9 +310,14 @@ export function Models() {
     setStarted(null);
     setEngineNotice(null);
     // The panel of the model closes once the daemon has accepted the load: a refusal keeps the edits.
-    // Another model's panel that is open by then stays, with its edits; the focus moves only out of this one.
+    // Only the panel that was open at the press closes. A panel that opened during the wait stays with its
+    // edits, this model's or another's.
+    const wasOpen = openId === model.id;
     load.start(model, options, instances, (instance) => {
       setStarted({ name: model.name, id: instance.id });
+      if (!wasOpen) {
+        return;
+      }
       const element = panelElement(model.id);
       const hadFocus = element !== null && element.contains(document.activeElement);
       if (hadFocus) {
@@ -334,13 +339,9 @@ export function Models() {
     }
     if (changes.options === null) {
       // A field holds text that is no number: the panel submits its own form, so the field shows its error,
-      // and nothing is sent. A press of the panel's Load does the same.
-      const form = panelElement(model.id)?.querySelector("form");
-      if (form) {
-        form.requestSubmit();
-      } else {
-        focusPanel(model.id);
-      }
+      // and nothing is sent. The focus goes to the panel, which may be out of view of the row.
+      panelElement(model.id)?.querySelector("form")?.requestSubmit();
+      focusPanel(model.id);
       return;
     }
     startLoad(model, changes.options);
@@ -361,14 +362,6 @@ export function Models() {
       return;
     }
     doUnload(instance);
-  };
-
-  /** Opens the failure view of a model, the row that has the cause. */
-  const openFailure = (id: string): void => {
-    const model = all.find((entry) => entry.id === id);
-    if (model !== undefined) {
-      onPanel(model, "failure");
-    }
   };
 
   const onPanel = (model: Model, view: PanelView): void => {
@@ -537,8 +530,7 @@ export function Models() {
       </EmptyState>
     );
   } else {
-    // The row of the failed model has the cause when its newest instance failed.
-    const failedRow = instances.some((instance) => instance.model === load.failed?.model && instance.state === InstanceFailed);
+    // A start that the daemon refused left no instance, so this notice is the one place with its reason.
     const failedNotice =
       load.failed !== null && !failureInPanel ? (
         <Notice
@@ -546,16 +538,8 @@ export function Models() {
           live
           onDismiss={() => load.dismiss()}
           title={failureText(t, load.failed).title}
-          actions={
-            !failedRow ? undefined : (
-              <Button size="small" onClick={() => openFailure(load.failed?.model ?? "")}>
-                {t("models.row.why")}
-              </Button>
-            )
-          }
         >
           {failureText(t, load.failed).body}
-          {failedRow ? <> {t("models.load.failedRow")}</> : null}
         </Notice>
       ) : null;
     body = (

@@ -493,7 +493,7 @@ describe("Models", () => {
     );
   });
 
-  test("the Load of a row sends nothing for a field that is no number, and the field shows its error", async () => {
+  test("the Load of a row sends nothing for a field that is no number: the field shows its error and the focus is in the panel", async () => {
     const daemon = libraryDaemon();
     const user = userEvent.setup();
     await renderModels(daemon);
@@ -504,6 +504,7 @@ describe("Models", () => {
     await user.click(within(await rowOf("Tern 9B")).getByRole("button", { name: "Load Tern 9B" }));
     expect(await within(panel).findByText("Enter a number, or leave the field empty for the default.")).toBeInTheDocument();
     expect(field).toHaveAttribute("aria-invalid", "true");
+    expect(within(panel).getByRole("heading", { name: "Tern 9B" })).toHaveFocus();
     expect(daemon.starts).toEqual([]);
     expect(screen.getByRole("region", { name: "Tern 9B" })).toBeInTheDocument();
   });
@@ -1037,7 +1038,7 @@ describe("the search and the page", () => {
     expect(within(screen.getByRole("table", { name: LIST })).getByText("Tern 9B")).toBeInTheDocument();
   });
 
-  test("a load that failed on the row names the row, and its action opens the failure view, once", async () => {
+  test("a refused load of a model with an older failure gives the new reason, once, and points to no other place", async () => {
     const user = userEvent.setup();
     const daemon = libraryDaemon();
     daemon.instances = [
@@ -1048,10 +1049,11 @@ describe("the search and the page", () => {
     await renderModels(daemon);
     await user.click(within(await rowOf("Tern 9B")).getByRole("button", { name: "Load Tern 9B" }));
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("The row has the cause and the next step.");
+    expect(alert).toHaveTextContent("The engine refused a launch setting.");
+    expect(alert).not.toHaveTextContent("The port was in use.");
+    expect(alert).not.toHaveTextContent("The row has the cause");
+    expect(within(alert).queryByRole("button", { name: "See why" })).not.toBeInTheDocument();
     expect(screen.getAllByRole("alert")).toHaveLength(1);
-    await user.click(within(alert).getByRole("button", { name: "See why" }));
-    expect(await screen.findByRole("region", { name: "Why Tern 9B did not load" })).toBeInTheDocument();
   });
 
   test("an opened panel scrolls to its top, at once, so its heading shows", async () => {
@@ -1168,6 +1170,28 @@ describe("an accepted load", () => {
     const still = screen.getByRole("region", { name: "Heron 7B" });
     expect(within(still).getByRole("textbox", { name: "Context length" })).toHaveValue("512");
     expect(within(still).getByRole("textbox", { name: "Context length" })).toHaveFocus();
+  });
+
+  test("keeps a panel of its own model that opened during the wait, with its text", async () => {
+    const daemon = libraryDaemon();
+    daemon.endStops = true;
+    daemon.instances = [fakeInstance({ id: "i-other", model: plover.id, model_name: plover.name, state: "ready", in_flight: 1 })];
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    await user.click(within(await rowOf("Tern 9B")).getByRole("button", { name: "Load Tern 9B" }));
+    expect(await rowOf("Tern 9B")).toHaveTextContent("Waits for 1 reply of Plover 3B");
+
+    const panel = await openPanel(user, "Tern 9B");
+    await openAdvanced(user, panel);
+    await user.type(within(panel).getByRole("textbox", { name: "Context length" }), "512");
+
+    act(() => {
+      daemon.updateInstance("i-other", { in_flight: 0 });
+    });
+    await waitFor(() => expect(daemon.starts).toHaveLength(1), { timeout: 5000 });
+    await waitFor(() => expect(daemon.stops).toEqual(["i-other"]));
+    const still = screen.getByRole("region", { name: "Tern 9B" });
+    expect(within(still).getByRole("textbox", { name: "Context length" })).toHaveValue("512");
   });
 });
 
