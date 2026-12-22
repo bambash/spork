@@ -345,7 +345,9 @@ The reply speed is `decode_tokens` divided by `decode_seconds`, over any set of 
 
 ### Fields of the machine of a benchmark
 
-The `machine` of a benchmark holds these fields. A field that is missing was not recorded. A benchmark that an older version saved has none of the last five fields.
+The `machine` of a benchmark holds these fields. The first five are always present. A text is empty, and a size is `0`, when Spork could not read it.
+
+A field that is missing was not recorded. A benchmark that an older version saved has none of the last five fields.
 
 | Field | Meaning |
 |---|---|

@@ -9,11 +9,16 @@ internal/api/apitypes.BenchCaseResult.PromptWords int
 internal/api/apitypes.BenchCaseResult.Samples []BenchSample
 internal/api/apitypes.BenchFailure.Code string
 internal/api/apitypes.BenchFailure.Message string
+internal/api/apitypes.BenchMachine.Arch string
 internal/api/apitypes.BenchMachine.DriverVersion string
 internal/api/apitypes.BenchMachine.GPU string
 internal/api/apitypes.BenchMachine.GPUMemoryShareBytes int64
 internal/api/apitypes.BenchMachine.Maker string
+internal/api/apitypes.BenchMachine.MemoryKind MachineMemoryKind
+internal/api/apitypes.BenchMachine.OS string
 internal/api/apitypes.BenchMachine.Product string
+internal/api/apitypes.BenchMachine.RAMBytes int64
+internal/api/apitypes.BenchMachine.WSL2 *bool
 internal/api/apitypes.BenchMedians.DecodeTokensPerSecond *float64
 internal/api/apitypes.BenchMedians.PromptTokensPerSecond *float64
 internal/api/apitypes.BenchMedians.TTFTSeconds *float64
