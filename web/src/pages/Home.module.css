@@ -1,16 +1,31 @@
-/* Two columns, like a printed sheet: the wide one for what is served and the
-   memory, the narrow one for the grade and the vitals. */
+/* The page in one column: the setup and the loaded model, then the numbers of
+   today, then two columns for the usage and the tools. The two columns stack
+   at the width where the rail becomes a drawer. The query is the one of the
+   shell, so no width falls between the two. */
 .home {
+  display: grid;
+  gap: var(--space-6);
+  min-width: 0;
+}
+
+.columns {
   display: grid;
   grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr);
   gap: var(--space-6) var(--space-7);
   align-items: start;
+  min-width: 0;
 }
 
 .column {
   display: grid;
   gap: var(--space-6);
   min-width: 0;
+}
+
+@media not all and (min-width: 56.25rem) {
+  .columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .hint {
@@ -22,14 +37,7 @@
   display: grid;
   gap: var(--space-3);
   justify-items: start;
-}
-
-/* The columns stack at the width where the rail becomes a drawer. The query
-   is the one of the shell, so no width falls between the two. */
-@media not all and (min-width: 56.25rem) {
-  .home {
-    grid-template-columns: minmax(0, 1fr);
-  }
+  min-width: 0;
 }
 
 /* A folder can be long and has no spaces to break at. */

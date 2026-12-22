@@ -1,0 +1,47 @@
+.body {
+  display: grid;
+  gap: var(--space-3);
+  justify-items: start;
+  min-width: 0;
+}
+
+.hint {
+  max-width: var(--measure);
+  margin: 0;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.part {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.title {
+  margin: 0;
+  font: var(--type-heading);
+}
+
+/* The address takes the full width of its card, in the data face of the
+   smaller size. The command row may wrap, so Copy goes under the address when
+   both do not fit in one row. The address never breaks inside the host or the
+   port. The scroll box is the last resort, for an address longer than the card. */
+.address {
+  width: 100%;
+  min-width: 0;
+}
+
+.address > div {
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.address code {
+  flex: 1 1 auto;
+  min-width: 0;
+  font: var(--type-data);
+  white-space: nowrap;
+  overflow-wrap: normal;
+  overflow-x: auto;
+}

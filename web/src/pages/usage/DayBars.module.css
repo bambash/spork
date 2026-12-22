@@ -1,0 +1,99 @@
+/* The bars of the output tokens of each day. HTML and CSS only: each bar is a
+   box whose height is a share of the highest day. */
+.chart {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+/* The defaults of the two properties. The part sets both in its style. */
+.plot {
+  --days: 7;
+  --gap: 6px;
+  display: grid;
+  grid-template-columns: repeat(var(--days), minmax(0, 1fr));
+  gap: var(--gap);
+  height: 9rem;
+}
+
+.column {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: 100%;
+}
+
+.value,
+.name,
+.ends,
+.summary {
+  font: var(--type-micro);
+  color: var(--ink-2);
+}
+
+.value,
+.name {
+  flex: none;
+  overflow: hidden;
+  text-align: center;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.name {
+  padding-top: var(--space-1);
+}
+
+.value {
+  padding-bottom: var(--space-1);
+}
+
+/* The track takes the height that the labels leave. A bar stands on its foot. */
+.track {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+/* A day with tokens has a bar of at least 2 pixels. */
+.bar {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  min-height: 2px;
+  background: var(--hatch);
+}
+
+/* A week has the hatch with an edge, so each bar reads in greyscale. */
+.week .bar {
+  border: var(--line) solid var(--hatch);
+  background: var(--fill-hatch);
+}
+
+/* Today is solid. It comes after the rules above, so it wins over the hatch. */
+.bar.today {
+  background: var(--ink);
+  border-color: var(--ink);
+}
+
+.ends {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.summary {
+  font: var(--type-small);
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+/* A contrast theme repaints backgrounds. The bars then keep their edge, and
+   today's fill is the text colour of the theme. */
+@media (forced-colors: active) {
+  .bar.today {
+    background-color: CanvasText;
+    forced-color-adjust: none;
+  }
+}

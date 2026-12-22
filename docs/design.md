@@ -991,7 +991,7 @@ and scripts are in the binary. It is the same in the native window and in a brow
 
 | Area | Purpose |
 |---|---|
-| Home | What is being served now, machine vitals, the memory plate, the inspection grade, what needs attention |
+| Home | The loaded model, the numbers of today, usage by day and by model, the gateway address, the inspection grade; the machine vitals and the memory plate one step away |
 | Models | The library: families, variants, details, launch |
 | Discover | The catalog, Hugging Face search, downloads |
 | Serve | Loaded models, recipes, effective command line, logs, the gateway and keys |
