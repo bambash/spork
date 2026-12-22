@@ -538,6 +538,10 @@ that list is what refuses a second spelling, because rule 1 protects only where 
 occurrence wins.
 The same holds for environment variables that an engine reads as flags.
 
+An adapter can name the program files that hold the architecture names of a copy, and names
+that every release holds. Spork reads the files and runs nothing. A name that is absent means
+that the copy cannot load the model. Every other result means that Spork cannot tell.
+
 Adapters are held in a registry that the daemon builds. There is no global registry, so
 a test builds its own with the fake engine alone. Every adapter passes one shared
 contract test (`internal/engine/enginetest`).
@@ -816,6 +820,10 @@ classified reason and the log tail.
 - **Converter group**: the converter of a prep job starts in a group of its own, as an engine does (D81). When it ends or the job is canceled, prep ends what the group still holds, before it verifies the pack or removes the work folder. A process that cannot be ended fails the job and is named in its message. It counts as a running conversion while the system reports it alive (D74). The state file keeps the boot ID of Linux with the converter. A converter of another boot has ended, and Spork asks and stops nothing. Without a known and equal boot ID on Linux, a later daemon (one that reads the record after a restart of Spork) leaves the process alone, logs its ID, and counts it as a running conversion while it runs. The daemon that started a converter stops it on a cancel.
 - **No draft alone.** A start or a swap to a draft model gets 409 `model_is_draft` with the
   model as `model`. The fleet refuses it before it reserves the place, so nothing stops (D80).
+- **No model that the copy cannot load.** A start or a swap to a model whose architecture the
+  engine copy does not know gets 409 `model_not_supported`, before the fleet reserves the place,
+  so nothing stops. `ignore_unsupported` in the start request skips the check. A load on demand
+  never skips it (D101).
 - **Admission** uses the fit model with live numbers. An engine that sizes itself to the
   whole GPU is exclusive. Memory used by processes Spork did not start is counted.
 - **Eviction**: least recently used first, never a pinned model, never a model with a
@@ -1153,4 +1161,5 @@ edit old rows; supersede them.
 | D98 | 2026-12-21 | Adds to D92. The guard compares the text of each allowed write, the fields of each plain file, and the callers of a plain writer that takes any bytes. A write function of `store` is called directly or through an unexported struct field. A write to the settings file of another program keeps the access rights of the file. A file that gets a gateway key is owner only until Undo, which puts the recorded rights back. Apply and Undo first remove the temporary files that Spork left in that folder, at any age. | A count does not show that one write replaced another. A key in a file that other accounts can read is no secret. The content is written owner only before the rights come back, so a crash leaves the file too closed and never too open. One lock covers these writes, so a temporary file there is a leftover. |
 | D99 | 2026-12-21 | The settings of a conversation are stored with it. A save that leaves them out keeps them. | A page that was open during an update does not know them and would erase them. |
 | D100 | 2026-12-21 | Adds to D74, D91 and D96. The preparation record and the run file keep the boot ID of Linux. A record of another boot has ended. A run file of another boot reads as no daemon. | A start time on Linux counts from the start of the system. |
+| D101 | 2026-12-21 | Adds to D80. A start or a swap to a model whose architecture the engine copy does not know is refused with 409 `model_not_supported`, before the place is reserved. Spork reads the program files of the copy and runs nothing. It says that the copy cannot load the model only when a name that every release holds is found in the files, and the model's name is absent from all of them. Every other result is silent. `ignore_unsupported` skips the check at a start. A load on demand never skips it. | A table by version is wrong for a fork and for each release after the release of Spork. A wrong "cannot run" hides a model that works, so every doubt is silent. |
 | D103 | 2026-12-21 | Chat turns thinking off with `reasoning_effort: "none"`. After a load, the adapter compares the prompts that the engine renders with and without the field. The instance carries the result as `thinking_switch`. | A list of model names goes stale. An engine's list of levels names `none` for models that still think, so a list cannot show the switch. |

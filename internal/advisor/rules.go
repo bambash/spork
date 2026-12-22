@@ -159,6 +159,17 @@ func Rules() []Rule {
 			Source:    "internal/engine/llamacpp/exit.go:46; internal/engine/basalt/exit.go:142",
 		},
 		{
+			Code:     "architecture_unknown",
+			Engines:  []engine.ID{engine.LlamaCpp},
+			Classes:  []engine.ExitClass{engine.ExitRefusedSetting},
+			Patterns: []string{"unknown model architecture", "unsupported model architecture"},
+			Certain:  true,
+			Cause:    "This llama.cpp does not know the architecture of the model.",
+			NextStep: "Update llama.cpp, or choose another model.",
+			Action:   ActionEngines,
+			Source:   "internal/engine/llamacpp/exit.go:80",
+		},
+		{
 			Code:         "expert_cache_memory",
 			Engines:      []engine.ID{engine.LlamaCpp},
 			Classes:      []engine.ExitClass{engine.ExitOutOfMemory},

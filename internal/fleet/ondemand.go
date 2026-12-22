@@ -94,6 +94,11 @@ func (m *Manager) Swap(ctx context.Context, modelID, replace string) (apitypes.I
 			// The reservation failed, so nothing was stopped.
 			return apitypes.Instance{}, prepLoadError(modelID, m.clock.Now())
 		}
+		if CodeOf(err) == apitypes.CodeModelNotSupported {
+			// The check failed before the place was reserved, so nothing was
+			// stopped and nothing is brought back.
+			return apitypes.Instance{}, unsupportedLoadError(modelID, m.clock.Now())
+		}
 		if seq != 0 && note.comeback != nil {
 			// The start took the place and failed before it had an instance,
 			// so no watcher brings the evicted model back.

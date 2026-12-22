@@ -20,6 +20,7 @@ func gatewayModelOf(a fleet.Advertised) gateway.Model {
 		Vision:          a.Facts.Vision,
 		ReasoningLevels: slices.Clone(a.Facts.ReasoningLevels),
 		Draft:           a.Entry.Kind.IsDraft(),
+		Unsupported:     a.Unsupported,
 	}
 	if a.Facts.Reasoning != nil {
 		reasons := *a.Facts.Reasoning

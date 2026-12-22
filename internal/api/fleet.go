@@ -58,7 +58,7 @@ func fleetStatus(code string) (int, bool) {
 		return http.StatusBadRequest, true
 	case apitypes.CodeModelNotFound, apitypes.CodeInstanceNotFound:
 		return http.StatusNotFound, true
-	case apitypes.CodeBusy, apitypes.CodeModelPinned, apitypes.CodePrepJobRunning, apitypes.CodeModelIsDraft:
+	case apitypes.CodeBusy, apitypes.CodeModelPinned, apitypes.CodePrepJobRunning, apitypes.CodeModelIsDraft, apitypes.CodeModelNotSupported:
 		return http.StatusConflict, true
 	case apitypes.CodeEngineUnknown, apitypes.CodeLaunchRefused:
 		return http.StatusUnprocessableEntity, true
@@ -143,7 +143,7 @@ func (s *Server) handleInstanceStart(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	instance, err := service.Start(r.Context(), fleet.StartRequest{Model: in.Model, Options: in.Options})
+	instance, err := service.Start(r.Context(), fleet.StartRequest{Model: in.Model, Options: in.Options, IgnoreUnsupported: in.IgnoreUnsupported})
 	if err != nil {
 		writeFleetError(w, err, "Spork could not start the engine.")
 		return
