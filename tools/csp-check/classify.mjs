@@ -6,9 +6,10 @@
 // log entry, such as "security" or "network".
 
 // The modes of the check. "fake" is the default run with the fake daemon of
-// the tests. "demo" is the --daemon run against a running daemon.
+// the tests. "demo" is the --daemon run against a running daemon. A null
+// status means that the mode accepts no note: every error of the API counts.
 export const MODES = {
-  fake: { label: "the fake daemon", status: 404 },
+  fake: { label: "the fake daemon", status: null },
   demo: { label: "the demo daemon", status: 503 },
 };
 
@@ -27,7 +28,7 @@ export function isApiAnswerError(failure, status) {
 /** The route, without its query, of an answer of the API that the mode accepts as a note. Null for every other failure. */
 export function noteRoute(failure, mode) {
   const accepted = MODES[mode];
-  if (!accepted || isPolicyFailure(failure) || failure.kind !== "log") return null;
+  if (!accepted || accepted.status === null || isPolicyFailure(failure) || failure.kind !== "log") return null;
   if (!isApiAnswerError(failure, accepted.status)) return null;
   let path;
   try {
