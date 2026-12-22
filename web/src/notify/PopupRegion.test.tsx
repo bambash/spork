@@ -8,6 +8,22 @@ import { PrefsProvider } from "../app/prefs";
 import { fakeNotification } from "../test/fakeDaemon";
 import { INFO_MS, PopupStack } from "./PopupRegion";
 
+// The one-click action of an engine update. The test swaps it for the action below, which keeps its own state, as the card's content does.
+vi.mock("./EngineInstallAction", async () => {
+  const { useState } = await import("react");
+  function SwapAction() {
+    const [swapped, setSwapped] = useState(false);
+    return swapped ? (
+      <p>Installing the engine</p>
+    ) : (
+      <button type="button" onClick={() => setSwapped(true)}>
+        Install now
+      </button>
+    );
+  }
+  return { EngineInstallAction: SwapAction };
+});
+
 /** The region with a button outside it, as the page has it, and the popups that it shows. */
 function regionWith(popups: NotificationEntry[]) {
   return (
@@ -250,6 +266,53 @@ describe("PopupStack", () => {
     await user.click(screen.getByRole("button", { name: "Close" }));
     expect(outside).not.toHaveFocus();
     expect(document.activeElement).toBe(document.body);
+  });
+
+
+  test("a card whose own content removes its focused button does not hand the focus back when it leaves", async () => {
+    const swap = fakeNotification({
+      id: "n-swap",
+      kind: "engine_update",
+      action: "engine_install",
+      params: { engine: "tern", engine_name: "Tern", version: "2.0" },
+    });
+    const { rerender } = render(regionWith([swap]));
+    const outside = screen.getByRole("button", { name: "Outside" });
+    act(() => outside.focus());
+    const install = screen.getByRole("button", { name: "Install now" });
+    act(() => install.focus());
+    fireEvent.click(install);
+    expect(screen.queryByRole("button", { name: "Install now" })).not.toBeInTheDocument();
+    // The observer's callback is a microtask: it runs before the card leaves.
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    rerender(regionWith([]));
+    expect(outside).not.toHaveFocus();
+    expect(document.querySelector("[data-popups]")).toBeNull();
+  });
+
+  test("after its own content removes its focused button, a newer popup is the shown one", async () => {
+    const swap = fakeNotification({
+      id: "n-swap",
+      kind: "engine_update",
+      action: "engine_install",
+      params: { engine: "tern", engine_name: "Tern", version: "2.0" },
+    });
+    const newer = fakeNotification({ id: "n-second", params: { model_name: "Heron 4B", class: "crash" } });
+    const { rerender } = render(regionWith([swap]));
+    act(() => screen.getByRole("button", { name: "Outside" }).focus());
+    const install = screen.getByRole("button", { name: "Install now" });
+    act(() => install.focus());
+    fireEvent.click(install);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    rerender(regionWith([newer, swap]));
+    expect(itemOf("Heron 4B did not load").hasAttribute("data-shown")).toBe(true);
+    expect(document.querySelector("[data-popups]")?.contains(document.activeElement) ?? false).toBe(false);
   });
 
   test("a card that leaves while the focus is elsewhere moves nothing", () => {

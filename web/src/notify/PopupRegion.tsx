@@ -166,6 +166,30 @@ export function PopupStack({ popups, latest, onClose, onExpire, onOpenList }: Po
     setFocusedId(null);
   });
 
+  // A card's own content can remove its focused control with no render of this stack and no blur. The observer sees
+  // that removal and lets the card go. A card that left is not handled here: the give-back effect has run already,
+  // and the card is no longer connected, so this callback does nothing for it.
+  const list = useRef<HTMLOListElement | null>(null);
+  const hasPopups = popups.length > 0;
+  useEffect(() => {
+    const element = list.current;
+    if (element === null) {
+      return;
+    }
+    const observer = new MutationObserver(() => {
+      const item = focusItem.current;
+      if (focusIn.current === null || item === null || !item.isConnected || item.contains(document.activeElement)) {
+        return;
+      }
+      focusIn.current = null;
+      before.current = null;
+      focusItem.current = null;
+      setFocusedId(null);
+    });
+    observer.observe(element, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [hasPopups]);
+
   const onFocusCard = (id: string, event: FocusEvent<HTMLElement>): void => {
     focusIn.current = id;
     focusItem.current = event.currentTarget;
@@ -205,7 +229,7 @@ export function PopupStack({ popups, latest, onClose, onExpire, onOpenList }: Po
     <>
       {popups.length > 0 ? (
         <section aria-label={t("notify.region")} className={styles.region} data-popups="" onBlur={onBlurRegion}>
-          <ol role="list" className={styles.stack}>
+          <ol ref={list} role="list" className={styles.stack}>
             {popups.map((entry) => (
               <li
                 key={entry.id}
