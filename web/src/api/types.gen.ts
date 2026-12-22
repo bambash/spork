@@ -768,8 +768,8 @@ export interface CatalogMemory {
  */
 export interface CatalogMeasurement {
   /**
-   * Device is the product name of the machine that the speeds were
-   * measured on.
+   * Device names the machine that the speeds were measured on, in words that
+   * a reader understands, such as its product name or its setup.
    */
   device: string;
   /**
@@ -782,6 +782,12 @@ export interface CatalogMeasurement {
    * recorded.
    */
   engine_version: string;
+  /**
+   * MemoryKind says whether the GPU of the machine shares its memory with
+   * the CPU: MachineMemoryUnified or MachineMemoryDiscrete. Setup shows a
+   * speed of the kind that the machine of the reader has.
+   */
+  memory_kind: MachineMemoryKind;
   /**
    * Provenance is the source of the speeds.
    */

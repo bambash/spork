@@ -1063,6 +1063,40 @@ describe("the setup page: the fit of a pick", () => {
     expect(within(model).queryByText(largerText)).not.toBeInTheDocument();
   });
 
+  test.each<[string, string]>([
+    ["discrete", "Measured on A WSL2 machine with an RTX 5080: 239 to 244 tokens/s."],
+    ["unified", "Measured on Shared box: 124 tokens/s."],
+    ["unknown", "Measured on Shared box: 124 tokens/s."],
+  ])("a %s machine shows the measured speed of its kind of memory", async (kind, line) => {
+    const daemon = largerThanGpuDaemon(kind);
+    const variant = daemon.catalog.families[0]?.variants[0];
+    if (variant === undefined) {
+      throw new Error("the catalog has no variant");
+    }
+    // Invented values: a machine with shared memory is listed first, and the 16 GB GPU second.
+    variant.measurements = [
+      {
+        device: "Shared box",
+        engine: "basalt",
+        engine_version: "0.10.0",
+        memory_kind: "unified",
+        provenance: { field_note: "", source: "Test bench notes" },
+        speeds: [{ workload: "conversation", tokens_per_second: 124, tokens_per_second_high: 0 }],
+      },
+      {
+        device: "A WSL2 machine with an RTX 5080",
+        engine: "basalt",
+        engine_version: "0.10.0",
+        memory_kind: "discrete",
+        provenance: { field_note: "FN-85", source: "" },
+        speeds: [{ workload: "conversation", tokens_per_second: 239, tokens_per_second_high: 244 }],
+      },
+    ];
+    await renderSetup(daemon);
+    const model = stepOf("3. Download a model");
+    expect(await within(model).findByText(new RegExp(`^${line.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`))).toBeInTheDocument();
+  });
+
   test("a pick that will not fit yields the primary place to a pick that fits", async () => {
     const user = userEvent.setup();
     const daemon = readyToDownload(
