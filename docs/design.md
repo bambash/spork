@@ -928,9 +928,17 @@ arguments, logs, error messages, API responses or the UI after creation.
 
 A file that holds a secret is private from the moment it exists. `store.WriteSecretFile` and
 `store.WriteSecretJSON` take no mode and make the file owner only. Every secret file and every
-conversation is written with them. A guard test reads the product code. It fails on a raw `os`
-write outside `store` that is not on its allow list, on a listed secret file that is written
-another way, and on any other write through `store` that has no entry with a reason.
+conversation is written with them. A guard test reads the product code. It fails in these cases:
+
+- A raw `os` write outside `store` that is not on its allow list, or that differs from the call on the list.
+- A listed secret file that is written another way.
+- Any other write through `store` that has no entry with a reason, also when a struct field holds the write function.
+- A new field in the data of a plain file, or a new caller of a plain writer that takes any bytes.
+- An exported function of `store` that no list classifies.
+
+The guard reads the source and not the values. It does not see a secret that is put into a field that is already listed.
+
+A write to the settings file of another program goes through an owner-only temporary file. The next Apply or Undo for that file removes a temporary file that a crash left. The file keeps its access rights, except while it holds a gateway key: then it is owner only, and Undo puts the old rights back. The integrations journal holds the record of the rights, so it is a secret file.
 
 ### 7.4 Network traffic
 
@@ -1132,3 +1140,4 @@ edit old rows; supersede them.
 | D93 | 2026-12-21 | The fleet rates catalog variants before a download, on a route of its own. The call finds the copy of the engine when none is kept. | One set of rules gives the same label before and after a download. A new machine has no library model whose settings read would find the copy. |
 | D94 | 2026-12-21 | Adds to D83 and D84. The Doctor fix `home-private` makes the home folder private after a confirmation, and an undo puts the old access rights back. The journal of Doctor writes to an open home; `Ensure` still refuses it. | An open home refuses every start, and the daemon does not start, so the command line is the only way to fix it. The old rights are recorded before the change, so the undo can put them back exactly. A failed change puts them back at once. |
 | D95 | 2026-12-21 | Adds to D81 and D91. The state file keeps the identities of the processes that an engine started, 64 at most. A new daemon ends them when the first process of the engine ended while no daemon ran. A recorded process needs a matching process ID and creation time, and on Linux a known and equal boot ID. The program name proves nothing. A proven process that cannot be ended keeps the place taken. | A new daemon cannot reach the group of an engine whose first process has ended, and a worker can keep its GPU memory. A process that goes on is a smaller fault than the end of a process of another program. |
+| D96 | 2026-12-21 | Adds to D92. The guard compares the text of each allowed write, the fields of each plain file, and the callers of a plain writer that takes any bytes. A write function of `store` is called directly or through an unexported struct field. A write to the settings file of another program keeps the access rights of the file. A file that gets a gateway key is owner only until Undo, which puts the recorded rights back. Apply and Undo first remove the temporary files that Spork left in that folder, at any age. | A count does not show that one write replaced another. A key in a file that other accounts can read is no secret. The content is written owner only before the rights come back, so a crash leaves the file too closed and never too open. One lock covers these writes, so a temporary file there is a leftover. |
