@@ -166,6 +166,9 @@ type signalRecorder struct {
 	// noGroupCall makes the group call of every descriptor fail with EINVAL,
 	// as a kernel older than 6.9 does.
 	noGroupCall bool
+	// groupErr, when set, is the result of every group call through a
+	// descriptor. It is checked before noGroupCall.
+	groupErr error
 	// err is the result of every signal.
 	err error
 	// openErr is the result of every open of a descriptor.
@@ -209,6 +212,9 @@ func (fd *recordedFD) signal(sig syscall.Signal) error {
 
 func (fd *recordedFD) signalGroup(sig syscall.Signal) error {
 	fd.rec.pinnedGroup = append(fd.rec.pinnedGroup, sentSignal{fd.pid, sig})
+	if fd.rec.groupErr != nil {
+		return fd.rec.groupErr
+	}
 	if fd.rec.noGroupCall {
 		return syscall.EINVAL
 	}
@@ -381,9 +387,11 @@ func TestLinuxAsk(t *testing.T) {
 	}
 }
 
-// TestLinuxGroupSignalOnAnOlderKernel checks the two steps that a kernel older
-// than 6.9 takes. The check and the signal stay as they were: the group
-// signal goes to the ID, once the entry has been checked.
+// TestLinuxGroupSignalOnAnOlderKernel checks when a group signal falls back to
+// the process ID. The fallback runs only when the kernel has no process
+// descriptors (ENOSYS at the open), or refuses the group call (EINVAL or
+// ENOSYS). Any other failed open returns its error and sends nothing. A
+// process that is gone at the open sends nothing either.
 func TestLinuxGroupSignalOnAnOlderKernel(t *testing.T) {
 	term, kill := syscall.SIGTERM, syscall.SIGKILL
 	tests := []struct {
@@ -391,31 +399,48 @@ func TestLinuxGroupSignalOnAnOlderKernel(t *testing.T) {
 		call        func(sys linuxSystem, id Identity) error
 		sig         syscall.Signal
 		noGroupCall bool
+		groupErr    error
 		openErr     error
-		// wantGroup is the group call that the kernel refused. It is
-		// recorded as an attempt.
+		// wantErr is the error that the call returns.
+		wantErr error
+		// want holds the signals by number, and wantGroup the group calls
+		// through a descriptor, which a refused call is recorded in.
+		want      bool
 		wantGroup []sentSignal
 	}{
-		{name: "ask, and the call returns EINVAL", call: askOf, sig: term, noGroupCall: true,
-			wantGroup: []sentSignal{{4242, term}}},
-		{name: "ask, and the descriptor is not supported", call: askOf, sig: term, openErr: syscall.ENOSYS},
-		{name: "ask, and the descriptor cannot be opened", call: askOf, sig: term, openErr: syscall.EMFILE},
-		{name: "killGroup, and the call returns EINVAL", call: killGroupOf, sig: kill, noGroupCall: true,
-			wantGroup: []sentSignal{{4242, kill}}},
-		{name: "killGroup, and the descriptor is not supported", call: killGroupOf, sig: kill, openErr: syscall.ENOSYS},
-		{name: "killGroup, and the descriptor cannot be opened", call: killGroupOf, sig: kill, openErr: syscall.EMFILE},
+		{name: "ask, and the group call returns EINVAL", call: askOf, sig: term, noGroupCall: true,
+			want: true, wantGroup: []sentSignal{{4242, term}}},
+		{name: "ask, and the group call returns ENOSYS", call: askOf, sig: term, groupErr: syscall.ENOSYS,
+			want: true, wantGroup: []sentSignal{{4242, term}}},
+		{name: "ask, and the open returns ENOSYS", call: askOf, sig: term, openErr: syscall.ENOSYS, want: true},
+		{name: "ask, and the open returns EMFILE", call: askOf, sig: term, openErr: syscall.EMFILE,
+			wantErr: syscall.EMFILE},
+		{name: "ask, and the open returns ESRCH", call: askOf, sig: term, openErr: syscall.ESRCH},
+		{name: "killGroup, and the group call returns EINVAL", call: killGroupOf, sig: kill, noGroupCall: true,
+			want: true, wantGroup: []sentSignal{{4242, kill}}},
+		{name: "killGroup, and the group call returns ENOSYS", call: killGroupOf, sig: kill, groupErr: syscall.ENOSYS,
+			want: true, wantGroup: []sentSignal{{4242, kill}}},
+		{name: "killGroup, and the open returns ENOSYS", call: killGroupOf, sig: kill, openErr: syscall.ENOSYS, want: true},
+		{name: "killGroup, and the open returns EMFILE", call: killGroupOf, sig: kill, openErr: syscall.EMFILE,
+			wantErr: syscall.EMFILE},
+		{name: "killGroup, and the open returns ESRCH", call: killGroupOf, sig: kill, openErr: syscall.ESRCH},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newProcFixture(t)
-			rec := &signalRecorder{noGroupCall: tt.noGroupCall, openErr: tt.openErr}
+			rec := &signalRecorder{noGroupCall: tt.noGroupCall, groupErr: tt.groupErr, openErr: tt.openErr}
 			sys := fixtureSystem(f, rec)
 			f.set(4242, 'S', fixtureSelf, 4242, 300)
 
-			if err := tt.call(sys, Identity{PID: 4242, Created: 300}); err != nil {
-				t.Fatalf("call: %v", err)
+			err := tt.call(sys, Identity{PID: 4242, Created: 300})
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("call: error = %v, want %v", err, tt.wantErr)
 			}
-			rec.check(t, []sentSignal{{-4242, tt.sig}}, nil, tt.wantGroup)
+			var wantSent []sentSignal
+			if tt.want {
+				wantSent = []sentSignal{{-4242, tt.sig}}
+			}
+			rec.check(t, wantSent, nil, tt.wantGroup)
 		})
 	}
 }
@@ -645,6 +670,11 @@ func TestLinuxSignalErrors(t *testing.T) {
 	}
 	if err := sys.killGroup(leader); !errors.Is(err, syscall.EPERM) {
 		t.Errorf("killGroup: error = %v, want EPERM", err)
+	}
+	// A group call that ended with ESRCH or EPERM must not fall back to a
+	// signal by number.
+	if len(rec.sent) != 0 {
+		t.Errorf("signals by number after ESRCH and EPERM of the group call = %+v, want none", rec.sent)
 	}
 	if rec.opened != rec.closed {
 		t.Errorf("%d descriptors were opened and %d were closed", rec.opened, rec.closed)

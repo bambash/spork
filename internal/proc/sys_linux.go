@@ -309,8 +309,13 @@ func (s linuxSystem) signalGroup(id Identity, sig syscall.Signal, proves func(pr
 	// The descriptor is opened first. It names the process that has the ID
 	// now, and the checks below read that process.
 	fd, openErr := s.open(id.PID)
-	if openErr == nil {
+	switch {
+	case openErr == nil:
 		defer fd.close()
+	case errors.Is(openErr, syscall.ESRCH):
+		return nil
+	case !errors.Is(openErr, syscall.ENOSYS):
+		return fmt.Errorf("open process %d: %w", id.PID, openErr)
 	}
 	st, err := s.stat(id.PID)
 	if errors.Is(err, errGone) {
@@ -323,8 +328,10 @@ func (s linuxSystem) signalGroup(id Identity, sig syscall.Signal, proves func(pr
 		return nil
 	}
 	// With a descriptor, the signal goes to the group of the process that
-	// the descriptor names. A kernel older than 6.9 refuses the call, and an
-	// open that failed leaves no descriptor: both take the two steps below.
+	// the descriptor names. A kernel older than 6.9 refuses the group call
+	// with EINVAL, and a kernel with no process descriptors fails the open
+	// with ENOSYS. Both take the two steps below. Any other failed open
+	// returned its error above, and nothing was signalled.
 	if openErr == nil {
 		err = fd.signalGroup(sig)
 		switch {

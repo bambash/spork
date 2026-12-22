@@ -6,12 +6,13 @@ Date: 2026-12-22
 
 Adds to D25 and D81. Spork signals a Linux process group through a descriptor of its first
 process, which it opens before the identity check. A kernel older than 6.9 has no such call,
-and Spork then checks and signals in two steps.
+and Spork then checks and signals in two steps. A kernel with no process descriptors does the
+same. A descriptor that cannot be opened for another reason gives an error and no signal.
 
 ## Why
 
-The descriptor names the process that was checked. The process ID cannot pass to another
-group between the check and the signal.
+The descriptor names the process that was checked. The signal goes to the group of that
+process, also when the ID has passed to another group after the check.
 
 On an older kernel, the kernel keeps the ID while the group has a member. So only the end of
 the whole group opens the gap.
