@@ -101,9 +101,16 @@ func RenderReport(in ReportInput) apitypes.BenchReport {
 
 	laptop := laptopText(in, c)
 	gpu := gpuText(in.Profile, c)
-	memory := memoryText(in.Profile)
+	// The system row names the system that the report was made on. The
+	// form keeps the field ID "windows" for the issue form, and gets the same
+	// value.
+	osName, systemRow, system := "Windows", "Windows", windowsText(in.Profile, c)
+	if in.Version.OS == "linux" {
+		osName, systemRow = "Linux", "System"
+		system = c.text("Linux, " + in.Version.Arch)
+	}
+	memory := memoryText(in.Profile, osName)
 	driver := driverText(in.Profile, c)
-	windows := windowsText(in.Profile, c)
 	spork := c.text(in.Version.String())
 	engines := enginesText(in.Engines, c)
 	facts := [][2]string{
@@ -111,7 +118,7 @@ func RenderReport(in ReportInput) apitypes.BenchReport {
 		{"GPU", gpu},
 		{"Memory", memory},
 		{"NVIDIA driver", driver},
-		{"Windows", windows},
+		{systemRow, system},
 		{"Spork", spork},
 		{"Engines", engines},
 	}
@@ -152,7 +159,7 @@ func RenderReport(in ReportInput) apitypes.BenchReport {
 	fields.Set("device", c.guard(orText(laptop, notRead)))
 	fields.Set("memory", c.guard(orText(memory, notRead)))
 	fields.Set("driver", c.guard(orText(driver, notRead)))
-	fields.Set("windows", c.guard(orText(windows, notRead)))
+	fields.Set("windows", c.guard(orText(system, notRead)))
 	fields.Set("version", c.guard(orText(spork, notRead)))
 	fields.Set("speeds", c.guard(benchBody))
 	fields.Set("doctor", c.guard(doctorBody))
@@ -421,15 +428,16 @@ func sizeText(n int64) (string, bool) {
 	return size.String(), true
 }
 
-// memoryText writes the memory that Windows sees, and the share of the GPU.
-func memoryText(p *apitypes.MachineProfile) string {
+// memoryText writes the memory that the system sees, and the share of the GPU.
+// osName is the name of the system, "Windows" or "Linux".
+func memoryText(p *apitypes.MachineProfile, osName string) string {
 	if p == nil {
 		return ""
 	}
 	var parts []string
 	if p.Memory != nil {
 		if s, ok := sizeText(p.Memory.VisibleBytes); ok {
-			parts = append(parts, s+" visible to Windows")
+			parts = append(parts, s+" visible to "+osName)
 		}
 	}
 	if p.GPU != nil {

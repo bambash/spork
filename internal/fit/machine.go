@@ -46,8 +46,9 @@ func MachineFrom(p apitypes.MachineProfile, v *apitypes.Vitals, role apitypes.Ma
 // least commit limit and the least free disk space are the worst values. The
 // greatest commit charge is the worst value. A reading that is null in every
 // sample of the window stays unread. A null in some samples leaves the worst
-// of the others. A negative reading in any sample leaves the reading unread,
-// which makes the limit unknown.
+// of the others. A negative reading in any sample leaves the reading unread.
+// The limit is then unknown, except the commit limit on Linux, which is left
+// out.
 //
 // The caller must pass a since that is later than the end of the last instance
 // by the time that its memory takes to be free. An earlier sample carries that

@@ -20,10 +20,26 @@ import (
 var exampleTime = time.Date(2031, 3, 4, 5, 6, 7, 0, time.UTC)
 
 // testDeps returns deps on a new home in a temporary folder, with a fixed
-// clock.
+// clock. The system is Windows, so the present expectations hold on every
+// test system.
 func testDeps(t *testing.T) Deps {
 	t.Helper()
-	return Deps{Layout: config.Layout{Home: t.TempDir()}, Now: func() time.Time { return exampleTime }}
+	return Deps{Layout: config.Layout{Home: t.TempDir()}, Now: func() time.Time { return exampleTime }, GOOS: "windows"}
+}
+
+// TestRegistryOnLinux checks the checks that stay on Linux, in their order.
+func TestRegistryOnLinux(t *testing.T) {
+	deps := testDeps(t)
+	deps.GOOS = "linux"
+	var ids []string
+	for _, c := range Registry(deps) {
+		ids = append(ids, c.ID)
+	}
+	want := []string{"machine.identity", "driver.version", "memory.share", "memory.headroom",
+		"storage.space", "env.hf", "home-writable", "home-access", "ports-free"}
+	if !slices.Equal(ids, want) {
+		t.Errorf("the checks on Linux are %v, want %v", ids, want)
+	}
 }
 
 // fixed returns a check that always gives the result.

@@ -489,6 +489,9 @@ explanation, and the evidence it used.
 - The grade (A, B or C) is a summary of the findings. It is a prompt to look, not a score
   to chase. Every deduction links to its finding.
 - `spork doctor` prints the same findings. `--json` is stable for scripts.
+- On Linux, Doctor leaves out the checks of facts that Spork reads only on Windows: the page
+  file, the network adapters, the Visual C++ and WebView2 runtimes, the memory limit of WSL,
+  and the table of ports of other programs.
 - Doctor does not check or change power settings (D51). The guards of section 3.2 act
   while a model runs and change no power plan.
 - The undo journal can hold an entry of a fix that Doctor no longer offers: a retired fix.
@@ -1165,3 +1168,4 @@ edit old rows; supersede them.
 | D101 | 2026-12-21 | Adds to D80. A start or a swap to a model whose architecture the engine copy does not know is refused with 409 `model_not_supported`, before the place is reserved. Spork reads the program files of the copy and runs nothing. It says that the copy cannot load the model only when a name that every release holds is found in the files, and the model's name is absent from all of them. Every other result is silent. `ignore_unsupported` skips the check at a start. A load on demand never skips it. | A table by version is wrong for a fork and for each release after the release of Spork. A wrong "cannot run" hides a model that works, so every doubt is silent. |
 | D102 | 2026-12-21 | Adds to D9 and D88. A vitals sample names Linux as its system. On Linux the fit model leaves out the commit limit when the system does not enforce it, never runs the page-file rule, and leaves the locked-RAM limit unknown. A verdict lists only the limits that apply. The panel shows the free RAM step, not the page file step, for a binding commit limit on Linux. | Linux hands out memory past `CommitLimit` by default. A separate GPU has its own memory. The page-lock ratio and the page-file rule are measured with the Windows driver, so they can prove neither a pass nor a failure on Linux. |
 | D103 | 2026-12-21 | Chat turns thinking off with `reasoning_effort: "none"`. After a load, the adapter compares the prompts that the engine renders with and without the field. The instance carries the result as `thinking_switch`. | A list of model names goes stale. An engine's list of levels names `none` for models that still think, so a list cannot show the switch. |
+| D107 | 2026-12-21 | Adds to D88 and D102. On Linux, Doctor leaves out the checks of Windows facts. It warns about the commit limit only when the overcommit mode was read and is 2. | A check that can only say that the system is not Windows helps no one. With the default mode, a charge above the limit is normal. |
