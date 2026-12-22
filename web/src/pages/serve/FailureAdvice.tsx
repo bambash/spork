@@ -7,6 +7,7 @@ import {
   AdviceActionLoadAgain,
   AdviceActionModels,
   AdviceActionReport,
+  FailureRepliesRunning,
   type Instance,
 } from "../../api/types.gen";
 import { useT } from "../../strings";
@@ -113,9 +114,18 @@ export function FailureAdvice({
   }
 
   // An empty text on the wire reads as a missing one, so the notice has no empty paragraph.
-  const cause = advice !== null && advice.cause !== "" ? advice.cause : t("serve.failed.fallbackCause");
-  const step = advice !== null && advice.next_step !== "" ? advice.next_step : t("serve.failed.fallbackStep");
-  const codeText = t("serve.failed.codes", { code: "\uE000", class: "\uE001" });
+  // A wait that ended with the replies still running is known: the daemon says so, and no engine log exists for it.
+  const repliesRunning = advice === null && failure?.code === FailureRepliesRunning;
+  const cause =
+    advice !== null && advice.cause !== ""
+      ? advice.cause
+      : t(repliesRunning ? "serve.failed.repliesRunning" : "serve.failed.fallbackCause");
+  const step =
+    advice !== null && advice.next_step !== ""
+      ? advice.next_step
+      : t(repliesRunning ? "serve.failed.repliesRunningStep" : "serve.failed.fallbackStep");
+  // An empty class is left out of the line, as an empty message is.
+  const codeText = failure?.class ? t("serve.failed.codes", { code: "\uE000", class: "\uE001" }) : t("serve.failed.codeOnly", { code: "\uE000" });
 
   return (
     <>
