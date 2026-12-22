@@ -259,12 +259,21 @@ export function Models() {
   // other settings is on show (placeholder data), the row shows no label: that answer is not for the form.
   const openLabel =
     fitModel.data !== undefined && fitModel.data.model === openId ? (fitModel.data.verdict?.label ?? null) : null;
+  // The verdict on show is for the settings of the form only once the debounce has passed the form's
+  // settings on, and the answer for them has arrived. Until then the page shows no label: not an old one.
+  const checking =
+    fitRequest !== null &&
+    (shownRequest === null || shownRequest.id !== fitRequest.id || shownRequest.key !== fitRequest.key || fitModel.isPlaceholderData);
   const fitOf = (model: Model): string | null => {
     if (model.id !== openId) {
       return fitLabels.get(model.id) ?? null;
     }
-    if (fitModel.isPlaceholderData) {
+    // The list label is the verdict of the saved settings: it stands only while the form holds them.
+    if (checking || (form !== null && form.id === openId && form.options === null)) {
       return null;
+    }
+    if (fitRequest !== null) {
+      return openLabel;
     }
     return openLabel ?? fitLabels.get(model.id) ?? null;
   };
@@ -599,8 +608,8 @@ export function Models() {
             locked={lockedOf(openModel)}
             onLoad={(options) => startLoad(openModel, options)}
             fit={fitModel.data}
-            fitBusy={fitModel.isFetching || fitModel.isPlaceholderData}
-            fitChecking={fitModel.isPlaceholderData}
+            fitBusy={checking || fitModel.isFetching}
+            fitChecking={checking}
             onDraftChange={(options, changed) => {
               setForm({ id: openModel.id, options, changed });
               reportFit(openModel.id, options, changed);

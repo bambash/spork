@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 
@@ -10,6 +10,7 @@ import { ModelKindDraft, ModelKindOther, TopicPrepJob, type Model, type PrepJob 
 import { PrefsProvider } from "../../app/prefs";
 import { signedInApi, testApi, type TestApi } from "../../test/api";
 import { FakeDaemon, fakeEngine, fakeInstance, fakeModel } from "../../test/fakeDaemon";
+import { FIT_DEBOUNCE_MS } from "../serve/fit";
 import { settleUntil } from "../../test/sessionEnv";
 import { Models } from "./Models";
 
@@ -124,6 +125,36 @@ function libraryOfNine(): FakeDaemon {
   daemon.models = [...daemon.models, ...manyModels(6)];
   return daemon;
 }
+
+
+/** A fetch that answers the fit routes with the handler, and every other request with the same fake daemon. */
+type FitHandler = (input: string, init: RequestInit) => Response | null | Promise<Response | null>;
+function withFit(daemon: FakeDaemon, handle: FitHandler): FetchOf {
+  return async (input, init) => (await handle(input, init)) ?? daemon.fetch(input, init);
+}
+function json(value: unknown): Response {
+  return new Response(JSON.stringify(value), { status: 200, headers: { "Content-Type": "application/json" } });
+}
+/** The list of labels: one entry for the demo model. */
+function listOf(label: string | null) {
+  return { models: [{ model: "demo-chat", label, unavailable: null }], truncated: false, basis: null };
+}
+/** The verdict of the demo model with a label, one next step and the limit that binds. */
+function verdictOf(label: string, next: string | null, limit: string | null = null) {
+  return {
+    model: "demo-chat", engine: "fake", basis: "current",
+    verdict: { label, binding: limit, limits: [], streamed_bytes: 0, engine_plan: "none", reasons: [], largest_context: [] },
+    unavailable: null,
+    shown: { limit, reason: null, next_step: next, tokens: null, context_tokens: 8192 },
+  };
+}
+/** The options that a verdict request sent, parsed. */
+function sentOptions(init: RequestInit): Record<string, unknown> {
+  const body = JSON.parse(typeof init.body === "string" ? init.body : "{}") as { options?: Record<string, unknown> };
+  return body.options ?? {};
+}
+const isVerdictRequest = (input: string, init: RequestInit) => init.method === "POST" && /\/models\/demo-chat\/fit$/.test(input);
+const isListRequest = (input: string, init: RequestInit) => (init.method ?? "GET") === "GET" && input.endsWith("/models/fit");
 
 const LIST = "Models that Spork found on this machine";
 
@@ -917,6 +948,60 @@ describe("Models", () => {
     daemon.fleet = "off";
     await renderModels(daemon);
     expect(await screen.findByText("Serving is not available")).toBeInTheDocument();
+  });
+});
+
+describe("the fit on the Models page", () => {
+  test("the row shows the label of the list, and the open panel shows the fit", async () => {
+    const user = userEvent.setup();
+    const daemon = libraryDaemon();
+    const fetch = withFit(daemon, (input, init) => {
+      if (isListRequest(input, init)) return json(listOf("will_not_fit"));
+      if (isVerdictRequest(input, init)) return json(verdictOf("will_not_fit", "smaller_model", "gpu_memory"));
+      return null;
+    });
+    await renderModels(daemon, fetch);
+    await waitFor(async () => expect(within(await rowOf("Demo Chat 1B")).getByText("Will not fit")).toBeInTheDocument());
+    const panel = await openPanel(user, "Demo Chat 1B");
+    expect(await within(panel).findByText("Spork expects this load to fail. You can still load it.")).toBeInTheDocument();
+  });
+
+  test("a changed setting updates the row label, and the row shows no stale label while it checks", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const daemon = libraryDaemon();
+      let release: () => void = () => undefined;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const fetch = withFit(daemon, async (input, init) => {
+        if (isListRequest(input, init)) return json(listOf("fits"));
+        if (isVerdictRequest(input, init)) {
+          if (sentOptions(init).context === 2048) {
+            await gate;
+            return json(verdictOf("will_not_fit", "smaller_model", "gpu_memory"));
+          }
+          return json(verdictOf("fits", null));
+        }
+        return null;
+      });
+      await renderModels(daemon, fetch);
+      const row = await rowOf("Demo Chat 1B");
+      await waitFor(() => expect(within(row).getByText("Fits")).toBeInTheDocument());
+      const panel = await openPanel(user, "Demo Chat 1B");
+      await openAdvanced(user, panel);
+      await user.clear(within(panel).getByRole("textbox", { name: "Context length" }));
+      await user.type(within(panel).getByRole("textbox", { name: "Context length" }), "2048");
+      await vi.advanceTimersByTimeAsync(FIT_DEBOUNCE_MS * 2);
+      // The answer for the new setting is on its way: the row shows neither the old label nor a new one.
+      expect(within(await rowOf("Demo Chat 1B")).queryByText("Fits")).not.toBeInTheDocument();
+      expect(within(await rowOf("Demo Chat 1B")).queryByText("Will not fit")).not.toBeInTheDocument();
+      release();
+      await waitFor(() => expect(within(row).getByText("Will not fit")).toBeInTheDocument());
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

@@ -131,7 +131,7 @@ describe("Delete a model", () => {
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(daemon.deletes).toEqual([{ token: expect.any(String) }]);
     const list = screen.getByRole("table", { name: LIST });
-    await waitFor(() => expect(within(list).queryByText("Tern 9B", { selector: "button span" })).not.toBeInTheDocument());
+    await waitFor(() => expect(within(list).queryByText("Tern 9B", { selector: "th span" })).not.toBeInTheDocument());
   });
 
   test("after a delete, the focus moves to its result", async () => {
@@ -143,7 +143,7 @@ describe("Delete a model", () => {
     const notice = await screen.findByText("Tern 9B was deleted.");
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     const list = screen.getByRole("table", { name: LIST });
-    await waitFor(() => expect(within(list).queryByText("Tern 9B", { selector: "button span" })).not.toBeInTheDocument());
+    await waitFor(() => expect(within(list).queryByText("Tern 9B", { selector: "th span" })).not.toBeInTheDocument());
     // The focus rests on the container of the result, the element with tabIndex -1.
     const container = notice.closest<HTMLElement>('[tabindex="-1"]');
     if (container === null) {
@@ -434,7 +434,7 @@ describe("Delete a model", () => {
     await user.click(within(dialog).getByRole("button", { name: "Delete" }));
     expect(await within(dialog).findByText("The delete stopped part way")).toBeInTheDocument();
     const list = screen.getByRole("table", { name: LIST });
-    await waitFor(() => expect(within(list).queryByText("Tern 9B", { selector: "button span" })).not.toBeInTheDocument());
+    await waitFor(() => expect(within(list).queryByText("Tern 9B", { selector: "th span" })).not.toBeInTheDocument());
     expect(within(dialog).queryByRole("button", { name: "Preview again" })).not.toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Keep" }));
     const title = await screen.findByText("Tern 9B was deleted only in part.");
