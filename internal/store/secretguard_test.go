@@ -530,7 +530,7 @@ var unguardedWriters = map[string]string{
 	"internal/doctor/journal.go journal.save":              "reads before each write and refuses when the read fails",
 	"internal/engine/launch.go writeFile":                  "a plan writes its files new, and a key file of a start is made once",
 	"internal/enginemgr/uv.go Installer.ensureUV":          "a cache",
-	"internal/fetch/download.go transfer.saveState":        "one file per item",
+	"internal/fetch/download.go transfer.saveState":        "one file per item; a side file that cannot be read stops the download",
 	"internal/fetch/feed.go Client.writeFeedCache":         "a cache",
 	"internal/fleet/reattach.go writeFleetKey":             "a key file that is made once",
 	"internal/gateway/keys.go Keys.save":                   "reads before each write and refuses when the read fails",

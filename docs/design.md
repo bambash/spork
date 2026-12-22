@@ -234,6 +234,8 @@ and the usage days too, and names each one that cannot be read.
 
 The download list is read again every 2 seconds while it cannot be read. Until then each download route and the delete of a model answer `state_unreadable`.
 
+A download whose side file cannot be read stops and keeps its part file. A damaged side file starts the download from zero.
+
 While the password file exists and cannot be read, no session ends. These answer 503 `state_unreadable`:
 
 - A request with a session of another device.
