@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -369,6 +370,110 @@ func TestAChangeOfTheRepositoryResolvesItsUpdateNotices(t *testing.T) {
 			}
 			if left["basalt"] != tt.keepBasalt || !left["llamacpp"] {
 				t.Errorf("notices left = %v, want basalt %v and llamacpp true", left, tt.keepBasalt)
+			}
+		})
+	}
+}
+
+// errRecordsUnread stands for the error of a record file that is not read.
+var errRecordsUnread = errors.New("the record file is not read")
+
+// toggledCopies lists the copies that the test changes between two checks.
+type toggledCopies struct {
+	current *engineCopies
+}
+
+func (t toggledCopies) listCopies(context.Context, engine.Engine) (engineCopies, error) {
+	return *t.current, nil
+}
+
+// TestUnreadRecordsRaiseAndResolveNoNotice: while the records are not read, the
+// check neither raises nor resolves a notice. The notice that the person
+// dismissed stays dismissed, though the default copy would resolve it.
+func TestUnreadRecordsRaiseAndResolveNoNotice(t *testing.T) {
+	ctx := t.Context()
+	copies := basaltCopies()
+	unread := false
+	releases := channelReleases{versions: map[string][]string{"basalt": {"0.10.0"}}}
+	source := engineUpdateSource{
+		engines:  newEngineList([]engine.Engine{listed(engine.Basalt, "Basalt", engine.FormatBasaltPack, nil)}, toggledCopies{current: &copies}),
+		installs: releases,
+		known: func() error {
+			if unread {
+				return errRecordsUnread
+			}
+			return nil
+		},
+	}
+	center := notify.Open(notify.Options{Path: filepath.Join(t.TempDir(), notify.FileName)})
+	checker := notify.NewChecker(notify.CheckerOptions{
+		Center: center, Source: source, Enabled: func() bool { return true },
+		Now: time.Now, Sleep: func(context.Context, time.Duration) error { return nil },
+		Logger: testLogger(&syncBuffer{}),
+	})
+
+	// With the records known, the check raises the notice of 0.10.0, and the
+	// person dismisses it.
+	checker.Check(ctx)
+	raised := center.List(ctx).Notifications
+	if len(raised) != 1 {
+		t.Fatalf("notices = %d, want the notice of 0.10.0", len(raised))
+	}
+	if _, err := center.Dismiss(ctx, raised[0].ID); err != nil {
+		t.Fatalf("dismiss: %v", err)
+	}
+
+	// The records are not read, and the default copy is now 0.10.0, which
+	// would resolve the notice. The check changes nothing.
+	unread = true
+	copies.records[0].Version = "0.10.0"
+	before := center.List(ctx)
+	checker.Check(ctx)
+	if after := center.List(ctx); len(after.Notifications) != len(before.Notifications) {
+		t.Errorf("notices while unread = %d, want %d", len(after.Notifications), len(before.Notifications))
+	}
+
+	// The records are read again, and the default copy is 0.9.0. The dismissed
+	// notice stays dismissed. A newer release is raised as usual.
+	unread = false
+	copies.records[0].Version = "0.9.0"
+	releases.versions["basalt"] = []string{"0.10.0", "0.11.0"}
+	checker.Check(ctx)
+	left := center.List(ctx).Notifications
+	if len(left) != 1 || left[0].Params[apitypes.NotifyParamVersion] != "0.11.0" {
+		t.Errorf("notices after the records are read = %+v, want one notice of 0.11.0", left)
+	}
+}
+
+// TestRecordsThatFailDuringTheListGiveNoEngines: the records are checked before
+// and after the list, so a record that fails at either point gives no engine.
+func TestRecordsThatFailDuringTheListGiveNoEngines(t *testing.T) {
+	tests := []struct {
+		name    string
+		answers []error
+	}{
+		{"unread after the list", []error{nil, errRecordsUnread}},
+		{"unread before the list", []error{errRecordsUnread, nil}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			calls := 0
+			copies := basaltCopies()
+			source := engineUpdateSource{
+				engines:  newEngineList([]engine.Engine{listed(engine.Basalt, "Basalt", engine.FormatBasaltPack, nil)}, toggledCopies{current: &copies}),
+				installs: channelReleases{versions: map[string][]string{"basalt": {"0.10.0"}}},
+				known: func() error {
+					i := calls
+					calls++
+					return tt.answers[i]
+				},
+			}
+			got, err := source.Engines(t.Context())
+			if !errors.Is(err, errRecordsUnread) {
+				t.Errorf("Engines error = %v, want the unread records", err)
+			}
+			if len(got) != 0 {
+				t.Errorf("engines = %+v, want none", got)
 			}
 		})
 	}

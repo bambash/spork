@@ -103,7 +103,13 @@ func readRecordFile(path string, accept func(engine.ID) bool, log *slog.Logger) 
 	case !json.Valid(data):
 		return nil, errors.New("read the record of the engine copies: the file is not valid JSON")
 	}
-	return enginemgr.Open(path, accept, nil, log), nil
+	st := enginemgr.Open(path, accept, nil, log)
+	// The file can change between the read above and the open. A store that
+	// still holds the file unread gives no copies, so the check says so.
+	if err := st.Known(); err != nil {
+		return nil, fmt.Errorf("read the record of the engine copies: %w", err)
+	}
+	return st, nil
 }
 
 // cleanFolders returns the folders cleaned, without empty entries and without

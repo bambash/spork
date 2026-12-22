@@ -39,14 +39,32 @@ type engineUpdateSource struct {
 	installs installReleases
 	// now is the clock. Nil means time.Now.
 	now func() time.Time
+	// known returns the error of the record file while it is not read. Nil
+	// means that the records are always known.
+	known func() error
 }
 
 var _ notify.UpdateSource = engineUpdateSource{}
 
+// unknownRecords returns the error of the record file while it is not read.
+// The records of the copies decide which engines are listed, so a list that
+// is read without them would raise or resolve notices from partial data.
+func (s engineUpdateSource) unknownRecords() error {
+	if s.known == nil {
+		return nil
+	}
+	return s.known()
+}
+
 // Engines returns each engine of the list that has a release channel, with
 // the version of its default copy and of every copy. An engine without a
-// channel is left out. The read is the cache only, so no request leaves.
+// channel is left out. The read is the cache only, so no request leaves. It
+// returns an error while the records are not read, so the checker raises and
+// resolves nothing.
 func (s engineUpdateSource) Engines(ctx context.Context) ([]notify.EngineInfo, error) {
+	if err := s.unknownRecords(); err != nil {
+		return nil, fmt.Errorf("read the engine records: %w", err)
+	}
 	list, err := s.engines.Engines(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list the engines: %w", err)
@@ -74,6 +92,10 @@ func (s engineUpdateSource) Engines(ctx context.Context) ([]notify.EngineInfo, e
 			info.DefaultVersion = ""
 		}
 		out = append(out, info)
+	}
+	// The records can fail while the list is read. Then the list is partial.
+	if err := s.unknownRecords(); err != nil {
+		return nil, fmt.Errorf("read the engine records: %w", err)
 	}
 	return out, nil
 }

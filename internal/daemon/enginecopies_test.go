@@ -153,6 +153,57 @@ func TestARemovalIsRefusedWhileTheRecordsAreUnknown(t *testing.T) {
 	}
 }
 
+// TestARemovalOfAManagedCopyIsRefusedWhileTheRecordsAreUnknown: a copy that
+// Spork installed in its engine folder is not removed while its record is not
+// read. The folder and its marker stay.
+func TestARemovalOfAManagedCopyIsRefusedWhileTheRecordsAreUnknown(t *testing.T) {
+	ctx := t.Context()
+	layout := config.Layout{Home: t.TempDir()}
+	if err := os.MkdirAll(layout.StateDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	recordsFile := filepath.Join(layout.StateDir(), enginemgr.FileName)
+	adapter := fake.New(fake.AdapterOptions{Executable: filepath.Join(t.TempDir(), "spork")})
+	log := testLogger(&syncBuffer{})
+	start := func() (*engineFolderSettings, *engineCopyService) {
+		installs := newFoundInstallsWith([]engine.Engine{adapter}, nil, noEnv, log, recordsFile)
+		folders := newEngineFolderSettings(layout, installs, log)
+		return folders, newEngineCopyService(installs, folders, stubUsers(nil))
+	}
+	folders, _ := start()
+	dir := filepath.Join(layout.EnginesDir(), string(engine.Fake), "1.0.0")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := fake.WriteInstall(dir, fake.Marker{Version: "1.0.0"}); err != nil {
+		t.Fatal(err)
+	}
+	inst, err := adapter.Probe(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, err := folders.addManaged(ctx, engine.Fake, dir, inst, enginemgr.Managed{Channel: "upstream"})
+	if err != nil {
+		t.Fatalf("addManaged: %v", err)
+	}
+
+	// The record file becomes a folder. A restart reads it, and the read fails.
+	if err := os.Remove(recordsFile); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(recordsFile, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_, copies := start()
+	var unread *store.NotReadError
+	if err := copies.Remove(ctx, string(engine.Fake), rec.ID); !errors.As(err, &unread) {
+		t.Fatalf("Remove while the records are unknown = %v, want a *store.NotReadError", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, fake.MarkerName)); err != nil {
+		t.Errorf("the managed copy's folder was touched: %v", err)
+	}
+}
+
 // savedDirsOf returns the engine folders of the config file of the layout.
 func savedDirsOf(t *testing.T, layout config.Layout) []string {
 	t.Helper()
