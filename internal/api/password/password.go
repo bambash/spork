@@ -22,6 +22,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"unicode"
@@ -192,18 +193,31 @@ func decode(text string, size int) ([]byte, bool) {
 // Read reads the password file. The error wraps ErrNotSet when there is no
 // file, and ErrUnusable when the file is not a valid record, is too large,
 // is not a file, or is open to other users of the machine.
-func Read(path string) (Record, error) {
+//
+// A file that exists and cannot be read, because another program holds it or
+// the account has no right to it, is a *store.NotReadError. Its password is
+// unknown, so a caller must not take that for no password. Read waits about
+// one second for a held file. Use ReadOnce where a wait is not allowed.
+func Read(path string) (Record, error) { return read(path, store.ReadJSON) }
+
+// ReadOnce is Read with one try: it does not wait for a file that another
+// program holds. The errors are the same.
+func ReadOnce(path string) (Record, error) { return read(path, store.ReadJSONOnce) }
+
+// read is Read with the reader of the record file. A test gives a reader
+// that fails.
+func read(path string, readJSON func(string, any) error) (Record, error) {
 	// Lstat does not follow a link: a link in the place of the file is not a
 	// file of Spork.
 	info, err := os.Lstat(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return Record{}, fmt.Errorf("%w: %w", ErrNotSet, err)
+		return Record{}, fmt.Errorf("%w: %w", ErrNotSet, fs.ErrNotExist)
 	}
 	if err != nil {
-		return Record{}, fmt.Errorf("%w: %w", ErrUnusable, err)
+		return Record{}, notRead(path, err)
 	}
 	if !info.Mode().IsRegular() {
-		return Record{}, fmt.Errorf("%w: %s is not a file", ErrUnusable, path)
+		return Record{}, fmt.Errorf("%w: it is not a file", ErrUnusable)
 	}
 	// Windows has no file modes. There the file has the owner-only access
 	// list that store gave it when it was made.
@@ -214,13 +228,37 @@ func Read(path string) (Record, error) {
 		return Record{}, fmt.Errorf("%w: it is larger than a password record", ErrUnusable)
 	}
 	var r Record
-	if err := store.ReadJSON(path, &r); err != nil {
-		return Record{}, fmt.Errorf("%w: %w", ErrUnusable, err)
+	if err := readJSON(path, &r); err != nil {
+		// The file was removed between the two steps: it is not set.
+		if errors.Is(err, fs.ErrNotExist) {
+			return Record{}, fmt.Errorf("%w: %w", ErrNotSet, fs.ErrNotExist)
+		}
+		var decode *store.DecodeError
+		if errors.As(err, &decode) {
+			// The cause of the decoder holds no path. The error of the
+			// decoder names the file, so it is left out.
+			return Record{}, fmt.Errorf("%w: %w", ErrUnusable, decode.Err)
+		}
+		return Record{}, notRead(path, err)
 	}
 	if _, _, ok := r.decoded(); !ok {
 		return Record{}, fmt.Errorf("%w: it does not hold a record that this Spork reads", ErrUnusable)
 	}
 	return r, nil
+}
+
+// notRead returns the error of a file that exists and was not read. File is
+// the folder and the base name of the file, such as run\password.json. Err is
+// the cause of the system, without its path.
+func notRead(path string, err error) *store.NotReadError {
+	var pathErr *fs.PathError
+	if errors.As(err, &pathErr) {
+		err = pathErr.Err
+	}
+	return &store.NotReadError{
+		File: filepath.Join(filepath.Base(filepath.Dir(path)), filepath.Base(path)),
+		Err:  err,
+	}
 }
 
 // IsSet reports whether the file holds a valid record. A file that cannot

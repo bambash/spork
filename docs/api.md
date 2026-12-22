@@ -148,7 +148,7 @@ Anthropic paths:
 | `no_model_running` | 503 | No model is loaded. |
 | `model_loading` | 503 | The model is still loading. |
 | `model_busy` | 503 | A swap of the model is about to happen, another load has the place, or the loaded model still answers another request. |
-| `model_load_failed` | 503 | The load on demand failed, a model conversion runs, or the loaded model is pinned. The error adds `failure_class`, `failure_code`, and `failed_at` when Spork can name the failure. A refusal for a pin adds none of them. The class `prep_running` means that a model conversion runs. The class `model_not_supported` means that the engine does not know the architecture of the model. |
+| `model_load_failed` | 503 | The load on demand failed, a model conversion runs, or the loaded model is pinned. The error adds `failure_class`, `failure_code`, and `failed_at` when Spork can name the failure. The class `model_pinned` means that the loaded model is pinned; it has no `failed_at`. The class `prep_running` means that a model conversion runs. The class `model_not_supported` means that the engine does not know the architecture of the model. |
 | `gateway_stopping` | 503 | Spork is stopping. |
 | `gateway_busy` | 503 | The request bodies in flight leave no room within 256 MiB. A body larger than 1 MiB can use only 224 MiB of it. Send the request again after the time in `Retry-After`. |
 
@@ -161,6 +161,9 @@ a conversion ends, and a conversion can run for an hour.
 
 `model_load_failed` with the class `model_not_supported` carries no `Retry-After`. The engine does
 not know the architecture of the model, so the same answer comes until the engine is updated.
+
+`model_load_failed` with the class `model_pinned` carries no `Retry-After`. The same answer comes until
+a person unpins or unloads the loaded model.
 
 ## The control API
 
@@ -216,6 +219,8 @@ where the table says otherwise. The wire types are in
 A route of a service that this daemon does not have answers 503 with the code `not_available`.
 
 A change that needs the prep state, the engine records, the saved launch settings, the facts or the setup choices while Spork cannot read that file answers 503 with the code `state_unreadable`. `detail.file` names the file. Nothing changes.
+
+A request with a session of another device, a sign-in with the password, and a sign-in with a login code of another device (`POST /api/v1/auth/session`) answer the same way while Spork cannot read the password file. No session ends.
 
 A start of a model, and a load of a model on demand, answer the same way while Spork cannot read the saved launch settings of the model. The gateway sends a `Retry-After` with that answer. A read of the launch settings or of the facts of a model answers the same way while its file cannot be read.
 

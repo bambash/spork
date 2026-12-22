@@ -290,7 +290,7 @@ func (h *harness) plainNetworkSession() string {
 // returns its token.
 func (h *harness) plainNetworkSessionToken() string {
 	h.t.Helper()
-	token, _, err := h.srv.auth.sessions.createFor(true, false, h.srv.auth.passwords.storedStamp())
+	token, _, err := h.srv.auth.sessions.createFor(true, false, h.srv.auth.passwords.storedStamp().value)
 	if err != nil {
 		h.t.Fatalf("make a session of the network: %v", err)
 	}
