@@ -161,6 +161,16 @@ func features(printed []string, configCheck bool) []string {
 	return out
 }
 
+// ArchitectureTable says where the copy keeps the architecture names that it
+// knows: in the program itself. The anchors are names that every release of
+// Basalt knows.
+func (a *Adapter) ArchitectureTable(inst engine.Installation) engine.ArchitectureTable {
+	return engine.ArchitectureTable{
+		Files:   []string{inst.Executable},
+		Anchors: []string{"qwen4exp", "deepseek41", "gemma4"},
+	}
+}
+
 // apis returns the APIs that the server speaks. The server has no embeddings
 // route (FN-43). The routes do not depend on an option, so the list is the
 // same for every build.

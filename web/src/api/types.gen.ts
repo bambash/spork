@@ -4070,6 +4070,36 @@ export interface Model {
    * empty type.
    */
   general_type?: string;
+  /**
+   * Architecture is the architecture that the model file states, or empty
+   * when it states none or one that Spork refuses.
+   */
+  architecture?: string;
+  /**
+   * Unsupported says that the engine copy cannot load the model. It is
+   * absent when the copy knows the architecture, and when Spork cannot
+   * tell.
+   */
+  unsupported?: ModelUnsupported;
+}
+/**
+ * ModelUnsupported says that the engine copy does not know the architecture
+ * of a model, so a load of the model fails before it starts.
+ */
+export interface ModelUnsupported {
+  /**
+   * Code is CodeModelNotSupported.
+   */
+  code: string;
+  /**
+   * Message is one sentence for people, with the next step.
+   */
+  message: string;
+  /**
+   * EngineVersion is the version of the engine copy. It is empty when the
+   * version is not known.
+   */
+  engine_version: string;
 }
 /**
  * ModelKind says what a model of the library is for.
@@ -4134,6 +4164,12 @@ export interface StartInstanceRequest {
    * full context length of the model.
    */
   options: { [key: string]: unknown};
+  /**
+   * IgnoreUnsupported starts the model even when the engine copy does not
+   * know its architecture. The check is skipped, so the load may fail
+   * after the running model has stopped. The field can be left out.
+   */
+  ignore_unsupported?: boolean;
 }
 /**
  * StartOptionsMax is the largest number of launch settings.
@@ -4647,6 +4683,15 @@ export const CodeModelNotFound = "model_not_found";
  * names the model as "model". The status is 409.
  */
 export const CodeModelIsDraft = "model_is_draft";
+/**
+ * CodeModelNotSupported: the engine copy does not know the architecture
+ * of the model, so it cannot load the model. Spork refuses the start
+ * before it reserves the place, so nothing stops. The detail names the
+ * model, the engine, its version and the architecture, and it carries
+ * the advice. A start with ignore_unsupported skips the check. The
+ * status is 409.
+ */
+export const CodeModelNotSupported = "model_not_supported";
 /**
  * CodeInstanceNotFound: the daemon knows no instance with this ID. The
  * status is 404.

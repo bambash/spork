@@ -37,6 +37,9 @@ func TestClassifyExit(t *testing.T) {
 		{"a split set that is not whole", 1, "llama_model_load: error loading model: illegal split file idx: 2", engine.ExitRefusedSetting},
 		{"a split file that is missing", 1, "llama_model_loader: invalid split file name: x", engine.ExitRefusedSetting},
 		{"a file that is cut", 1, "tensor 'blk.0.ffn_up.weight' data is not within the file bounds, model is corrupted or incomplete", engine.ExitRefusedSetting},
+		{"an architecture the build does not know", 1, "llama_model_load: error loading model: unknown model architecture: 'osprey'", engine.ExitRefusedSetting},
+		{"an architecture the build refuses", 1, "llama_model_load: error loading model: unsupported model architecture: 'osprey'", engine.ExitRefusedSetting},
+		{"an unknown architecture with exit code 0 stays clean", 0, "llama_model_load: error loading model: unknown model architecture: 'osprey'", engine.ExitClean},
 
 		{"the last cause counts", 1, "cudaMalloc failed: out of memory\ncouldn't bind HTTP server socket, hostname: 127.0.0.1, port: 1", engine.ExitPortInUse},
 		{"a library that is not found, by the code", 0xC0000135, "", engine.ExitMissingLibrary},

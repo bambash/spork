@@ -565,10 +565,29 @@ func packEntry(path string, info *basaltpack.Info) fleet.ModelEntry {
 			ContextLength: contextLength,
 			Vision:        info.HasVision,
 		},
-		Title:     title,
-		SizeBytes: info.DiskBytes,
-		Fit:       packFit(info),
+		Title:        title,
+		SizeBytes:    info.DiskBytes,
+		Fit:          packFit(info),
+		Architecture: packArchitecture(info),
 	}
+}
+
+// packArchitecture returns the architecture that the pack states, or empty
+// when the pack states none or one that the engine package refuses.
+func packArchitecture(info *basaltpack.Info) string {
+	if info.Meta == nil {
+		return ""
+	}
+	return validArchitectureOf(info.Meta.Architecture)
+}
+
+// validArchitectureOf returns the name when engine.ValidArchitecture accepts
+// it, and empty otherwise. A name that is refused never reaches a message.
+func validArchitectureOf(name string) string {
+	if engine.ValidArchitecture(name) {
+		return name
+	}
+	return ""
 }
 
 // packFit returns the fit facts of a pack from the metadata that the pack

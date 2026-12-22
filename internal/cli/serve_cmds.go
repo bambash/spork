@@ -459,12 +459,16 @@ func newLoadCmd(deps *serveDeps) *cobra.Command {
 	cmd.Flags().BoolVar(&o.pin, "pin", false, "pin the model, so that Spork does not unload it by itself")
 	cmd.Flags().BoolVar(&o.noWait, "no-wait", false, "start the load and return at once")
 	cmd.Flags().BoolVar(&o.json, "json", false, "print the instance as JSON")
+	cmd.Flags().BoolVar(&o.ignoreUnsupported, "ignore-unsupported", false, "load the model also when the engine does not know its architecture")
 	return cmd
 }
 
 // loadOptions are the flags of spork load.
 type loadOptions struct {
 	pin, noWait, json bool
+	// ignoreUnsupported starts the model also when the engine copy does not
+	// know its architecture.
+	ignoreUnsupported bool
 }
 
 // newUnloadCmd builds spork unload.
@@ -802,7 +806,7 @@ func loadModel(ctx context.Context, deps *serveDeps, api fleetAPI, model modelRe
 		fmt.Fprintf(result, "%s is already loaded.\n", plain(model.Name))
 	}
 	if !attached {
-		req := apitypes.StartInstanceRequest{Model: model.ID}
+		req := apitypes.StartInstanceRequest{Model: model.ID, IgnoreUnsupported: o.ignoreUnsupported}
 		started, err := bounded(ctx, func(c context.Context) (apitypes.Instance, error) {
 			return api.StartInstance(c, req)
 		})

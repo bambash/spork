@@ -75,6 +75,13 @@ func (m *Manager) start(ctx context.Context, req StartRequest, note startNote) (
 	if found.model.Kind.IsDraft() {
 		return apitypes.Instance{}, 0, errModelIsDraft(req.Model)
 	}
+	// A copy that does not know the architecture refuses the start before the
+	// place is reserved, so nothing stops. The request may skip the check.
+	if !req.IgnoreUnsupported {
+		if u := m.checkSupport(ctx, found); u != nil {
+			return apitypes.Instance{}, 0, errModelNotSupported(req.Model, u)
+		}
+	}
 	model, adapter, installation, capabilities := found.model, found.adapter, found.installation, found.capabilities
 
 	seq, err := m.reserve(note.expectSeq, note.evict)
