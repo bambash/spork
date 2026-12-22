@@ -54,8 +54,8 @@ The gateway removes your key before it passes a request on, and adds the key of 
   drops a whole pair that holds a `;`, so `?beta=true;x=1` sends no query.
 - A request from a web page is refused: the gateway answers no `OPTIONS` request and refuses a
   foreign `Origin`.
-- The `Host` header must name an address that the gateway holds, or an address in
-  `network.addresses`. On a network address, use the IP address of the machine, not a host name.
+- The `Host` header must name an address that the gateway holds. On a network address, the gateway
+  also holds each address in `network.addresses`. Use the IP address of the machine, not a host name.
 
 ### The model name rule
 

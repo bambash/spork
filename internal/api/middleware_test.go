@@ -1904,3 +1904,27 @@ func TestTheRefusedHostLearnsNoAddress(t *testing.T) {
 		}
 	}
 }
+
+// A valid login code traded over TLS under a further address, from loopback,
+// makes a session of the network. The request is not local, so the session
+// keeps the network mark and the TLS mark.
+func TestALoginCodeUnderAFurtherAddressIsANetworkSession(t *testing.T) {
+	m := newNetworkMachine()
+	h := newHarness(t, withFurther(m, testFurtherAddr))
+	host := testFurtherAddr + ":" + strconv.Itoa(testPort)
+
+	code := h.nonce().Nonce
+	wantStatus(t, h.serve(tradeRequest(code, withHost(host), withRemote(testLocal), withTLS())), http.StatusOK)
+
+	h.srv.auth.sessions.mu.Lock()
+	defer h.srv.auth.sessions.mu.Unlock()
+	networks := 0
+	for _, e := range h.srv.auth.sessions.list {
+		if e.network && e.tls {
+			networks++
+		}
+	}
+	if networks != 1 {
+		t.Errorf("sessions of the network over TLS = %d, want 1", networks)
+	}
+}

@@ -453,7 +453,7 @@ func TestASignInUnderAFurtherAddress(t *testing.T) {
 		return &remoteFakeListener{Listener: ln, remote: "192.168.1.50:4000"}, nil
 	}
 	opts := networkOptions(t)
-	opts.Config.Network.Addresses = []string{"192.168.1.20"}
+	opts.Config.Network.Addresses = []string{"10.254.253.20"}
 	d := startWith(t, opts, sys)
 
 	authority, err := os.ReadFile(opts.Layout.CAFile())
@@ -478,7 +478,7 @@ func TestASignInUnderAFurtherAddress(t *testing.T) {
 		},
 	}}
 	body := strings.NewReader(`{"password":"an invented test password"}`)
-	req, err := http.NewRequest(http.MethodPost, "https://"+net.JoinHostPort("192.168.1.20", port)+"/api/v1/auth/password", body)
+	req, err := http.NewRequest(http.MethodPost, "https://"+net.JoinHostPort("10.254.253.20", port)+"/api/v1/auth/password", body)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -464,20 +464,31 @@ device. Other causes:
 
 ## Spork answers forbidden_host to another device
 
-**Cause.** The `Host` header names an address that Spork does not accept. In network mode Spork
-accepts `127.0.0.1`, the IPv4 addresses of the machine in the
-[ranges of the security model](security.md#the-certificate-of-the-workbench), and the addresses in
-`network.addresses`. The cause is one of these:
+**Cause.** The `Host` header names an address that the listener does not hold. The two listeners
+hold different addresses:
+
+- The gateway holds the address of each listener. On loopback, it also holds `localhost`, and `[::1]`
+  when it listens on IPv6. On `0.0.0.0`, it also holds `127.0.0.1` and each other address of the
+  machine, a public one too. On any network address, it also holds each address in
+  `network.addresses`.
+- The workbench, at the **Network** address, holds `127.0.0.1`, the IPv4 addresses of the machine
+  in the [ranges of the security model](security.md#the-certificate-of-the-workbench), and the
+  addresses in `network.addresses`. It refuses a public address.
+
+Both listeners refuse a host name. The cause is one of these:
 
 | Cause | What to do |
 |---|---|
 | The address is a host name, such as `workbench-host`. | Use an IP address. |
-| The address is public, such as `8.8.8.8`. | Use an address of the private ranges. |
+| The address is public, and the workbench is the listener. | Use the **Network** address from `spork status`. |
 | The address forwards to the machine, and it is not in `network.addresses`. | Add it. See [Reach Spork under WSL2 from another device](guide/install.md#reach-spork-under-wsl2-from-another-device). |
 | The port is not the port that Spork holds. | Use the port that `spork status` shows. |
 | You changed `network.addresses`, and Spork did not restart. | Run `spork restart`. |
 
-**What to do.** Open the **Network** address from `spork status`.
+**What to do.**
+
+- For the gateway, use the address in **Base URL for clients**. Open it with `spork status`.
+- For the workbench, open the **Network** address from `spork status`.
 
 ## The workbench answers https_required
 

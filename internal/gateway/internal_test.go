@@ -770,7 +770,7 @@ func TestHoldOfFurtherAddresses(t *testing.T) {
 }
 
 // On the network, a refused Host gets the text that names the setting and no
-// address. The loopback text stays as it was.
+// address. The loopback message names 127.0.0.1 and localhost, and no setting.
 func TestHostMessageOnTheNetwork(t *testing.T) {
 	network := &held{
 		hosts:   []string{"192.168.1.20:7775", "10.0.0.5:7775", "127.0.0.1:7775", "localhost:7775"},

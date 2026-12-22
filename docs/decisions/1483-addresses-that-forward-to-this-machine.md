@@ -10,14 +10,15 @@ and the shown addresses of both listeners use them, and so does the workbench ce
 listener on loopback ignores them. Spork reads them at its start.
 
 A request under a further address never counts as a request of this machine, also when it comes
-from a loopback address. It needs HTTPS on the control port.
+from a loopback address. On the control port, it needs HTTPS.
 
-A refused `Host` gets a message that names the setting and no address of the machine.
+On the network, a refused `Host` gets a message that names the setting, and no interface address and
+no further address.
 
 ## Why
 
-Under the default network of WSL2, Windows forwards a port, and the address of Windows is no
-address of the Linux system. The owner alone writes the config file, so an address there is as
+Under the default network of WSL2, another device reaches Linux through a port that the owner
+forwards on Windows, and the address of Windows is no address of the Linux system. The owner alone writes the config file, so an address there is as
 trusted as an interface address. A page that points its own name at Spork still sends that name,
 and the check refuses it.
 

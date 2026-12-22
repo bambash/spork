@@ -311,9 +311,9 @@ copied or taken with the laptop. They apply to the workbench on the network.
   - Clear the site data of the address.
   - If you cannot sign out, stop Spork and delete `run\sessions.json`. Every browser then signs in
     once more.
-- A proxy or a tunnel on this machine in front of the workbench. Every caller behind it counts as a
-  caller on this machine. Do not put one in front of the workbench, including a port on Windows that
-  forwards to `127.0.0.1` of a WSL2 machine.
+- A proxy or a tunnel in front of the workbench counts every request under `127.0.0.1` as a request of
+  this machine. A request under a further address never does. Do not put one in front of the
+  workbench, including a port on Windows that forwards to `127.0.0.1` of a WSL2 machine.
 
 ## Report a problem
 
