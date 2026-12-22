@@ -476,7 +476,7 @@ export const table = {
   "serve.fit.label.tight": "Tight",
   "serve.fit.label.will_not_fit": "Will not fit",
   "serve.fit.unknown": "Not known",
-  "serve.fit.unknown.line": "Spork cannot show this result. Check the values in Advanced settings.",
+  "serve.fit.unknown.line": "Spork cannot show this result. Reload the page and look again.",
   "serve.fit.line.fits": "Fits this machine with these settings.",
   "serve.fit.line.streams": "Fits, but {size} of the model is read from the disk while it runs. Replies are slower.",
   "serve.fit.line.tight": "This load may fail.",
@@ -1688,6 +1688,8 @@ export const table = {
   "catalog.speed.range": "{low} to {high}",
   "catalog.download.size": "Download size: {size}",
   "catalog.download.named": "Download {family}, {variant}",
+  // Ends the name of a card's button for a screen reader: the button's own words come first.
+  "catalog.card.forModel": "for {family}, {variant}",
   "catalog.download.none": "Spork has no download source for this variant yet.",
   // The memory fit of a catalog model. Its labels and numbers use the serve.fit strings.
   "catalog.fit.title": "Memory fit",
@@ -1695,6 +1697,7 @@ export const table = {
   "catalog.fit.noFacts": "The catalog does not have the numbers that the memory check needs for this model.",
   "catalog.fit.noEngineCopy": "Spork found no copy of the engine for this model, so it cannot check the fit. Open Engines to install one.",
   "catalog.fit.failed": "The numbers of the memory check could not be read.",
+  "catalog.fit.listFailed": "The memory check could not be read, so Spork does not know whether this model fits.",
 
   // The sign-in with the workbench password, on the page without a session.
   "gate.password.label": "Workbench password",

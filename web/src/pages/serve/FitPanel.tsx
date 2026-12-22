@@ -8,6 +8,7 @@ import { formatAmount, sizeText } from "../../ui/format";
 import { LeaderList } from "../../ui/LeaderList";
 import {
   basisWord,
+  isKnownLimit,
   labelWord,
   limitName,
   limitSentence,
@@ -60,6 +61,10 @@ function contextLine(t: Translate, entry: FitContext): string {
 
 // One limit of the arithmetic: its name and status, the sum with its capacity, and the parts of the sum.
 function LimitTrail({ t, limit }: { readonly t: Translate; readonly limit: FitLimit }) {
+  // A limit without a name shows a sentence: a status or a sum says nothing without its name.
+  if (!isKnownLimit(limit.code)) {
+    return <p className={styles.line}>{limitSentence(t, limit.code, limit.status)}</p>;
+  }
   return (
     <div className={styles.limit}>
       <p className={styles.limitTitle}>

@@ -54,24 +54,38 @@ function routeGate(daemon: FakeDaemon) {
   const answered = new Map<string, number>();
   let hold: Promise<void> | null = null;
   let prefix = "";
+  let exact = false;
+  let failing: string | null = null;
   let open: () => void = () => undefined;
   const original = daemon.fetch;
   (daemon as { fetch: FakeDaemon["fetch"] }).fetch = async (input, init) => {
     const path = new URL(input, "http://daemon.test").pathname;
     const gate = hold;
-    if (gate !== null && path.startsWith(prefix)) {
+    if (gate !== null && (exact ? path === prefix : path.startsWith(prefix))) {
       await gate;
     }
-    const response = await original(input, init);
+    const response =
+      path === failing
+        ? new Response(JSON.stringify({ error: { code: "internal", message: "Invented failure.", detail: {} } }), {
+            status: 500,
+            headers: { "content-type": "application/json" },
+          })
+        : await original(input, init);
     answered.set(path, (answered.get(path) ?? 0) + 1);
     return response;
   };
   return {
-    hold(startsWith: string): void {
+    /** Holds the answers of the paths that start with the text, or of the exact path when exact is true. */
+    hold(startsWith: string, isExact = false): void {
       prefix = startsWith;
+      exact = isExact;
       hold = new Promise<void>((resolve) => {
         open = resolve;
       });
+    },
+    /** Answers the exact path with a failure, as a daemon that cannot read it. */
+    fail(path: string): void {
+      failing = path;
     },
     release(): void {
       open();
@@ -82,6 +96,10 @@ function routeGate(daemon: FakeDaemon) {
     },
   };
 }
+
+/** The key of the list of labels, and of the numbers of one variant, for the instances that are active. */
+const LIST_KEY = (loaded: string) => ["catalog.fit", loaded];
+const ANSWER_KEY = (model: string, loaded: string) => ["catalog.fit.model", model, loaded];
 
 /** Renders the Discover tab signed in to a fake daemon. */
 async function renderDiscover(daemon: FakeDaemon) {
@@ -355,9 +373,179 @@ describe("the memory fit on the catalog cards", () => {
     };
     await renderDiscover(daemon);
     const catalog = await findCatalog();
-    await waitFor(() => expect(within(catalog).getAllByRole("button", { name: /^Memory fit Tight$/ })).toHaveLength(1));
-    expect(within(catalog).getAllByRole("button", { name: /^Memory fit Fits$/ })).toHaveLength(1);
+    await waitFor(() =>
+      expect(
+        within(catalog).getByRole("button", { name: "Memory fit Tight for Heron 7B, Q8_0, GGUF" }),
+      ).toBeInTheDocument(),
+    );
+    expect(
+      within(catalog).getByRole("button", { name: "Memory fit Fits for Heron 7B, Q4_K_M, GGUF" }),
+    ).toBeInTheDocument();
     expect(daemon.catalogFitReads).toBe(1);
+  });
+
+  test("each fit button names its model", async () => {
+    const daemon = daemonWith(...FIT_FEATURES);
+    daemon.catalog = catalogWithTwoDownloads();
+    daemon.catalogFit = {
+      models: [
+        { model: FIRST, label: FitLabelFits, unavailable: null },
+        { model: "heron-7b-q8-0", label: FitLabelTight, unavailable: null },
+      ],
+      truncated: false,
+      basis: FitBasisCurrent,
+    };
+    await renderDiscover(daemon);
+    const catalog = await findCatalog();
+    await waitFor(() =>
+      expect(
+        within(catalog).getByRole("button", { name: "Memory fit Fits for Heron 7B, Q4_K_M, GGUF" }),
+      ).toBeInTheDocument(),
+    );
+    expect(
+      within(catalog).getByRole("button", { name: "Memory fit Tight for Heron 7B, Q8_0, GGUF" }),
+    ).toBeInTheDocument();
+  });
+
+  test("a failed read of the labels keeps the section and says that the fit is not known", async () => {
+    const daemon = daemonWith(...FIT_FEATURES);
+    daemon.catalogFit = listWith(FIRST, FitLabelFits);
+    const gate = routeGate(daemon);
+    gate.fail("/api/v1/catalog/fit");
+    await renderDiscover(daemon);
+    const card = firstCard(await findCatalog());
+    await waitFor(() => expect(fitButton(card)).toHaveTextContent("Not known"));
+    await userEvent.setup().click(fitButton(card));
+    expect(within(card).getByText(t("catalog.fit.listFailed"))).toBeInTheDocument();
+    expect(daemon.catalogFitAnswerReads).toEqual([]);
+    await waitFor(() => expect(within(card).getByRole("button", { name: "Download Heron 7B, Q4_K_M, GGUF" })).toBeEnabled());
+  });
+
+  test("a failed read after a good one keeps the section", async () => {
+    const daemon = daemonWith(...FIT_FEATURES);
+    daemon.catalogFit = listWith(FIRST, FitLabelFits);
+    const gate = routeGate(daemon);
+    await renderDiscover(daemon);
+    const card = firstCard(await findCatalog());
+    await waitFor(() => expect(fitButton(card)).toHaveTextContent("Fits"));
+
+    gate.fail("/api/v1/catalog/fit");
+    act(() => {
+      daemon.instances = [fakeInstance({ id: "i-a", state: "ready" })];
+      daemon.publish(TopicFleetInstance, daemon.instances[0]);
+    });
+    await waitFor(() => expect(fitButton(card)).toHaveTextContent("Not known"));
+    expect(within(card).getByRole("button", { name: /^Memory fit Not known/ })).toBeInTheDocument();
+  });
+
+  test("new numbers wait for the label", async () => {
+    const daemon = daemonWith(...FIT_FEATURES);
+    daemon.catalogFit = listWith(FIRST, FitLabelFits);
+    daemon.catalogFitAnswers[FIRST] = answerOf(FIRST, verdictOf(FitLabelFits, { limits: [limitOf("gpu_memory")] }));
+    const gate = routeGate(daemon);
+    await renderDiscover(daemon);
+    const card = firstCard(await findCatalog());
+    await waitFor(() => expect(fitButton(card)).toHaveTextContent("Fits"));
+    await userEvent.setup().click(fitButton(card));
+    expect(await within(card).findByText(GPU_PASSES)).toBeInTheDocument();
+
+    // The list holds. The numbers of the new key answer at once, and wait with the label.
+    daemon.catalogFit = listWith(FIRST, FitLabelTight);
+    daemon.catalogFitAnswers[FIRST] = answerOf(FIRST, verdictOf(FitLabelTight, { limits: [limitOf("disk", { status: "over" })] }));
+    gate.hold("/api/v1/catalog/fit", true);
+    act(() => {
+      daemon.instances = [fakeInstance({ id: "i-a", state: "ready" })];
+      daemon.publish(TopicFleetInstance, daemon.instances[0]);
+    });
+    await waitFor(() => expect(current?.api.queries.getQueryState(ANSWER_KEY(FIRST, "i-a"))?.status).toBe("success"));
+    expect(fitButton(card)).toHaveTextContent("Checking…");
+    expect(within(card).getByText(GPU_PASSES)).toBeInTheDocument();
+    expect(within(card).queryByText("Free disk space: Over")).not.toBeInTheDocument();
+
+    // The list comes back. The new label and the new numbers show together.
+    gate.release();
+    await waitFor(() => expect(fitButton(card)).toHaveTextContent("Tight"));
+    expect(await within(card).findByText("Free disk space: Over")).toBeInTheDocument();
+    expect(within(card).queryByText(GPU_PASSES)).not.toBeInTheDocument();
+  });
+
+  test("a new label waits for the numbers", async () => {
+    const daemon = daemonWith(...FIT_FEATURES);
+    daemon.catalogFit = listWith(FIRST, FitLabelFits);
+    daemon.catalogFitAnswers[FIRST] = answerOf(FIRST, verdictOf(FitLabelFits, { limits: [limitOf("gpu_memory")] }));
+    const gate = routeGate(daemon);
+    await renderDiscover(daemon);
+    const card = firstCard(await findCatalog());
+    await waitFor(() => expect(fitButton(card)).toHaveTextContent("Fits"));
+    await userEvent.setup().click(fitButton(card));
+    expect(await within(card).findByText(GPU_PASSES)).toBeInTheDocument();
+
+    // The numbers hold. The list of the new key answers at once, with a new label.
+    daemon.catalogFit = listWith(FIRST, FitLabelTight);
+    daemon.catalogFitAnswers[FIRST] = answerOf(FIRST, verdictOf(FitLabelTight, { limits: [limitOf("disk", { status: "over" })] }));
+    gate.hold("/api/v1/catalog/fit/", false);
+    act(() => {
+      daemon.instances = [fakeInstance({ id: "i-a", state: "ready" })];
+      daemon.publish(TopicFleetInstance, daemon.instances[0]);
+    });
+    await waitFor(() => expect(current?.api.queries.getQueryState(LIST_KEY("i-a"))?.status).toBe("success"));
+    expect(fitButton(card)).toHaveTextContent("Checking…");
+    expect(within(card).getByText(GPU_PASSES)).toBeInTheDocument();
+
+    // The numbers come back. Both are new.
+    gate.release();
+    await waitFor(() => expect(fitButton(card)).toHaveTextContent("Tight"));
+    expect(await within(card).findByText("Free disk space: Over")).toBeInTheDocument();
+    expect(within(card).queryByText(GPU_PASSES)).not.toBeInTheDocument();
+  });
+
+  test("a second open keeps the label while the numbers are read", async () => {
+    const daemon = daemonWith(...FIT_FEATURES);
+    daemon.catalogFit = listWith(FIRST, FitLabelFits);
+    daemon.catalogFitAnswers[FIRST] = answerOf(FIRST, verdictOf(FitLabelFits, { limits: [limitOf("gpu_memory")] }));
+    const gate = routeGate(daemon);
+    await renderDiscover(daemon);
+    const card = firstCard(await findCatalog());
+    await waitFor(() => expect(fitButton(card)).toHaveTextContent("Fits"));
+    const user = userEvent.setup();
+    await user.click(fitButton(card));
+    expect(await within(card).findByText(GPU_PASSES)).toBeInTheDocument();
+    await user.click(fitButton(card));
+    expect(fitButton(card)).toHaveAttribute("aria-expanded", "false");
+
+    gate.hold("/api/v1/catalog/fit/", false);
+    await user.click(fitButton(card));
+    await waitFor(() => expect(current?.api.queries.getQueryState(ANSWER_KEY(FIRST, ""))?.fetchStatus).toBe("fetching"));
+    expect(fitButton(card)).toHaveTextContent("Fits");
+    gate.release();
+    expect(await within(card).findByText(GPU_PASSES)).toBeInTheDocument();
+  });
+
+  test("an unknown reason shows a sentence, with no name of the code and no Advanced settings", async () => {
+    const daemon = daemonWith(...FIT_FEATURES);
+    daemon.catalogFit = listWith(FIRST, null, "mystery_state");
+    await renderDiscover(daemon);
+    const card = firstCard(await findCatalog());
+    await waitFor(() => expect(fitButton(card)).toHaveTextContent("Not known"));
+    await userEvent.setup().click(fitButton(card));
+    expect(within(card).getByText(t("serve.fit.unknown.line"))).toBeInTheDocument();
+    expect(within(card).queryByText(/mystery/)).not.toBeInTheDocument();
+    expect(within(card).queryByText(/Advanced settings/)).not.toBeInTheDocument();
+  });
+
+  test("an unknown limit shows a sentence and no status", async () => {
+    const daemon = daemonWith(...FIT_FEATURES);
+    daemon.catalogFit = listWith(FIRST, FitLabelTight);
+    daemon.catalogFitAnswers[FIRST] = answerOf(
+      FIRST,
+      verdictOf(FitLabelTight, { limits: [limitOf("mystery_limit" as FitLimit["code"], { status: "tight" })] }),
+    );
+    await renderDiscover(daemon);
+    const card = firstCard(await findCatalog());
+    await waitFor(() => expect(fitButton(card)).toHaveTextContent("Tight"));
+    await userEvent.setup().click(fitButton(card));
+    expect(await within(card).findByText(t("serve.fit.unknown.line"))).toBeInTheDocument();
+    expect(within(card).queryByText(/Not known: Tight/)).not.toBeInTheDocument();
   });
 
   test("reads the labels again after a load and an unload", async () => {
