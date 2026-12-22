@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -290,7 +291,7 @@ func (s *Store) readAgainLocked() {
 		s.log.Info("the record of the engine copies can be read again", "file", s.file.Name())
 	case errors.Is(err, fs.ErrNotExist):
 	case errors.As(err, &damaged):
-		s.log.Warn("the record of the engine copies is damaged, so it was moved aside and starts empty", "file", s.file.Name(), "moved_to", damaged.MovedTo, "error", errors.Unwrap(err))
+		s.log.Warn("the record of the engine copies is damaged, so it was moved aside and starts empty", "file", s.file.Name(), "moved_to", damaged.MovedTo, "error", causeText(err))
 	}
 	probed := s.records
 	s.records = nil
@@ -314,7 +315,7 @@ func (s *Store) readAgainLocked() {
 		s.keep, s.keepSet = nil, false
 	}
 	if err := s.writeLocked(); err != nil {
-		s.log.Warn("save the record of the engine copies after it was read again", "file", s.file.Name(), "error", errors.Unwrap(err))
+		s.log.Warn("save the record of the engine copies after it was read again", "file", s.file.Name(), "error", causeText(err))
 	}
 }
 
@@ -571,4 +572,22 @@ func sameFolder(a, b string) bool {
 		return strings.EqualFold(a, b)
 	}
 	return a == b
+}
+
+// causeText returns the cause of a failed write or read without a path, which
+// a log must not hold. A file error keeps its operation and its cause. Any other
+// error gives the text of its innermost cause.
+func causeText(err error) string {
+	var path *fs.PathError
+	var link *os.LinkError
+	switch {
+	case errors.As(err, &path):
+		return path.Op + ": " + path.Err.Error()
+	case errors.As(err, &link):
+		return link.Op + ": " + link.Err.Error()
+	}
+	for next := errors.Unwrap(err); next != nil; next = errors.Unwrap(err) {
+		err = next
+	}
+	return err.Error()
 }

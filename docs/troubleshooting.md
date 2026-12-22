@@ -150,6 +150,27 @@ Other answers:
 - **`key_scope`** from the gateway: the key has the scope `inference` and cannot start a load. Load
   the model first, or use a key with the scope `inference+models`.
 
+## A process was left running
+
+**Cause.** Spork started again and found a process that it could not prove to be its engine,
+so it did not stop it. The process can still hold GPU memory.
+
+**What to do.**
+
+1. Find the process ID and the program name in the message. `spork ps` shows the message. The
+   **Models** page shows it while no other model is loaded.
+2. Check that the process is the engine:
+   - On Linux, run `ps -o args= -p PID`, where `PID` is the process ID. For Basalt on Linux,
+     the output contains `serve.server`.
+   - On Windows, open the **Details** tab of Task Manager, and read the **Command line**
+     column for the process ID.
+3. End the process:
+   - On Windows, select the process ID in the **Details** tab, and select **End task**.
+   - On Linux, run `kill PID`, where `PID` is the process ID.
+
+The message goes away when the process ends. You can load another model before that, when
+enough memory is free.
+
 ## A model is missing from the list
 
 Spork leaves out a GGUF model that it cannot serve. The daemon log, `logs\daemon.log` in the home

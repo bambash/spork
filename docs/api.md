@@ -211,7 +211,7 @@ where the table says otherwise. The wire types are in
 
 A route of a service that this daemon does not have answers 503 with the code `not_available`.
 
-A route that needs a file that Spork cannot read answers 503 with the code `state_unreadable`. `detail.file` names the file. Nothing changes.
+A change that needs the prep state or the engine records while Spork cannot read that file answers 503 with the code `state_unreadable`. `detail.file` names the file. Nothing changes.
 
 `POST /api/v1/fleet/instances` takes `replace`, the ID of the loaded instance. Spork answers 202 with the state `queued`, waits until the replies end, unloads that model, and loads the new one. `DELETE` on the new ID cancels it.
 
@@ -230,6 +230,15 @@ A queued load that waits longer than 30 minutes fails with the failure code `rep
 | `done` | Spork unloaded the model for this load. |
 
 `started` also stays on a failed load whose unload was not confirmed.
+
+An instance in the state `stopped` has a `failure` only with one of these codes:
+
+| Code | Meaning |
+|---|---|
+| `daemon_restarted` | A new daemon found the engine of an earlier one and stopped it. |
+| `ended_while_away` | The engine ended while no daemon ran, or a process that Spork left running has ended. |
+| `left_running` | A new daemon found a process that it could not prove to be its engine, and left it running. The process can still hold memory. The message names its process ID. It does not block a load. |
+| `stop_failed` | Spork could not confirm that the engine ended. No other model loads until a stop confirms it. |
 
 ### Fields of the usage history
 

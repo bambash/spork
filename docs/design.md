@@ -218,12 +218,12 @@ The daemon tries a read of the state file of the fleet again for about one secon
 another program holds the file. If it still cannot read the file, it does not treat the
 fleet as empty, and it does not start (`state_unreadable`).
 
-No store writes over a file that it could not read. A store that keeps its content in memory
-uses `store.File`. The File refuses a save until a read succeeds, and it tries the read again at
-the next use. While the prep state or the engine records are not read, a change of them answers
-503 `state_unreadable`. A probe of an engine copy stays in memory until the records can be read.
-A damaged file is moved aside as `<name>.unreadable-<UTC time>`. The other stores follow in later
-pull requests.
+In this pull request, the prep state and the engine records never write over a file that they
+could not read. They use `store.File`, which refuses a save until a read succeeds, and it tries
+the read again at the next use. While either file is not read, a change of it answers 503
+`state_unreadable`. A probe of an engine copy stays in memory until the records can be read.
+A damaged file is moved aside as `<stem>.unreadable-<UTC time><ext>`. The other stores follow in
+later pull requests.
 
 A state file of the fleet that was read and is damaged is moved aside
 as `state\fleet.unreadable-<UTC time>.json`, and the instance folders stay until a start
@@ -886,9 +886,13 @@ classified reason and the log tail.
   Linux the boot ID must match too, and the program may then differ, because a launcher
   can replace itself with another program (D91). Without a boot ID, as on Windows, the
   program name must match. With another boot ID, the process of the record ended with the earlier run of the system, so Spork asks and stops nothing and shows the instance as stopped (D91). The question to the port comes after the identity check. A
-  process whose identity does not match is left alone. When such a process still runs
-  under the saved identity, the instance says that it was left running. A proven engine
-  that fails a later check is stopped. Idle unload counts from
+  process whose identity does not match is left alone. When a process of the record still
+  runs and is not proven, the instance ends with the code `left_running`. Its message gives
+  the process ID, the program name and the way to end it. On Linux, a stop of a recorded
+  process needs a known and equal boot ID, and Spork signals no process on its ID and start
+  time alone. The fleet waits for the end of a left process and then removes the warning. A
+  left process does not keep the place. A take-over on Linux without a boot ID saves the one
+  of now. A proven engine that fails a later check is stopped. Idle unload counts from
   the take-over at the earliest.
 - **Engine groups** (D81): every engine starts in a group of its own, a job object on
   Windows and the process group of its first process on Linux. When the first process
@@ -899,7 +903,8 @@ classified reason and the log tail.
   ready, at a take-over, and when the daemon closes. When the first process ended while no
   daemon ran, the next daemon ends each recorded process that still runs. It signals a
   process only when the process ID and the creation time match. On Linux the boot ID must
-  also be known and equal. Every other process is left alone, and the log says so.
+  also be known and equal. Every other process is left alone, the instance ends with
+  `left_running`, and the log says so.
 - A failed start is classified (out of memory, missing library, bad setting, port in
   use, crash) and the user gets the next step, not only the log. The fleet stores an advice
   with the failure: the cause, the next step, one action, and the indexes of the log lines
@@ -1226,4 +1231,5 @@ edit old rows; supersede them.
 | D109 | 2026-12-22 | Adds to D98. Undo gives only the rights that the file had before the setup and still has. A file that is owner only as Spork left it gets the first rights back. Undo gives owner-only rights to a file whose restored content has a value in the key field of the tool, or a gateway key anywhere, whatever the record says. A value that the person had in that field before the setup also keeps the file owner only. | A user or a tool can change the rights after the setup. Too closed is safe, too open is not. |
 | D110 | 2026-12-22 | The daemon refuses to start with `state_unreadable` when the state file of the fleet exists and cannot be read. It moves, removes and saves nothing. A damaged file is moved aside, and that start removes no instance folder. | A held file can name an engine that runs. An empty fleet would forget that engine, start a second one beside it, and overwrite the record. A closed fleet would need an unknown state in every service that asks what is loaded. |
 | D111 | 2026-12-22 | The gateway holds a request body once, as a list of chunks that one budget of 256 MiB charges for all requests together. The scan reads the `model` and `stream` fields from the chunks and copies no text longer than 4 KiB. A chunk goes back to the budget when the gateway has sent it to the engine, and the rest goes back when the request ends. A request that does not fit gets 503 with `gateway_busy` at once and does not wait. | A body that is read into one buffer and decoded again copies a prompt about three times. A limit for each request does not bound the memory of many requests. A wait for free budget holds connections, and requests can wait for each other. |
-| D114 | 2026-12-22 | Adds to D110. A file that was not read is unknown, and no store writes over it. The daemon starts without it: a store refuses a change, or keeps new entries in memory and joins them later. Only the state file of the fleet stops a start. Rejected: a refused start for every store, and a save under a new name. | A held file is a passing state. A usage file must not keep a person out of a model. |
+| D113 | 2026-12-22 | Adds to D91 and D95. A recorded process that Spork cannot prove is left alone, and its instance ends with the code `left_running`. On Linux, every stop of a recorded process needs a known and equal boot ID. A take-over without one saves the boot ID of now. | A record of an earlier build has no boot ID, and a process that goes on is a smaller fault than the end of a process of another program. |
+| D114 | 2026-12-22 | Adds to D110. A file that was not read is unknown, and no store writes over it. The daemon starts without it: a store refuses a change, or keeps new entries in memory and joins them later. This decision adds no other file that stops a start; the state file of the fleet still does. Rejected: a refused start for every store, and a save under a new name. | A held file is a passing state. A usage file must not keep a person out of a model. |

@@ -375,13 +375,13 @@ func (s *Service) readAgainLocked() {
 	case errors.Is(err, fs.ErrNotExist):
 		st = stateFile{}
 	case errors.As(err, &damaged):
-		s.opts.Logger.Warn("the prep state is damaged, so it was moved aside and starts empty", "file", s.file.Name(), "moved_to", damaged.MovedTo)
+		s.opts.Logger.Warn("the prep state is damaged, so it was moved aside and starts empty", "file", s.file.Name(), "moved_to", damaged.MovedTo, "error", causeText(err))
 		st = stateFile{}
 	}
 	ctx, cancel := context.WithTimeout(s.life, lateSettle)
 	defer cancel()
 	if err := s.settleAll(ctx, st); err != nil {
-		s.opts.Logger.Warn("save the prep state after it was read again", "file", s.file.Name(), "error", errors.Unwrap(err))
+		s.opts.Logger.Warn("save the prep state after it was read again", "file", s.file.Name(), "error", causeText(err))
 	}
 }
 
@@ -1305,4 +1305,22 @@ func (s *Service) removeLinkProbes(dir string) {
 			s.opts.Logger.Warn("remove a leftover of the link probe", "error", err)
 		}
 	}
+}
+
+// causeText returns the cause of a failed write or read without a path, which
+// a log must not hold. A file error keeps its operation and its cause. Any other
+// error gives the text of its innermost cause.
+func causeText(err error) string {
+	var path *fs.PathError
+	var link *os.LinkError
+	switch {
+	case errors.As(err, &path):
+		return path.Op + ": " + path.Err.Error()
+	case errors.As(err, &link):
+		return link.Op + ": " + link.Err.Error()
+	}
+	for next := errors.Unwrap(err); next != nil; next = errors.Unwrap(err) {
+		err = next
+	}
+	return err.Error()
 }

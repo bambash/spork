@@ -1,6 +1,7 @@
 package prep
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io/fs"
@@ -281,17 +282,25 @@ func TestRecoverKeepsAStateFileItCannotRead(t *testing.T) {
 // file before it takes the slot, and no file is made.
 func TestAStartIsRefusedWhileTheStateIsUnknown(t *testing.T) {
 	h := newHarness(t, nil, nil)
-	if err := saveStateAt(filepath.Join(h.home, "state", "prep.json"), stateFile{}); err != nil {
+	path := filepath.Join(h.home, "state", "prep.json")
+	if err := saveStateAt(path, stateFile{}); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
 		t.Fatal(err)
 	}
 	hold := holdStateFile(h)
 	hold.held = true
 	_ = h.svc.Recover(context.Background())
 
-	_, err := h.svc.Start(context.Background(), h.request())
+	_, err = h.svc.Start(context.Background(), h.request())
 	var unread *store.NotReadError
 	if !errors.As(err, &unread) {
 		t.Fatalf("Start of a job while the state is unknown = %v, want a *store.NotReadError", err)
+	}
+	if after, _ := os.ReadFile(path); !bytes.Equal(after, before) {
+		t.Error("the state file changed while the state was unknown")
 	}
 	if busy, job := h.svc.Running(); busy {
 		t.Errorf("the slot is taken by %s after the refusal", job)

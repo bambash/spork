@@ -145,6 +145,12 @@ func (f *foundInstalls) Installation(ctx context.Context, id engine.ID) (engine.
 	if !ok {
 		return engine.Installation{}, engine.Capabilities{}, fmt.Errorf("find a copy of the engine %q: no folder holds a copy that can run: %w", id, fleet.ErrNotInstalled)
 	}
+	// While the records are unknown, the search did not know the default
+	// copy. Such a copy is not kept, so the next start searches again, with
+	// the default, once the records can be read.
+	if f.records.Known() != nil {
+		return in.Installation, in.Capabilities, nil
+	}
 	f.found[id] = in
 	f.keep(id, in)
 	return in.Installation, in.Capabilities, nil
@@ -404,6 +410,10 @@ func (f *foundInstalls) adopt(ctx context.Context, dirs []string) error {
 func (f *foundInstalls) check(ctx context.Context, id engine.ID, copyID string) (enginemgr.Record, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	// A copy that no probe holds yet is not known while the records are unread.
+	if err := f.records.Known(); err != nil {
+		return enginemgr.Record{}, false, err
+	}
 	r, ok := f.recordLocked(id, copyID)
 	adapter := f.adapterOf(id)
 	if !ok || adapter == nil {
@@ -438,6 +448,10 @@ func (f *foundInstalls) check(ctx context.Context, id engine.ID, copyID string) 
 func (f *foundInstalls) setDefault(id engine.ID, copyID string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	// A copy that no probe holds yet is not known while the records are unread.
+	if err := f.records.Known(); err != nil {
+		return err
+	}
 	r, ok := f.recordLocked(id, copyID)
 	if !ok {
 		return copyNotFound(id, copyID)

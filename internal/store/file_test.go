@@ -1,7 +1,9 @@
 package store
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -289,6 +291,71 @@ func TestFileKeepsADamagedFileItCannotMove(t *testing.T) {
 	}
 	if after, _ := os.ReadFile(f.Path()); string(after) != string(before) {
 		t.Error("the damaged file changed")
+	}
+}
+
+// TestFileTooLargeIsDamagedWithoutARead: with the system reader, a file one byte
+// over the limit is moved aside by its size, and its content is never read.
+func TestFileTooLargeIsDamagedWithoutARead(t *testing.T) {
+	clock := &testClock{now: time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)}
+	dir := filepath.Join(t.TempDir(), "state")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const limit = 16
+	path := filepath.Join(dir, "prep.json")
+	if err := os.WriteFile(path, bytes.Repeat([]byte("x"), limit+1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := NewFile(path, FileOptions{Damaged: MoveDamagedAside, MaxBytes: limit, Now: clock.Now})
+	reads := 0
+	f.ops.readFile = func(string) ([]byte, error) {
+		reads++
+		return nil, errors.New("the reader must not run for a file over the limit")
+	}
+	var de *DamagedError
+	if err := f.Read(func([]byte) error { return nil }); !errors.As(err, &de) {
+		t.Fatalf("Read of a file over the limit = %v, want a *DamagedError", err)
+	}
+	if reads != 0 {
+		t.Errorf("the file was read %d times, want none", reads)
+	}
+	if de.MovedTo == "" {
+		t.Error("the file over the limit was not moved aside")
+	}
+	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the file is still in place: %v", err)
+	}
+}
+
+// TestAFileIsKeptWhenEveryAsideNameIsTaken: when the names of one second are all
+// taken, a damaged file is not moved over one of them. It counts as not read.
+func TestAFileIsKeptWhenEveryAsideNameIsTaken(t *testing.T) {
+	clock := &testClock{now: time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)}
+	h := &heldFile{}
+	f, _ := newTestFile(t, FileOptions{}, clock, h)
+	stamp := clock.now.UTC().Format(unreadableStamp)
+	taken := []string{"prep.unreadable-" + stamp + ".json"}
+	for i := 2; i <= asideNames; i++ {
+		taken = append(taken, fmt.Sprintf("prep.unreadable-%s-%d.json", stamp, i))
+	}
+	for _, name := range taken {
+		writeTestFile(t, &File{path: filepath.Join(filepath.Dir(f.Path()), name)}, "earlier")
+	}
+	writeTestFile(t, f, "bad")
+	before, _ := os.ReadFile(f.Path())
+
+	var nr *NotReadError
+	if err := f.Read(func([]byte) error { return errors.New("bad") }); !errors.As(err, &nr) {
+		t.Fatalf("Read with every aside name taken = %v, want a *NotReadError", err)
+	}
+	if after, _ := os.ReadFile(f.Path()); string(after) != string(before) {
+		t.Error("the damaged file changed")
+	}
+	for _, name := range taken {
+		if data, _ := os.ReadFile(filepath.Join(filepath.Dir(f.Path()), name)); string(data) != "earlier" {
+			t.Errorf("the file moved aside before, %s, was written over", name)
+		}
 	}
 }
 

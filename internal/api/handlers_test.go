@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -17,10 +19,13 @@ import (
 // read refused answers 503 with the code and the name of the file. The body holds
 // no path of the home folder.
 func TestWriteFailureNamesAFileThatWasNotRead(t *testing.T) {
+	// The home folder is in the path of the cause and in the text of the wrapping
+	// error, so the body would hold it if the mapping copied either.
 	home := t.TempDir()
-	cause := &store.NotReadError{File: `state\prep.json`, Err: errors.New("held by another program")}
+	path := filepath.Join(home, "state", "prep.json")
+	cause := &store.NotReadError{File: `state\prep.json`, Err: &fs.PathError{Op: "open", Path: path, Err: errors.New("held by another program")}}
 	rec := httptest.NewRecorder()
-	writeFailure(rec, fmt.Errorf("write the prep state: %w", cause), "The prep state could not be saved.")
+	writeFailure(rec, fmt.Errorf("write the prep state at %s: %w", path, cause), "The prep state could not be saved.")
 
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusServiceUnavailable)

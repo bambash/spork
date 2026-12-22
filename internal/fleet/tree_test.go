@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -420,6 +421,15 @@ func TestRecordedProcessesAreLeftAloneWithoutAProof(t *testing.T) {
 			}
 			if !strings.Contains(h.logs.String(), "without an equal boot ID") {
 				t.Errorf("the log = %q, want the warning about the proof", h.logs.String())
+			}
+			failure := wantFailure(t, h.get(record.Instance.ID), apitypes.FailureLeftRunning, engine.ExitUnknown)
+			for _, pid := range []int{c1.PID, c2.PID} {
+				if !strings.Contains(failure.Message, strconv.Itoa(pid)) {
+					t.Errorf("message = %q, want the process %d in it", failure.Message, pid)
+				}
+			}
+			if tree := h.savedState().Instances[0].Tree; len(tree) != 2 {
+				t.Errorf("the saved tree = %+v, want both recorded processes", tree)
 			}
 		})
 	}

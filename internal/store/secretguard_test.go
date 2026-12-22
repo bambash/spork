@@ -67,8 +67,10 @@ type rawWriter struct {
 	value bool   // the function is used as a value and not called
 	line  int
 	// guarded is set for a store write that is inside a function literal
-	// that is an argument of a call of Save or Replace of a File. Only such a
-	// write runs when the content is settled.
+	// that is an argument of a call of Save of a File. Save calls its write
+	// only when the content is settled. A write in Replace is not guarded:
+	// Replace runs whatever the state, so its caller needs an unguardedWriters
+	// entry with its reason.
 	guarded bool
 }
 
@@ -475,8 +477,11 @@ var storeNoWrites = map[string]bool{
 }
 
 // guardedSpans returns the position spans of the function literals that are
-// an argument of a call of Save or Replace. A write in such a span is guarded:
-// File calls the write only when the content is settled.
+// an argument of a call of Save. A write in such a span is guarded: File calls
+// the write only when the content is settled. The match is by the method name
+// only. The guard does not type-check the file, so a method named Save of
+// another type counts too; such a call needs an unguardedWriters entry or a
+// rename. A call of Replace is not a guard.
 func guardedSpans(file *ast.File) [][2]token.Pos {
 	var spans [][2]token.Pos
 	ast.Inspect(file, func(n ast.Node) bool {
@@ -485,7 +490,7 @@ func guardedSpans(file *ast.File) [][2]token.Pos {
 			return true
 		}
 		sel, ok := c.Fun.(*ast.SelectorExpr)
-		if !ok || (sel.Sel.Name != "Save" && sel.Sel.Name != "Replace") {
+		if !ok || sel.Sel.Name != "Save" {
 			return true
 		}
 		for _, arg := range c.Args {
@@ -606,6 +611,10 @@ func save(file *store.File, v int) error {
 func leak(path string, v int) error {
 	return store.WriteJSON(path, v, 0o600)
 }
+
+func drop(file *store.File) error {
+	return file.Replace(func(path string) error { return store.WriteJSON(path, nil, 0o600) })
+}
 `
 	const file = "internal/prep/state.go"
 	root := plantRepo(t, map[string]string{file: src})
@@ -619,9 +628,10 @@ func leak(path string, v int) error {
 		unguards map[string]string
 		want     int
 	}{
-		{"no entry", map[string]string{}, 1},
-		{"an entry for the unguarded write", map[string]string{file + " leak": "test fixture"}, 0},
-		{"an entry for the guarded write", map[string]string{file + " save": "test fixture"}, 2},
+		{"no entry", map[string]string{}, 2},
+		{"an entry for the unguarded write", map[string]string{file + " leak": "test fixture"}, 1},
+		{"entries for both unguarded writes", map[string]string{file + " leak": "test fixture", file + " drop": "test fixture"}, 0},
+		{"an entry for the guarded write", map[string]string{file + " save": "test fixture", file + " leak": "test fixture", file + " drop": "test fixture"}, 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

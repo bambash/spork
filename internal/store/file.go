@@ -252,8 +252,11 @@ func (f *File) damaged(wait bool, cause error) (bool, error) {
 		f.unread = nil
 		return true, &DamagedError{File: f.Name(), Err: cause}
 	}
-	aside := f.asidePath()
-	var err error
+	aside, err := f.asidePath()
+	if err != nil {
+		f.unread = &NotReadError{File: f.Name(), Err: errors.Join(cause, err)}
+		return false, f.unread
+	}
 	if wait {
 		err = retryHeld(f.ops, func() error { return f.ops.rename(f.path, aside) })
 	} else {
@@ -267,23 +270,32 @@ func (f *File) damaged(wait bool, cause error) (bool, error) {
 	return true, &DamagedError{File: f.Name(), MovedTo: filepath.Base(aside), Err: cause}
 }
 
+// asideNames is how many names a damaged file can take in one second: the
+// plain name and a counter from 2 to 99. A file that finds all of them taken
+// is not moved, so no earlier file aside is written over.
+const asideNames = 99
+
 // asidePath returns the name that a damaged file is moved to: the stem, the
 // mark of the move and the UTC time, then the extension. When that name is
-// taken, the time has a counter.
-func (f *File) asidePath() string {
+// taken, the time has a counter. It fails when every name of the second is
+// taken.
+func (f *File) asidePath() (string, error) {
 	dir := filepath.Dir(f.path)
 	base := filepath.Base(f.path)
 	ext := filepath.Ext(base)
 	stem := strings.TrimSuffix(base, ext)
 	stamp := f.ops.now().UTC().Format(unreadableStamp)
 	name := stem + ".unreadable-" + stamp + ext
-	for i := 2; ; i++ {
-		candidate := filepath.Join(dir, name)
-		if _, err := os.Stat(candidate); errors.Is(err, fs.ErrNotExist) || i > 99 {
-			return candidate
+	for i := 1; i <= asideNames; i++ {
+		if i > 1 {
+			name = fmt.Sprintf("%s.unreadable-%s-%d%s", stem, stamp, i, ext)
 		}
-		name = fmt.Sprintf("%s.unreadable-%s-%d%s", stem, stamp, i, ext)
+		candidate := filepath.Join(dir, name)
+		if _, err := os.Stat(candidate); errors.Is(err, fs.ErrNotExist) {
+			return candidate, nil
+		}
 	}
+	return "", fmt.Errorf("every name of the file moved aside in %s is taken", stamp)
 }
 
 // strippedCause returns the cause of a failed read or rename without the
