@@ -13,13 +13,15 @@ export interface UnloadDialogProps {
   /** Stops the instance. The caller closes the dialog. */
   readonly onUnload: () => void;
   readonly onClose: () => void;
+  /** The name of the model that a queued load loads after this unload, or null when no load waits for it. */
+  readonly loadsNext?: string | null;
 }
 
 /**
  * The question before an unload while requests run. The focus starts on
  * **Keep it loaded**, so a stray Enter keeps the model.
  */
-export function UnloadDialog({ instance, onUnload, onClose }: UnloadDialogProps) {
+export function UnloadDialog({ instance, onUnload, onClose, loadsNext = null }: UnloadDialogProps) {
   const t = useT();
   const keep = useRef<HTMLButtonElement>(null);
   const count = instance.in_flight;
@@ -46,6 +48,7 @@ export function UnloadDialog({ instance, onUnload, onClose }: UnloadDialogProps)
           ? t("models.unload.body.one")
           : t("models.unload.body.other", { count: formatAmount(count) })}
       </p>
+      {loadsNext === null ? null : <p>{t("models.unload.loadsNext", { model: loadsNext })}</p>}
     </Dialog>
   );
 }

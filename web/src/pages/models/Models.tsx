@@ -45,6 +45,7 @@ import {
   isActive,
   isDraft,
   isNotAvailable,
+  readyInstance,
   lastAutoUnload,
   lastComeback,
   useFleet,
@@ -59,13 +60,14 @@ import { messageOf } from "../serve/messages";
 import { FailureAdvice } from "../serve/FailureAdvice";
 import type { StartOptions } from "../serve/settings";
 import { UnloadRules } from "../serve/UnloadRules";
-import { replacedBy, useModelLoad } from "../serve/swap";
+import { replacedNoteOf, useModelLoad } from "../serve/swap";
 import { DeleteDialog, RemainingPaths } from "./DeleteModel";
 import { EngineLog } from "./EngineLog";
 import { Folders } from "./Folders";
 import { ModelPanel, failureText, shownView } from "./ModelPanel";
 import { ModelTable, type PanelView } from "./ModelTable";
 import { RunningSection, comebackText, unloadedText } from "./RunningModel";
+import { PinnedDialog } from "./PinnedDialog";
 import { UnloadDialog } from "./UnloadDialog";
 import { usePrep, usePrepTopics } from "./prep/prepData";
 import { PrepSection } from "./prep/PrepSection";
@@ -202,8 +204,6 @@ export function Models() {
   const [started, setStarted] = useState<{ readonly name: string; readonly id: string } | null>(null);
   /** What the form of the open panel holds: the options it would send, and whether a field changed. */
   const [form, setForm] = useState<{ readonly id: string; readonly options: StartOptions | null; readonly changed: boolean } | null>(null);
-  /** The model whose load stopped because its engine does not work while another model is loaded, or null. */
-  const [engineNotice, setEngineNotice] = useState<{ readonly key: "models.load.engineDown" | "models.load.engineUnknown"; readonly model: string } | null>(null);
   /** The model whose delete dialog is open. */
   const [deleting, setDeleting] = useState<Model | null>(null);
   // The page runs the delete, not the dialog: a dialog that closes while the
@@ -272,7 +272,8 @@ export function Models() {
   const shownPanel = panel !== null && all.some((model) => model.id === panel.id) ? panel : null;
   const anyActive = fleet.data?.instances.some(isActive) ?? false;
   // The running instance, the automatic unloads and reloads, and the rules that Spork unloads by.
-  const current = fleet.data ? currentInstance(fleet.data.instances) : null;
+  // A queued load is the newest instance, so the model that runs is read first: it stays on show during a wait.
+  const current = fleet.data ? (readyInstance(fleet.data.instances) ?? currentInstance(fleet.data.instances)) : null;
   const unloaded = fleet.data ? lastAutoUnload(fleet.data.instances) : null;
   const comeback = fleet.data ? lastComeback(fleet.data.instances) : null;
   const policy = useFleetPolicy();
@@ -387,26 +388,9 @@ export function Models() {
     if (load.pending !== null) {
       return;
     }
-    // A swap unloads the loaded model, so it needs an engine that is known to work for the new model.
-    // While the engines are unread, or their read failed, nothing is unloaded.
-    if (replacedBy(instances, model.id) !== null) {
-      const working = (engines.data?.engines ?? []).some(
-        (entry) => entry.id === model.engine && entry.state === EngineStateWorking,
-      );
-      if (engines.data === undefined) {
-        setEngineNotice({ key: "models.load.engineUnknown", model: model.name });
-        setPanel({ id: model.id, view: "settings" });
-        return;
-      }
-      if (!working) {
-        setEngineNotice({ key: "models.load.engineDown", model: model.name });
-        setPanel({ id: model.id, view: "settings" });
-        return;
-      }
-    }
+    // The daemon refuses a load that cannot go on before it unloads anything. So the page sends the request as it is.
     unload.reset();
     setStarted(null);
-    setEngineNotice(null);
     // The panel of the model closes once the daemon has accepted the load: a refusal keeps the edits.
     // Only the panel that was open at the press closes. A panel that opened during the wait stays with its
     // edits, this model's or another's.
@@ -513,6 +497,10 @@ export function Models() {
     if (load.pending?.model === model.id) {
       return t("models.delete.loading");
     }
+    // A queued load of this model has no process yet: deleting the model would make the load fail.
+    if (instances.some((instance) => instance.model === model.id && instance.state === InstanceQueued)) {
+      return t("models.delete.loading");
+    }
     if (isLoaded(instances, model.id)) {
       return t("models.delete.unloadFirst");
     }
@@ -567,6 +555,11 @@ export function Models() {
       announcement = t("serve.failed.load");
     }
   }
+  // The note of the last cancel is read from the list as it is now: it goes when the list no longer supports it.
+  const cancelled = load.cancelled;
+  const cancelledNow = cancelled === null ? undefined : instances.find((instance) => instance.id === cancelled.id);
+  const liveReplaces = cancelledNow?.replaces ?? cancelled?.replaces;
+  const cancelNote = liveReplaces === undefined ? null : replacedNoteOf(t, liveReplaces, instances);
   // One place shows the reason of a failed load: the settings of its model in the panel, else this notice.
   const failureInPanel =
     load.failed !== null &&
@@ -724,9 +717,9 @@ export function Models() {
           kind="failure"
           live
           onDismiss={() => load.dismiss()}
-          title={failureText(t, load.failed).title}
+          title={failureText(t, load.failed, instances).title}
         >
-          {failureText(t, load.failed).body}
+          {failureText(t, load.failed, instances).body}
         </Notice>
       ) : null;
     body = (
@@ -755,18 +748,16 @@ export function Models() {
         {servable !== undefined && servable.length === 0 && all.some(isDraft) ? (
           <p className={styles.quiet}>{t("serve.models.onlyDrafts")}</p>
         ) : null}
-        {load.pending !== null ? <p className={styles.quiet}>{t("models.load.keepOpen")}</p> : null}
         <p className="visually-hidden" aria-live="polite">
           {announcement}
         </p>
-        {engineNotice !== null ? (
-          <Notice
-            kind="caution"
-            live
-            title={t(engineNotice.key, { model: engineNotice.model })}
-            actions={<Link href="/engines">{t("action.openEngines")}</Link>}
-            onDismiss={() => setEngineNotice(null)}
-          />
+        {cancelNote !== null ? (
+          <Notice kind="caution" live title={cancelNote} onDismiss={() => load.dismissCancel()} />
+        ) : null}
+        {load.cancelFailed !== null ? (
+          <Notice kind="failure" live title={t("models.load.cancelFailed")} onDismiss={() => load.dismissCancel()}>
+            {messageOf(t, load.cancelFailed)}
+          </Notice>
         ) : null}
         {failedNotice}
         {cancelAction.isError ? (
@@ -820,6 +811,7 @@ export function Models() {
           <ModelPanel
             key={openModel.id}
             model={openModel}
+            instances={instances}
             view={shownPanel.view}
             onView={(view) => {
               setForm(null);
@@ -911,9 +903,13 @@ export function Models() {
           }}
         />
       ) : null}
+      {load.pinned !== null ? (
+        <PinnedDialog name={load.pinned.replaces?.name ?? ""} onReplace={() => load.confirmPinned()} onClose={() => load.dismiss()} />
+      ) : null}
       {asking !== null ? (
         <UnloadDialog
           instance={asking}
+          loadsNext={instances.find((instance) => instance.state === InstanceQueued && instance.replaces?.instance === asking.id)?.model_name ?? null}
           onUnload={() => {
             const instance = asking;
             setAsking(null);
