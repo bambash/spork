@@ -33,6 +33,11 @@ type ChatRequest struct {
 	Stream bool `json:"stream"`
 	// StreamOptions can be left out.
 	StreamOptions *ChatStreamOptions `json:"stream_options,omitempty"`
+	// Temperature is left out when the model chooses it.
+	Temperature *float64 `json:"temperature,omitempty"`
+	// MaxTokens is the longest reply in tokens. It is left out when the
+	// model chooses it.
+	MaxTokens *int `json:"max_tokens,omitempty"`
 }
 
 // ChatDelta is the new part of the reply in one ChatChunk.
