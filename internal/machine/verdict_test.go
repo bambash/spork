@@ -222,3 +222,17 @@ func TestJudgeOnLinux(t *testing.T) {
 		})
 	}
 }
+
+// TestJudgeReadsTheArchitectureOfTheProfile checks the call that Read makes:
+// judge takes the architecture from the profile. A judge that drops it gives
+// VerdictNotSpark here.
+func TestJudgeReadsTheArchitectureOfTheProfile(t *testing.T) {
+	profile := Profile{
+		Architecture:  ArchAMD64,
+		WindowsAbsent: &Absent{Code: AbsentNotSupported, Message: "Example."},
+		GPU:           &GPU{Index: 0, Name: "NVIDIA GeForce RTX 5080", DriverVersion: "590.10", MemoryShareBytes: 16 * gib},
+	}
+	if got := judge("linux", profile); got.Kind != VerdictRTXLinux {
+		t.Errorf("Kind = %q, want %q (%s)", got.Kind, VerdictRTXLinux, got.Reason)
+	}
+}

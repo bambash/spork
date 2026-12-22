@@ -118,8 +118,8 @@ func machineIdentity(profile *profileSource, linux bool) Check {
 				r.Status, r.Summary = apitypes.DoctorInfo, "This is an RTX Spark, on a device that Spork is not tested on yet."
 				r.Explanation += " Spork runs the same. The field notes were measured on another device, so a number in a finding may not fit this one."
 			case machine.VerdictRTXLinux:
-				r.Status, r.Summary = apitypes.DoctorInfo, "This is a Linux machine with an NVIDIA RTX GPU. Spork runs Basalt on it."
-				r.Explanation += " It is not an RTX Spark, so the checks for an RTX Spark are skipped. Basalt is the only engine that Spork installs on Linux."
+				r.Status, r.Summary = apitypes.DoctorInfo, "This is a Linux machine with an NVIDIA RTX GPU."
+				r.Explanation += " It is not an RTX Spark, so the checks for an RTX Spark are skipped. Basalt needs a Blackwell GPU there. Basalt is the only engine that Spork installs on Linux."
 			case machine.VerdictNotSpark:
 				r.Status, r.Summary = apitypes.DoctorWarn, "This machine is not an RTX Spark."
 				r.Explanation += " Spork is made for the RTX Spark. It runs here, but the memory, driver and runtime checks do not apply, and Spork makes no promise about this machine."

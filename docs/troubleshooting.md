@@ -35,13 +35,14 @@ ones.
 | `stores-readable` | Spork moved a damaged file aside, such as `state\notifications.unreadable-<UTC time>.json`. | Spork started that list again from empty. Delete the file that is named when you do not need it. |
 | `engine-dirs-access` | Another account can change files in a folder of `engines.dirs`. | Change the access rights of the folder, or remove it from `engines.dirs`. Spork does not change it. |
 | `device.wifi` | A network adapter reports a problem. | Restart Windows. On the reference machine the Wi-Fi adapter can stop after many standby cycles. |
-| `machine.identity` | Information: a Linux x86-64 machine with an NVIDIA RTX GPU. | Nothing. Spork runs Basalt on it. The checks for an RTX Spark are skipped. |
+| `machine.identity` | Information: a Linux x86-64 machine with an NVIDIA RTX GPU. | Nothing. Basalt needs a Blackwell GPU on this machine. The checks for an RTX Spark are skipped. |
 | `machine.identity` | Warning: the machine is not an RTX Spark, or Spork cannot tell. | On Linux x86-64, check that `nvidia-smi` lists your RTX GPU. On another machine, the checks for an RTX Spark are skipped. |
 | `engine.basalt` | No engine is installed. | Open the **Engines** tab of the **Models** page and install Basalt. |
 | `engine.basalt` | No engine can run. | Open the **Engines** tab and install the engine again. |
 | `engine.basalt`, `engine.llamacpp`, `engine.vllm` | `<Name> <version> cannot run: <file> is missing.` The file is a library, such as `cublas64_13.dll`. | Open the **Engines** tab and install the engine again. The install puts the missing libraries beside the program. |
 | `engine.basalt`, `engine.llamacpp`, `engine.vllm` | `<Name> <version> cannot run.` | Open the **Engines** tab and install the engine again. |
-| `engine.basalt`, `engine.llamacpp`, `engine.vllm` | `<Name> <version> is installed, and the NVIDIA driver <version> is older than R616, or than R580 on Linux.` | Install the newest driver for your device from the NVIDIA app or from the maker of the device, then restart the machine. |
+| `engine.basalt`, `engine.llamacpp`, `engine.vllm` | `<Name> <version> is installed, and the NVIDIA driver <version> is older than R616.` | Install the newest driver for your device from the NVIDIA app or from the maker of the device, then restart Windows. |
+| `engine.basalt` | `<Name> <version> is installed, and the NVIDIA driver <version> is older than R580.` | Install a newer driver from your distribution or from NVIDIA, then restart the machine. Under WSL2, update the driver on Windows. |
 | `engine.basalt`, `engine.llamacpp`, `engine.vllm` | `<Name> <version> can run. Version <version> is available.` | Information. Open the **Engines** tab to install the update. |
 
 On Linux, Doctor leaves out `memory.pagefile`, `env.wsl`, `env.ports`, `device.wifi`, `runtime.vcredist` and `runtime.webview2`.

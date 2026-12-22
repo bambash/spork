@@ -343,7 +343,7 @@ func rtxLinuxProfile() machine.Profile {
 // information, the title of Linux, and no row about Windows.
 func TestMachineIdentityOnRTXLinux(t *testing.T) {
 	r := machineIdentity(fixedProfile(rtxLinuxProfile()), true).Run(context.Background())
-	if r.Status != apitypes.DoctorInfo || r.Summary != "This is a Linux machine with an NVIDIA RTX GPU. Spork runs Basalt on it." {
+	if r.Status != apitypes.DoctorInfo || r.Summary != "This is a Linux machine with an NVIDIA RTX GPU." {
 		t.Errorf("result = %s %q, want info about a Linux machine with an RTX GPU", r.Status, r.Summary)
 	}
 	if len(r.Evidence) != 2 || r.Evidence[0].Label != "device" || r.Evidence[1].Label != "gpu" {
@@ -389,5 +389,15 @@ func TestRTXLinuxGetsGradeA(t *testing.T) {
 				t.Errorf("grade %s with deductions %v, want A with none", report.Grade, report.Deductions)
 			}
 		})
+	}
+}
+
+// TestOnlyOnSparkSkipsRTXLinuxAsNotAnSpark checks the text of the skip on Linux
+// with an RTX GPU. Without the verdict in the case, the text says that Spork
+// cannot tell, which is not true of this machine.
+func TestOnlyOnSparkSkipsRTXLinuxAsNotAnSpark(t *testing.T) {
+	r, skipped := onlyOnSpark(rtxLinuxProfile(), nil)
+	if !skipped || r.Summary != "This check is for an RTX Spark, and this machine is not one." {
+		t.Errorf("skipped = %t, summary = %q; want the skip for a machine that is not an RTX Spark", skipped, r.Summary)
 	}
 }

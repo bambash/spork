@@ -379,7 +379,7 @@ const (
 //
 // The verdict is information for the workbench and for Doctor. It switches
 // nothing off: Spork runs on a machine that is not an RTX Spark, and makes
-// no promise about it, except Basalt on `rtx_linux`.
+// no promise about it. Basalt on `rtx_linux` needs a Blackwell GPU.
 type MachineVerdict struct {
 	// Kind is the verdict.
 	Kind MachineVerdictKind `json:"kind"`
@@ -403,7 +403,7 @@ const (
 	// list of confirmed devices. A check or a rule of Spork may not fit it.
 	MachineVerdictSparkUntested MachineVerdictKind = "spark_untested"
 	// MachineVerdictRTXLinux: Linux on x86-64 with an NVIDIA RTX GPU. It is
-	// not an RTX Spark. Spork runs Basalt there.
+	// not an RTX Spark. Basalt there needs a Blackwell GPU.
 	MachineVerdictRTXLinux MachineVerdictKind = "rtx_linux"
 	// MachineVerdictNotSpark: Spork read the facts, and they say that this is
 	// not an RTX Spark.
