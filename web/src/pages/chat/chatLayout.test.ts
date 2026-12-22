@@ -73,8 +73,9 @@ describe("chat layout style sheets", () => {
     expect(ruleOf(pageCss, ".bare .titles")).toMatch(/display:\s*contents;/);
   });
 
-  test("the box can shrink below a long model name, so send stays in the window", () => {
+  test("the box and its row can shrink below a long model name, so send stays in the window", () => {
     expect(ruleOf(textAreaCss, ".boxed")).toMatch(/min-width:\s*0;/);
+    expect(ruleOf(textAreaCss, ".bar")).toMatch(/min-width:\s*0;/);
   });
 
   test("the model list has one column as wide as the panel, so a long name cannot widen it", () => {

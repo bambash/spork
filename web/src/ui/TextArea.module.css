@@ -48,11 +48,14 @@
 
 /* The row of controls. It keeps one line: a control that is too wide shrinks
    on its own, and the rest stay in the row. */
+/* min-width: 0 lets the row shrink with the box, so a long name in it ends in
+   an ellipsis and the send button stays in the window. */
 .bar {
   display: flex;
   gap: var(--space-1);
   align-items: center;
   justify-content: flex-end;
+  min-width: 0;
   padding: var(--space-1);
 }
 
