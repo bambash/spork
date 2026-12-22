@@ -11,6 +11,7 @@ import io
 import os
 import re
 import sys
+import tarfile
 import tempfile
 import unittest
 import zipfile
@@ -96,6 +97,73 @@ class ZipTest(unittest.TestCase):
                 release_files.write_zip(Path(tmp) / "sample.zip", EPOCH, [path])
 
 
+class TarTest(unittest.TestCase):
+    def test_same_files_give_same_bytes(self) -> None:
+        with tempfile.TemporaryDirectory() as a, tempfile.TemporaryDirectory() as b:
+            first = Path(a) / "out" / "a.tar.gz"
+            second = Path(b) / "out" / "b.tar.gz"
+            program_a, *others_a = make_files(Path(a), 1_000_000_000)
+            program_b, *others_b = make_files(Path(b), 1_500_000_000)
+            release_files.write_tar_gz(first, EPOCH, program_a, others_a)
+            release_files.write_tar_gz(second, EPOCH, program_b, others_b)
+            self.assertEqual(first.read_bytes(), second.read_bytes())
+
+    def test_gzip_header_holds_no_time_and_no_name(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            program, *others = make_files(Path(tmp), 1_000_000_000)
+            archive = Path(tmp) / "out" / "sample.tar.gz"
+            release_files.write_tar_gz(archive, EPOCH, program, others)
+            header = archive.read_bytes()[:8]
+            self.assertEqual(header[:3], b"\x1f\x8b\x08")
+            self.assertEqual(header[3], 0)
+            self.assertEqual(header[4:8], b"\x00\x00\x00\x00")
+
+    def test_entries(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            files = make_files(folder, 1_000_000_000)
+            archive = folder / "out" / "sample.tar.gz"
+            release_files.write_tar_gz(archive, EPOCH, files[0], files[1:])
+            with tarfile.open(archive, "r:gz") as tf:
+                members = tf.getmembers()
+                self.assertEqual([m.name for m in members], ["sample.exe", "LICENSE", "NOTICE"])
+                self.assertEqual([m.mode for m in members], [0o755, 0o644, 0o644])
+                for member, path in zip(members, files):
+                    self.assertEqual(member.mtime, EPOCH)
+                    self.assertEqual((member.uid, member.gid), (0, 0))
+                    self.assertEqual((member.uname, member.gname), ("", ""))
+                    self.assertTrue(member.isreg())
+                    extracted = tf.extractfile(member)
+                    assert extracted is not None
+                    self.assertEqual(extracted.read(), path.read_bytes())
+
+    def test_refuses_a_time_before_1970(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            program, *others = make_files(Path(tmp), 1_000_000_000)
+            with self.assertRaises(release_files.InputError):
+                release_files.write_tar_gz(Path(tmp) / "sample.tar.gz", -1, program, others)
+
+    def test_refuses_two_files_with_one_name(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            program, *others = make_files(folder, 1_000_000_000)
+            other = folder / "other"
+            other.mkdir()
+            (other / "LICENSE").write_bytes(b"Other licence\n")
+            with self.assertRaises(release_files.InputError):
+                release_files.write_tar_gz(
+                    folder / "sample.tar.gz", EPOCH, program, [*others, other / "LICENSE"]
+                )
+
+    def test_refuses_a_missing_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            program, *_ = make_files(Path(tmp), 1_000_000_000)
+            with self.assertRaises(release_files.InputError):
+                release_files.write_tar_gz(
+                    Path(tmp) / "sample.tar.gz", EPOCH, program, [Path(tmp) / "absent.txt"]
+                )
+
+
 class SumsTest(unittest.TestCase):
     def test_lines(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -145,6 +213,37 @@ class MainTest(unittest.TestCase):
             self.assertEqual(release_files.main(["sums", str(out)]), 0)
             sums = (out / "SHA256SUMS").read_text(encoding="ascii")
             self.assertTrue(sums.endswith("  sample.zip\n"))
+
+    def test_tar_then_sums(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            files = make_files(folder, 1_000_000_000)
+            zipped = release_files.main(
+                [
+                    "zip",
+                    "--epoch",
+                    str(EPOCH),
+                    str(folder / "zipped" / "sample.zip"),
+                    *map(str, files),
+                ]
+            )
+            self.assertEqual(zipped, 0)
+            out = folder / "out"
+            code = release_files.main(
+                [
+                    "tar",
+                    "--epoch",
+                    str(EPOCH),
+                    "--program",
+                    str(files[0]),
+                    str(out / "sample.tar.gz"),
+                    *map(str, files[1:]),
+                ]
+            )
+            self.assertEqual(code, 0)
+            self.assertEqual(release_files.main(["sums", str(out)]), 0)
+            sums = (out / "SHA256SUMS").read_text(encoding="ascii")
+            self.assertTrue(sums.endswith("  sample.tar.gz\n"))
 
     def test_wrong_input_exits_1(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
