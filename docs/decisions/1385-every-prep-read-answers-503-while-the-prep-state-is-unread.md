@@ -13,4 +13,4 @@ An empty list says that nothing ran. A held file is rare and short, and it must 
 ## Rejected
 
 - An overview with a flag for the unread file: the page would need a new wire type and a new state, and the page already shows an error with the reason and a second try.
-- A refused model load while the state is unread: a held file would keep a person out of a model. A converter that only a crash left is handled by the read that runs every 2 seconds.
+- A refused model load while the state is unread: a held file would keep a person out of a model. After the file can be read, Spork stops a converter that the state proves, or refuses loads while it runs. A load before that runs beside it.

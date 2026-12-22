@@ -729,6 +729,11 @@ func TestEveryReadIsRefusedWhileTheStateIsUnknown(t *testing.T) {
 	if err := h.svc.Recover(ctx); err == nil {
 		t.Fatal("Recover accepted a state file it cannot read")
 	}
+	// A model load does not wait for the state: while the state is unknown, no
+	// job counts as running for the fleet.
+	if busy, job := h.svc.Running(); busy {
+		t.Errorf("Running while the state is unknown = true, %s; want false", job)
+	}
 
 	reads := []struct {
 		name string
