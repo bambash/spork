@@ -741,15 +741,21 @@ func TestNoEventAndNoLogHoldsAText(t *testing.T) {
 		}
 	}
 
-	// A write that fails. The index loads first, so the failure is at the
-	// write and not at the load: the folder is a file when the create runs.
+	// A write that fails. The index loads first, so the load does not fail.
+	// The folder becomes a file after the ID is made: createLocked calls the
+	// clock between the ID and the write, so the hook below puts the file there
+	// at that point. An ID check on a path under a file would fail on Linux
+	// before the write, so the file must not exist while the ID is made.
 	blocked := filepath.Join(t.TempDir(), "chats")
 	bad := f.open(blocked)
 	if _, err := bad.List(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(blocked, []byte("a file"), 0o600); err != nil {
-		t.Fatal(err)
+	bad.now = func() time.Time {
+		if err := os.WriteFile(blocked, []byte("a file"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return t0
 	}
 	_, err = bad.Create(ctx, apitypes.ConversationCreateRequest{Title: markers[0], Messages: []apitypes.ConversationMessage{{Role: apitypes.ConversationRoleUser, Content: markers[1]}}})
 	if err == nil {
@@ -757,6 +763,9 @@ func TestNoEventAndNoLogHoldsAText(t *testing.T) {
 	}
 	if errCode(err) != "" {
 		t.Errorf("a failed write is a refusal with code %q", errCode(err))
+	}
+	if !strings.Contains(err.Error(), "make the conversations folder") {
+		t.Errorf("the create failed at %q, want the failure of the write", err)
 	}
 	clean("the error of a failed write", err.Error())
 
