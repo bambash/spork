@@ -43,6 +43,25 @@ type ConversationMessage struct {
 	Ended string `json:"ended"`
 }
 
+// The limits of ConversationSettings. The longest reply goes up to MaxOutputMost.
+const (
+	// ConversationInstructionsMax is the longest instructions, in Unicode code points.
+	ConversationInstructionsMax = 20000
+	// ConversationTemperatureMax is the highest temperature. The lowest is 0.
+	ConversationTemperatureMax = 2
+)
+
+// ConversationSettings are the values that a client sends with each request
+// of a conversation. A value that is not set leaves the choice to the model.
+type ConversationSettings struct {
+	// Instructions go to the model as the first message, or empty.
+	Instructions string `json:"instructions"`
+	// Temperature is from 0 to ConversationTemperatureMax, or null.
+	Temperature *float64 `json:"temperature" tstype:"number | null,required"`
+	// MaxTokens is the longest reply in tokens, from 1 to MaxOutputMost, or null.
+	MaxTokens *int `json:"max_tokens" tstype:"number | null,required"`
+}
+
 // ConversationSummary is a conversation without its messages. The list
 // holds these.
 type ConversationSummary struct {
@@ -75,6 +94,8 @@ type Conversation struct {
 	UpdatedAt time.Time `json:"updated_at"`
 	// Revision is the revision of the conversation.
 	Revision int `json:"revision"`
+	// Settings are the settings of the conversation.
+	Settings ConversationSettings `json:"settings"`
 	// Messages are the messages, oldest first.
 	Messages []ConversationMessage `json:"messages"`
 }
@@ -95,6 +116,9 @@ type ConversationCreateRequest struct {
 	Title string `json:"title"`
 	// Model is the name of the model of the last reply, or empty.
 	Model string `json:"model"`
+	// Settings are the settings of the new conversation. Null or missing
+	// sets none.
+	Settings *ConversationSettings `json:"settings,omitempty"`
 	// Messages are the messages of the new conversation.
 	Messages []ConversationMessage `json:"messages"`
 }
@@ -109,6 +133,9 @@ type ConversationSaveRequest struct {
 	Title string `json:"title"`
 	// Model is the name of the model of the last reply, or empty.
 	Model string `json:"model"`
+	// Settings replace the settings of the conversation. Null or missing
+	// keeps the stored ones.
+	Settings *ConversationSettings `json:"settings,omitempty"`
 	// Messages replace the messages of the conversation. An empty list
 	// empties it. Null is refused.
 	Messages []ConversationMessage `json:"messages"`

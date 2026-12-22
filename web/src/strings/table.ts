@@ -619,6 +619,18 @@ export const table = {
   "chat.list.noMatch": "No title matches.",
   "chat.model.label": "Model",
   "chat.model.button": "Model: {name}",
+  "chat.settings": "Settings",
+  "chat.settings.label": "Settings of this conversation",
+  "chat.settings.problem": "Settings: a value is not used",
+  "chat.settings.instructions": "Instructions for this conversation",
+  "chat.settings.instructions.placeholder": "For example: answer in two sentences.",
+  "chat.settings.instructions.error": "Use {most} characters or fewer.",
+  "chat.settings.temperature": "Temperature",
+  "chat.settings.temperature.error": "Use a number from 0 to 2.",
+  "chat.settings.maxTokens": "Longest reply",
+  "chat.settings.maxTokens.error": "Use a whole number from 1 to {most}.",
+  "chat.settings.default": "Model default",
+  "chat.settings.hint": "An empty field uses the setting of the model. The longest reply is in tokens and counts the thinking.",
 
   // The Settings page: the gateway.
   "settings.gateway.title": "Gateway",

@@ -4,6 +4,7 @@ import { useT } from "../../strings";
 import { Button } from "../../ui/Button";
 import { IconArrowDown } from "../../ui/icons";
 import type { ClipboardWriter } from "../../ui/useCopy";
+import type { ConversationSettings } from "../../api/types.gen";
 import type { Exchange } from "./exchange";
 import { ExchangeView } from "./ExchangeView";
 import { useFollowEnd, type LogScroller } from "./followEnd";
@@ -31,6 +32,9 @@ export interface ConversationViewProps {
   /** The rows of the model list. The chosen one names the model on the box. */
   readonly models: readonly ModelRow[];
   readonly onChooseModel: (id: string) => void;
+  /** The settings of the conversation, and the function that sets them. */
+  readonly settings: ConversationSettings;
+  readonly onSettings: (settings: ConversationSettings) => void;
   /** Drawn above the box: a notice of a save, or the reason that nothing can be sent. */
   readonly note?: ReactNode;
   /** True when the box takes the focus, such as after a new conversation. */
@@ -54,6 +58,8 @@ export function ConversationView({
   onTryAgain,
   models,
   onChooseModel,
+  settings,
+  onSettings,
   note,
   takeFocus,
   focusIfFree,
@@ -179,6 +185,8 @@ export function ConversationView({
           onStop={onStop}
           models={models}
           onChooseModel={onChooseModel}
+          settings={settings}
+          onSettings={onSettings}
         />
       </div>
     </div>

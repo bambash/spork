@@ -202,7 +202,7 @@ logs\                  daemon log, one log per engine start, job logs (rotated)
 logs\installs\         the output of uv and of the doctor of an engine, per install
 cache\                 release feeds (cache\releases), the cache of uv (cache\uv), catalog, model cards
 history\               request log, usage history, benchmark results (bench\, one JSON file per run)
-history\chats\<id>.json one saved conversation each (readable by the user only): title, prompts, replies, and thinking; at most 500, kept until the user deletes them
+history\chats\<id>.json one saved conversation each (readable by the user only): title, instructions and the other settings, prompts, replies, and thinking; at most 500, kept until the user deletes them
 ```
 
 Models are **not** under the home directory by default. The user picks a models folder at
@@ -968,8 +968,9 @@ host. Nothing else: no analytics, no crash reports, no identifiers.
 ### 7.5 Kept conversations
 
 The daemon keeps each conversation that a client saves through `/api/v1/chats`, in
-`history\chats\`, one file for each. A file holds the title, the prompts, the replies, the
-thinking, and the model name. Only the owner account, SYSTEM, and the Administrators group can
+`history\chats\`, one file for each. A file holds the title, the instructions and the other
+settings, the prompts, the replies, the thinking, and the model name. A file without the settings
+loads with none. Only the owner account, SYSTEM, and the Administrators group can
 read a file. Spork sends a conversation only to a holder of the admin token or a workbench
 session. It never writes the text to a log or to an event, and it never deletes a conversation
 by itself. Software that runs as the same user can read the files.
@@ -1007,7 +1008,7 @@ a notification whose fact is no longer true. A parameter is a name of at most 20
 never a path, a secret or a prompt. Spork shows no notification of the operating system and
 plays no sound.
 
-**Conversations.** The Chat page keeps a conversation through `/api/v1/chats` (section 7.5). It makes the conversation when the first message is sent and saves it when a reply ends, in any way. The address holds the ID, and never a title or a text. The title is the first message, cut to 60 characters, until the person renames the conversation. A rename keeps the messages. The page sends one write at a time with the revision that it read. After a stale one it saves nothing until the person loads the conversation again. A refused save shows a notice, and the messages stay on the page. The browser stores no part of a conversation. With `chat.keep_history` off the page has no list and sends no write. The page shows no title. A screen reader still gets one. The button in the message box names the model that answers, and its list holds the loaded models.
+**Conversations.** The Chat page keeps a conversation through `/api/v1/chats` (section 7.5). It makes the conversation when the first message is sent and saves it when a reply ends, in any way. The address holds the ID, and never a title or a text. The title is the first message, cut to 60 characters, until the person renames the conversation. A rename keeps the messages. The page sends one write at a time with the revision that it read. After a stale one it saves nothing until the person loads the conversation again. A refused save shows a notice, and the messages stay on the page. The browser stores no part of a conversation. With `chat.keep_history` off the page has no list and sends no write. The page shows no title. A screen reader still gets one. The button in the message box names the model that answers, and its list holds the loaded models. A conversation can have instructions, a temperature and a longest reply. The page sends the instructions as the first message with the role `system`, and leaves out each value that is not set. A save without `settings` keeps the stored ones.
 
 **Device report.** `POST /api/v1/bench/report` writes a device report in Markdown: the laptop, the
 GPU, the memory and the share of the GPU, the driver, Windows, Spork, the engines that work, the
@@ -1151,4 +1152,5 @@ edit old rows; supersede them.
 | D96 | 2026-12-21 | Adds to D74 and D81. The converter of a prep job runs in a group of its own. Prep ends the group before it verifies a pack. A group that is not proven empty fails the job and keeps its work folder. A known member that still runs counts as a running conversion. A group that no stop can reach counts as ended. Prep saves no member. | A process that goes on can write in a pack after its hash check, and it holds memory. After a daemon restart, a saved member would need a proof of its own. |
 | D97 | 2026-12-21 | Adds to D87. A Basalt load with no cap has a known RAM tier in one case: no plan, no resident cache, a pack of at most 61.9 GB whose weights fit on the GPU, Windows sees 45 to 48 GiB, and the GPU share is at least 78 GiB. The tier counts as the most RAM that a recorded load locked, and it is a soft term in every limit. The disk limit counts the disk with less free space of the models disk and the home disk. A disk with no reading is left out. | One pack of 61.9 GB loaded there with no cap (FN-46), and its label was tight. The rule extends that to smaller packs. The tier of that load was not recorded, so the count is high, and as a soft term it can make a label tight but never will not fit. The place of an engine's cache is not recorded, so either disk can hold it. At the 96 GB split the same pack failed with no cap, so the rule does not hold there. |
 | D98 | 2026-12-21 | Adds to D92. The guard compares the text of each allowed write, the fields of each plain file, and the callers of a plain writer that takes any bytes. A write function of `store` is called directly or through an unexported struct field. A write to the settings file of another program keeps the access rights of the file. A file that gets a gateway key is owner only until Undo, which puts the recorded rights back. Apply and Undo first remove the temporary files that Spork left in that folder, at any age. | A count does not show that one write replaced another. A key in a file that other accounts can read is no secret. The content is written owner only before the rights come back, so a crash leaves the file too closed and never too open. One lock covers these writes, so a temporary file there is a leftover. |
+| D99 | 2026-12-21 | The settings of a conversation are stored with it. A save that leaves them out keeps them. | A page that was open during an update does not know them and would erase them. |
 | D102 | 2026-12-21 | Adds to D9 and D88. A vitals sample names Linux as its system. On Linux the fit model leaves out the commit limit when the system does not enforce it, never runs the page-file rule, and leaves the locked-RAM limit unknown. A verdict lists only the limits that apply. | Linux hands out memory past `CommitLimit` by default. A separate GPU has its own memory. The page-lock ratio and the page-file rule are measured with the Windows driver, so they can prove neither a pass nor a failure on Linux. |
