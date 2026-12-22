@@ -393,7 +393,6 @@ export const table = {
   "instance.state.stopped": "Unloaded",
   "instance.state.failed": "Failed",
   "instance.state.unknown": "Unknown state",
-  "instance.detail": "{engine} · {name}",
   "instance.loadTime": "Loaded in {time}",
 
   // Serve.
@@ -1984,7 +1983,10 @@ export const table = {
   "engines.install.failure.repository_changed": "The repository of {engine} changed since this page read it. Read the page again.",
 
   // What the model list of the gateway tells clients about a model, in the launch settings panel.
+  "serve.requestName.label": "Name to use in requests",
   "serve.facts.title": "What clients are told",
+  "serve.facts.alias": "Short name",
+  "serve.facts.alias.hint": "Optional. Clients can send this name. The old names still work.",
   "serve.facts.intro":
     "The model list of the gateway states these facts, so that a coding tool fits its prompts and replies to the model. They change no launch setting.",
   "serve.facts.reading": "Reading what clients are told",
