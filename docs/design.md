@@ -233,7 +233,7 @@ rule. A held file is read again at the next use, without a wait. A usage day tha
 its counts in memory until the file can be read. The Doctor check `stores-readable` reads these files,
 and the usage days too. It names up to 20 files that cannot be read, and it counts the rest.
 
-A stop writes the last uses of the API keys that still wait in memory, after the gateway has stopped. It tries a held file for about one second. When the file still cannot be read, it stays as it is, and those uses are lost. A clear of the usage history also deletes a day that was not read, because the person asked for it. A day that another program holds can stay, and the clear then answers an error.
+A stop writes the last uses of the API keys that still wait in memory, after the gateway has stopped. It tries a held file for about one second. When the file still cannot be read, it stays as it is, and those uses are lost. A clear of the usage history also deletes a day that was not read, because the person asked for it. A day that another program holds can stay, and the clear then answers an error. See decision D1409.
 
 The download list is read again every 2 seconds while it cannot be read. Until then each download route and the delete of a model answer `state_unreadable`.
 
@@ -249,11 +249,11 @@ This machine and the admin token work. A damaged password file counts as no pass
 
 The key file of a ready engine follows the same rule. While it exists and cannot be read, the engine keeps running, its instance has the state `starting`, and the fleet tries the file again every 2 seconds. The key check of a gateway request reads the API key file once and does not wait.
 
-The admin token file is read before the daemon serves. A token file that cannot be read stops the start with `state_unreadable`, and Spork writes no new token. A damaged token file is replaced, and every session ends.
+The admin token file is read before the daemon serves. A token file that cannot be read stops the start with `state_unreadable`, and Spork writes no new token. A damaged token file is replaced, and every session ends. See decision D1386.
 
 A state file of the fleet that was read and is damaged is moved aside
 as `state\fleet.unreadable-<UTC time>.json`, and the instance folders stay until a start
-reads a good state file. When the file cannot be moved, the daemon does not start (`state_unreadable`), and the file stays. See decision D110.
+reads a good state file. When the file cannot be moved, the daemon does not start (`state_unreadable`), and the file stays. See decisions D110 and D1386.
 
 ### 2.4 The control plane
 
@@ -517,7 +517,7 @@ reads a good state file. When the file cannot be moved, the daemon does not star
 - A request body has at most 64 MiB, also on the chat route of the workbench. It gets 30
   seconds, plus the time that its received bytes take at 64 KiB per second. A body from
   which no byte arrives for 30 seconds also ends. A chunked body is read in steps of at most
-  64 KiB, and each step has those 30 seconds. A step is one read of at most 64 KiB, and it can end before that when less has arrived. In each case the
+  64 KiB, and each step has those 30 seconds. A step is one read of at most 64 KiB, and it can end before that when less has arrived (D1407). In each case the
   gateway answers 408 with the code `request_timeout`.
 - The gateway holds a body once, in chunks, and frees each chunk when it has sent it to
   the engine. All bodies together have at most 256 MiB. A body larger than 1 MiB can use
