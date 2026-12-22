@@ -53,6 +53,8 @@ export interface ConversationViewProps {
   readonly loading: ReactNode;
   /** True while a message waits for its model. The box is read-only then, and Stop ends the wait. */
   readonly waiting: boolean;
+  /** True while a question covers the box. See MessageBox. */
+  readonly asking: boolean;
   /** The line above the box that says what a send does. Empty when nothing is said. */
   readonly line: string;
   /** The state of a wait for a screen reader, said once per change. Empty when nothing is said. */
@@ -89,6 +91,7 @@ export function ConversationView({
   note,
   loading,
   waiting,
+  asking,
   line,
   said,
   takeFocus,
@@ -245,6 +248,7 @@ export function ConversationView({
           canSend={canSend}
           streaming={streaming}
           waiting={waiting}
+          asking={asking}
           onSubmit={submit}
           onStop={onStop}
           picker={picker}

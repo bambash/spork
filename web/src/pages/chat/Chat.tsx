@@ -6,6 +6,8 @@ import { useMutationState, useQueryClient } from "@tanstack/react-query";
 import { useApiClient } from "../../api/provider";
 import { queryKeys } from "../../api/queries";
 import {
+  NotifyKindLoadFailed,
+  NotifyParamModelName,
   InstanceLoading,
   InstanceQueued,
   InstanceReady,
@@ -34,6 +36,7 @@ import { CANCEL_KEY, useModelLoad } from "../serve/swap";
 import { messageOf } from "../serve/Serve";
 import { activeDownloads, rowStateOf, withoutDownloading } from "../models/rows";
 import { PinnedDialog } from "../models/PinnedDialog";
+import { useNotificationsState } from "../../notify/NotificationsProvider";
 import { useChatDraft } from "./chatDraft";
 import { ChatSession, type SaveTrouble } from "./chatSession";
 import { ConversationPanel } from "./ConversationPanel";
@@ -43,7 +46,7 @@ import { DeleteConversation } from "./DeleteConversation";
 import { hasReplyText, type Exchange } from "./exchange";
 import { pageScroller, type LogScroller } from "./followEnd";
 import { chooseTarget, choiceName, type ChatChoice, type ChosenModel, type ModelRow } from "./ModelChoice";
-import { ModelPicker, offReasonOf, useDefaultReads } from "./ModelPicker";
+import { ModelPicker, offReasonOf, unconfirmedOf, useDefaultReads } from "./ModelPicker";
 import { LoadReply, saidOf } from "./LoadReply";
 import { WaitStore, waitView, type LoadWait, type Outgoing } from "./loadWait";
 import { NoModel, NoModelLine } from "./NoModel";
@@ -218,6 +221,8 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
   const wait = rawWait !== null && rawWait.key === open.key ? rawWait : null;
   // A Stop that left a load running: the line above the box says that it goes on. The record ends with the next send or choice.
   const [left, setLeft] = useState<{ readonly key: number; readonly model: string; readonly name: string } | null>(null);
+  // The instance that this page canceled with Stop, or null. Only its stopping holds the box.
+  const [canceledId, setCanceledId] = useState<string | null>(null);
   // A cancel that is out: until its answer, the page says that the load is stopping, and does not say that it keeps loading.
   const cancelling = useMutationState({ filters: { mutationKey: CANCEL_KEY, status: "pending" } }).length > 0;
   // The text of the filter and the conversation that is being renamed. The page keeps them; they are not stored.
@@ -313,6 +318,7 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
       engine: defaults.engines?.get(model.engine),
       converting: defaults.converting.has(model.id),
       notConfirmed: rowStateOf(model, instances, null).kind === "notConfirmed",
+      unloadFirst: unconfirmedOf(instances)?.model_name ?? null,
     }) !== null;
   const defaultable =
     defaults.ready && loadable !== undefined
@@ -326,12 +332,65 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
   const thinkingOn = choice.kind === "ready" && choice.instance.thinking_switch;
   const chosenId = choice.kind === "none" ? null : choice.kind === "load" ? choice.model.id : choice.instance.model;
   const view = wait === null ? null : waitView(wait, instances, load);
+  // The place of the reply says why the load failed, so the popup of that failure closes, once. Its notification
+  // stays in the list. Only a popup raised at or after the end of that instance counts: an older one, or a later
+  // failure of the same model, keeps its popup.
+  const { popups, closePopup } = useNotificationsState();
+  const failed = view?.kind === "failed" ? view.instance : null;
+  const failedId = failed?.id ?? null;
+  const failedName = failed?.model_name ?? null;
+  const failedEnd = failed?.stopped_at ?? null;
+  const handledFailures = useRef(new Set<string>());
+  const firstSeenFailure = useRef(new Map<string, number>());
+  useLayoutEffect(() => {
+    if (failedId === null || failedName === null || handledFailures.current.has(failedId)) {
+      return;
+    }
+    if (!firstSeenFailure.current.has(failedId)) {
+      firstSeenFailure.current.set(failedId, Date.now());
+    }
+    const since = failedEnd !== null ? Date.parse(failedEnd) : (firstSeenFailure.current.get(failedId) ?? Date.now());
+    let oldest: (typeof popups)[number] | null = null;
+    for (const entry of popups) {
+      const at = Date.parse(entry.created_at);
+      if (entry.kind !== NotifyKindLoadFailed || entry.params[NotifyParamModelName] !== failedName || !(at >= since)) {
+        continue;
+      }
+      if (oldest === null || at < Date.parse(oldest.created_at)) {
+        oldest = entry;
+      }
+    }
+    if (oldest !== null) {
+      handledFailures.current.add(failedId);
+      closePopup(oldest.id);
+    }
+  }, [popups, closePopup, failedId, failedName, failedEnd]);
   // A message that waits takes the box as a reply does: the text is read-only and Stop ends the wait.
   const busy = view !== null && (view.kind === "waiting" || view.kind === "ready");
   // A load does not start while another one runs or a model unloads.
   const lockedNow = choice.kind === "load" && instances.some((instance) => instance.state === InstanceStopping);
   const sendable = choice.kind === "ready" || choice.kind === "loading" || (choice.kind === "load" && !lockedNow);
-  const canSend = !state.reloading && !busy && load.pending === null && sendable;
+  // A cancel that failed, or whose answer says that the load goes on, leaves the load running. The line then says so.
+  // A cancel that is still out does not: until its answer, the load is stopping.
+  const cancelKeepsLoad =
+    wait !== null &&
+    wait.stopped &&
+    wait.started &&
+    (load.cancelFailed !== null ||
+      (load.cancelled !== null && load.cancelled.id === wait.instance?.id && cancelLeavesLoad(load.cancelled)));
+  // A Stop ends when the daemon has answered the start and the cancel, and the canceled load is gone. Until
+  // then the button stays Stop, so it keeps the focus, and a second press does nothing. Only the instance that
+  // this page canceled holds the box: a load that went on after a Stop does not.
+  const settling =
+    wait !== null &&
+    wait.stopped &&
+    (view?.kind === "stopping" ||
+      (wait.started && cancelling) ||
+      (canceledId !== null &&
+        canceledId === wait.instance?.id &&
+        !cancelKeepsLoad &&
+        instances.some((entry) => entry.id === canceledId && entry.state === InstanceStopping)));
+  const canSend = !state.reloading && !busy && !settling && load.pending === null && sendable;
 
   // The text of a waiting edit goes into the draft when its wait ends without a send. The edit is not
   // in the draft, so it would be lost. Alone when the draft is empty, else after an empty line.
@@ -426,6 +485,7 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
           const live = list.instances.find((entry) => entry.id === instance.id);
           const cancel = live === undefined ? null : cancelableOf([live], model);
           if (cancel !== null) {
+            setCanceledId(cancel.id);
             load.cancel(cancel.id);
           } else {
             setLeft({ key, model, name });
@@ -564,6 +624,7 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
         setStarted(null);
       }
       if (target !== null) {
+        setCanceledId(target.id);
         load.cancel(target.id);
       } else if (wait.instance !== null) {
         // Stop cancels nothing here: the load goes on, and the line says where to stop it.
@@ -662,14 +723,6 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
       />
     ) : null;
   const readyLoaded = readyInstance(instances);
-  // A cancel that failed, or whose answer says that the load goes on, leaves the load running. The line then says so.
-  // A cancel that is still out does not: until its answer, the load is stopping.
-  const cancelKeepsLoad =
-    wait !== null &&
-    wait.stopped &&
-    wait.started &&
-    (load.cancelFailed !== null ||
-      (load.cancelled !== null && load.cancelled.id === wait.instance?.id && cancelLeavesLoad(load.cancelled)));
   // After a Stop that left a load running, the line says that it goes on, while the list still shows it loading.
   const goesOnFrom =
     cancelKeepsLoad && wait !== null
@@ -685,7 +738,7 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
         entry.model === goesOnFrom.model &&
         (entry.state === InstanceQueued || entry.state === InstanceStarting || entry.state === InstanceLoading),
     );
-  const line = cancelling
+  const line = cancelling || settling
     ? t("chat.load.stopping")
     : pinAsking
       ? lineOf(t, choice, readyLoaded, lockedNow)
@@ -775,7 +828,8 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
         thinkingSwitch={thinkingOn}
         note={note}
         loading={loadingItem}
-        waiting={busy}
+        waiting={busy || settling}
+        asking={pinAsking}
         line={line}
         said={said}
         takeFocus={open.key === focusKey}
