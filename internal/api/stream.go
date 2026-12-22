@@ -44,7 +44,7 @@ const (
 // that the reader missed: a reader that connects again reads the state from
 // the other routes.
 //
-// A workbench reads the stream with fetch and sends its session token in
+// A workbench reads the stream with fetch and sends its session credential in
 // the Authorization header. The EventSource of a browser cannot send a
 // header, so it cannot open the stream.
 func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {

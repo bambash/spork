@@ -21,6 +21,7 @@ const DIGEST_BYTES = 32;
 const MESSAGE_PREFIX = "spork-proof-v1\n";
 const MESSAGE_SEPARATOR = "\n";
 const SESSION_KEY_INFO = "spork session proof v1";
+const SESSION_ACCESS_INFO = "spork session access v1";
 const SESSION_ID_PREFIX = "spork-session-id-v1\n";
 
 /** Bytes as the functions return them. */
@@ -104,9 +105,30 @@ export function sessionId(digest: Uint8Array): string {
   return base64url(sha256(input).subarray(0, SESSION_ID_BYTES));
 }
 
-/** Derives the key of the session proof: HKDF-SHA-256 over the digest, with a salt of zero length and the info text of the session proof. */
+/** Returns the bytes of the key of the session proof: HKDF-SHA-256 over the digest, with the info text of the session proof. */
+export function sessionKeyBytes(digest: Uint8Array): Bytes {
+  return hkdfSha256(digest, new Uint8Array(0), utf8(SESSION_KEY_INFO), DIGEST_BYTES);
+}
+
+/** Returns the bytes of the access key: HKDF-SHA-256 over the digest, with the info text of the session access. */
+export function accessKeyBytes(digest: Uint8Array): Bytes {
+  return hkdfSha256(digest, new Uint8Array(0), utf8(SESSION_ACCESS_INFO), DIGEST_BYTES);
+}
+
+/** Derives the key of the session proof. */
 export function sessionKey(digest: Uint8Array): SessionKey {
-  const key = hkdfSha256(digest, new Uint8Array(0), utf8(SESSION_KEY_INFO), DIGEST_BYTES);
+  const key = sessionKeyBytes(digest);
+  return { mac: (message) => hmacSha256(key, message) };
+}
+
+/**
+ * Derives the access key of a session. The page signs a run challenge with
+ * it. The page keeps the key only in a non-extractable form, and this
+ * function serves the tests and the fake daemon, which hold the key in
+ * memory.
+ */
+export function accessKey(digest: Uint8Array): SessionKey {
+  const key = accessKeyBytes(digest);
   return { mac: (message) => hmacSha256(key, message) };
 }
 

@@ -140,7 +140,7 @@ export class FakeChats {
     }
     const method = init.method ?? "GET";
     const bearer = /^Bearer (.+)$/.exec(new Headers(init.headers).get("Authorization") ?? "")?.[1] ?? null;
-    if (bearer === null || !this.#daemon.sessions.has(bearer)) {
+    if (bearer === null || this.#daemon.sessionOf(bearer) === null) {
       return error(401, "unauthorized", "This request has no valid sign-in.");
     }
     const body = parse(init.body);

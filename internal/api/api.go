@@ -27,15 +27,17 @@
 //
 // The API sets and reads no cookie. A browser sends a cookie to every port
 // of a host, so another server on the loopback address would receive it. A
-// workbench keeps its session token in the storage of its origin, which is
-// one port, and sends it in the Authorization header. A browser adds that
-// header to no request by itself, so a request that another site forges
-// carries no credential.
+// workbench keeps its session in the storage of its origin, which is one
+// port, and sends a credential in the Authorization header. A browser
+// adds that header to no request by itself, so a request that another site
+// forges carries no credential.
 //
-// A token must also not go to another program that has taken the port. So
-// the ping route proves that this server knows a secret before a caller
+// A credential must also not go to another program that has taken the port.
+// So the ping route proves that this server knows a secret before a caller
 // sends that secret: the admin token to the Go client, and a session to the
-// workbench. Package proof defines the proofs.
+// workbench. A session credential works for one run of the daemon, and the
+// ping route gives the run challenge of that run. Package proof defines the
+// proofs and the credential.
 //
 // No answer carries a CORS header. Every answer carries the security
 // headers. An answer of the API carries a content security policy that

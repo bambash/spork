@@ -84,7 +84,7 @@ func TestPasswordSignInGivesASession(t *testing.T) {
 	if session.Token == "" {
 		t.Fatal("the sign-in gave no token")
 	}
-	wantSignedIn(t, h, withBearer(session.Token))
+	wantSignedIn(t, h, withBearer(h.credential(session.Token, h.host)))
 
 	id := sessionID(proof.SessionID(proof.SessionDigest(session.Token)))
 	if network, _ := h.srv.auth.sessions.madeBy(id); network {
@@ -331,7 +331,7 @@ func TestSessionsRememberWhereTheyWereMade(t *testing.T) {
 	setPassword(t, h, testPassword)
 
 	// Two sessions of the network: one by a code, one by the password.
-	byCode := h.signInFrom(testRemote)
+	byCode := h.signInTokenFrom(testRemote)
 	rec := h.signInWith(testPassword, withRemote(testRemote), withTLS())
 	wantStatus(t, rec, http.StatusOK)
 	var byPassword apitypes.SessionResponse
@@ -366,9 +366,9 @@ func TestSessionsRememberWhereTheyWereMade(t *testing.T) {
 
 	// A daemon that starts again on the same home keeps where a session was made.
 	later := newHarnessIn(t, h.layout, onEveryAddress(m))
-	wantError(t, later.serveBelowTransport(passwordRequest(http.MethodPut, testPassword, withBearer(byCode), withRemote(testRemote))),
+	wantError(t, later.serveBelowTransport(passwordRequest(http.MethodPut, testPassword, withBearer(later.credential(byCode, later.host)), withRemote(testRemote))),
 		http.StatusForbidden, apitypes.CodeLocalSessionRequired)
-	wantError(t, later.serveBelowTransport(passwordRequest(http.MethodPut, testPassword, withBearer(byPassword.Token), withRemote(testRemote))),
+	wantError(t, later.serveBelowTransport(passwordRequest(http.MethodPut, testPassword, withBearer(later.credential(byPassword.Token, later.host)), withRemote(testRemote))),
 		http.StatusForbidden, apitypes.CodeLocalSessionRequired)
 }
 
@@ -432,7 +432,7 @@ func TestSettingThePasswordEndsTheNetworkSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantStatus(t, h.serve(request(http.MethodDelete, "/api/v1/auth/password", withBearer(local), withRemote("127.0.0.1:4000"))), http.StatusNoContent)
-	wantSignedOut(t, h, withBearer(second.Token))
+	wantSignedOut(t, h, withBearer(h.credential(second.Token, h.host)))
 	wantSignedIn(t, h, withBearer(local))
 }
 
@@ -454,9 +454,9 @@ func TestAPasswordChangedOnDiskEndsTheNetworkSessions(t *testing.T) {
 	if err := password.Write(h.layout.WorkbenchPasswordFile(), record); err != nil {
 		t.Fatal(err)
 	}
-	wantSignedIn(t, h, withBearer(network.Token))
+	wantSignedIn(t, h, withBearer(h.credential(network.Token, h.host)))
 	h.clock.Advance(3 * time.Second)
-	wantSignedOut(t, h, withBearer(network.Token))
+	wantSignedOut(t, h, withBearer(h.credential(network.Token, h.host)))
 	wantSignedIn(t, h, withBearer(local))
 }
 
