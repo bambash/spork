@@ -4,6 +4,7 @@ import { useLocation } from "wouter";
 import {
   CodeInstanceNotFound,
   EngineStateWorking,
+  FailureLeftRunning,
   FailureStopFailed,
   InstanceFailed,
   InstanceLoading,
@@ -44,6 +45,7 @@ import {
   isActive,
   isDraft,
   isNotAvailable,
+  leftRunning,
   readyInstance,
   lastAutoUnload,
   lastComeback,
@@ -57,13 +59,14 @@ import {
 import { adviceOf } from "../serve/advice";
 import { messageOf } from "../serve/messages";
 import { FailureAdvice } from "../serve/FailureAdvice";
+import { failureText } from "../serve/refusal";
 import type { StartOptions } from "../serve/settings";
 import { UnloadRules } from "../serve/UnloadRules";
 import { replacedNoteOf, useModelLoad } from "../serve/swap";
 import { DeleteDialog, RemainingPaths } from "./DeleteModel";
 import { EngineLog } from "./EngineLog";
 import { Folders } from "./Folders";
-import { ModelPanel, failureText, shownView } from "./ModelPanel";
+import { ModelPanel, shownView } from "./ModelPanel";
 import { ModelTable, type PanelView } from "./ModelTable";
 import { RunningSection, comebackText, unloadedText } from "./RunningModel";
 import { PinnedDialog } from "./PinnedDialog";
@@ -660,7 +663,29 @@ export function Models() {
           }
         />
       ) : null}
-      {current !== null && current.state === "stopped" && current.failure !== null ? (
+      {/* One notice for each process that Spork left running. It is not live: the list is read again on every change. */}
+      {leftRunning(fleet.data?.instances ?? []).map((instance) => {
+        // The daemon's message names every left process and the step to end it. It is shown as text.
+        // The process ID of the record is only the first process, so it is a fallback for an empty message.
+        const message = instance.failure?.message.trim() ?? "";
+        return (
+          <div key={instance.id} role="group" aria-label={t("serve.leftRunning.label", { model: instance.model_name })}>
+            <Notice kind="caution" title={t("serve.leftRunning.title")}>
+              <p>{t("serve.leftRunning.body")}</p>
+              <p className={styles.wrapText}>
+                {t("serve.leftRunning.facts", { model: instance.model_name, engine: instance.engine_name, port: instance.port })}
+              </p>
+              {message === "" ? (
+                <p className={styles.wrapText}>{t("serve.leftRunning.pid", { pid: instance.pid })}</p>
+              ) : (
+                <p className={styles.wrapText}>{message}</p>
+              )}
+              <p>{t("serve.leftRunning.step")}</p>
+            </Notice>
+          </div>
+        );
+      })}
+      {current !== null && current.state === "stopped" && current.failure !== null && current.failure.code !== FailureLeftRunning ? (
         <Notice
           kind="caution"
           live

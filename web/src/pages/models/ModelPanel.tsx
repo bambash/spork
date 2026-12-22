@@ -1,20 +1,19 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
-import { ApiError } from "../../api/errors";
-import { InstanceLoading, InstanceQueued, InstanceStarting, type FitAnswer, type Instance, type Model } from "../../api/types.gen";
-import { useT, type Translate } from "../../strings";
+import type { FitAnswer, Instance, Model } from "../../api/types.gen";
+import { useT } from "../../strings";
 import { Button } from "../../ui/Button";
 import { FailureAdvice } from "../serve/FailureAdvice";
 import { FitPanel } from "../serve/FitPanel";
 import { ModelFactsPanel } from "../serve/ModelFacts";
 import { canLoad, useModelSettings } from "../serve/fleet";
 import { messageOf } from "../serve/messages";
-import { refusalText, isBusy } from "../serve/refusal";
+import { failureText } from "../serve/refusal";
 import { LaunchSettings } from "../serve/SettingsPanel";
 import { fieldErrors, type StartOptions } from "../serve/settings";
 import { adviceOf } from "../serve/advice";
 import { EngineLog } from "./EngineLog";
-import { replacedNoteOf, type LoadFailure, type ModelLoad } from "../serve/swap";
+import { replacedNoteOf, type ModelLoad } from "../serve/swap";
 import type { PanelView } from "./ModelTable";
 import styles from "./ModelPanel.module.css";
 
@@ -25,42 +24,6 @@ import styles from "./ModelPanel.module.css";
  */
 export function shownView(view: PanelView, failed: Instance | null): PanelView {
   return view === "failure" && failed !== null ? "failure" : "settings";
-}
-
-// The states of a load that another replacement or a model still holds. A second load waits for them.
-const HOLDING_STATES: readonly string[] = [InstanceQueued, InstanceStarting, InstanceLoading];
-
-/**
- * The title and the text of a refused load: the reason of the daemon. A refusal leaves the loaded model as it was.
- * The instances name the other load when the daemon refuses for it.
- */
-export function failureText(
-  t: Translate,
-  failed: LoadFailure,
-  instances: readonly Instance[] = [],
-): { readonly title: string; readonly body: string } {
-  // An older daemon refuses the unknown field "replace" before it reads the rest of the request.
-  // It starts nothing, and the page unloads nothing: the person unloads by hand.
-  const olderDaemon =
-    failed.replaced &&
-    failed.error instanceof ApiError &&
-    failed.error.status === 400 &&
-    failed.error.code === "invalid_json" &&
-    failed.error.detail["field"] === "replace";
-  if (olderDaemon) {
-    return { title: t("serve.failed.load"), body: t("models.load.olderDaemon") };
-  }
-  if (isBusy(failed.error)) {
-    const id = failed.error instanceof ApiError ? failed.error.detail["instance"] : undefined;
-    const other = instances.find((instance) => instance.id === id);
-    if (other !== undefined && HOLDING_STATES.includes(other.state)) {
-      return { title: t("serve.busy.title"), body: t("models.load.busyLoading", { model: other.model_name }) };
-    }
-  }
-  const busy = isBusy(failed.error);
-  const reason = busy ? t("serve.oneAtATime") : refusalText(t, failed.error);
-  const title = t(busy ? "serve.busy.title" : failed.sentOptions ? "serve.settings.loadFailed" : "serve.failed.load");
-  return { title, body: reason };
 }
 
 /** Props of the panel of one model. */

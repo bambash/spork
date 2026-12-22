@@ -16,6 +16,7 @@ import { useApiClient, useSessionState } from "../../api/provider";
 import { queryKeys } from "../../api/queries";
 import {
   CodeNotAvailable,
+  FailureLeftRunning,
   FailureStopFailed,
   InstanceFailed,
   InstanceLoading,
@@ -116,6 +117,13 @@ export function currentInstance(instances: readonly Instance[]): Instance | null
     return null;
   }
   return newest;
+}
+
+/** The instances whose engine process Spork left running. Such a process can still hold memory, also while another model runs. */
+export function leftRunning(instances: readonly Instance[]): Instance[] {
+  return instances.filter(
+    (instance) => instance.state === InstanceStopped && instance.failure?.code === FailureLeftRunning,
+  );
 }
 
 /** The first instance in the state ready, or null. */

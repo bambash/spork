@@ -4,7 +4,8 @@ import { ModelKindDraft, ModelKindOther, type Instance, type InstanceState, type
 import { translate, type Translate } from "../../strings";
 import { fakeDownload, fakeInstance } from "../../test/fakeDaemon";
 import type { LoadInput } from "../serve/swap";
-import { activeDownloads, orderRows, rowFacts, rowStateOf, withoutDownloading } from "./rows";
+import { formatAmount } from "../../ui/format";
+import { activeDownloads, orderRows, rowFacts, rowStateOf, stateText, withoutDownloading, type RowState } from "./rows";
 
 const t: Translate = (key, vars) => translate(key, false, vars);
 
@@ -42,9 +43,48 @@ function queuedFor(target: Model, replaced: Instance, unload: "not_started" | "s
   });
 }
 
+describe("stateText", () => {
+  const base: RowState = { kind: "onDisk", action: "none", instance: null, replies: 0, replaces: null, locked: false, busy: false };
+
+  it("names the wait by the count of replies, and the model that waits for them", () => {
+    expect(stateText(t, { ...base, kind: "waiting", replies: 1, replaces: "Tern 9B" })).toBe(
+      t("models.state.waiting.one", { model: "Tern 9B" }),
+    );
+    expect(stateText(t, { ...base, kind: "waiting", replies: 3, replaces: "Tern 9B" })).toBe(
+      t("models.state.waiting.other", { count: formatAmount(3), model: "Tern 9B" }),
+    );
+  });
+
+  it("names each other kind of the row", () => {
+    expect(stateText(t, { ...base, kind: "unloadingFirst", replaces: "Tern 9B" })).toBe(
+      t("models.state.unloadingFirst", { model: "Tern 9B" }),
+    );
+    expect(stateText(t, { ...base, kind: "starting" })).toBe(t("instance.state.starting"));
+    expect(stateText(t, { ...base, kind: "loaded" })).toBe(t("models.state.loaded"));
+    expect(stateText(t, { ...base, kind: "notConfirmed" })).toBe(t("models.state.notConfirmed"));
+    expect(stateText(t, { ...base, kind: "failed" })).toBe(t("instance.state.failed"));
+    expect(stateText(t, { ...base, kind: "onDisk" })).toBe(t("models.state.onDisk"));
+  });
+
+  it("names the state of the instance during a load, and nothing without an instance", () => {
+    const loading = fakeInstance({ state: "loading" });
+    expect(stateText(t, { ...base, kind: "progress", instance: loading })).toBe(t("instance.state.loading"));
+    expect(stateText(t, { ...base, kind: "progress", instance: null })).toBe("");
+  });
+});
+
 describe("rowStateOf", () => {
   it("a closed model on the disk offers Load", () => {
     expect(rowStateOf(tern, [], null)).toMatchObject({ kind: "onDisk", action: "load", locked: false, busy: false });
+  });
+
+  it("a model whose process Spork left running is on the disk, so it offers Load", () => {
+    const left = fakeInstance({
+      model: tern.id,
+      state: "stopped",
+      failure: { class: "unknown", code: "left_running", message: "", log_tail: [], advice: null },
+    });
+    expect(rowStateOf(tern, [left], null)).toMatchObject({ kind: "onDisk", action: "load", locked: false });
   });
 
   it("a draft or an unknown file has no button", () => {

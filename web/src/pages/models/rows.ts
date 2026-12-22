@@ -4,6 +4,7 @@
 import { FailureStopFailed, HubDownloadFailed, HubDownloadPaused, HubDownloadQueued, HubDownloadRunning, InstanceFailed, InstanceQueued, InstanceReady, InstanceStarting, InstanceLoading, InstanceStopped, InstanceStopping, ReplaceUnloadNotStarted, type HubDownload, type Instance, type Model } from "../../api/types.gen";
 import type { Translate } from "../../strings";
 import { formatAmount } from "../../ui/format";
+import { stateView } from "../serve/InstanceTicket";
 import { canLoad, isActive, isDraft, isOther } from "../serve/fleet";
 import type { LoadInput } from "../serve/swap";
 
@@ -56,7 +57,7 @@ function otherBusy(model: string, instances: readonly Instance[], pending: LoadI
  * that holds decides. A load of this row that waits or unloads comes first,
  * then the instance of the model, then the files on the disk.
  */
-export function rowStateOf(model: Model, instances: readonly Instance[], pending: LoadInput | null): RowState {
+export function rowStateOf(model: Pick<Model, "id" | "kind">, instances: readonly Instance[], pending: LoadInput | null): RowState {
   const locked = otherBusy(model.id, instances, pending);
   const base = { instance: null, replies: 0, replaces: null, locked, busy: false } as const;
 
@@ -107,6 +108,30 @@ export function rowStateOf(model: Model, instances: readonly Instance[], pending
     return { ...base, kind: "onDisk", action: "none" };
   }
   return { ...base, kind: "onDisk", action: "load" };
+}
+
+/** The word of a row's state: the count of a wait, the state of the instance, or the state of the files. */
+export function stateText(t: Translate, state: RowState): string {
+  switch (state.kind) {
+    case "waiting":
+      return state.replies === 1
+        ? t("models.state.waiting.one", { model: state.replaces ?? "" })
+        : t("models.state.waiting.other", { count: formatAmount(state.replies), model: state.replaces ?? "" });
+    case "unloadingFirst":
+      return t("models.state.unloadingFirst", { model: state.replaces ?? "" });
+    case "starting":
+      return t("instance.state.starting");
+    case "loaded":
+      return t("models.state.loaded");
+    case "notConfirmed":
+      return t("models.state.notConfirmed");
+    case "failed":
+      return t("instance.state.failed");
+    case "progress":
+      return state.instance === null ? "" : t(stateView[state.instance.state]?.text ?? "instance.state.unknown");
+    default:
+      return t("models.state.onDisk");
+  }
 }
 
 /**
