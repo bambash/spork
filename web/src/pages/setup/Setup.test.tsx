@@ -1077,6 +1077,58 @@ describe("the setup page: the fit of a pick", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  test.each<[string, boolean]>([
+    ["with the same active instances", false],
+    ["after the active instances changed", true],
+  ])("shows no fit line while no engine works, %s", async (_name, changed) => {
+    const tight = "Memory is close to the limit for this model on this machine.";
+    const daemon = readyToDownload(catalogFitOf({ model: "heron-7b-q4-k-m", label: FitLabelTight, unavailable: null }));
+    daemon.setupState = { ...daemon.setupState, skipped: ["engine"] };
+    await renderSetup(daemon);
+    expect(await within(stepOf("3. Download a model")).findByText(tight)).toBeInTheDocument();
+
+    daemon.engines = [{ ...basalt, state: "failed" }];
+    await act(async () => {
+      await current?.api.queries.invalidateQueries({ queryKey: ["engines"] });
+    });
+    if (changed) {
+      daemon.instances = [fakeInstance({ id: "i-a", state: "ready" })];
+      act(() => {
+        daemon.publish(TopicFleetInstance, daemon.instances[0]);
+      });
+      await waitFor(() => expect(stepOf("4. Load the model")).toHaveAttribute("data-state", "done"));
+    }
+    await waitFor(() => expect(stepOf("1. Install an engine")).toHaveAttribute("data-state", "skipped"));
+    await waitFor(() => expect(within(stepOf("3. Download a model")).queryByText(tight)).not.toBeInTheDocument());
+    const model = stepOf("3. Download a model");
+    expect(model).not.toHaveTextContent(/Fits|Tight|Will not fit|Streams from disk|Checking whether/);
+    expect(within(model).getByRole("button", { name: primary })).toBeEnabled();
+  });
+
+  test("reads the labels again when an engine works again", async () => {
+    const tight = "Memory is close to the limit for this model on this machine.";
+    const daemon = readyToDownload(catalogFitOf({ model: "heron-7b-q4-k-m", label: FitLabelTight, unavailable: null }));
+    daemon.setupState = { ...daemon.setupState, skipped: ["engine"] };
+    await renderSetup(daemon);
+    expect(await within(stepOf("3. Download a model")).findByText(tight)).toBeInTheDocument();
+
+    daemon.engines = [{ ...basalt, state: "failed" }];
+    await act(async () => {
+      await current?.api.queries.invalidateQueries({ queryKey: ["engines"] });
+    });
+    await waitFor(() => expect(within(stepOf("3. Download a model")).queryByText(tight)).not.toBeInTheDocument());
+
+    daemon.catalogFit = catalogFitOf({ model: "heron-7b-q4-k-m", label: FitLabelWillNotFit, unavailable: null });
+    daemon.engines = [basalt];
+    await act(async () => {
+      await current?.api.queries.invalidateQueries({ queryKey: ["engines"] });
+    });
+    expect(
+      await within(stepOf("3. Download a model")).findByText("Spork expects this model to fail to load. You can still download it."),
+    ).toBeInTheDocument();
+    expect(daemon.catalogFitReads).toBe(2);
+  });
+
   test("without the fit feature the page never reads the fit", async () => {
     const daemon = readyToLoad(["catalog", "downloads"]);
     daemon.models = [];
