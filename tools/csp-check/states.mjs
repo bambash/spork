@@ -120,6 +120,29 @@ export function signInStates(rail) {
 }
 
 /**
+ * The states of a daemon that is not a demo. Its sign-in has no password, so
+ * the page is the signed-out page, and no state sets a fake. The code-refused
+ * state sends a code that the daemon does not know. The login address of the
+ * daemon is opened by check.mjs, after these states.
+ */
+export function realDaemonStates() {
+  return [
+    {
+      name: "signed-out",
+      path: "/models",
+      ready: `${heading("This browser is not signed in")} && !${PASSWORD_FORM} && location.pathname === "/models"`,
+      expects: null,
+    },
+    {
+      name: "code-refused",
+      path: "/#code=not-a-code",
+      ready: `${heading("This sign-in link did not work")} && location.hash === ""`,
+      expects: /status of 401 /,
+    },
+  ];
+}
+
+/**
  * Types the password into the sign-in form, and submits it. The native value
  * setter is the one that React reads. The text and the submit are two calls,
  * so that the page renders between them.

@@ -678,6 +678,11 @@ func buildFleet(w *wiring) (*fleet.Manager, error) {
 		MachineKept:     w.keptMachine.Kept,
 	})
 	if err != nil {
+		if errors.Is(err, fleet.ErrStateNotRead) {
+			w.log.Error("the daemon does not start, because the fleet cannot read its state file; nothing was removed",
+				"file", "fleet.json", "error", err.Error())
+			return nil, stateUnreadable(err)
+		}
 		return nil, fmt.Errorf("build the fleet: %w", err)
 	}
 	return mgr, nil

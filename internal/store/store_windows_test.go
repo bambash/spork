@@ -19,6 +19,7 @@ func TestHeldByAnotherProgram(t *testing.T) {
 	}{
 		{"access denied", syscall.ERROR_ACCESS_DENIED, true},
 		{"sharing violation", errSharingViolation, true},
+		{"lock violation", errLockViolation, true},
 		{"file not found", syscall.ERROR_FILE_NOT_FOUND, false},
 		{"path not found", syscall.ERROR_PATH_NOT_FOUND, false},
 		{"not a system error", errors.New("other"), false},
@@ -82,6 +83,48 @@ func TestWriteFileAtomicWhileAReaderHoldsTheTarget(t *testing.T) {
 		t.Errorf("content = %q, want %q", got, "new")
 	}
 	wantOnlyFile(t, dir, "state.json")
+}
+
+// A program that opens the file with no sharing holds it for reads too. The
+// read fails until that handle closes. The test closes it in the first wait,
+// so it needs no real time, and the value is read on the second try.
+func TestReadJSONWhileAProgramHoldsTheFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	if err := os.WriteFile(path, []byte(`{"name": "mirepoix"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	name, err := syscall.UTF16PtrFromString(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Share mode 0: no other handle may read or write or delete the file.
+	holder, err := syscall.CreateFile(name, syscall.GENERIC_READ, 0, nil, syscall.OPEN_EXISTING, syscall.FILE_ATTRIBUTE_NORMAL, 0)
+	if err != nil {
+		t.Fatalf("hold the file: %v", err)
+	}
+	defer syscall.CloseHandle(holder)
+
+	ops := systemOps()
+	attempts, waits := 0, 0
+	ops.readFile = func(p string) ([]byte, error) {
+		attempts++
+		return os.ReadFile(p)
+	}
+	ops.sleep = func(time.Duration) {
+		waits++
+		syscall.CloseHandle(holder)
+	}
+
+	var v record
+	if err := readJSON(ops, path, &v); err != nil {
+		t.Fatalf("readJSON while the file is held: %v", err)
+	}
+	if v.Name != "mirepoix" {
+		t.Errorf("name = %q, want %q", v.Name, "mirepoix")
+	}
+	if attempts != 2 || waits != 1 {
+		t.Errorf("attempts = %d and waits = %d, want 2 and 1", attempts, waits)
+	}
 }
 
 // Windows does not remove a file that another program has open. The file is

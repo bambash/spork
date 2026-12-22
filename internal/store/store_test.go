@@ -237,8 +237,8 @@ func TestRenameOverGivesUpAfterAboutOneSecond(t *testing.T) {
 			t.Errorf("wait %d is %v, shorter than the wait before it (%v)", i, w, waits[i-1])
 		}
 	}
-	if total < renameWait || total > renameWait+renameWait/2 {
-		t.Errorf("waited %v in total, want about %v", total, renameWait)
+	if total < heldWait || total > heldWait+heldWait/2 {
+		t.Errorf("waited %v in total, want about %v", total, heldWait)
 	}
 	if attempts != len(waits)+1 {
 		t.Errorf("attempts = %d, want one more than the %d waits", attempts, len(waits))
@@ -556,6 +556,102 @@ func TestWriteJSONRefusesAValueWithoutAJSONForm(t *testing.T) {
 		t.Errorf("content = %q, want the old content", got)
 	}
 	wantOnlyFile(t, dir, "record.json")
+}
+
+// heldReader returns a read function that fails with a held error for the
+// first n calls, and then returns content.
+func heldReader(n int, content []byte, calls *int) func(string) ([]byte, error) {
+	return func(path string) ([]byte, error) {
+		*calls++
+		if *calls <= n {
+			return nil, &fs.PathError{Op: "open", Path: path, Err: errHeld}
+		}
+		return content, nil
+	}
+}
+
+func TestReadJSONWaitsForAHeldFile(t *testing.T) {
+	var waits []time.Duration
+	ops := fakeOps(&waits)
+	calls := 0
+	ops.readFile = heldReader(3, []byte(`{"name": "mirepoix"}`), &calls)
+
+	var v record
+	if err := readJSON(ops, "state.json", &v); err != nil {
+		t.Fatalf("readJSON: %v", err)
+	}
+	if v.Name != "mirepoix" {
+		t.Errorf("name = %q, want %q", v.Name, "mirepoix")
+	}
+	if calls != 4 || len(waits) != 3 {
+		t.Errorf("attempts = %d and waits = %d, want 4 and 3", calls, len(waits))
+	}
+}
+
+func TestReadJSONGivesUpOnAFileThatStaysHeld(t *testing.T) {
+	var waits []time.Duration
+	ops := fakeOps(&waits)
+	calls := 0
+	ops.readFile = heldReader(1<<30, nil, &calls)
+
+	var v record
+	err := readJSON(ops, "state.json", &v)
+	if !errors.Is(err, errHeld) {
+		t.Fatalf("error = %v, want the held error", err)
+	}
+	var decode *DecodeError
+	if errors.As(err, &decode) {
+		t.Errorf("error %v is a decode error; a file that is not read is not damaged", err)
+	}
+	var total time.Duration
+	for _, w := range waits {
+		total += w
+	}
+	if total < heldWait || total > heldWait+heldWait/2 {
+		t.Errorf("waited %v in total, want between %v and %v", total, heldWait, heldWait+heldWait/2)
+	}
+	if calls != len(waits)+1 {
+		t.Errorf("attempts = %d, want one more than the %d waits", calls, len(waits))
+	}
+}
+
+func TestReadJSONDoesNotWaitForOtherErrors(t *testing.T) {
+	tests := map[string]func(string) ([]byte, error){
+		"missing": func(path string) ([]byte, error) {
+			return nil, &fs.PathError{Op: "open", Path: path, Err: fs.ErrNotExist}
+		},
+		"other error": func(path string) ([]byte, error) {
+			return nil, &fs.PathError{Op: "open", Path: path, Err: errBoom}
+		},
+		"broken JSON": func(string) ([]byte, error) { return []byte(`{"name": `), nil },
+	}
+	for name, read := range tests {
+		t.Run(name, func(t *testing.T) {
+			var waits []time.Duration
+			ops := fakeOps(&waits)
+			calls := 0
+			ops.readFile = func(path string) ([]byte, error) {
+				calls++
+				return read(path)
+			}
+			var v record
+			err := readJSON(ops, "state.json", &v)
+			if err == nil {
+				t.Fatal("readJSON: no error")
+			}
+			if calls != 1 || len(waits) != 0 {
+				t.Errorf("attempts = %d and waits = %d, want 1 and 0", calls, len(waits))
+			}
+			var decode *DecodeError
+			if name == "broken JSON" {
+				if !errors.As(err, &decode) {
+					t.Errorf("error = %v, want a *DecodeError", err)
+				}
+			} else if errors.As(err, &decode) {
+				t.Errorf("error = %v is a decode error; the file was not read", err)
+			}
+		})
+	}
 }
 
 func TestReadJSONMissingFile(t *testing.T) {
