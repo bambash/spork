@@ -107,6 +107,12 @@ test("the demo run covers every route except the parameter page of the stored co
   ]);
 });
 
+test("the daemon run opens the same fourteen pages as the demo run", () => {
+  assert.deepEqual(pagesFor("daemon"), pagesFor("demo"));
+  assert.equal(pagesFor("daemon").length, 14);
+  assert.ok(!pagesFor("daemon").includes(CHAT_PAGE));
+});
+
 test("an unknown mode has no page list", () => {
   assert.throws(() => pagesFor("daemon-bin"), /no page list/);
 });

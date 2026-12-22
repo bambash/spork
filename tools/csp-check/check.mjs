@@ -8,6 +8,9 @@
 //   node tools/csp-check/check.mjs               the built workbench, with the fake
 //                                                daemon of the tests: the sign-in
 //                                                states, then every page
+//   node tools/csp-check/check.mjs --daemon-bin <file>
+//                                                a spork binary, started in a temporary
+//                                                home: Linux only, the step of CI
 //   node tools/csp-check/check.mjs --daemon      a running daemon. The login address
 //                                                is read from stdin, and it is never
 //                                                printed
@@ -35,11 +38,14 @@ import {
   isSignInPhaseFailure,
   loginRefused,
   noteLine,
+  policyMatches,
   reportOrder,
   splitNotes,
 } from "./classify.mjs";
 import { EXTRA, PAGE_READY, pagesFor } from "./pages.mjs";
-import { PASSWORD_FORM, signInStates, stateAddress, stateFailures } from "./states.mjs";
+import { PASSWORD_FORM, realDaemonStates, signInStates, stateAddress, stateFailures } from "./states.mjs";
+import { platformRefusal, startDaemon } from "./spawn.mjs";
+import { closeWithin, endRun, runVerdict } from "./runend.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, "..", "..");
@@ -274,11 +280,11 @@ function report(page, theme, failures) {
  * Opens each page of the list in both themes. A page that never gets ready is
  * a failure too, and its report still prints. Returns the number of pages that failed.
  */
-async function checkPages(browser, origin, failures, tally, mode, pages) {
+async function checkPages(browser, origin, failures, tally, mode, pages, themes = THEMES) {
   let bad = 0;
-  for (const theme of THEMES) {
+  for (const theme of themes) {
     for (const path of pages) {
-      const firstPage = theme === THEMES[0] && path === pages[0];
+      const firstPage = theme === themes[0] && path === pages[0];
       let problem = null;
       try {
         await browser.open(`${origin}${path}?theme=${theme}`, { width: 1280, height: 800 });
@@ -376,6 +382,9 @@ async function checkProbes(browser, origin, failures, tally, mode) {
     console.log("FAIL probe the search form of /discover is there");
   } else if (verdict === "note") {
     console.log("note: /discover has no search form: the demo daemon has no Hub client");
+  } else if (verdict === "skip") {
+    // A search goes to an outside service, so the form of a daemon that is not a demo is not sent.
+    console.log("note: the search form of /discover is there and is not submitted");
   } else {
     await browser.evaluate(`(() => {
       const form = document.querySelector('form[role="search"]');
@@ -644,11 +653,91 @@ export async function bundleDaemon(out) {
   return import(pathToFileURL(join(out, "daemon.mjs")).href);
 }
 
+/**
+ * Runs the check against a daemon that is not a demo. The binary starts in a
+ * temporary home, with no engine and no model (see spawn.mjs). Its header must
+ * be the policy of the Go source. Then the sign-in, every page in linen, and
+ * the probes run. The search form is not submitted. The daemon stops first,
+ * then the browser closes (see runend.mjs). Every line names a state or a
+ * page, never an address, because a login address holds a code.
+ */
+async function runDaemonBin(binary) {
+  const failures = [];
+  const tally = { count: 0, routes: new Set() };
+  const policy = readPolicy();
+  let daemon;
+  try {
+    daemon = await startDaemon(binary);
+  } catch (error) {
+    console.log(`FAIL daemon: the daemon did not start: ${cut(error.message)}`);
+    return 1;
+  }
+  let browser = null;
+  const run = await endRun({
+    work: async () => {
+      browser = await startBrowser(connectRecording(failures));
+      return checkDaemon(daemon, browser, failures, tally, policy);
+    },
+    stop: () => daemon.stop(),
+    close: () => closeWithin(() => browser?.close()),
+    log: (line) => console.log(cut(line)),
+  });
+  const verdict = runVerdict(run);
+  console.log(verdict.line);
+  return verdict.code;
+}
+
+/** The checks of a daemon that is not a demo. Returns the count of failures and the pages it opened. */
+async function checkDaemon(daemon, browser, failures, tally, policy) {
+  let bad = 0;
+  // The header of the daemon must be the policy that the Go source names.
+  const home = await fetch(`${daemon.origin}/`);
+  await home.text();
+  if (!policyMatches(home.headers.get("content-security-policy"), policy)) {
+    bad++;
+    console.log("FAIL policy: the header of the daemon is not the policy of middleware.go");
+  }
+  bad += await checkStates(browser, daemon.origin, null, realDaemonStates(), failures);
+  // The login address holds a code that lasts 60 seconds, so it is read just before it is opened.
+  try {
+    const login = await daemon.loginAddress();
+    await browser.open(login, { width: 1280, height: 800 });
+  } catch (error) {
+    console.log(`FAIL login: the login address did not open: ${cut(error.message)}`);
+    return { bad: bad + 1, pages: 0 };
+  }
+  try {
+    await browser.waitFor(`location.hash === "" && ${HEADING}`, 30000);
+    await waitSignedIn(browser);
+  } catch {
+    report("login", "sign-in", reportOrder(failures));
+    console.log("FAIL sign-in: the navigation rail did not appear after the login");
+    return { bad: bad + 1, pages: 0 };
+  }
+  const pages = pagesFor("daemon");
+  bad += await checkPages(browser, daemon.origin, failures, tally, "daemon", pages, ["linen"]);
+  bad += await checkProbes(browser, daemon.origin, failures, tally, "daemon");
+  return { bad, pages: pages.length };
+}
+
 async function main() {
   const args = process.argv.slice(2);
+  // The platform is refused before anything else starts.
+  if (args[0] === "--daemon-bin") {
+    const refusal = platformRefusal(process.platform);
+    if (refusal !== null) {
+      console.error(refusal);
+      return 2;
+    }
+    if (args.length !== 2 || args[1] === "") {
+      console.error("usage: node tools/csp-check/check.mjs --daemon-bin <file>");
+      return 2;
+    }
+    return runDaemonBin(args[1]);
+  }
   const known = new Set(["--self-test", "--daemon"]);
   if (args.some((arg) => !known.has(arg)) || args.length > 1) {
-    console.error("usage: node tools/csp-check/check.mjs [--self-test | --daemon]");
+    console.error("usage: node tools/csp-check/check.mjs [--self-test | --daemon | --daemon-bin <file>]");
     return 2;
   }
   if (args[0] === "--self-test") return runSelfTest();
