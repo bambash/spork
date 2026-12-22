@@ -109,8 +109,11 @@ wait:
 		// drive or share, and Windows gives the same size for both. The
 		// size tells a volume that is mounted in a folder of a drive from
 		// the drive itself.
+		// Every Linux path names the same volume, "/". Two Linux file systems
+		// can have one size, so their free space tells them apart.
 		known := slices.IndexFunc(disks, func(other Disk) bool {
-			return strings.EqualFold(other.Name, disk.Name) && other.TotalBytes == disk.TotalBytes
+			return strings.EqualFold(other.Name, disk.Name) && other.TotalBytes == disk.TotalBytes &&
+				(disk.Name != linuxRoot || other.FreeBytes == disk.FreeBytes)
 		})
 		if known < 0 {
 			disks = append(disks, disk)
@@ -150,16 +153,23 @@ func (r *Reader) diskOf(folder DiskFolder, answer *diskAnswer) (Disk, *Absent) {
 	return Disk{Name: name, FreeBytes: free, TotalBytes: total, Folders: []DiskFolder{folder}}, nil
 }
 
-// volumeName returns the part of a Windows path that names its volume: the
-// drive with a capital letter, such as "K:", or the share, such as
-// `\\server\share`. The result is empty for a path that names neither, such
-// as a relative path.
+// linuxRoot is the name of the volume of a Linux path. Linux has one tree of
+// folders, so every path that starts with one slash is on the root volume.
+const linuxRoot = "/"
+
+// volumeName returns the part of a path that names its volume: the drive with
+// a capital letter, such as "K:", or the share, such as `\\server\share`. A
+// path that starts with one slash is a Linux path, and its volume is "/". The
+// result is empty for a path that names neither, such as a relative path.
 //
 // The function reads the path by the rules of Windows on every system, so a
 // test of the profile gives the same result everywhere. It asks Windows
 // nothing. So it does not know of a volume that is mounted in a folder: such
 // a folder gets the name of its drive.
 func volumeName(path string) string {
+	if strings.HasPrefix(path, "/") && !strings.HasPrefix(path, "//") {
+		return linuxRoot
+	}
 	path = strings.ReplaceAll(path, "/", `\`)
 	// `\\?\` starts the long form of a path, and `\\.\` a device path. The
 	// volume follows the prefix.
