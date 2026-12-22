@@ -220,6 +220,8 @@ A route of a service that this daemon does not have answers 503 with the code `n
 
 A change that needs the prep state, the engine records, the saved launch settings, the facts, the setup choices or the download list while Spork cannot read that file answers 503 with the code `state_unreadable`. `detail.file` names the file. Nothing changes.
 
+While the download list cannot be read, `GET` and `POST /api/v1/hub/downloads`, the actions on a download, and the preview and the delete of a model (`POST /api/v1/library/{id}/delete/preview` and `POST /api/v1/library/{id}/delete`) answer the same way.
+
 A request with a session of another device, a sign-in with the password, and a sign-in with a login code of another device (`POST /api/v1/auth/session`) answer the same way while Spork cannot read the password file. No session ends.
 
 A start of a model, and a load of a model on demand, answer the same way while Spork cannot read the saved launch settings of the model. The gateway sends a `Retry-After` with that answer. A read of the launch settings or of the facts of a model answers the same way while its file cannot be read.

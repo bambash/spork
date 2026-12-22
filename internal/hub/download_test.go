@@ -1215,6 +1215,26 @@ func TestARequestThatReadsTheListWakesRun(t *testing.T) {
 	waitJob(t, f.d, f.job.ID, apitypes.HubDownloadDone)
 }
 
+// Run returns when its context ends while the list cannot be read. The bound
+// of the wait is a failure limit only.
+func TestRunReturnsWhenItsContextEndsWhileTheListIsUnread(t *testing.T) {
+	f := newQueuedFixture(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		f.d.Run(ctx)
+		close(done)
+	}()
+	<-f.called
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not return after its context ended")
+	}
+}
+
 // A damaged list that cannot be moved aside is kept. No name of a file moved
 // aside is written over, and the list stays unread.
 func TestADamagedListThatCannotBeMovedIsKept(t *testing.T) {
