@@ -17,13 +17,18 @@
 //   - A stream is passed on as it arrives, one whole event at a time. It
 //     ends when either side ends, or when the stop of Spork cuts it: then
 //     its last event is an error with the code gateway_stopping.
-//   - A request body has a size limit and a time limit that grows with its
-//     size. The gateway holds a body once, in chunks, and frees each chunk
-//     when the gateway has sent it to the engine. All bodies together have at
-//     most 256 MiB: over that, a request gets 503 with the code gateway_busy.
-//     A request that waits for a load or a replacement holds its body for the
-//     whole wait, and the wait counts against the 256 MiB. A reply has
-//     no time limit, and it is never held whole.
+//   - A request body has a size limit and two time limits. The total time
+//     grows with the bytes that arrive. The idle limit, DefaultBodyIdle, ends
+//     a body that sends nothing. A chunked body is read in steps, and the idle
+//     limit is then the time of one step. Both limits answer 408 with the code
+//     request_timeout. A reply has no time limit, and it is never held whole.
+//   - The gateway holds a body once, in chunks, and frees each chunk when the
+//     gateway has sent it to the engine. All bodies together have at most
+//     256 MiB. One eighth of that, 32 MiB, is a reserve for bodies of at most
+//     1 MiB, so a larger body can use only 224 MiB. Over its limit, a request
+//     gets 503 with the code gateway_busy. A request that waits for a load or a
+//     replacement holds its body for the whole wait, and the wait counts
+//     against the 256 MiB.
 //   - No prompt and no reply is logged.
 //
 // Loopback is not private. The public handler checks the Host and Origin

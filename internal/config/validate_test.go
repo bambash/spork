@@ -242,6 +242,31 @@ func TestValidate(t *testing.T) {
 			name:   "the IPv6 loopback address with a zone",
 			change: func(c *Config) { c.Gateway.Host, c.Gateway.LAN = "::1%eth0", true },
 			want:   []found{{CodeInvalidHost, "gateway.host"}},
+			says:   []string{"has a zone"},
+		},
+		{
+			name:   "a link-local address with a zone and the LAN switch",
+			change: func(c *Config) { c.Gateway.Host, c.Gateway.LAN = "fe80::1%eth0", true },
+			want:   []found{{CodeInvalidHost, "gateway.host"}},
+			says:   []string{`gateway.host is "fe80::1%eth0"`, "has a zone", "127.0.0.1", "0.0.0.0"},
+		},
+		{
+			name:   "a link-local address with a zone without the LAN switch",
+			change: func(c *Config) { c.Gateway.Host = "fe80::1%eth0" },
+			want:   []found{{CodeInvalidHost, "gateway.host"}},
+			says:   []string{"has a zone"},
+		},
+		{
+			name:   "an IPv4 address in its IPv6 form with a zone",
+			change: func(c *Config) { c.Gateway.Host, c.Gateway.LAN = "::ffff:192.0.2.10%eth0", true },
+			want:   []found{{CodeInvalidHost, "gateway.host"}},
+			says:   []string{"has a zone"},
+		},
+		{
+			name:   "a zone with a line break",
+			change: func(c *Config) { c.Gateway.Host, c.Gateway.LAN = "fe80::1%a\nb", true },
+			want:   []found{{CodeInvalidHost, "gateway.host"}},
+			says:   []string{"has a zone", `\n`},
 		},
 		{
 			name:   "the IPv6 loopback address",
