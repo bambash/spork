@@ -247,6 +247,8 @@ internal/fetch.partState.LastModified string
 internal/fetch.partState.Size int64
 internal/fetch.partState.Synced int64
 internal/fetch.partState.URL string
+# A digest of the whole request address. The address itself is kept without its query string.
+internal/fetch.partState.URLSHA256 string
 internal/fetch.partState.Unproven bool
 internal/fleet.OwnerFacts.MaxOutputTokens *int
 internal/fleet.OwnerFacts.Reasoning *bool
