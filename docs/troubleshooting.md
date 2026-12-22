@@ -92,6 +92,8 @@ terminal. Spork does not set this for you.
 
 The **Models** page shows why a load failed, and one next step. Select **See why** on the row of the model. In the panel, open **Details** to see the failure code, the class and the engine log.
 
+On Linux, some codes have other texts. See the second table in this section.
+
 | The page says | What to do | Field note | Code |
 |---|---|---|---|
 | A library of the engine is built for another processor. | Install the engine again, from a build for Windows on Arm. | | `library_wrong_processor` |
@@ -131,7 +133,7 @@ On Linux, the page says this for these codes:
 | The system reached its commit limit, so the engine did not get the memory that it asked for. | Close programs that use much memory, and read the memory finding in Doctor. Then load the model again. | [FN-78](field-notes.md) | `commit_limit` |
 | Linux probably ran out of free RAM while the engine loaded the model. | Close programs that use much RAM, and load the model again. | | `windows_ram` |
 | Basalt cannot load its cuBLAS libraries. | Install the CUDA 13 cuBLAS package of your system, then load the model again. The command `ldconfig -p` must list `libcublas.so.13` and `libcublasLt.so.13`. | [FN-49](field-notes.md) | `cublas_missing` |
-| The NVIDIA driver is too old for this engine. Linux needs driver branch R580 or newer. | Update the NVIDIA driver, then load again. Under WSL2, update it on the host system. | [FN-49](field-notes.md) | `driver_too_old` |
+| The NVIDIA driver is too old for this engine. Linux needs driver branch R580 or newer. | Update the NVIDIA driver, restart the system, then load again. Under WSL2, update it on the host system. | [FN-49](field-notes.md) | `driver_too_old` |
 | The NVIDIA driver is probably too old for this engine. Linux needs driver branch R580 or newer. | If `nvidia-smi` shows a driver older than R580, update the NVIDIA driver, then load again. Under WSL2, update it on the host system. | [FN-49](field-notes.md) | `driver_too_old` |
 | The engine probably could not load a library that it needs. | Install the engine again. If the load fails again, install the library that the engine log names on your system. | | `library_missing` |
 

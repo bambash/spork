@@ -347,7 +347,7 @@ func Rules() []Rule {
 			Linux: &LinuxText{
 				Cause:            "The NVIDIA driver is too old for this engine. Linux needs driver branch R580 or newer.",
 				CauseProbably:    "The NVIDIA driver is probably too old for this engine. Linux needs driver branch R580 or newer.",
-				NextStep:         "Update the NVIDIA driver, then load again. Under WSL2, update it on the host system.",
+				NextStep:         "Update the NVIDIA driver, restart the system, then load again. Under WSL2, update it on the host system.",
 				NextStepProbably: "If nvidia-smi shows a driver older than R580, update the NVIDIA driver, then load again. Under WSL2, update it on the host system.",
 				Action:           ActionLoadAgain,
 				FieldNote:        "FN-49",
