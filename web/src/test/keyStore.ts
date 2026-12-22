@@ -30,3 +30,8 @@ export function resetKeyStore(): void {
 export function keyStoreSize(): number {
   return keys.size;
 }
+
+/** The records that the map holds, as the store keeps them. */
+export function storedRecords(): SessionKeys[] {
+  return [...keys.values()];
+}

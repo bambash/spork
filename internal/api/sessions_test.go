@@ -2,6 +2,8 @@ package api
 
 import (
 	"bytes"
+	"crypto/hkdf"
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -353,7 +355,8 @@ func TestSignOutIsNotForAPageOfAnotherOrigin(t *testing.T) {
 // read, over a guessed run. None of them opens the daemon of the next run. The
 // real workbench asks the ping route for the run and signs in again.
 func TestAPageOfAnotherProgramCannotKeepASession(t *testing.T) {
-	first := newHarness(t)
+	m := newNetworkMachine()
+	first := newHarness(t, onEveryAddress(m))
 	token := first.signInToken()
 	oldCredential := first.credential(token, first.host)
 	id, oldSignature, ok := proof.SplitCredential(oldCredential)
@@ -374,23 +377,30 @@ func TestAPageOfAnotherProgramCannotKeepASession(t *testing.T) {
 
 	// The daemon stops and another program takes the port. The next run
 	// makes its own run challenge.
-	second := newHarnessIn(t, first.layout)
+	second := newHarnessIn(t, first.layout, onEveryAddress(m))
 	if second.srv.auth.sessions.run == first.srv.auth.sessions.run {
 		t.Fatal("the new run has the run challenge of the old one")
 	}
+	// A signature of the new run for another address that the daemon allows.
+	// The request names the loopback address, so the host check fails.
+	otherHost := testMachineAddr + ":7776"
+	otherHostSignature, ok := access.Prove(second.srv.auth.sessions.run, otherHost)
+	if !ok {
+		t.Fatal("the key refuses the run challenge")
+	}
 	copied := map[string]string{
-		"the public ID alone":                    id,
-		"the credential of the old run":          oldCredential,
-		"the old signature with the new host":    id + "." + oldSignature,
-		"a signature over a guessed run":         id + "." + guessedSignature,
-		"a signature with an empty signature":    id + ".",
-		"the credential with the admin token":    id + "." + second.token,
-		"the session token as a bearer token":    token,
-		"the ID with the old signature inverted": id + "." + strings.ToLower(oldSignature),
+		"the public ID alone":                      id,
+		"the credential of the old run":            oldCredential,
+		"a signature of this run for another host": id + "." + otherHostSignature,
+		"a signature over a guessed run":           id + "." + guessedSignature,
+		"a signature over an empty text":           id + "." + signatureOverEmptyText(t, token, second.host),
+		"the credential with the admin token":      id + "." + second.token,
+		"the session token as a bearer token":      token,
+		"the old signature in lower case":          id + "." + strings.ToLower(oldSignature),
 	}
 	for name, value := range copied {
 		t.Run(name, func(t *testing.T) {
-			rec := second.serve(request(http.MethodGet, "/api/v1/meta", withBearer(value), withHost(second.host)))
+			rec := second.serve(request(http.MethodGet, "/api/v1/meta", withBearer(value), withHost(second.host), withRemote(testLocal)))
 			wantError(t, rec, http.StatusUnauthorized, apitypes.CodeUnauthorized)
 		})
 	}
@@ -398,7 +408,7 @@ func TestAPageOfAnotherProgramCannotKeepASession(t *testing.T) {
 	// The real workbench asks for the run, and signs in again without a new
 	// sign-in.
 	challenge := newChallenge(t)
-	ping := pingOf(t, second.serve(pingFor(challenge, id, withHost(second.host))))
+	ping := pingOf(t, second.serve(pingFor(challenge, id, withHost(second.host), withRemote(testLocal))))
 	if ping.Run == "" || ping.SessionProof == "" {
 		t.Fatal("the ping of the workbench gives no run")
 	}
@@ -406,7 +416,22 @@ func TestAPageOfAnotherProgramCannotKeepASession(t *testing.T) {
 	if !ok {
 		t.Fatal("the workbench cannot make a credential for the run")
 	}
-	wantSignedIn(t, second, withBearer(credential))
+	wantSignedIn(t, second, withBearer(credential), withRemote(testLocal))
+}
+
+// signatureOverEmptyText returns the signature that the access key of a token
+// makes over the empty text for a host: the construction of the proofs, with
+// no challenge. The access key is derived here as the proof test derives it.
+func signatureOverEmptyText(t *testing.T, token, host string) string {
+	t.Helper()
+	digest := proof.SessionDigest(token)
+	key, err := hkdf.Key(sha256.New, digest[:], nil, "spork session access v1", sha256.Size)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte("spork-proof-v1\n\n" + host))
+	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
 // A stored session token is no credential: the daemon takes the credential
@@ -659,11 +684,11 @@ func TestSavedListHoldsNoTokenOnlyDigests(t *testing.T) {
 }
 
 // The reader of the session file holds the digest of each session token. A
-// digest must not work as a token, in any form in which it can be written.
-// This is what makes the rule true that the session file signs nobody in.
-// The server hashes the value of a request before it compares, so a digest
-// never equals what the server computes from it.
-func TestDigestOfTheSessionFileDoesNotSignIn(t *testing.T) {
+// digest is no bearer value by itself, in any form in which it can be
+// written: the server accepts only a credential, which the digest does not
+// make alone. The server hashes the value of a request before it compares,
+// so a digest never equals what the server computes from it.
+func TestTheDigestInTheSessionFileIsNoBearerToken(t *testing.T) {
 	h := newHarness(t)
 	sessionToken := h.signInToken()
 

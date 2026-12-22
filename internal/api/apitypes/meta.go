@@ -10,7 +10,7 @@ const PingChallengeParameter = "challenge"
 
 // PingSessionParameter is the name of the query parameter of the ping route
 // that names a session by its public ID. The workbench computes the ID from
-// its session token.
+// the session token that it gets at a sign-in, and keeps only the ID.
 const PingSessionParameter = "session"
 
 // Ping is the answer of GET /api/v1/ping. It says that the program on this
@@ -35,7 +35,7 @@ type Ping struct {
 	// named. It is there only when the caller sent a challenge and the
 	// public ID of a session that has not ended. It is the same HMAC under
 	// a key that is derived from the session. The workbench checks it
-	// before it sends its session token.
+	// before it sends its credential.
 	SessionProof string `json:"session_proof,omitempty"`
 	// Run is the challenge of this run of the daemon. It is there only with
 	// SessionProof. The workbench signs it with the access key of its session.

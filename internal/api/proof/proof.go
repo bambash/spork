@@ -6,7 +6,7 @@
 // on that port and say that it is Spork. A browser tab can outlive the
 // daemon in the same way. So a caller asks the open ping route for a proof
 // first: the command line and the tray before they send the admin token,
-// and the workbench before it sends its session token.
+// and the workbench before it sends its session credential.
 //
 // The server, the Go client and the workbench must agree on every byte. This
 // package is the one place that defines the constructions, and its tests

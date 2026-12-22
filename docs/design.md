@@ -932,11 +932,12 @@ classified reason and the log tail.
 - A script that does run inside the workbench. It acts with the session of the page. The
   content security policy limits where a script can come from, not what it can do.
 - Another user of the machine who takes Spork's port while Spork is stopped, when the
-  owner's browser then loads the workbench address. The page of that user cannot copy the
-  session: a credential works for one run of Spork, and its key cannot leave the browser.
-  A page of that user that is still in the browser when Spork is back can act with the
-  session. After another program answered at the address, close its tabs and clear the
-  site data of the address.
+  owner's browser then loads the workbench address. The page of that user cannot take the
+  session out of the browser: a credential works for one run of Spork, and the key cannot
+  be read. A page of that user that is still in the browser when Spork is back can act
+  with the session. To end it, sign out of the workbench, close its tabs, and clear the
+  site data of the address. If the sign-out is not possible, stop Spork and delete
+  `run\sessions.json`: every browser then signs in once more.
 - A page that looks like the workbench at another address, such as `localhost` with
   Spork's port over IPv6. It holds no session and gets none. The address of the
   workbench is `127.0.0.1`.

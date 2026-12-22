@@ -289,11 +289,14 @@ copied or taken with the laptop. They apply to the workbench on the network.
 - Anybody who copies the `run` folder. They can show a certificate that a device which trusts the
   authority accepts, for an address in the ranges above. They also hold the admin token.
 - Another user of the machine who takes the port of Spork while Spork is stopped, when your
-  browser then loads the workbench address. The page of that user cannot copy the session, because
-  a credential works for one run of Spork and its key cannot leave the browser. A page of that user
-  that is still in the browser when Spork is back can act with the session.
-  - After another program answered at the address, close the workbench tabs and clear the site
-    data of the address.
+  browser then loads the workbench address. The page of that user cannot take the session out of
+  your browser, because a credential works for one run of Spork and the key cannot be read. A page
+  of that user that is still in the browser when Spork is back can act with the session.
+  - To end the session, select **Sign out** in the workbench.
+  - Close the workbench tabs.
+  - Clear the site data of the address.
+  - If you cannot sign out, stop Spork and delete `run\sessions.json`. Every browser then signs in
+    once more.
 - A proxy or a tunnel on this machine in front of the workbench. Every caller behind it counts as a
   caller on this machine. Do not put one in front of the workbench.
 

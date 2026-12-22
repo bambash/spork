@@ -372,8 +372,17 @@ export class Session implements Gate {
     if (this.#credential !== null && this.#state.kind === "signedIn") {
       try {
         await this.client.request("POST", "/auth/logout");
-      } catch {
-        // The daemon ends a session that nothing uses after 30 days.
+      } catch (error) {
+        // The daemon restarted, and the page has not noticed yet: the logout
+        // of the old run gets 401. The client waits for the proof of the new
+        // run before it sends the logout again, once.
+        if (error instanceof ApiError && error.status === 401) {
+          try {
+            await this.client.request("POST", "/auth/logout");
+          } catch {
+            // The daemon ends a session that nothing uses after 30 days.
+          }
+        }
       }
     }
     this.#forget("byUser");
@@ -568,7 +577,17 @@ export class Session implements Gate {
     if (!subtle) {
       return null;
     }
-    const keys = await importSessionKeys(subtle, token);
+    let keys: SessionKeys;
+    try {
+      keys = await importSessionKeys(subtle, token);
+    } catch (error) {
+      // The old token leaves the storage even when its keys cannot be made.
+      if (generation === this.#generation) {
+        this.#fresh = null;
+        this.#remove();
+      }
+      throw error;
+    }
     if (generation !== this.#generation) {
       return null;
     }
@@ -579,13 +598,20 @@ export class Session implements Gate {
       kept = false;
     }
     if (generation !== this.#generation) {
-      // The session ended while the keys were kept: they must not stay.
-      if (kept) {
+      // The session ended while the keys were kept. Another tab may have
+      // stored the same ID meanwhile, and then its keys must stay.
+      if (kept && this.#read() !== keys.id) {
         this.#removeKeys(keys.id);
       }
       return null;
     }
     if (kept) {
+      // The keys of an earlier session are no longer named by the storage,
+      // so they go.
+      const previous = this.#read();
+      if (previous !== null && previous !== keys.id && isSessionId(previous)) {
+        this.#removeKeys(previous);
+      }
       this.#write(keys.id);
     } else {
       this.#remove();
