@@ -321,6 +321,8 @@ A model does not load while Spork cannot read the saved launch settings of the m
 
 While `state\downloads.json` cannot be read, the downloads wait and a model cannot be deleted. Spork reads the file again every 2 seconds.
 
+While `state\prep.json` cannot be read, **Prep** on the **Models** page shows this error, and no conversion can start. Spork reads the file again every 2 seconds. Select **Try again** to see the list.
+
 1. Wait a minute, then do the action again. Spork reads the file again by itself.
 2. If the error comes back, close the program that holds the file, such as a backup or antivirus
    program.
