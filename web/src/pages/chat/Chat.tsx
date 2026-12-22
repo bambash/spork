@@ -149,7 +149,9 @@ function cancelLeavesLoad(answer: Instance): boolean {
  */
 function lineOf(t: Translate, choice: ChatChoice, loaded: Instance | null, locked: boolean): string {
   if (choice.kind === "loading") {
-    return t("chat.load.waits", { model: choice.instance.model_name });
+    // No message waits here: the page was left during a load, or another window started the load. The text in
+    // the box is a draft, so the line does not say that it goes out.
+    return t("chat.load.loading", { model: choice.instance.model_name });
   }
   if (choice.kind !== "load") {
     return "";

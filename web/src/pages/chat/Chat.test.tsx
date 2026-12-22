@@ -335,7 +335,9 @@ describe("Chat", () => {
     const loading = new FakeDaemon();
     loading.instances = [fakeInstance({ state: "loading", progress: 0.2 })];
     await renderChat(loading);
-    expect(await screen.findByText("Demo Chat 1B is loading. Your message goes to it when it is ready.")).toBeInTheDocument();
+    expect(
+      await screen.findByText("Demo Chat 1B is loading. A message that you send now waits until it is ready."),
+    ).toBeInTheDocument();
   });
 
   test("writes no prompt and no reply to storage or the console", async () => {
@@ -571,7 +573,9 @@ describe("Chat", () => {
       daemon.instances = [fakeInstance({ state: "loading", progress: 0.5 })];
       daemon.publish("fleet.instance", daemon.instances[0]);
     });
-    expect(await screen.findByText("Demo Chat 1B is loading. Your message goes to it when it is ready.")).toBeInTheDocument();
+    expect(
+      await screen.findByText("Demo Chat 1B is loading. A message that you send now waits until it is ready."),
+    ).toBeInTheDocument();
 
     act(() => {
       daemon.instances = [readyDaemonInstance()];
@@ -1189,6 +1193,8 @@ const becomesReady = {
 
 /** The line above the box while the second model loads. */
 const LOADING_LINE = "Demo Chat 2B is loading. Your message goes to it when it is ready.";
+// The line while a model loads and no message waits for it: the text in the box is a draft.
+const OPEN_LOADING_LINE = "Demo Chat 2B is loading. A message that you send now waits until it is ready.";
 
 describe("a message during a load", () => {
   test("a message to a model that loads waits, then is sent once", async () => {
@@ -1431,11 +1437,14 @@ describe("a message during a load", () => {
     const user = userEvent.setup();
     await renderChat(daemon);
 
-    expect(await screen.findByText(LOADING_LINE)).toBeInTheDocument();
+    expect(await screen.findByText(OPEN_LOADING_LINE)).toBeInTheDocument();
     expect(await message()).toHaveValue("");
     await user.type(await message(), "Hello{Enter}");
     expect(await message()).toHaveAttribute("readonly");
     expect(daemon.chats).toHaveLength(0);
+    // Now a message waits, and the line says that it goes out.
+    expect(await screen.findByText(LOADING_LINE)).toBeInTheDocument();
+    expect(screen.queryByText(OPEN_LOADING_LINE)).not.toBeInTheDocument();
   });
 
   test("an edit waits too, and replaces the exchange when the model is ready", async () => {
@@ -1660,7 +1669,7 @@ describe("the model button during a load", () => {
     const daemon = loadingDaemon();
     await renderChat(daemon);
 
-    expect(await screen.findByText(LOADING_LINE)).toBeInTheDocument();
+    expect(await screen.findByText(OPEN_LOADING_LINE)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Model: Demo Chat 2B" })).toBeDisabled();
     expect(screen.queryByRole("button", { name: "Model: Demo Chat 1B" })).not.toBeInTheDocument();
   });
@@ -1670,7 +1679,7 @@ describe("the model button during a load", () => {
     daemon.instances = daemon.instances.filter((instance) => instance.id === "i-load");
     await renderChat(daemon);
 
-    expect(await screen.findByText(LOADING_LINE)).toBeInTheDocument();
+    expect(await screen.findByText(OPEN_LOADING_LINE)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Model: Demo Chat 2B" })).toBeDisabled();
   });
 });
@@ -2510,6 +2519,30 @@ describe("the second review of the first pull request", () => {
     expect(await message()).toHaveAttribute("readonly");
     expect(daemon.stops).toHaveLength(0);
     expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
+  });
+
+  test("a slow triple click on Send starts one load, and the wait goes on", async () => {
+    const daemon = notLoadedDaemon();
+    daemon.chatHandler = () => quickReply("Hi.");
+    const user = userEvent.setup({ delay: null });
+    await conversationWithOneExchange(daemon, user);
+    await user.type(await message(), "Second");
+
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    // The clicks are 300 ms apart, so the third comes 600 ms after the send. It is still the same run of clicks.
+    vi.setSystemTime(Date.now() + 300);
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }), { detail: 2 });
+    vi.setSystemTime(Date.now() + 300);
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }), { detail: 3 });
+
+    await waitFor(() => expect(daemon.starts).toHaveLength(1));
+    expect(await message()).toHaveAttribute("readonly");
+    expect(daemon.stops).toHaveLength(0);
+
+    // A press of its own, later, stops.
+    vi.setSystemTime(Date.now() + 600);
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }), { detail: 1 });
+    await waitFor(() => expect(daemon.cancels).toHaveLength(1));
   });
 
   test("a held Enter on the Send button does not press Stop, however long it is held", async () => {

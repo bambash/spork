@@ -585,6 +585,7 @@ export const table = {
   "chat.none.title": "No model is ready.",
   "chat.none.hint": "Load a model on Models. When it is ready, you can talk to it here.",
   "chat.load.waits": "{model} is loading. Your message goes to it when it is ready.",
+  "chat.load.loading": "{model} is loading. A message that you send now waits until it is ready.",
   "chat.load.stopped": "The load was stopped.",
   "chat.load.kept": "Your message is still in the message box.",
   "chat.load.will": "Your message loads {model}.",

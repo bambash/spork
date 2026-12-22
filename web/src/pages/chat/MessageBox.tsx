@@ -370,6 +370,11 @@ export function MessageBox({
                       // a press of Enter or Space has detail 0. Only a single pointer press (detail 1) is a press of its
                       // own, so only that one stops within the time.
                       if (event.detail !== 1 && sentAt.current !== null && Date.now() - sentAt.current < STOP_AFTER_SEND_MS) {
+                        // A third click of the same run of clicks comes later than the time allows. The time
+                        // starts again at each click of the run, so the whole run does nothing.
+                        if (event.detail > 1) {
+                          sentAt.current = Date.now();
+                        }
                         return;
                       }
                       stoppedAt.current = Date.now();
