@@ -108,6 +108,14 @@ Each entry names the engine that it was checked with, the speeds that were measu
 they were measured on, and the source of each claim. The catalog is part of the Spork program, and
 Spork fetches no newer copy.
 
+Each entry with a download source has **Memory fit**, which says whether the model fits the memory of
+this machine. The section shows only when Spork has a working engine.
+
+Its labels are those of the **Models** page. [Check the memory fit](serving.md#check-the-memory-fit)
+explains them.
+
+To see the numbers, open **Memory fit**. The check does not cover the disk space for the download.
+
 ## Search Hugging Face
 
 1. Open the **Discover** page.

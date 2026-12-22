@@ -106,6 +106,11 @@ func TestAFailedStartLogsNoKeyThroughTheQueuedPath(t *testing.T) {
 	if key == "" {
 		t.Fatal("the test did not leak a key: the queued start was not reached")
 	}
+	// endQueued logs the failure after the state turns failed. The key check
+	// runs after that line is written, or it proves nothing.
+	h.eventually("the log line of the failed load", func() bool {
+		return strings.Contains(h.logs.String(), "a queued load failed")
+	})
 	if logged := h.logs.String(); strings.Contains(logged, key) {
 		t.Fatalf("the log holds the engine key:\n%s", logged)
 	}

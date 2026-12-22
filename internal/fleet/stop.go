@@ -131,7 +131,10 @@ func (m *Manager) requestStop(id, reason string) (in *instance, snap apitypes.In
 	in.snap.StopReason = reason
 	m.markStopLocked(in, now)
 	snap = cloneSnapshot(in.snap)
+	// Close must not return before the save below, as in SetPolicy.
+	m.work.Add(1)
 	m.mu.Unlock()
+	defer m.work.Done()
 
 	m.log.Info("a stop of an instance was asked for", "instance", id)
 	// The state file says stopping before the watcher asks the process to

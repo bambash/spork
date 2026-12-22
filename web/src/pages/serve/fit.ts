@@ -310,6 +310,8 @@ export function useFitList(models: readonly string[] | undefined, busy: boolean)
     queryFn: ({ signal }) => client.request<FitListResponse>("GET", "/models/fit", { signal }),
     enabled: state.kind === "signedIn" && models !== undefined && models.length > 0,
     ...FIT_READS,
+    // A kept list of an earlier state would show again when the key returns.
+    gcTime: 0,
     refetchInterval: (query) =>
       query.state.data?.models.some((entry) => entry.unavailable === "machine_settling") === true &&
       query.state.dataUpdateCount < FIT_SETTLING_ANSWERS

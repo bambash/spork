@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -270,5 +271,28 @@ func TestANewFleetDropsAPolicyItCannotUse(t *testing.T) {
 	}
 	if !strings.Contains(h.logs.String(), "does not take the policy") {
 		t.Errorf("the log does not say why:\n%s", h.logs.String())
+	}
+}
+
+func TestCloseWaitsForTheSaveOfAPolicy(t *testing.T) {
+	h := newHarness(t)
+	h.m.saveMu.Lock()
+	release := sync.OnceFunc(h.m.saveMu.Unlock)
+	defer release()
+	set := make(chan error, 1)
+	go func() {
+		_, err := h.m.SetPolicy(apitypes.FleetPolicy{IdleUnloadMinutes: 30})
+		set <- err
+	}()
+	h.eventually("the new policy", func() bool { return h.m.Policy().IdleUnloadMinutes == 30 })
+
+	wantCloseWaits(h)
+	release()
+	h.close()
+	if policy := h.savedState().Policy; policy == nil || policy.IdleUnloadMinutes != 30 {
+		t.Errorf("the policy in the state file after Close = %+v, want 30 minutes", policy)
+	}
+	if err := <-set; err != nil {
+		t.Errorf("SetPolicy: %v", err)
 	}
 }

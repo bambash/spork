@@ -2,7 +2,6 @@ package fleet
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -75,30 +74,15 @@ func readyWithChildren(t *testing.T, h *harness, children ...proc.Identity) apit
 	return h.untilState(started.ID, apitypes.InstanceReady)
 }
 
-// savedReady waits until the state file holds the instance as ready, and
-// returns its record. The event of ready can leave before the file is written.
+// savedReady returns the record of the only instance in the state file, and
+// fails the test when that is not the instance in the state ready.
 func savedReady(h *harness, id string) savedInstance {
 	h.t.Helper()
-	// A read can meet the write of the file, so a read that fails is tried again.
-	h.eventually("the ready state in the state file", func() bool {
-		var state stateFile
-		if err := json.Unmarshal([]byte(h.readStateOrEmpty()), &state); err != nil {
-			return false
-		}
-		return len(state.Instances) == 1 && state.Instances[0].Instance.ID == id &&
-			state.Instances[0].Instance.State == apitypes.InstanceReady
-	})
-	return h.savedState().Instances[0]
-}
-
-// readStateOrEmpty returns the text of the state file, or an empty text when
-// the file cannot be read now.
-func (h *harness) readStateOrEmpty() string {
-	data, err := os.ReadFile(h.statePath())
-	if err != nil {
-		return ""
+	saved := h.savedState().Instances
+	if len(saved) != 1 || saved[0].Instance.ID != id || saved[0].Instance.State != apitypes.InstanceReady {
+		h.t.Fatalf("the state file = %+v, want only the instance %s in the state ready", saved, id)
 	}
-	return string(data)
+	return saved[0]
 }
 
 // recordWithTree returns a record of an earlier daemon that names the
@@ -144,7 +128,7 @@ func TestTheTreeIsReadAgainWhenTheDaemonCloses(t *testing.T) {
 	started := h.start(nil)
 	engineID := identityOf(h, started.ID)
 	h.untilState(started.ID, apitypes.InstanceReady)
-	if tree := h.savedState().Instances[0].Tree; len(tree) != 0 {
+	if tree := savedReady(h, started.ID).Tree; len(tree) != 0 {
 		t.Fatalf("the tree before the child = %+v, want none", tree)
 	}
 
