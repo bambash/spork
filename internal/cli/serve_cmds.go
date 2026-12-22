@@ -485,6 +485,9 @@ func newLoadCmd(deps *serveDeps) *cobra.Command {
 		Args:              usageArgs(1, 1),
 		ValidArgsFunction: completeModels(deps, libraryRefs),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if o.replacePinned && !o.replace {
+				return usageError{errors.New("--replace-pinned needs --replace")}
+			}
 			return runLoad(commandContext(cmd), deps, args[0], o, cmd.OutOrStdout(), cmd.ErrOrStderr())
 		},
 	}
@@ -745,7 +748,7 @@ func waitReady(ctx context.Context, deps *serveDeps, api fleetAPI, seed apitypes
 		fleet, err := api.Fleet(callCtx)
 		cancel()
 		if ictx.Err() != nil {
-			return last, interruptedLoad(last)
+			return last, interruptedWait(api, last)
 		}
 		switch {
 		case err == nil:
@@ -795,7 +798,7 @@ func waitReady(ctx context.Context, deps *serveDeps, api fleetAPI, seed apitypes
 		select {
 		case <-ictx.Done():
 			timer.Stop()
-			return last, interruptedLoad(last)
+			return last, interruptedWait(api, last)
 		case <-timer.C:
 		}
 	}
@@ -805,6 +808,23 @@ func waitReady(ctx context.Context, deps *serveDeps, api fleetAPI, seed apitypes
 func interruptedLoad(last apitypes.Instance) error {
 	return serveError{exit: exitInterrupted, code: codeInterrupted,
 		message: fmt.Sprintf("Stopped waiting. Spork goes on loading %s. Stop it with spork unload %s.", displayName(last), plain(last.Model))}
+}
+
+// interruptedWait ends a wait that a Ctrl+C ended. A replacement that still
+// waits for its replies is canceled, so the loaded model stays. Any other load
+// goes on in the daemon, as before. Once the unload has begun nothing can be
+// canceled, and the load goes on.
+func interruptedWait(api fleetAPI, last apitypes.Instance) error {
+	if last.State != apitypes.InstanceQueued || last.Replaces == nil || last.Replaces.Unload != apitypes.ReplaceUnloadNotStarted {
+		return interruptedLoad(last)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), pollCallTimeout)
+	defer cancel()
+	if _, err := api.StopInstance(ctx, last.ID); err != nil {
+		return apiError(err)
+	}
+	return serveError{exit: exitInterrupted, code: codeInterrupted,
+		message: fmt.Sprintf("Stopped waiting. Canceled the load of %s. %s stays loaded.", displayName(last), plain(last.Replaces.ModelName))}
 }
 
 // replaceTarget returns the ID of the instance that a load with --replace

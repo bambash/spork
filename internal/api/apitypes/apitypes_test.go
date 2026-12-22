@@ -214,6 +214,32 @@ func TestWireForm(t *testing.T) {
 			`{"model":"demo-mirepoix-9b","options":{"load-time":2.5}}`,
 		},
 		{
+			"a start that replaces, with the pin confirmation",
+			StartInstanceRequest{Model: "demo-brioche-27b", Options: map[string]any{}, Replace: "i-k3v9x2ab", ReplacePinned: true},
+			`{"model":"demo-brioche-27b","options":{},"replace":"i-k3v9x2ab","replace_pinned":true}`,
+		},
+		{
+			"a start that replaces without the pin confirmation",
+			StartInstanceRequest{Model: "demo-brioche-27b", Options: map[string]any{}, Replace: "i-k3v9x2ab"},
+			`{"model":"demo-brioche-27b","options":{},"replace":"i-k3v9x2ab"}`,
+		},
+		{
+			"a queued instance that replaces a model",
+			Instance{
+				ID: "i-q7m2c4de", Engine: "fake", EngineName: "Fake engine", Model: "demo-brioche-27b",
+				ModelName: "Brioche 27B", ServedName: "brioche-27b", State: InstanceQueued, StartedAt: at,
+				Settings: map[string]any{}, SettingSources: map[string]string{}, LeftOut: []LaunchProblem{},
+				Replaces: &InstanceReplaces{Instance: "i-k3v9x2ab", Model: "demo-mirepoix-9b", ModelName: "Mirepoix 9B", Unload: ReplaceUnloadNotStarted},
+			},
+			`{"id":"i-q7m2c4de","engine":"fake","engine_name":"Fake engine","model":"demo-brioche-27b",` +
+				`"model_name":"Brioche 27B","served_name":"brioche-27b","state":"queued","progress":null,` +
+				`"detail":"","port":0,"pid":0,"started_at":"2031-03-04T05:06:07Z",` +
+				`"ready_at":null,"stopped_at":null,"load_seconds":null,"ready_timeout_seconds":0,` +
+				`"context_length":0,"thinking_switch":false,"failure":null,"settings":{},"setting_sources":{},"left_out":[],` +
+				`"command_line":"","last_used_at":null,"stop_reason":"","start_reason":"","in_flight":0,` +
+				`"replaces":{"instance":"i-k3v9x2ab","model":"demo-mirepoix-9b","model_name":"Mirepoix 9B","unload":"not_started"}}`,
+		},
+		{
 			"a save of the settings of a model",
 			ModelSettingsRequest{Options: map[string]any{"load-time": 2.5}},
 			`{"options":{"load-time":2.5}}`,
