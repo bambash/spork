@@ -737,12 +737,27 @@ describe("Chat", () => {
 });
 
 describe("Chat layout", () => {
-  test("shows the model name and one line without a message, and no header", async () => {
+  test("shows the model button and one line without a message, and no header", async () => {
     await renderChat(readyDaemon());
-    expect(await screen.findByRole("heading", { name: "Demo Chat 1B" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Model: Demo Chat 1B" })).toBeInTheDocument();
     expect(screen.getByText("Write a message to start the conversation.")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 2 })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "New conversation" })).not.toBeInTheDocument();
     expect(screen.queryByRole("log")).not.toBeInTheDocument();
+  });
+
+  test("Escape with the model list open during no reply closes the list and sends nothing", async () => {
+    const daemon = readyDaemon();
+    await renderChat(daemon);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Model: Demo Chat 1B" }));
+    expect(screen.getByRole("menu", { name: "Model" })).toBeInTheDocument();
+
+    await user.keyboard("{Escape}");
+
+    expect(screen.queryByRole("menu", { name: "Model" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Model: Demo Chat 1B" })).toHaveFocus();
+    expect(daemon.chats).toHaveLength(0);
   });
 
   test("keeps the same text area, with the focus, after the first send", async () => {

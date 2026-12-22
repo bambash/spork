@@ -795,7 +795,7 @@ describe("the chat page with the store", () => {
     expect(within(list).getByRole("link", { name: "Old name" })).toBeInTheDocument();
   });
 
-  test("the model select is off while a reply streams", async () => {
+  test("the model button is off while a reply streams", async () => {
     const { daemon, chats } = readyStore();
     daemon.instances = [...daemon.instances, fakeInstance({ id: "i-two", state: "ready", progress: 1, served_name: "other-model", model_name: "Other Model" })];
     daemon.chatHandler = () => {
@@ -808,12 +808,12 @@ describe("the chat page with the store", () => {
       return new Response(body, { status: 200, headers: { "Content-Type": "text/event-stream" } });
     };
     await renderAt(daemon, chats, "/chat");
-    expect(await screen.findByRole("combobox", { name: "Model" })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: "Model: Demo Chat 1B" })).toBeEnabled();
 
     await say("Hello");
     await screen.findByText("Part");
 
-    expect(screen.getByRole("combobox", { name: "Model" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Model: Demo Chat 1B" })).toBeDisabled();
   });
 
   test("another conversation starts without the chosen model", async () => {
@@ -822,12 +822,14 @@ describe("the chat page with the store", () => {
     const stored = chats.add({ title: "Stored", messages: [{ role: "user", content: "Hi", thinking: "", ended: "" }] });
     await renderAt(daemon, chats, `/chat/${stored.id}`);
     const user = userEvent.setup();
-    await user.selectOptions(await screen.findByRole("combobox", { name: "Model" }), "other-model");
+    await user.click(await screen.findByRole("button", { name: "Model: Demo Chat 1B" }));
+    await user.click(within(screen.getByRole("menu", { name: "Model" })).getByRole("menuitemradio", { name: "Other Model" }));
+    await screen.findByRole("button", { name: "Model: Other Model" });
     const list = await screen.findByRole("navigation", { name: "Conversations" });
 
     await user.click(within(list).getByRole("button", { name: "New conversation" }));
 
-    await waitFor(() => expect(screen.getByRole("combobox", { name: "Model" })).toHaveValue("demo-chat"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Model: Demo Chat 1B" })).toBeInTheDocument());
   });
 
   test("a filter text stays while the list is short, and applies again at eight", async () => {
@@ -897,47 +899,81 @@ describe("the chat page with the store", () => {
     expect(screen.getByRole("dialog", { name: "Conversations" })).toBeInTheDocument();
   });
 
-  test("with one ready model there is no model select, and the name is plain text", async () => {
+  test("with one ready model the button names it, and the list has one row", async () => {
     const { daemon, chats } = readyStore();
     await renderAt(daemon, chats, "/chat");
-    expect(await screen.findByText("Demo Chat 1B")).toBeInTheDocument();
-    expect(screen.queryByRole("combobox", { name: "Model" })).not.toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Model: Demo Chat 1B" }));
+
+    expect(within(screen.getByRole("menu", { name: "Model" })).getAllByRole("menuitemradio")).toHaveLength(1);
   });
 
-  test("with two ready models a select chooses the model of the next message, and the choice survives a change of the fleet", async () => {
+  test("the model list changes the model of the next message, and the choice survives a change of the fleet", async () => {
     const { daemon, chats } = readyStore();
     const second = fakeInstance({ id: "i-two", state: "ready", progress: 1, served_name: "other-model", model_name: "Other Model" });
     daemon.instances = [...daemon.instances, second];
     await renderAt(daemon, chats, "/chat");
     const user = userEvent.setup();
-    const select = await screen.findByRole("combobox", { name: "Model" });
-    expect(select).toHaveValue("demo-chat");
+    await user.click(await screen.findByRole("button", { name: "Model: Demo Chat 1B" }));
+    await user.click(within(screen.getByRole("menu", { name: "Model" })).getByRole("menuitemradio", { name: "Other Model" }));
+    expect(screen.queryByRole("menu", { name: "Model" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Model: Other Model" })).toHaveFocus();
 
-    await user.selectOptions(select, "other-model");
     act(() => {
       daemon.instances = [...daemon.instances];
       daemon.publish("fleet.instance", daemon.instances[0]);
     });
-    await waitFor(() => expect(screen.getByRole("combobox", { name: "Model" })).toHaveValue("other-model"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Model: Other Model" })).toBeInTheDocument());
     await say("Hello");
     await waitFor(() => expect(daemon.chats.at(-1)).toMatchObject({ model: "other-model" }));
   });
 
-  test("when the chosen model unloads, the select goes and the next message goes to the model that is left", async () => {
+  test("when the chosen model unloads, the button names the model that is left, and the next message goes to it", async () => {
     const { daemon, chats } = readyStore();
     const second = fakeInstance({ id: "i-two", state: "ready", progress: 1, served_name: "other-model", model_name: "Other Model" });
     daemon.instances = [...daemon.instances, second];
     await renderAt(daemon, chats, "/chat");
     const user = userEvent.setup();
-    await user.selectOptions(await screen.findByRole("combobox", { name: "Model" }), "other-model");
+    await user.click(await screen.findByRole("button", { name: "Model: Demo Chat 1B" }));
+    await user.click(within(screen.getByRole("menu", { name: "Model" })).getByRole("menuitemradio", { name: "Other Model" }));
 
     act(() => {
       daemon.instances = daemon.instances.map((instance) => (instance.id === "i-two" ? { ...instance, state: "stopped" } : instance));
       daemon.publish("fleet.instance", daemon.instances[1]);
     });
-    await waitFor(() => expect(screen.queryByRole("combobox", { name: "Model" })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Model: Demo Chat 1B" })).toBeInTheDocument());
     await say("Hello");
     await waitFor(() => expect(daemon.chats.at(-1)).toMatchObject({ model: "demo-chat" }));
+  });
+
+  test("at a narrow width New conversation stands beside Conversations once the conversation has a message", async () => {
+    const { daemon, chats } = readyStore();
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }));
+    const made = await signedIn(daemon, chats);
+    render(
+      <Router hook={memoryLocation({ path: "/chat" }).hook}>
+        <PrefsProvider>
+          <ApiProvider api={made.api}>
+            <Page bare title="Chat" strapline="Talk">
+              <Chat now={() => 0} frame={microtaskFrame} />
+            </Page>
+          </ApiProvider>
+        </PrefsProvider>
+      </Router>,
+    );
+    expect(screen.queryByRole("button", { name: "New conversation" })).not.toBeInTheDocument();
+
+    await say("Hello");
+    await screen.findByText("Hello there.");
+
+    const conversations = screen.getByRole("button", { name: "Conversations" });
+    const fresh = screen.getByRole("button", { name: "New conversation" });
+    expect(fresh.parentElement).toBe(conversations.parentElement);
   });
 });
 

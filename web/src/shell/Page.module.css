@@ -56,6 +56,23 @@
   min-width: 0;
 }
 
+/* The title is for a screen reader only. The body keeps the second row, also
+   when no control takes the first one. */
+.bare {
+  gap: 0;
+}
+
+.bare > .body {
+  grid-row: 2;
+}
+
+/* The controls take the whole row, so two of them can sit at its two ends. */
+.bare .actions {
+  flex: 1 1 auto;
+  justify-content: space-between;
+  margin-bottom: var(--space-4);
+}
+
 /* A wide thing in a page scrolls inside its own box. It never makes the page
    wider than the window. */
 .page > *,

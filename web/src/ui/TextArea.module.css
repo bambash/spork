@@ -29,20 +29,27 @@
   cursor: not-allowed;
 }
 
-/* A box that also holds a control. The control stays at the last line. */
+/* A box that also holds a row of controls. The row sits under the text. */
 .boxed {
-  align-items: flex-end;
+  flex-direction: column;
+  align-items: stretch;
   border-radius: var(--radius-card);
 }
 
-/* A short window keeps room for the page above the box. */
+/* A short window keeps room for the page above the box. The basis of zero
+   would win over the measured height, so the text takes its own height. */
 .boxed .area {
+  flex: none;
   max-height: min(12rem, 30dvh);
 }
 
-.action {
+/* The row of controls. It keeps one line: a control that is too wide shrinks
+   on its own, and the rest stay in the row. */
+.bar {
   display: flex;
-  flex: none;
+  gap: var(--space-1);
+  align-items: center;
+  justify-content: flex-end;
   padding: var(--space-1);
 }
 

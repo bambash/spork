@@ -1,0 +1,31 @@
+/* The rows of the model list. The panel around them scrolls. */
+.list {
+  display: grid;
+}
+
+.row {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  justify-content: space-between;
+  min-height: 2.25rem;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: calc(var(--radius-control) - 2px);
+  background: transparent;
+  color: var(--ink);
+  font: var(--type-body);
+  text-align: start;
+  cursor: pointer;
+}
+
+.row:is(:hover, :focus-visible) {
+  background: var(--hover);
+}
+
+.name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
