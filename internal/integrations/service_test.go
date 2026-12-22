@@ -296,6 +296,46 @@ func TestNewNeedsFullPathsAndUniqueTools(t *testing.T) {
 	}
 }
 
+// TestAToolWithAKeyNeedsALaunchWithoutItsFile checks that New refuses a tool
+// with its key in its settings file and no launch that works without the file.
+// The refusal names the tool, and a tool without a key is not held to it.
+func TestAToolWithAKeyNeedsALaunchWithoutItsFile(t *testing.T) {
+	claude := toolByID(t, "claude-code")
+	noLaunch := claude
+	noLaunch.LaunchEnv = nil
+	needsFile := claude
+	needsFile.LaunchNeedsFile = true
+	noLaunchPi := toolByID(t, "pi")
+	noLaunchPi.LaunchEnv = nil
+	cases := []struct {
+		name string
+		tool Tool
+		bad  bool
+	}{
+		{name: "a key in a file and no launch", tool: noLaunch, bad: true},
+		{name: "a key in a file and a launch that needs the file", tool: needsFile, bad: true},
+		{name: "Claude Code as it is", tool: claude},
+		{name: "a tool without a key and no launch", tool: noLaunchPi},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := New(Deps{
+				Home: t.TempDir(), Layout: config.Layout{Home: t.TempDir()}, Tools: []Tool{c.tool},
+				Keys: &fakeKeys{live: map[string]apitypes.GatewayKey{}}, Gateway: fakeGateway{}, Models: &fakeModels{},
+			})
+			if !c.bad {
+				if err != nil {
+					t.Errorf("New refused a tool that is allowed: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), c.tool.ID) {
+				t.Error("New did not refuse the tool, or its error does not name the tool")
+			}
+		})
+	}
+}
+
 func TestDetect(t *testing.T) {
 	t.Run("nothing found", func(t *testing.T) {
 		e := newTestEnv(t)
