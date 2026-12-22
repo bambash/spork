@@ -249,6 +249,9 @@ type Center struct {
 	log    *slog.Logger
 
 	writeMu sync.Mutex
+	// reloaded says that a read of the file settled with its content during the
+	// change, so the list may differ in any entry. unlockWrite sends the event.
+	reloaded bool
 
 	mu sync.Mutex
 	// items are the notifications, the oldest first.
@@ -260,15 +263,18 @@ type Center struct {
 	// The resolves that were made while the file was not read, for the join.
 	// The join drops the file's notices and dismissals that they name. A notice
 	// raised after the resolve is in memory, and it stays. Each set holds a
-	// name once, so a repeated resolve adds nothing. Past the bounds, a new name
-	// is not kept and heldFull is set: the file's content stays. A notice that
-	// such a resolve withdrew may then show again after the read. A dismissal
-	// in the file that such a resolve should have dropped also stays, so it
-	// still hides a notice of that key for the rest of its period.
-	heldKeys     map[string]struct{}
-	heldPrefixes map[string]struct{}
-	heldPreds    []func(key string) bool
-	heldFull     bool
+	// name once, so a repeated resolve adds nothing. Past a bound, a new name
+	// is not kept and its flag is set: heldNamesFull for the keys and the
+	// prefixes, heldPredsFull for the predicates. The other bound still keeps
+	// its names. A notice that such a resolve withdrew may then show again
+	// after the read. A dismissal in the file that such a resolve should have
+	// dropped also stays, so it still hides a notice of that key for the rest
+	// of its period.
+	heldKeys      map[string]struct{}
+	heldPrefixes  map[string]struct{}
+	heldPreds     []func(key string) bool
+	heldNamesFull bool
+	heldPredsFull bool
 }
 
 // heldKind says what a resolve names: one key, a prefix, or a predicate of a
@@ -372,9 +378,10 @@ func decodeFile(data []byte) (fileForm, error) {
 // while the file was not read leaves the file's content. A dismissed key joins
 // with the later of its two times. A notification of the file joins unless its
 // ID or its key is in the list, or its key was dismissed at or after the time
-// that the notification was made. A notification in the list that was made
-// less than DismissedFor after the file dismissed its key leaves: the owner
-// dismissed the fact before the notice was made. It returns how many records of
+// that the notification was made. A notification in the list leaves when the
+// file dismissed its key, unless it was made DismissedFor or more after the
+// dismissal. A notice in memory is newer than the file, so a time before the
+// dismissal means that the clock moved back. It returns how many records of
 // the file are not used. The caller holds mu.
 func (c *Center) joinLocked(f fileForm) int {
 	items, dropped := validRecords(f.Notifications)
@@ -403,7 +410,7 @@ func (c *Center) joinLocked(f fileForm) int {
 	}
 	c.items = slices.DeleteFunc(c.items, func(r record) bool {
 		at, ok := c.dismissed[r.Key]
-		return ok && !r.Created.Before(at) && r.Created.Sub(at) < DismissedFor
+		return ok && r.Created.Sub(at) < DismissedFor
 	})
 	c.clearHeldLocked()
 	slices.SortStableFunc(c.items, func(a, b record) int { return a.Created.Compare(b.Created) })
@@ -432,18 +439,16 @@ func (c *Center) heldMatchLocked(key string) bool {
 
 // holdLocked keeps a resolve made while the file was not read, for the join. A
 // name that is kept already adds nothing. Past a bound, the name is not kept
-// and heldFull is set, with one warning for the hold. The caller holds mu.
+// and the flag of that bound is set, with one warning for each bound. The
+// caller holds mu.
 func (c *Center) holdLocked(h heldName) {
-	if c.heldFull {
-		return
-	}
 	switch h.kind {
 	case heldKey:
 		if _, ok := c.heldKeys[h.name]; ok {
 			return
 		}
 		if len(c.heldKeys)+len(c.heldPrefixes) >= maxHeldNames {
-			c.fullLocked()
+			c.fullLocked(&c.heldNamesFull, "names")
 			return
 		}
 		if c.heldKeys == nil {
@@ -455,7 +460,7 @@ func (c *Center) holdLocked(h heldName) {
 			return
 		}
 		if len(c.heldKeys)+len(c.heldPrefixes) >= maxHeldNames {
-			c.fullLocked()
+			c.fullLocked(&c.heldNamesFull, "names")
 			return
 		}
 		if c.heldPrefixes == nil {
@@ -464,28 +469,30 @@ func (c *Center) holdLocked(h heldName) {
 		c.heldPrefixes[h.name] = struct{}{}
 	case heldPredicate:
 		if len(c.heldPreds) >= maxHeldPredicates {
-			c.fullLocked()
+			c.fullLocked(&c.heldPredsFull, "predicates")
 			return
 		}
 		c.heldPreds = append(c.heldPreds, h.match)
 	}
 }
 
-// fullLocked sets heldFull and writes the one warning of a hold. It holds no
-// key text: the count is the only detail. The caller holds mu.
-func (c *Center) fullLocked() {
-	if c.heldFull {
+// fullLocked sets the flag of a bound and writes its one warning. It returns
+// when the flag is set already. The warning holds no key text: the count is
+// the only detail, and bound names the bound that is full. The caller holds mu.
+func (c *Center) fullLocked(flag *bool, bound string) {
+	if *flag {
 		return
 	}
-	c.heldFull = true
+	*flag = true
 	c.log.Warn("the resolves of a notification file that cannot be read outgrew their bound; a withdrawn notice may show again after the read",
-		"file", c.file.Name(), "held", len(c.heldKeys)+len(c.heldPrefixes)+len(c.heldPreds))
+		"file", c.file.Name(), "held", len(c.heldKeys)+len(c.heldPrefixes)+len(c.heldPreds), "bound", bound)
 }
 
-// clearHeldLocked forgets the resolves that were kept for the join. The caller
-// holds mu.
+// clearHeldLocked forgets the resolves that were kept for the join, and the
+// flags of both bounds. The caller holds mu.
 func (c *Center) clearHeldLocked() {
-	c.heldKeys, c.heldPrefixes, c.heldPreds, c.heldFull = nil, nil, nil, false
+	c.heldKeys, c.heldPrefixes, c.heldPreds = nil, nil, nil
+	c.heldNamesFull, c.heldPredsFull = false, false
 }
 
 // validRecords keeps the records that fit their kind and repeat neither an
@@ -522,8 +529,23 @@ func (c *Center) settleLocked(ctx context.Context) {
 	c.mu.Lock()
 	c.clearHeldLocked()
 	c.mu.Unlock()
+	if err == nil {
+		c.reloaded = true
+	}
 	logRead(c.log, c.file, err, true)
 	c.saveLocked(ctx)
+}
+
+// unlockWrite ends a change. When the change joined the file with the list, it
+// sends one event after the lock is free, and before the event of the change.
+// The caller does not hold mu.
+func (c *Center) unlockWrite() {
+	reloaded := c.reloaded
+	c.reloaded = false
+	c.writeMu.Unlock()
+	if reloaded {
+		c.publish(apitypes.NotifyChangeReloaded, "", nil)
+	}
 }
 
 // Raise adds a notification for the notice and sends its event. It returns
@@ -548,7 +570,7 @@ func (c *Center) Raise(ctx context.Context, n Notice) (apitypes.NotificationEntr
 // that was added (nil when there is none), and the ID.
 func (c *Center) raise(ctx context.Context, n Notice) (apitypes.NotificationEntry, *apitypes.NotificationEntry, string, error) {
 	c.writeMu.Lock()
-	defer c.writeMu.Unlock()
+	defer c.unlockWrite()
 	c.settleLocked(ctx)
 	c.mu.Lock()
 	if i := c.indexOfKey(n.Key); i >= 0 {
@@ -615,7 +637,7 @@ func (c *Center) resolveHeld(ctx context.Context, match func(key string) bool, h
 // removed and whether it changed anything.
 func (c *Center) resolveLocked(ctx context.Context, match func(key string) bool, h heldName) ([]string, bool) {
 	c.writeMu.Lock()
-	defer c.writeMu.Unlock()
+	defer c.unlockWrite()
 	c.settleLocked(ctx)
 	unread := c.file.Unread() != nil
 	c.mu.Lock()
@@ -657,7 +679,7 @@ func (c *Center) resolveLocked(ctx context.Context, match func(key string) bool,
 func (c *Center) List(ctx context.Context) apitypes.NotificationList {
 	if c.writeMu.TryLock() {
 		c.settleLocked(ctx)
-		c.writeMu.Unlock()
+		c.unlockWrite()
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -680,7 +702,7 @@ func (c *Center) MarkRead(ctx context.Context, id string) (apitypes.Notification
 // markRead makes the change of MarkRead.
 func (c *Center) markRead(ctx context.Context, id string) (apitypes.NotificationList, bool, error) {
 	c.writeMu.Lock()
-	defer c.writeMu.Unlock()
+	defer c.unlockWrite()
 	c.settleLocked(ctx)
 	c.mu.Lock()
 	i := c.indexOfID(id)
@@ -712,7 +734,7 @@ func (c *Center) MarkAllRead(ctx context.Context) (apitypes.NotificationList, er
 // markAllRead makes the change of MarkAllRead.
 func (c *Center) markAllRead(ctx context.Context) (apitypes.NotificationList, bool) {
 	c.writeMu.Lock()
-	defer c.writeMu.Unlock()
+	defer c.unlockWrite()
 	c.settleLocked(ctx)
 	c.mu.Lock()
 	changed := false
@@ -745,7 +767,7 @@ func (c *Center) Dismiss(ctx context.Context, id string) (apitypes.NotificationL
 // dismiss makes the change of Dismiss.
 func (c *Center) dismiss(ctx context.Context, id string) (apitypes.NotificationList, error) {
 	c.writeMu.Lock()
-	defer c.writeMu.Unlock()
+	defer c.unlockWrite()
 	c.settleLocked(ctx)
 	c.mu.Lock()
 	i := c.indexOfID(id)
@@ -774,7 +796,7 @@ func (c *Center) DismissAll(ctx context.Context) (apitypes.NotificationList, err
 // dismissAll makes the change of DismissAll.
 func (c *Center) dismissAll(ctx context.Context) (apitypes.NotificationList, bool) {
 	c.writeMu.Lock()
-	defer c.writeMu.Unlock()
+	defer c.unlockWrite()
 	c.settleLocked(ctx)
 	c.mu.Lock()
 	changed := len(c.items) > 0
