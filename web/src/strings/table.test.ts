@@ -223,6 +223,7 @@ const windowsFact = /\bWindows\b|page file|\bdrive\b/i;
 const windowsOnly: Readonly<Record<string, string>> = {
   "serve.fit.reason.page_file_below_share": "the fit of Linux has no page file limit, so the reason is never sent",
   "serve.fit.step.larger_page_file": "the step for a page file is never sent on Linux; Linux sends the step for free RAM",
+  "bench.system.windows": "the name of the system that a run records, which is Windows on every daemon",
 };
 
 describe("the Linux words", () => {

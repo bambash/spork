@@ -3,8 +3,10 @@ import { Fragment, useState, type ReactNode } from "react";
 import { BenchDone, BenchRunning, type BenchRun, type BenchSummary } from "../../api/types.gen";
 import { useT } from "../../strings";
 import { Button } from "../../ui/Button";
+import { Disclosure } from "../../ui/Disclosure";
 import { EmptyState } from "../../ui/EmptyState";
 import { formatDate } from "../../ui/format";
+import { LeaderList } from "../../ui/LeaderList";
 import { Link } from "../../ui/Link";
 import { Notice } from "../../ui/Notice";
 import { Section } from "../../ui/Section";
@@ -19,8 +21,11 @@ import {
   choiceLabel,
   compareRows,
   engineText,
+  machineDifferences,
+  machineFacts,
   machineText,
   measuredOn,
+  type MachineComparison,
   progressText,
   secondsText,
   settingsText,
@@ -40,6 +45,9 @@ function RunResult({ run }: { readonly run: BenchRun }) {
   return (
     <div className={styles.result}>
       <p>{measuredOn(t, run)}</p>
+      <Disclosure label={t("bench.machine.details")}>
+        <LeaderList items={machineFacts(t, run.machine)} unknownText={t("bench.fact.notRecorded")} />
+      </Disclosure>
       <p className={styles.quiet}>{t("bench.explain", { runs: run.settings.runs })}</p>
       {run.state !== BenchDone && run.failure ? (
         <Notice kind="caution" title={t("bench.notFinished")}>
@@ -144,6 +152,35 @@ function History({ results, keep }: { readonly results: readonly BenchSummary[];
   );
 }
 
+/** The mark of two results from different machines or setups, with the values that differ and the older-result line. */
+function MachineMark({ comparison }: { readonly comparison: MachineComparison }) {
+  const t = useT();
+  return (
+    <>
+      {comparison.kind !== "same" ? (
+        <Notice
+          kind={comparison.kind === "machine" ? "caution" : "info"}
+          title={t(comparison.kind === "machine" ? "bench.compare.otherMachine" : "bench.compare.otherSetup")}
+        >
+          <p>{t("bench.compare.differs")}</p>
+          <ul className={styles.differences}>
+            {comparison.differences.map((difference) => (
+              <li key={difference.label}>
+                {t("bench.compare.difference", {
+                  label: difference.label,
+                  first: difference.first,
+                  second: difference.second,
+                })}
+              </li>
+            ))}
+          </ul>
+        </Notice>
+      ) : null}
+      {comparison.incomplete ? <p className={styles.quiet}>{t("bench.compare.notRecorded")}</p> : null}
+    </>
+  );
+}
+
 /** The medians of two runs, case by case. */
 function CompareTable({ a, b }: { readonly a: BenchRun; readonly b: BenchRun }) {
   const t = useT();
@@ -153,6 +190,7 @@ function CompareTable({ a, b }: { readonly a: BenchRun; readonly b: BenchRun }) 
     <div className={styles.result}>
       <p>{t("bench.compare.firstLine", { line: measuredOn(t, a) })}</p>
       <p>{t("bench.compare.secondLine", { line: measuredOn(t, b) })}</p>
+      <MachineMark comparison={machineDifferences(t, a.machine, b.machine)} />
       <Table caption={t("bench.table.compare")} showCaption>
         <THead>
           <TR>
