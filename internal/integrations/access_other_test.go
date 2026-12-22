@@ -332,6 +332,7 @@ func TestApplyInAFolderThatRefusesTheCopy(t *testing.T) {
 	}
 	ctx := context.Background()
 	e := newTestEnv(t)
+	seedJournal(t, e)
 	e.install(t)
 	writeFile(t, e.settingsPath(), sampleSettings)
 	p, err := e.svc.Preview(ctx, "claude-code")
@@ -343,15 +344,14 @@ func TestApplyInAFolderThatRefusesTheCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	before := beforeRefusal(t, e)
 
 	_, err = e.svc.Apply(ctx, "claude-code", p.Token)
 	want := noProofText + keyRemedy(toolByID(t, "claude-code"))
 	if codeOf(err) != apitypes.CodeIntegrationCannotApply || err.Error() != want {
 		t.Errorf("apply error code %q, want %q with the reason of the proof", codeOf(err), apitypes.CodeIntegrationCannotApply)
 	}
-	if len(e.keys.values) != 0 {
-		t.Errorf("%d keys were created, want none", len(e.keys.values))
-	}
+	before.check(t, e)
 	if e.stateOf(t) == apitypes.IntegrationApplied {
 		t.Error("the integration is applied after a refusal")
 	}

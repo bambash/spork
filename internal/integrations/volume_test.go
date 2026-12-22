@@ -1,15 +1,122 @@
 package integrations
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/bambash/spork/internal/api/apitypes"
 )
+
+// refused is what a refused Apply must leave as it was.
+type refused struct {
+	home    map[string]string
+	journal []byte // nil when the file does not exist
+	values  int    // keys handed out
+	live    int    // keys that are live
+}
+
+// beforeRefusal records what a refused Apply must leave as it is.
+func beforeRefusal(t *testing.T, e *testEnv) refused {
+	t.Helper()
+	return refused{home: snapshot(t, e.home), journal: journalBytes(t, e), values: len(e.keys.values), live: len(e.keys.live)}
+}
+
+// check compares the state after a refusal with the recorded one.
+func (r refused) check(t *testing.T, e *testEnv) {
+	t.Helper()
+	if !equalSnapshots(r.home, snapshot(t, e.home)) {
+		t.Error("the home changed after a refusal")
+	}
+	got := journalBytes(t, e)
+	if (r.journal == nil) != (got == nil) || !bytes.Equal(r.journal, got) {
+		t.Error("the journal changed after a refusal")
+	}
+	if len(e.keys.values) != r.values {
+		t.Errorf("%d keys were handed out, want %d", len(e.keys.values), r.values)
+	}
+	if len(e.keys.live) != r.live {
+		t.Errorf("%d keys are live, want %d", len(e.keys.live), r.live)
+	}
+}
+
+// journalBytes returns the journal file, or nil when it does not exist.
+func journalBytes(t *testing.T, e *testEnv) []byte {
+	t.Helper()
+	b, err := os.ReadFile(e.svc.journal.path())
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		t.Fatal("read the journal file: the read failed")
+	}
+	if b == nil {
+		b = []byte{}
+	}
+	return b
+}
+
+// seedJournal writes an entry of an invented integration, so that the journal
+// file has content before a refusal.
+func seedJournal(t *testing.T, e *testEnv) {
+	t.Helper()
+	if err := e.svc.journal.put(journalEntry{Integration: "example-tool", Path: "example-settings.json", Written: "example"}); err != nil {
+		t.Fatal("seed the journal: the write failed")
+	}
+}
+
+// clockHook runs step at the second read of the clock after arm. Apply reads
+// the clock once for the token and once for the name of the copy.
+type clockHook struct {
+	armed bool
+	reads int
+	step  func()
+}
+
+// wrap returns the clock that the hook reads through.
+func (h *clockHook) wrap(next func() time.Time) func() time.Time {
+	return func() time.Time {
+		if h.armed {
+			h.reads++
+			if h.reads == 2 && h.step != nil {
+				h.step()
+			}
+		}
+		return next()
+	}
+}
+
+// gatewayHook runs step once, when Apply reads the gateway settings: after it
+// looked at the file, and before it makes the folder.
+type gatewayHook struct {
+	Gateway
+	step func()
+}
+
+// GatewaySettings runs the step once and then reads the gateway.
+func (g *gatewayHook) GatewaySettings(ctx context.Context) (apitypes.GatewaySettings, error) {
+	if g.step != nil {
+		step := g.step
+		g.step = nil
+		step()
+	}
+	return g.Gateway.GatewaySettings(ctx)
+}
+
+// renameFolder moves a folder for a hook. A failed rename ends the test.
+func renameFolder(t *testing.T, from, to string) {
+	t.Helper()
+	if err := os.Rename(from, to); err != nil {
+		t.Fatal("rename a folder for the test: the rename failed")
+	}
+}
 
 // stateAndReason returns the state and the reason of an integration in the list.
 func stateAndReason(t *testing.T, e *testEnv, id string) (apitypes.IntegrationState, string) {
@@ -92,18 +199,13 @@ func TestApplyRefusesWhenTheVolumeKeepsNoRights(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.noRights = true
-	before := snapshot(t, e.home)
+	before := beforeRefusal(t, e)
 
 	_, err = e.svc.Apply(ctx, "claude-code", p.Token)
 	if codeOf(err) != apitypes.CodeIntegrationCannotApply || err.Error() != noRightsText+keyRemedy(tool) {
 		t.Errorf("apply error code %q, want %q with the reason", codeOf(err), apitypes.CodeIntegrationCannotApply)
 	}
-	if len(e.keys.values) != 0 {
-		t.Errorf("%d keys were created, want none", len(e.keys.values))
-	}
-	if !equalSnapshots(before, snapshot(t, e.home)) {
-		t.Error("the home changed after a refusal")
-	}
+	before.check(t, e)
 	if e.stateOf(t) == apitypes.IntegrationApplied {
 		t.Error("the integration is applied after a refusal")
 	}
@@ -172,6 +274,7 @@ func TestApplyMakesNoKeyWithoutAProof(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			e, f := rightsEnv(t, pinnedTool(tool))
+			seedJournal(t, e)
 			if c.folder {
 				e.install(t)
 			}
@@ -186,18 +289,13 @@ func TestApplyMakesNoKeyWithoutAProof(t *testing.T) {
 			if c.ownerErr {
 				f.ownerErr = errors.New("the rights cannot be compared")
 			}
-			before := snapshot(t, e.home)
+			before := beforeRefusal(t, e)
 
 			_, err = e.svc.Apply(ctx, "claude-code", p.Token)
 			if codeOf(err) != apitypes.CodeIntegrationCannotApply || err.Error() != want {
 				t.Errorf("apply error code %q, want %q with the reason of the proof", codeOf(err), apitypes.CodeIntegrationCannotApply)
 			}
-			if len(e.keys.values) != 0 {
-				t.Errorf("%d keys were created, want none", len(e.keys.values))
-			}
-			if !equalSnapshots(before, snapshot(t, e.home)) {
-				t.Error("the home changed after a refusal: a copy or a folder stayed")
-			}
+			before.check(t, e)
 			if e.stateOf(t) == apitypes.IntegrationApplied {
 				t.Error("the integration is applied after a refusal")
 			}
@@ -403,20 +501,171 @@ func TestNearestExisting(t *testing.T) {
 	}
 }
 
-// TestKeyRemedyNamesTheLaunch checks the way out that the reason names. A tool
-// that reads its key from the environment gets the launch; a tool that reads
-// its gateway from its file gets the advice about the drive.
-func TestKeyRemedyNamesTheLaunch(t *testing.T) {
+// TestEveryFailureOfTheProofIsOneRefusal checks that a failure to make the
+// folder, the copy or the empty stand-in gives the refusal of the proof. Each
+// case makes a real failure that is not a permission error, by moving a folder
+// away during Apply.
+func TestEveryFailureOfTheProofIsOneRefusal(t *testing.T) {
+	ctx := context.Background()
+	tool := toolByID(t, "claude-code")
+	text := noProofText + keyRemedy(tool)
+	cases := []struct {
+		name     string
+		folder   bool // the settings folder exists before Preview
+		file     bool // the settings file exists before Preview
+		moveHome bool // the home folder goes away before the settings folder is made
+	}{
+		{name: "the folder goes away before the copy", folder: true, file: true},
+		{name: "the folder goes away before the stand-in", folder: true},
+		{name: "the home goes away before the folder is made", moveHome: true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			clock := &clockHook{}
+			gate := &gatewayHook{}
+			e, _ := rightsEnv(t, pinnedTool(tool), func(d *Deps) {
+				d.Now = clock.wrap(d.Now)
+				gate.Gateway = d.Gateway
+				d.Gateway = gate
+			})
+			seedJournal(t, e)
+			if c.folder {
+				e.install(t)
+			}
+			if c.file {
+				writeFile(t, e.settingsPath(), sampleSettings)
+			}
+			p, err := e.svc.Preview(ctx, "claude-code")
+			if err != nil {
+				t.Fatal(err)
+			}
+			before := beforeRefusal(t, e)
+
+			home := e.home
+			movedHome := home + "-moved"
+			folder := filepath.Join(home, ".claude")
+			movedFolder := folder + "-moved"
+			if c.moveHome {
+				gate.step = func() { renameFolder(t, home, movedHome) }
+			} else {
+				clock.armed = true
+				clock.step = func() { renameFolder(t, folder, movedFolder) }
+			}
+			_, err = e.svc.Apply(ctx, "claude-code", p.Token)
+
+			// The log must not name the settings folder.
+			if strings.Contains(e.logs.String(), ".claude") {
+				t.Error("the log holds the settings folder")
+			}
+			// Put the folder back before the comparison.
+			if c.moveHome {
+				if gate.step != nil {
+					t.Fatal("the hook of the gateway did not run")
+				}
+				renameFolder(t, movedHome, home)
+			} else {
+				if clock.reads < 2 {
+					t.Fatal("the hook of the clock did not run")
+				}
+				renameFolder(t, movedFolder, folder)
+			}
+
+			if codeOf(err) != apitypes.CodeIntegrationCannotApply || err.Error() != text {
+				t.Errorf("apply error code %q, want %q with the text of the proof", codeOf(err), apitypes.CodeIntegrationCannotApply)
+			}
+			before.check(t, e)
+		})
+	}
+}
+
+// TestCopyFailureKeepsNoErrorWithoutACode checks that a failed copy of a tool
+// with a key gives the refusal for any error, and that the log holds no path.
+// A tool without a key keeps its own error.
+func TestCopyFailureKeepsNoErrorWithoutACode(t *testing.T) {
 	claude := toolByID(t, "claude-code")
-	if !strings.Contains(keyRemedy(claude), "spork launch claude-code") {
-		t.Error("the remedy of Claude Code does not name the launch")
+	pi := toolByID(t, "pi")
+	pathErr := &fs.PathError{Op: "chmod", Path: "/example/settings.json", Err: syscall.EINVAL}
+	cases := []struct {
+		name string
+		err  error
+	}{
+		{name: "a permission error", err: fs.ErrPermission},
+		{name: "a system error in a path error", err: pathErr},
+		{name: "an unsupported operation", err: errors.ErrUnsupported},
+		{name: "another error", err: errors.New("example")},
 	}
-	codex := toolByID(t, "codex")
-	remedy := keyRemedy(codex)
-	if strings.Contains(remedy, "spork launch") {
-		t.Error("the remedy of a tool with a file names the launch")
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e := newTestEnv(t)
+			err := e.svc.copyFailure(claude, c.err)
+			if codeOf(err) != apitypes.CodeIntegrationCannotApply || err.Error() != noProofText+keyRemedy(claude) {
+				t.Errorf("error code %q, want %q with the text of the proof", codeOf(err), apitypes.CodeIntegrationCannotApply)
+			}
+			if strings.Contains(e.logs.String(), "/example") {
+				t.Error("the log holds the path of the settings file")
+			}
+			if err := e.svc.copyFailure(pi, c.err); !errors.Is(err, c.err) || codeOf(err) != "" {
+				t.Error("a tool without a key does not keep its own error")
+			}
+		})
 	}
-	if !strings.Contains(remedy, "drive that keeps access rights") {
-		t.Error("the remedy of a tool with a file does not name the drive")
+}
+
+// TestCopyNameSearchEndsOnAnError checks that the search for a free name of the
+// copy ends when the file system gives an error. The name holds a zero byte,
+// which no system takes in a path.
+func TestCopyNameSearchEndsOnAnError(t *testing.T) {
+	e := newTestEnv(t)
+	path := filepath.Join(t.TempDir(), "settings\x00.json")
+	if _, err := e.svc.writeBackup(path, nil); err == nil {
+		t.Error("a copy with an invalid name was written")
+	}
+}
+
+// TestARefusedSecondApplyKeepsTheFirstSetup checks that a second Apply that is
+// refused for the proof keeps the first key live and leaves the journal as it
+// was.
+func TestARefusedSecondApplyKeepsTheFirstSetup(t *testing.T) {
+	ctx := context.Background()
+	tool := toolByID(t, "claude-code")
+	e, f := rightsEnv(t)
+	e.install(t)
+	writeFile(t, e.settingsPath(), sampleSettings)
+	e.previewAndApply(t)
+	writeFile(t, e.settingsPath(), sampleApplied+"\n")
+	p, err := e.svc.Preview(ctx, "claude-code")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.looseCopies = true
+	before := beforeRefusal(t, e)
+
+	_, err = e.svc.Apply(ctx, "claude-code", p.Token)
+	if codeOf(err) != apitypes.CodeIntegrationCannotApply || err.Error() != noProofText+keyRemedy(tool) {
+		t.Errorf("apply error code %q, want %q with the reason of the proof", codeOf(err), apitypes.CodeIntegrationCannotApply)
+	}
+	if len(e.keys.live) != 1 {
+		t.Errorf("%d keys are live, want the first one", len(e.keys.live))
+	}
+	before.check(t, e)
+}
+
+// TestKeyRemedyNamesTheLaunch checks the way out that a refusal names. New
+// refuses a tool with a key in its file and no launch without that file, so
+// the launch of every such tool of the registry works.
+func TestKeyRemedyNamesTheLaunch(t *testing.T) {
+	n := 0
+	for _, tool := range Registry() {
+		if !tool.KeyInFile {
+			continue
+		}
+		n++
+		remedy := keyRemedy(tool)
+		if !strings.Contains(remedy, "spork launch ") || !strings.Contains(remedy, tool.ID) {
+			t.Errorf("the remedy of the tool %q does not name its launch", tool.ID)
+		}
+	}
+	if n == 0 {
+		t.Fatal("no tool of the registry has its key in a file")
 	}
 }
