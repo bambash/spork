@@ -115,7 +115,7 @@ func TestShownOf(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := shownOf(tt.v, tt.ctxs, tt.eng, tt.launch)
+			got := shownOf(tt.v, tt.ctxs, tt.eng, tt.launch, fit.SystemWindows)
 			checks := map[string][2]string{
 				"limit":   {kindOf(got.Limit), tt.limit},
 				"reason":  {kindOf(got.Reason), tt.reason},
@@ -143,7 +143,7 @@ func numOf(p *int64) string {
 // TestShownOfStaysWithCodes checks that a shown result holds codes and numbers
 // only, and that a fits verdict holds no step.
 func TestShownOfStaysWithCodes(t *testing.T) {
-	got := shownOf(fit.Verdict{Label: fit.LabelFits}, nil, fit.EngineBasalt, fitLaunch{})
+	got := shownOf(fit.Verdict{Label: fit.LabelFits}, nil, fit.EngineBasalt, fitLaunch{}, fit.SystemWindows)
 	want := apitypes.FitShown{}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("shown = %+v, want an empty answer when the context is not known", got)

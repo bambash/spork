@@ -99,6 +99,13 @@ describe("chat layout style sheets", () => {
   });
 });
 
+describe("edit line style sheet", () => {
+  test("the line of an edit wraps in a narrow window", () => {
+    expect(ruleOf(messageBoxCss, ".editing")).toMatch(/flex-wrap:\s*wrap;/);
+    expect(ruleOf(messageBoxCss, ".editing > p")).toMatch(/min-width:\s*0;/);
+  });
+});
+
 describe("settings panel style sheets", () => {
   test("the two number fields align at their top, so an error under one moves nothing beside it", () => {
     expect(ruleOf(settingsPanelCss, ".pair")).toMatch(/align-items:\s*start;/);

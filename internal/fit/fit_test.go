@@ -251,6 +251,12 @@ func weirdInputs() map[string]Input {
 		"huge machine": {Engine: EngineBasalt, Model: fp4Pack(), Settings: basaltCap(8), Machine: Machine{
 			GPUShareBytes: huge, WindowsRAMBytes: huge, AvailableRAMBytes: ptr(huge), CommitChargeBytes: ptr(huge),
 			CommitLimitBytes: ptr(huge), DiskFreeBytes: ptr(huge)}},
+		"negative linux machine": {Engine: EngineBasalt, Model: fp4Pack(), Settings: basaltCap(8), Machine: Machine{System: SystemLinux,
+			GPUShareBytes: -1, WindowsRAMBytes: -1, AvailableRAMBytes: ptr(int64(-1)), CommitChargeBytes: ptr(int64(-1)),
+			CommitLimitBytes: ptr(int64(-1)), DiskFreeBytes: ptr(int64(-1))}},
+		"huge linux machine": {Engine: EngineLlamaCpp, Model: bigGGUF(), Settings: Settings{MMap: ptr(false), GPULayers: intPtr(0)}, Machine: Machine{System: SystemLinux,
+			GPUShareBytes: huge, WindowsRAMBytes: huge, AvailableRAMBytes: ptr(huge), CommitChargeBytes: ptr(huge),
+			CommitLimitBytes: ptr(huge), DiskFreeBytes: ptr(huge)}},
 		"plan with nil fields": {Engine: EngineBasalt, Model: fp4Pack(), Settings: basaltCap(8), Machine: split96(), Plan: &EnginePlan{GPUFree: true}},
 		"plan with negatives": {Engine: EngineBasalt, Model: fp4Pack(), Settings: basaltCap(0), Machine: split96(), Plan: &EnginePlan{
 			GPUFree: true, WeightsGPUBytes: ptr(int64(-1)), KVCacheBytes: ptr(int64(-1)), GPUOverheadBytes: ptr(int64(-1)), RAMTierBytes: ptr(int64(-1)), LockedBytes: ptr(int64(-1))}},
@@ -273,7 +279,15 @@ func TestEvaluateNeverPanics(t *testing.T) {
 		for name, in := range inputs {
 			t.Run(cname+"/"+name, func(t *testing.T) {
 				v := Evaluate(in, c)
-				checkTrail(t, v)
+				if in.Machine.System == SystemLinux {
+					// A Linux verdict holds only the limits that apply, so checkTrail
+					// does not hold for it.
+					for _, l := range v.Limits {
+						checkLimit(t, l)
+					}
+				} else {
+					checkTrail(t, v)
+				}
 				_ = LargestContext(in, c)
 			})
 		}

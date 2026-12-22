@@ -16,20 +16,9 @@ import (
 //go:embed all:dist
 var embedded embed.FS
 
-// contentSecurityPolicy keeps the workbench to its own origin: no script,
-// font, style sheet or connection from anywhere else. Inline style attributes
-// are allowed because the UI library sets them.
-const contentSecurityPolicy = "default-src 'self'; " +
-	"script-src 'self'; " +
-	"style-src 'self' 'unsafe-inline'; " +
-	"img-src 'self' data: blob:; " +
-	"font-src 'self'; " +
-	"connect-src 'self'; " +
-	"frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
-
 const missingBuildPage = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Spork</title></head>
-<body style="font-family: system-ui, sans-serif; max-width: 40rem; margin: 4rem auto; line-height: 1.5">
+<body>
 <h1>Spork</h1>
 <p>This build does not hold the workbench. The daemon and the API work.</p>
 <p>To build the workbench, run <code>npm ci</code> and <code>npm run build</code> in the
@@ -52,6 +41,11 @@ func Handler() http.Handler {
 // content hash in their names and are cached for a long time. Every other
 // path that is not a file gets index.html, so the app's own router can show
 // the page.
+//
+// The handler sets no security header. The API server sets the content
+// security policy and the other security headers on every answer, so a file
+// of the workbench gets them there. The handler sets only what its files
+// need: the content type and the cache policy.
 func NewHandler(fsys fs.FS) http.Handler {
 	files := http.FileServerFS(fsys)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -60,9 +54,6 @@ func NewHandler(fsys fs.FS) http.Handler {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Referrer-Policy", "no-referrer")
-
 		name := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
 		if name != "" && name != "index.html" && isFile(fsys, name) {
 			if strings.HasPrefix(name, "assets/") {
@@ -86,8 +77,6 @@ func serveIndex(w http.ResponseWriter, r *http.Request, fsys fs.FS) {
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Cache-Control", "no-cache")
-	h.Set("Content-Security-Policy", contentSecurityPolicy)
-	h.Set("X-Frame-Options", "DENY")
 
 	body, err := fs.ReadFile(fsys, "index.html")
 	if err != nil {
