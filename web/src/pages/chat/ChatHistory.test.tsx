@@ -1,0 +1,386 @@
+// The chat page with the daemon's store of the conversations. A reload, a second
+// window, a stale save, the setting off, and the drawer of a narrow window.
+
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { Router } from "wouter";
+import { memoryLocation } from "wouter/memory-location";
+
+import { ApiProvider } from "../../api/provider";
+import { SESSION_KEY } from "../../api/session";
+import { PrefsProvider } from "../../app/prefs";
+import { Page } from "../../shell/Page";
+import { testApi, type TestApi } from "../../test/api";
+import { FakeChats } from "../../test/fakeChats";
+import { chatEnd, chatEvent, FakeDaemon, fakeInstance, textChunk } from "../../test/fakeDaemon";
+import { fetchCalls } from "../../test/fetchLog";
+import { settleUntil } from "../../test/sessionEnv";
+import { Chat } from "./Chat";
+import { LIST_QUERY } from "./useWide";
+
+let apis: TestApi[] = [];
+
+afterEach(() => {
+  for (const made of apis) {
+    made.api.stop();
+  }
+  apis = [];
+  vi.unstubAllGlobals();
+  window.localStorage.clear();
+  window.sessionStorage.clear();
+});
+
+// Runs a frame on the next microtask, so a test never waits for a real frame.
+const microtaskFrame = (callback: () => void) => {
+  queueMicrotask(callback);
+  return () => undefined;
+};
+
+/** A daemon with one ready model, and the store of the conversations in front of it. */
+function readyStore(): { daemon: FakeDaemon; chats: FakeChats } {
+  const daemon = new FakeDaemon();
+  daemon.instances = [fakeInstance({ state: "ready", progress: 1, ready_at: "2026-01-01T00:00:03Z", load_seconds: 3 })];
+  return { daemon, chats: new FakeChats(daemon) };
+}
+
+/** A started API that is signed in to the daemon, through the store. */
+async function signedIn(daemon: FakeDaemon, chats: FakeChats): Promise<TestApi> {
+  window.localStorage.setItem(SESSION_KEY, daemon.newSession());
+  const made = testApi(daemon, { fetch: chats.fetch });
+  made.api.start();
+  await settleUntil(() => made.api.session.getState().kind === "signedIn" && made.api.stream.status() === "open");
+  apis.push(made);
+  return made;
+}
+
+/** Renders the page at an address, for one window of the browser. */
+async function renderAt(daemon: FakeDaemon, chats: FakeChats, path: string, made?: TestApi) {
+  const windowApi = made ?? (await signedIn(daemon, chats));
+  const location = memoryLocation({ path, record: true });
+  const view = render(
+    <Router hook={location.hook}>
+      <PrefsProvider>
+        <ApiProvider api={windowApi.api}>
+          <Chat now={() => 0} frame={microtaskFrame} />
+        </ApiProvider>
+      </PrefsProvider>
+    </Router>,
+  );
+  return { ...view, location, api: windowApi };
+}
+
+/** Writes a message and sends it with the Send button. */
+async function say(text: string): Promise<void> {
+  const user = userEvent.setup();
+  const box = await screen.findByRole("textbox", { name: "Message" });
+  await user.type(box, text);
+  await user.click(screen.getByRole("button", { name: "Send" }));
+}
+
+/** The text of everything that the browser stores: its local and session storage. */
+function storedText(): string {
+  const parts: string[] = [];
+  for (const storage of [window.localStorage, window.sessionStorage]) {
+    for (let index = 0; index < storage.length; index += 1) {
+      const key = storage.key(index) ?? "";
+      parts.push(key, storage.getItem(key) ?? "");
+    }
+  }
+  return parts.join("\n");
+}
+
+/** The one conversation of the store, or the one with the title. */
+function idOf(chats: FakeChats, title: string): string {
+  const found = [...chats.conversations.values()].find((conversation) => conversation.title === title);
+  if (found === undefined) {
+    throw new Error(`no conversation titled ${title}`);
+  }
+  return found.id;
+}
+
+describe("the chat page with the store", () => {
+  // jsdom answers every query with no match, so the window counts as narrow.
+  // These tests need room for the list beside the page, so they stub a wide window.
+  beforeEach(() => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === LIST_QUERY,
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }));
+  });
+
+  test("a reload shows the same conversation, with its thinking and its end", async () => {
+    const { daemon, chats } = readyStore();
+    daemon.chatHandler = () =>
+      new Response(
+        chatEvent({ id: "c", model: "demo-chat", choices: [{ index: 0, delta: { reasoning_content: "Pondering." }, finish_reason: null }], usage: null }) +
+          chatEvent(textChunk("Hello there.")) +
+          chatEnd(2),
+        { status: 200, headers: { "Content-Type": "text/event-stream" } },
+      );
+    const first = await renderAt(daemon, chats, "/chat");
+    await say("Hi");
+    await screen.findByText("Hello there.");
+    await settleUntil(() => chats.writes().length === 2);
+    first.unmount();
+
+    const id = idOf(chats, "Hi");
+    await renderAt(daemon, chats, `/chat/${id}`);
+    expect(await screen.findByText("Hi")).toBeInTheDocument();
+    expect(await screen.findByText("Hello there.")).toBeInTheDocument();
+    expect(screen.getByText("Thinking before the reply")).toBeInTheDocument();
+  });
+
+  test("a reply stopped in an earlier window says so after a reload", async () => {
+    const { daemon, chats } = readyStore();
+    const stored = chats.add({
+      title: "Stopped",
+      model: "Demo Chat 1B",
+      messages: [
+        { role: "user", content: "Count", thinking: "", ended: "" },
+        { role: "assistant", content: "One, two", thinking: "", ended: "stopped" },
+      ],
+    });
+    await renderAt(daemon, chats, `/chat/${stored.id}`);
+    expect(await screen.findByText("One, two")).toBeInTheDocument();
+    expect(screen.getByText("Stopped. The text above is what the model wrote before the stop.")).toBeInTheDocument();
+  });
+
+  test("the address holds the ID, and no prompt, reply or title is stored in the browser", async () => {
+    const { daemon, chats } = readyStore();
+    const page = await renderAt(daemon, chats, "/chat");
+    await say("My secret question");
+    await screen.findByText(/Hello there/);
+    await settleUntil(() => chats.writes().length === 2);
+
+    const id = idOf(chats, "My secret question");
+    expect(page.location.history.at(-1)).toBe(`/chat/${id}`);
+    expect(page.location.history.join(" ")).not.toContain("secret");
+    expect(storedText()).not.toContain("secret");
+    expect(fetchCalls().some((call) => call.url.includes("secret"))).toBe(false);
+  });
+
+  test("a conversation made in one window is in the list of a second one without a reload", async () => {
+    const { daemon, chats } = readyStore();
+    const first = await renderAt(daemon, chats, "/chat");
+    const second = await renderAt(daemon, chats, "/chat");
+    const list = await within(second.container).findByRole("navigation", { name: "Conversations" });
+    expect(within(list).queryByRole("link", { name: "Hi" })).not.toBeInTheDocument();
+
+    const user = userEvent.setup();
+    await user.type(within(first.container).getByRole("textbox", { name: "Message" }), "Hi");
+    await user.click(within(first.container).getByRole("button", { name: "Send" }));
+
+    await waitFor(() => expect(within(list).getByRole("link", { name: "Hi" })).toBeInTheDocument());
+    expect(second.location.history).toEqual(["/chat"]);
+  });
+
+  test("a row opens its conversation, and marks it as the page", async () => {
+    const { daemon, chats } = readyStore();
+    chats.add({ title: "Soup recipe", messages: [{ role: "user", content: "Soup?", thinking: "", ended: "" }] });
+    chats.add({ title: "Bread", messages: [] });
+    const page = await renderAt(daemon, chats, "/chat");
+    const user = userEvent.setup();
+
+    const list = await screen.findByRole("navigation", { name: "Conversations" });
+    await user.click(within(list).getByRole("link", { name: "Soup recipe" }));
+
+    expect(page.location.history.at(-1)).toBe(`/chat/${idOf(chats, "Soup recipe")}`);
+    expect(await screen.findByText("Soup?")).toBeInTheDocument();
+    expect(within(list).getByRole("link", { name: "Soup recipe" })).toHaveAttribute("aria-current", "page");
+    expect(within(list).getByRole("link", { name: "Bread" })).not.toHaveAttribute("aria-current");
+  });
+
+  test("Delete asks first, and removes the row and the file of another conversation", async () => {
+    const { daemon, chats } = readyStore();
+    chats.add({ title: "Keep me" });
+    chats.add({ title: "Remove me" });
+    await renderAt(daemon, chats, "/chat");
+    const user = userEvent.setup();
+    const list = await screen.findByRole("navigation", { name: "Conversations" });
+
+    await user.click(within(list).getByRole("button", { name: "Actions for Remove me" }));
+    await user.click(screen.getByRole("menuitem", { name: "Delete" }));
+    const question = await screen.findByRole("alertdialog", { name: "Delete this conversation?" });
+    await user.click(within(question).getByRole("button", { name: "Delete" }));
+
+    await waitFor(() => expect(within(list).queryByRole("link", { name: "Remove me" })).not.toBeInTheDocument());
+    expect(within(list).getByRole("link", { name: "Keep me" })).toBeInTheDocument();
+    expect([...chats.conversations.values()].map((conversation) => conversation.title)).toEqual(["Keep me"]);
+  });
+
+  test("Delete of the open conversation opens a new one, with the box in focus", async () => {
+    const { daemon, chats } = readyStore();
+    const open = chats.add({ title: "Open one", messages: [{ role: "user", content: "Hello?", thinking: "", ended: "" }] });
+    const page = await renderAt(daemon, chats, `/chat/${open.id}`);
+    const user = userEvent.setup();
+    const list = await screen.findByRole("navigation", { name: "Conversations" });
+
+    await user.click(within(list).getByRole("button", { name: "Actions for Open one" }));
+    await user.click(screen.getByRole("menuitem", { name: "Delete" }));
+    await user.click(within(await screen.findByRole("alertdialog", { name: "Delete this conversation?" })).getByRole("button", { name: "Delete" }));
+
+    await waitFor(() => expect(page.location.history.at(-1)).toBe("/chat"));
+    expect(screen.getByRole("textbox", { name: "Message" })).toHaveFocus();
+    expect(chats.conversations.size).toBe(0);
+  });
+
+  test("a stale save overwrites nothing, shows the notice, and loading again shows the other copy", async () => {
+    const { daemon, chats } = readyStore();
+    const stored = chats.add({ title: "Shared", messages: [{ role: "user", content: "Old", thinking: "", ended: "" }] });
+    await renderAt(daemon, chats, `/chat/${stored.id}`);
+    expect(await screen.findByText("Old")).toBeInTheDocument();
+    const writesBefore = chats.writes().length;
+
+    act(() => {
+      chats.changeElsewhere(stored.id, { title: "Changed elsewhere" });
+    });
+    expect(await screen.findByText("This conversation changed in another window.")).toBeInTheDocument();
+    await say("New words");
+    expect(await screen.findByText("Hello there.")).toBeInTheDocument();
+    // The reply has ended when Send is back in place of Stop.
+    await screen.findByRole("button", { name: "Send" });
+    expect(chats.writes()).toHaveLength(writesBefore);
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Load the conversation again" }));
+    await waitFor(() => expect(screen.queryByText("New words")).not.toBeInTheDocument());
+    expect(screen.getByText("Old")).toBeInTheDocument();
+  });
+
+  test("a refused save shows the notice, and the messages stay on the page", async () => {
+    const { daemon, chats } = readyStore();
+    chats.refuseWrite = { status: 409, code: "chat_store_full", message: "The store is full." };
+    await renderAt(daemon, chats, "/chat");
+    await say("Keep this");
+
+    expect(await screen.findByText("This conversation is not saved.")).toBeInTheDocument();
+    expect(screen.getByText("Keep this")).toBeInTheDocument();
+    expect(screen.getByText("Hello there.")).toBeInTheDocument();
+  });
+
+  test("an ID that the store does not know shows not found, with a link to a new conversation", async () => {
+    const { daemon, chats } = readyStore();
+    await renderAt(daemon, chats, "/chat/c-0000000000000099");
+    expect(await screen.findByText("Spork has no conversation at this address.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "New conversation" })).toHaveAttribute("href", "/chat");
+  });
+
+  test("with keep off: no list, the page works as before, and no write is sent", async () => {
+    const { daemon, chats } = readyStore();
+    chats.keep = false;
+    await renderAt(daemon, chats, "/chat");
+    await say("Only here");
+    expect(await screen.findByText("Hello there.")).toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "Conversations" })).not.toBeInTheDocument();
+    expect(chats.writes()).toEqual([]);
+  });
+
+  test("with keep off and an ID in the address: the off state, with links to Settings and to a new conversation", async () => {
+    const { daemon, chats } = readyStore();
+    chats.keep = false;
+    const stored = chats.add({ title: "Hidden" });
+    await renderAt(daemon, chats, `/chat/${stored.id}`);
+    expect(await screen.findByText("Spork does not keep conversations now.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open Settings" })).toHaveAttribute("href", "/settings");
+    expect(screen.getByRole("link", { name: "New conversation" })).toHaveAttribute("href", "/chat");
+  });
+
+  test("a model swap keeps the conversation, and the next message goes to the new model", async () => {
+    const { daemon, chats } = readyStore();
+    await renderAt(daemon, chats, "/chat");
+    await say("First");
+    await screen.findByText("Hello there.");
+    await settleUntil(() => chats.writes().length === 2);
+
+    act(() => {
+      daemon.instances = [fakeInstance({ id: "i-other", state: "ready", progress: 1, served_name: "other-model", model_name: "Other Model" })];
+      daemon.publish("fleet.instance", daemon.instances[0]);
+    });
+    await screen.findByText("Other Model");
+    await say("Second");
+
+    await waitFor(() => expect(daemon.chats.length).toBe(2));
+    expect(daemon.chats[1]).toMatchObject({ model: "other-model" });
+    // The title of the conversation is in the list too, so the message is one of several.
+    expect(screen.getAllByText("First").length).toBeGreaterThan(0);
+  });
+
+  test("with no model, a kept conversation shows, and Send is off", async () => {
+    const { daemon, chats } = readyStore();
+    daemon.instances = [];
+    const stored = chats.add({ title: "Waiting", messages: [{ role: "user", content: "Still here", thinking: "", ended: "" }] });
+    await renderAt(daemon, chats, `/chat/${stored.id}`);
+    expect(await screen.findByText("Still here")).toBeInTheDocument();
+    expect(screen.getByText(/No model is ready\./)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+  });
+
+  test("a narrow window opens the list as a drawer by its button, and Escape gives the focus back", async () => {
+    // No window is wide enough for the list beside the page.
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }));
+    const { daemon, chats } = readyStore();
+    chats.add({ title: "Narrow" });
+    const user = userEvent.setup();
+    render(
+      <Router hook={memoryLocation({ path: "/chat" }).hook}>
+        <PrefsProvider>
+          <ApiProvider api={(await signedIn(daemon, chats)).api}>
+            <Page title="Chat" strapline="Talk">
+              <Chat now={() => 0} frame={microtaskFrame} />
+            </Page>
+          </ApiProvider>
+        </PrefsProvider>
+      </Router>,
+    );
+    const button = await screen.findByRole("button", { name: "Conversations" });
+    await user.click(button);
+    const drawer = await screen.findByRole("dialog", { name: "Conversations" });
+    expect(within(drawer).getByRole("link", { name: "Narrow" })).toBeInTheDocument();
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Conversations" })).not.toBeInTheDocument());
+    expect(button).toHaveFocus();
+  });
+
+  test("New conversation in the drawer closes it, and the box has the focus", async () => {
+    vi.stubGlobal("matchMedia", () => ({
+      matches: false,
+      media: "",
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }));
+    const { daemon, chats } = readyStore();
+    const open = chats.add({ title: "Opened" });
+    // The button of the drawer sits in the page title, so the page is drawn inside one.
+    const location = memoryLocation({ path: `/chat/${open.id}`, record: true });
+    const windowApi = await signedIn(daemon, chats);
+    render(
+      <Router hook={location.hook}>
+        <PrefsProvider>
+          <ApiProvider api={windowApi.api}>
+            <Page title="Chat" strapline="Talk">
+              <Chat now={() => 0} frame={microtaskFrame} />
+            </Page>
+          </ApiProvider>
+        </PrefsProvider>
+      </Router>,
+    );
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Conversations" }));
+    const drawer = await screen.findByRole("dialog", { name: "Conversations" });
+
+    await user.click(within(drawer).getByRole("button", { name: "New conversation" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Conversations" })).not.toBeInTheDocument());
+    expect(location.history.at(-1)).toBe("/chat");
+    expect(screen.getByRole("textbox", { name: "Message" })).toHaveFocus();
+  });
+});
