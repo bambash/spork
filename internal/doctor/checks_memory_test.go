@@ -117,6 +117,49 @@ func TestMemoryPagefile(t *testing.T) {
 	})
 }
 
+func TestMemoryHeadroomOnLinux(t *testing.T) {
+	linux := func(enforced bool, charge, limit uint64) func() (winsys.MemoryStatus, error) {
+		return func() (winsys.MemoryStatus, error) {
+			return winsys.MemoryStatus{PhysicalTotalBytes: 32 << 30, PhysicalAvailableBytes: 24 << 30,
+				CommitChargeBytes: charge, CommitLimitBytes: limit,
+				Linux: &winsys.LinuxMemory{SwapTotalBytes: 8 << 30, SwapFreeBytes: 8 << 30, CommitEnforced: enforced}}, nil
+		}
+	}
+	tests := []struct {
+		name    string
+		read    func() (winsys.MemoryStatus, error)
+		commits bool
+	}{
+		{"a charge above a limit that is not enforced", linux(false, 40<<30, 30<<30), false},
+		{"commit numbers of zero, not enforced", linux(false, 0, 0), false},
+		{"the limit is enforced", linux(true, 40<<30, 130<<30), true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := memoryHeadroom(tt.read).Run(context.Background())
+			if r.Status != apitypes.DoctorInfo {
+				t.Errorf("status = %s, want info (%s)", r.Status, r.Summary)
+			}
+			for _, text := range []string{r.Summary, r.Explanation} {
+				if strings.Contains(text, "Windows cannot commit") || strings.Contains(text, "Windows has") {
+					t.Errorf("text %q names Windows", text)
+				}
+			}
+			if r.FieldNote != "FN-78" {
+				t.Errorf("field note = %q, want FN-78", r.FieldNote)
+			}
+			_, hasCharge := evidenceOf(r, "commit charge")
+			_, hasLimit := evidenceOf(r, "commit limit")
+			if hasCharge != tt.commits || hasLimit != tt.commits {
+				t.Errorf("commit rows = %t and %t, want %t", hasCharge, hasLimit, tt.commits)
+			}
+			if _, ok := evidenceOf(r, "swap free"); !ok {
+				t.Errorf("evidence = %+v, want the swap free", r.Evidence)
+			}
+		})
+	}
+}
+
 func TestMemoryHeadroom(t *testing.T) {
 	healthy := winsys.MemoryStatus{PhysicalTotalBytes: 30 << 30, PhysicalAvailableBytes: 12 << 30,
 		CommitChargeBytes: 40 << 30, CommitLimitBytes: 130 << 30}
