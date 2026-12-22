@@ -92,6 +92,8 @@ var noMemoryKeys = map[engine.ID][]string{
 		"answer-room", "video-max-tokens", "max-queue", "queue-timeout", "min-free-vram-mib", "max-payload-mib",
 		"temperature", "top-p", "top-k", "min-p", "presence-penalty", "frequency-penalty", "repetition-penalty",
 		"penalty-last-n", "seed", "thinking-temperature",
+		// Idle sleep acts after the load. The engine itself leaves 8 GiB of RAM free.
+		"idle-sleep",
 	},
 	engine.LlamaCpp: {
 		// --parallel shares one context in recent builds, and the total cache does not change (plan risk 7).

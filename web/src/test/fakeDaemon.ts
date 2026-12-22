@@ -75,7 +75,7 @@ import {
 } from "../api/types.gen";
 import { markSecret } from "./fetchLog";
 
-/** The repository settings of the three engines, as a daemon with no setting saved answers them. Invented values. */
+/** The repository settings of the three engines, as a daemon with no setting saved answers them. The channels are those of Windows on Arm, where Spork installs all three. Invented values. */
 export function fakeEngineRepositories(): Record<string, EngineRepository> {
   const entry = (engine: string, name: string, trust: string, hasChannel: boolean): EngineRepository => ({
     channels: [],
@@ -91,8 +91,8 @@ export function fakeEngineRepositories(): Record<string, EngineRepository> {
   });
   return {
     basalt: entry("basalt", "example/basalt", EngineRepoVerified, true),
-    llamacpp: entry("llamacpp", "example/llama.cpp", EngineRepoNotAccepted, false),
-    vllm: entry("vllm", "example/vllm", EngineRepoNotAccepted, false),
+    llamacpp: entry("llamacpp", "example/llama.cpp", EngineRepoNotAccepted, true),
+    vllm: entry("vllm", "example/vllm", EngineRepoNotAccepted, true),
   };
 }
 

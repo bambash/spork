@@ -8,6 +8,7 @@ import {
   checksumKey,
   chosenSource,
   fieldErrorOf,
+  notInstalledHere,
   offersReleases,
   hasNoRepository,
   isDefaultRepository,
@@ -152,5 +153,19 @@ describe("offersReleases", () => {
 
   test("offers nothing before the repository is read", () => {
     expect(offersReleases(undefined)).toBe(false);
+  });
+});
+
+describe("notInstalledHere", () => {
+  test("is false before the repository is read, so an unread answer is never a refusal", () => {
+    expect(notInstalledHere(undefined)).toBe(false);
+  });
+
+  test("is false when the daemon has a channel for the engine", () => {
+    expect(notInstalledHere(repoOf({ has_channel: true }))).toBe(false);
+  });
+
+  test("is true when the daemon has no channel for the engine", () => {
+    expect(notInstalledHere(repoOf({ has_channel: false }))).toBe(true);
   });
 });
