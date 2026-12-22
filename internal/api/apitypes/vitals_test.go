@@ -41,6 +41,17 @@ func TestVitalsWireForm(t *testing.T) {
 				`"memory":{"available_bytes":null,"total_bytes":null,"commit_charge_bytes":null,"commit_limit_bytes":null},` +
 				`"cpu_use_percent":null,"disks":[],"power":{"source":"unknown","battery_percent":null}}`,
 		},
+		{
+			"a Linux sample with the commit limit not enforced",
+			Vitals{At: at, Memory: VitalsMemory{AvailableBytes: ptr(int64(12 << 30)), TotalBytes: ptr(int64(32 << 30)),
+				System: MemorySystemLinux},
+				Disks: []VitalsDisk{}, Power: VitalsPower{Source: VitalsPowerUnknown}},
+			`{"at":"2031-03-04T05:06:07Z","gpu":{"name":"","utilization_percent":null,"memory_used_bytes":null,` +
+				`"memory_total_bytes":null,"temperature_celsius":null,"power_watts":null},` +
+				`"memory":{"available_bytes":12884901888,"total_bytes":34359738368,"commit_charge_bytes":null,` +
+				`"commit_limit_bytes":null,"system":"linux"},` +
+				`"cpu_use_percent":null,"disks":[],"power":{"source":"unknown","battery_percent":null}}`,
+		},
 		{"no sample yet", VitalsResponse{}, `{"sample":null}`},
 		{"an empty history", VitalsHistoryResponse{Samples: []Vitals{}}, `{"samples":[]}`},
 	}

@@ -10,6 +10,9 @@
 // with flock there, so the code that needs one holder for a file is the same
 // everywhere. The
 // package imports nothing else from Spork.
+//
+// Memory and DiskFreeSpace read Linux as well as Windows. Their stubs cover the
+// other systems only.
 package winsys
 
 import "errors"
