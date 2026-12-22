@@ -21,7 +21,7 @@ const DefaultBodyLimit = 64 << 20
 // DefaultBodyGrace is how long a request body may take before its size gives it more time.
 const DefaultBodyGrace = 30 * time.Second
 
-// DefaultBodyIdle is how long a request body may wait for its next byte: 30
+// DefaultBodyIdle is how long one read of a request body may take (see pacedBody): 30
 // seconds. It equals DefaultBodyGrace, so the idle limit refuses nothing in
 // the first 30 seconds of a body.
 const DefaultBodyIdle = 30 * time.Second
@@ -96,7 +96,7 @@ type Options struct {
 	// BodyGrace is the time that every request body gets, before its size
 	// counts. 0 means DefaultBodyGrace. New refuses a negative value.
 	BodyGrace time.Duration
-	// BodyIdle is how long a request body may wait for its next byte. 0 means
+	// BodyIdle is how long one read of a request body may take (see pacedBody). 0 means
 	// DefaultBodyIdle. New refuses a negative value.
 	BodyIdle time.Duration
 	// BufferLimit is the most bytes of request bodies that the gateway holds

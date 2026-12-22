@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bambash/spork/internal/config"
 	"github.com/bambash/spork/internal/engine"
 	"github.com/bambash/spork/internal/engine/fake"
 )
@@ -293,6 +294,52 @@ func TestListenRefusesWhatIsNotLoopback(t *testing.T) {
 		var ge *Error
 		if !errors.As(err, &ge) || ge.Code != CodePortInvalid {
 			t.Errorf("port %d: err = %v", port, err)
+		}
+	}
+}
+
+// TestTheSettingAndTheBindRefuseTheSameHosts: a gateway.host that the setting
+// refuses is a host that the bind refuses, and the other way round. The bind
+// is scripted, so the test takes the ports of the system and binds none of
+// its own.
+func TestTheSettingAndTheBindRefuseTheSameHosts(t *testing.T) {
+	hosts := []string{
+		"127.0.0.1", "::1", "::ffff:127.0.0.1", "127.0.0.2", "::ffff:127.0.0.2",
+		"::1%eth0", "::ffff:127.0.0.1%eth0", "0.0.0.0", "::", "::%eth0",
+		"192.0.2.10", "::ffff:192.0.2.10", "::ffff:192.0.2.10%eth0",
+		"2001:db8::5", "2001:db8::5%eth0", "fe80::1", "fe80::1%eth0",
+		"localhost", "", "127.0.0.1:7775", "[::1]",
+	}
+	for _, host := range hosts {
+		for _, lan := range []bool{false, true} {
+			cfg := config.Default()
+			cfg.Gateway.Host, cfg.Gateway.LAN = host, lan
+			settingRefuses := false
+			for _, p := range cfg.Validate() {
+				if p.Key == "gateway.host" {
+					settingRefuses = true
+				}
+			}
+
+			s := &scripted{}
+			b, _, _ := newBinder(s)
+			b.lan = lan
+			ls, err := b.listen(context.Background(), host, 7775)
+			for _, l := range ls {
+				_ = l.Close()
+			}
+			var ge *Error
+			bindRefuses := false
+			if err != nil {
+				if !errors.As(err, &ge) || ge.Code != CodeHostRefused {
+					t.Fatalf("host %q, lan %v: bind err = %v, want gateway_host_refused", host, lan, err)
+				}
+				bindRefuses = true
+			}
+			if settingRefuses != bindRefuses {
+				t.Errorf("host %q, lan %v: the setting refuses = %v and the bind refuses = %v; they must agree",
+					host, lan, settingRefuses, bindRefuses)
+			}
 		}
 	}
 }

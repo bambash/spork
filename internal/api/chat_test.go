@@ -232,6 +232,86 @@ func TestABrokenChatReplyIsLoggedAsBroken(t *testing.T) {
 	}
 }
 
+// stoppableFleet holds one model that stays loaded. Only Targets is called:
+// load on demand is off, so a request for the loaded model asks for nothing
+// else from the fleet.
+type stoppableFleet struct {
+	gateway.Fleet
+	targets []gateway.Target
+}
+
+func (f stoppableFleet) Targets() []gateway.Target { return f.targets }
+
+// A chat reply that the stop of Spork cuts after its first bytes has one code
+// in each log. The gateway log has gateway_stopping. The control log sees only
+// the broken connection, so it has reply_aborted. The test pins both codes.
+func TestAChatReplyCutByTheStopHasACodeInEachLog(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Length", "100")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, `{"object":"chat`)
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	t.Cleanup(upstream.Close)
+
+	gwLogs := &logBuffer{}
+	var d *gateway.Demand
+	h, base := chatServer(t, &gatewaytest.Engine{Server: upstream}, 0, func(o *gateway.Options) {
+		var err error
+		d, err = gateway.NewDemand(gateway.DemandOptions{
+			Fleet:  stoppableFleet{targets: o.Targets.Targets()},
+			Logger: slog.New(slog.DiscardHandler),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		o.Targets = d
+		o.Logger = slog.New(slog.NewTextHandler(gwLogs, nil))
+	})
+
+	resp := postChat(context.Background(), t, base, h.token, chatRequestBody(false))
+	defer resp.Body.Close()
+	head := make([]byte, 15)
+	if _, err := io.ReadFull(resp.Body, head); err != nil {
+		t.Fatalf("read the first part of the reply: %v", err)
+	}
+	if n := d.CutAll(); n != 1 {
+		t.Errorf("CutAll cut %d requests, want 1", n)
+	}
+	if _, err := io.ReadAll(resp.Body); err == nil {
+		t.Error("the cut reply ended without an error")
+	}
+
+	gatewaytest.Eventually(t, "the control log has the broken reply", func() bool {
+		return requestLine(h.logs.String(), "/api/v1/chat/completions") != ""
+	})
+	control := requestLine(h.logs.String(), "/api/v1/chat/completions")
+	for _, want := range []string{"level=WARN", "status=502", "code=reply_aborted"} {
+		if !strings.Contains(control, want) {
+			t.Errorf("the control record lacks %q: %s", want, control)
+		}
+	}
+
+	gatewaytest.Eventually(t, "the gateway log has the request", func() bool {
+		return strings.Contains(gwLogs.String(), `msg="gateway request"`)
+	})
+	var gwLine string
+	for _, line := range strings.Split(gwLogs.String(), "\n") {
+		if strings.Contains(line, `msg="gateway request"`) {
+			gwLine = line
+		}
+	}
+	if !strings.Contains(gwLine, "code=gateway_stopping") {
+		t.Errorf("the gateway record lacks code=gateway_stopping: %s", gwLine)
+	}
+	if strings.Contains(gwLogs.String(), "reply_aborted") {
+		t.Errorf("the gateway log has reply_aborted: %s", gwLogs.String())
+	}
+}
+
 // The chat route keeps the limit of the gateway. A body that pauses for
 // longer than the limit of the control listener still gets its reply.
 func TestChatBodyKeepsTheGatewayLimit(t *testing.T) {

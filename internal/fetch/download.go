@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
@@ -44,6 +45,10 @@ const (
 
 // errStalled is the cause that ends an attempt whose body stopped arriving.
 var errStalled = errors.New("the server stopped sending")
+
+// ErrResumeUnknown says that a part file is there and that Spork cannot read
+// what it knows about it. Nothing was changed. A later call can go on.
+var ErrResumeUnknown = errors.New("the state of an earlier download cannot be read")
 
 // DownloadRequest names a file to download and says how to check it.
 type DownloadRequest struct {
@@ -477,7 +482,15 @@ func (t *transfer) cleanUp() {
 // is empty, or it is not complete and the server gave nothing that can
 // prove to a later call that it still has the same file.
 func (t *transfer) useless() bool {
-	if info, err := os.Stat(t.part); err != nil || info.Size() == 0 {
+	info, err := os.Stat(t.part)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return true
+	case err != nil:
+		// A part file that cannot be read may still hold the bytes of an
+		// earlier call, so it stays.
+		return false
+	case info.Size() == 0:
 		return true
 	}
 	if !t.opened {
@@ -492,7 +505,10 @@ func (t *transfer) useless() bool {
 // open opens the part file and decides where the download starts: after the
 // bytes of an earlier call, or at zero.
 func (t *transfer) open(ctx context.Context) error {
-	offset := t.resumeOffset()
+	offset, err := t.resumeOffset()
+	if err != nil {
+		return err
+	}
 	file, err := os.OpenFile(t.part, os.O_RDWR|os.O_CREATE, 0o644)
 	if err != nil {
 		return fmt.Errorf("open the part file: %w", err)
@@ -513,17 +529,28 @@ func (t *transfer) open(ctx context.Context) error {
 	return t.reset()
 }
 
-// resumeOffset reads the side file and returns the number of bytes of the
-// part file that this call can keep. It returns 0 when anything is in
-// doubt.
-func (t *transfer) resumeOffset() int64 {
-	var state partState
-	if err := store.ReadJSON(t.side, &state); err != nil {
-		return 0
-	}
+// resumeOffset returns the number of bytes of the part file that this call
+// can keep. It returns 0 when a file is missing or damaged, because nothing
+// can then prove the bytes. It returns ErrResumeUnknown when a file is there
+// and cannot be read: the bytes may still be good, so nothing is changed.
+func (t *transfer) resumeOffset() (int64, error) {
 	info, err := os.Stat(t.part)
-	if err != nil || !info.Mode().IsRegular() {
-		return 0
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return 0, nil
+		}
+		return 0, t.unknown(err)
+	}
+	if !info.Mode().IsRegular() || info.Size() == 0 {
+		return 0, nil
+	}
+	var state partState
+	if err := t.c.readSide(t.side, &state); err != nil {
+		var decode *store.DecodeError
+		if errors.Is(err, fs.ErrNotExist) || errors.As(err, &decode) {
+			return 0, nil
+		}
+		return 0, t.unknown(err)
 	}
 	// The side file is data from the disk. A value that the package would
 	// not have written is a reason to start from zero.
@@ -532,21 +559,32 @@ func (t *transfer) resumeOffset() int64 {
 	complete := state.Size >= 0 && state.Synced == state.Size
 	switch {
 	case state.URLSHA256 != t.urlSum:
-		return 0
+		return 0, nil
 	case state.Synced <= 0 || state.Synced > info.Size():
-		return 0
+		return 0, nil
 	case state.Size >= 0 && state.Synced > state.Size:
-		return 0
+		return 0, nil
 	case state.validator() == "" && !complete:
-		return 0
+		return 0, nil
 	case state.Unproven && !t.verified():
 		// An earlier call took bytes that the server did not prove, and
 		// counted on a check that this call does not make.
-		return 0
+		return 0, nil
 	}
 	t.state = state
 	t.total = state.Size
-	return state.Synced
+	return state.Synced, nil
+}
+
+// unknown logs the cause of a file that cannot be read and returns
+// ErrResumeUnknown. The log holds the cause without the path of the file.
+func (t *transfer) unknown(cause error) error {
+	var pathErr *fs.PathError
+	if errors.As(cause, &pathErr) {
+		cause = pathErr.Err
+	}
+	t.c.log.Warn("fetch: the state of an earlier download cannot be read, so the part file stays", "url", t.shown, "error", cause)
+	return ErrResumeUnknown
 }
 
 // hashExisting cuts the part file to offset bytes and feeds them to the

@@ -71,6 +71,7 @@ const (
 	msgFolderRun        = "Spork writes only into the folder that it made for this download directly inside the models folder. That folder changed, or it is no longer inside the models folder, so Spork wrote nothing."
 	msgDownloadFailed   = "The download from the Hugging Face Hub stopped. The files that arrived stay, and Retry goes on from there."
 	msgNotRemoved       = "Spork did not remove the folder of this download, because it is not the folder that Spork made for it."
+	msgResumeUnknown    = "Spork cannot read its record of the part that arrived, so it stopped. The files stay. Another program may hold the record. Wait a minute, then select Retry."
 	msgNoCommit         = "The Hugging Face Hub gave no commit for this revision, so Spork cannot tell which files to download. Try another revision, or try again later."
 )
 
@@ -1016,6 +1017,9 @@ func failureOf(err error) *apitypes.HubDownloadFailure {
 	}
 	if errors.Is(err, errFolderRefused) {
 		return &apitypes.HubDownloadFailure{Code: apitypes.HubFailureFolderRefused, Message: msgFolderRun}
+	}
+	if errors.Is(err, fetch.ErrResumeUnknown) {
+		return &apitypes.HubDownloadFailure{Code: apitypes.HubFailureHubFailed, Message: msgResumeUnknown}
 	}
 	var status *fetch.HTTPError
 	if errors.As(err, &status) && (status.StatusCode == http.StatusUnauthorized || status.StatusCode == http.StatusForbidden) {
