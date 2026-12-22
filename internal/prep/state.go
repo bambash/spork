@@ -90,11 +90,54 @@ func decodeState(st *stateFile) func([]byte) error {
 	}
 }
 
+// decodeStateKeeping is decodeState that also keeps the bytes of a content that
+// does not decode, so that lostConverters can read them.
+func decodeStateKeeping(st *stateFile, raw *[]byte) func([]byte) error {
+	decode := decodeState(st)
+	return func(data []byte) error {
+		err := decode(data)
+		if err != nil {
+			*raw = append([]byte(nil), data...)
+		}
+		return err
+	}
+}
+
+// lostEntry is an entry of a damaged state, read by itself.
+type lostEntry struct {
+	JobID   string        `json:"job_id"`
+	Process proc.Identity `json:"process"`
+	Boot    string        `json:"boot"`
+}
+
+// lostConverters returns the converters that a damaged state names. It reads
+// each entry by itself, so one entry with a wrong type does not hide another.
+// It returns false when the content is not JSON. The result is for the log
+// only: Spork never signals a process that a damaged file names.
+func lostConverters(data []byte) (found []*running, readable bool) {
+	var top struct {
+		Running json.RawMessage   `json:"running"`
+		Pending []json.RawMessage `json:"pending"`
+	}
+	if err := json.Unmarshal(data, &top); err != nil {
+		return nil, false
+	}
+	entries := append([]json.RawMessage{top.Running}, top.Pending...)
+	for _, raw := range entries {
+		var e lostEntry
+		if json.Unmarshal(raw, &e) != nil || e.Process == (proc.Identity{}) {
+			continue
+		}
+		found = append(found, &running{JobID: e.JobID, Process: e.Process, Boot: e.Boot})
+	}
+	return found, true
+}
+
 // saveState writes the state file with owner-only permissions. It refuses while
 // the file is not read: see store.File.
 func saveState(file *store.File, st stateFile) error {
 	if err := os.MkdirAll(filepath.Dir(file.Path()), 0o700); err != nil {
-		return fmt.Errorf("make the prep state folder: %w", err)
+		return fmt.Errorf("make the folder of %s: %w", file.Name(), store.Cause(err))
 	}
 	err := file.Save(func(path string) error { return store.WriteJSON(path, st, 0o600) })
 	if err != nil {

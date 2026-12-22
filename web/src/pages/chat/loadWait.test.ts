@@ -17,7 +17,7 @@ const ready = fakeInstance({ id: "i-ready", state: "ready", model: "demo-chat", 
 
 /** A wait that follows the loading instance, unless the test gives another. */
 function waitOf(overrides: Partial<LoadWait> = {}): LoadWait {
-  return { key: 1, model, message, instance: loading, started: false, seen: true, stopped: false, ...overrides };
+  return { key: 1, model, message, instance: loading, started: false, seen: true, stopped: false, cancel: "none", ...overrides };
 }
 
 /** The refusal of a start of the model, as the page keeps it. */
