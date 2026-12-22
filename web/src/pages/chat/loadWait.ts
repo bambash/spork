@@ -32,6 +32,11 @@ export interface LoadWait {
   readonly seen: boolean;
   /** True once the person pressed Stop. The message is then never sent. */
   readonly stopped: boolean;
+  /**
+   * The cancel that a Stop owes. "due": the start has answered, and the page reads the list to decide.
+   * "sent": the page sent the cancel of this instance. "none": no cancel is owed, and none was sent.
+   */
+  readonly cancel: "none" | "due" | "sent";
 }
 
 /** What the page shows of a wait. */

@@ -556,4 +556,22 @@ describe("PrepSection", () => {
     expect(screen.getByText("Spork knows no model with this ID.")).toBeInTheDocument();
     expect(screen.queryByText("Prep is not available in this build")).not.toBeInTheDocument();
   });
+
+  test("an unread prep state shows the reason and no empty history", async () => {
+    const prep = new PrepFake();
+    prep.overviewError = {
+      status: 503,
+      code: "state_unreadable",
+      message: "Spork cannot read the file state\\prep.json in its home folder.",
+    };
+    await renderPrep(prep);
+    expect(await screen.findByText("Spork could not read what it can convert.")).toBeInTheDocument();
+    expect(screen.getByText("Spork cannot read the file state\\prep.json in its home folder.")).toBeInTheDocument();
+    expect(screen.queryByText("No prep job has run yet.")).not.toBeInTheDocument();
+
+    prep.overviewError = null;
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("No prep job has run yet.")).toBeInTheDocument();
+  });
 });

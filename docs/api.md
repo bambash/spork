@@ -224,6 +224,8 @@ A route of a service that this daemon does not have answers 503 with the code `n
 
 A change that needs the prep state, the engine records, the saved launch settings, the facts, the setup choices or the download list while Spork cannot read that file answers 503 with the code `state_unreadable`. `detail.file` names the file. Nothing changes.
 
+While the prep state cannot be read, `GET /api/v1/prep`, `GET /api/v1/prep/jobs`, `POST /api/v1/prep/plan`, and `POST /api/v1/prep/jobs/{id}/cancel` answer the same way. They do not show an empty list.
+
 `GET /api/v1/usage/history` answers the same way while Spork cannot read a day of the span.
 
 While the download list cannot be read, `GET` and `POST /api/v1/hub/downloads`, the actions on a download, and the preview and the delete of a model (`POST /api/v1/library/{id}/delete/preview` and `POST /api/v1/library/{id}/delete`) answer the same way.
