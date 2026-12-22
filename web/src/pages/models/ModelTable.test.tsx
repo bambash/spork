@@ -42,6 +42,10 @@ function setup(overrides: Partial<ModelTableProps> = {}) {
     onUnload: vi.fn(),
     onPanel: vi.fn(),
     onDelete: vi.fn(),
+    favorites: new Set(),
+    onFavorite: vi.fn(),
+    downloads: [],
+    onCancelDownload: vi.fn(),
     ...overrides,
   };
   render(
@@ -60,7 +64,7 @@ describe("ModelTable", () => {
     expect(screen.getByRole("table", { name: TABLE })).toBeInTheDocument();
     expect(screen.getAllByRole("row")).toHaveLength(3);
     expect(screen.getAllByRole("rowheader")).toHaveLength(2);
-    expect(screen.getAllByRole("columnheader")).toHaveLength(6);
+    expect(screen.getAllByRole("columnheader")).toHaveLength(7);
   });
 
   test("names every action with its model", () => {
@@ -68,7 +72,7 @@ describe("ModelTable", () => {
     const names = within(screen.getAllByRole("row")[1] as HTMLElement)
       .getAllByRole("button")
       .map((button) => button.getAttribute("aria-label"));
-    expect(names).toEqual(["Load Tern 9B", "Load settings of Tern 9B", "Actions for Tern 9B"]);
+    expect(names).toEqual(["Favorite: Tern 9B", "Load Tern 9B", "Load settings of Tern 9B", "Actions for Tern 9B"]);
   });
 
   test("a model that will not fit keeps its Load, enabled, and it is not the primary button", () => {
@@ -92,6 +96,15 @@ describe("ModelTable", () => {
     expect(screen.queryByRole("button", { name: /^Load / })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Files of Kestrel Draft 0.5B" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Files of invented-stats.gguf" })).toBeInTheDocument();
+  });
+
+  test("the star of a favorite is pressed, and a click on it calls back with the model", async () => {
+    const user = userEvent.setup();
+    const props = setup({ favorites: new Set([tern.id]) });
+    expect(screen.getByRole("button", { name: "Favorite: Tern 9B" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Favorite: Plover 3B" })).toHaveAttribute("aria-pressed", "false");
+    await user.click(screen.getByRole("button", { name: "Favorite: Plover 3B" }));
+    expect(props.onFavorite).toHaveBeenCalledWith(plover.id);
   });
 
   test("a click on Load calls back with the model", async () => {
@@ -121,6 +134,13 @@ describe("the layout of the table", () => {
 
   test("the size keeps one line at table width, so a narrow column does not break inside its unit", () => {
     expect(css).not.toMatch(/\.row > \.size[,\s]/);
+  });
+
+  test("the buttons of a row stay on one line at table width, and wrap in a card", () => {
+    const card = css.indexOf("@container");
+    expect(card).toBeGreaterThan(0);
+    expect(css.slice(0, card)).toMatch(/\.actionRow \{\s*display: flex;\s*flex-wrap: nowrap;/);
+    expect(css.slice(card)).toMatch(/\.actions \.actionRow \{\s*flex-wrap: wrap;/);
   });
 
   test("the loaded row is painted once, on the row, with clear space at the first cell", () => {
