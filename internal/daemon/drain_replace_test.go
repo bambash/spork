@@ -80,7 +80,7 @@ func TestDemoStopDuringAReplaceCancelsIt(t *testing.T) {
 		t.Fatalf("first stop = %+v, want 1 in flight and a wait of 600", first)
 	}
 
-	gatewaytest.Eventually(t, "the stop cancels the queued load", func() bool {
+	gatewaytest.EventuallyWithin(t, 30*time.Second, "the stop cancels the queued load", func() bool {
 		return fleetInstance(a, queued.ID).State == apitypes.InstanceStopped
 	})
 	if got := fleetInstance(a, queued.ID); got.Failure != nil {

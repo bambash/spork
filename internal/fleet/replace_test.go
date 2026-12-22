@@ -20,19 +20,50 @@ type replaceRig struct {
 	// held counts the holds of each instance, and holds lists each call.
 	held  map[string]int
 	holds []string
-	// unheld counts the reads of the count while the instance has no hold.
-	unheld int
+	// reads counts every read of the count, by instance ID. unheld counts the
+	// reads of each instance while it has no hold. The idle watcher reads an
+	// instance once when it turns ready, so a test resets unheld after that.
+	reads  map[string]int
+	unheld map[string]int
+}
+
+// newRigCounts returns a rig with its maps made.
+func newRigCounts() *replaceRig {
+	return &replaceRig{held: map[string]int{}, reads: map[string]int{}, unheld: map[string]int{}}
+}
+
+// readsOf returns the number of reads of the count of the instance so far.
+func (r *replaceRig) readsOf(id string) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.reads[id]
+}
+
+// resetUnheld forgets the unheld reads of the instance, so that a later count
+// starts from zero.
+func (r *replaceRig) resetUnheld(id string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.unheld[id] = 0
+}
+
+// unheldOf returns the reads of the count of the instance while it had no hold.
+func (r *replaceRig) unheldOf(id string) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.unheld[id]
 }
 
 // newReplaceRig starts a fleet with a rig for its count and holds.
 func newReplaceRig(t *testing.T, changes ...func(*Deps)) (*harness, *replaceRig) {
 	t.Helper()
-	rig := &replaceRig{held: map[string]int{}}
+	rig := newRigCounts()
 	all := append([]func(*Deps){func(d *Deps) {
 		d.InFlight = func(id string) int {
 			rig.mu.Lock()
+			rig.reads[id]++
 			if rig.held[id] == 0 {
-				rig.unheld++
+				rig.unheld[id]++
 			}
 			rig.mu.Unlock()
 			return int(rig.inFlight.Load())
@@ -155,6 +186,12 @@ func TestReplaceWaitsForTheRepliesInFlight(t *testing.T) {
 func TestReplaceHoldsTheOldModelBeforeItCounts(t *testing.T) {
 	h, rig := newReplaceRig(t)
 	old := h.readyDemo()
+	// The idle watcher reads the count of the old instance once, when it turns
+	// ready, with no hold. That read is the watcher's own: it is forgotten
+	// before the replacement asks.
+	h.eventually("the first read of the old instance", func() bool { return rig.readsOf(old.ID) > 0 })
+	rig.resetUnheld(old.ID)
+
 	queued, err := h.replaceWith(otherModel, old.ID)
 	if err != nil {
 		t.Fatalf("replace: %v", err)
@@ -163,11 +200,11 @@ func TestReplaceHoldsTheOldModelBeforeItCounts(t *testing.T) {
 		in, ok := h.m.Get(queued.ID)
 		return ok && in.State == apitypes.InstanceReady
 	})
+	if n := rig.unheldOf(old.ID); n != 0 {
+		t.Errorf("the count of the old instance was read %d times with no hold, want none", n)
+	}
 	rig.mu.Lock()
 	defer rig.mu.Unlock()
-	if rig.unheld != 0 {
-		t.Errorf("the count was read %d times with no hold, want none", rig.unheld)
-	}
 	if len(rig.holds) != 1 || rig.holds[0] != old.ID {
 		t.Errorf("holds = %v, want one hold of %s", rig.holds, old.ID)
 	}
@@ -299,7 +336,7 @@ func unsupportedHarnessWithRig(t *testing.T) (*harness, *replaceRig) {
 	file := programFile(t)
 	table := engine.ArchitectureTable{Files: []string{file}, Anchors: []string{anchorArch}}
 	archs := map[string]string{demoModel: unknownArch, otherModel: knownArch, draftModel: unknownArch}
-	rig := &replaceRig{held: map[string]int{}}
+	rig := newRigCounts()
 	h := newHarness(t, withArchitecture(t, archs, &table), func(d *Deps) {
 		d.InFlight = func(string) int { return int(rig.inFlight.Load()) }
 		d.Hold = func(id string) func() {

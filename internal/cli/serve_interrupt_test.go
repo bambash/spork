@@ -50,17 +50,18 @@ func TestLoadReplaceInterruptWhenTheOldModelWasNotUnloaded(t *testing.T) {
 }
 
 // TestLoadReplaceInterruptWhenTheUnloadStarted: the unload began before the
-// cancel, so no model is loaded. The text says so, and the exit is a failure.
+// cancel and may still run, so the text does not claim that it ended. The exit
+// is a failure.
 func TestLoadReplaceInterruptWhenTheUnloadStarted(t *testing.T) {
 	f, _ := replaceInterruptFleet(apitypes.ReplaceUnloadStarted)
 	got := runCmd(t, newLoadCmd(interruptNow(f, false)), "demo-mirepoix-9b", "--replace")
 	got.wantCode(t, exitFailed)
-	want := "Canceled the load of Mirepoix 9B. Spork unloaded Brioche 27B, and no model is loaded."
+	want := "Canceled the load of Mirepoix 9B. Spork had begun to unload Brioche 27B. Check it with spork ps."
 	if !strings.Contains(got.stderr, want) {
 		t.Errorf("stderr = %q, want %q", got.stderr, want)
 	}
-	if strings.Contains(got.stderr, "did not unload") {
-		t.Errorf("stderr = %q: the text claims the old model stayed", got.stderr)
+	if strings.Contains(got.stderr, "no model is loaded") || strings.Contains(got.stderr, "did not unload") {
+		t.Errorf("stderr = %q: the text claims a model state that is not known yet", got.stderr)
 	}
 }
 

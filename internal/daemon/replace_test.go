@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/gateway/gatewaytest"
@@ -76,7 +77,7 @@ func TestDemoReplaceCutsNoReply(t *testing.T) {
 	}
 
 	var got apitypes.Instance
-	gatewaytest.Eventually(t, "the replacement is ready or failed", func() bool {
+	gatewaytest.EventuallyWithin(t, 60*time.Second, "the replacement is ready or failed", func() bool {
 		got = fleetInstance(a, queued.ID)
 		return got.State == apitypes.InstanceReady || got.State == apitypes.InstanceFailed
 	})

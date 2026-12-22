@@ -139,7 +139,14 @@ func (e *Engine) Requests() []Request {
 // them, such as the end of a request in another goroutine.
 func Eventually(t testing.TB, what string, check func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	EventuallyWithin(t, 10*time.Second, what, check)
+}
+
+// EventuallyWithin is Eventually with its own limit, for a fact of a slower
+// path, such as a reply that runs for a while in a daemon test.
+func EventuallyWithin(t testing.TB, limit time.Duration, what string, check func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(limit)
 	for !check() {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out while waiting for: %s", what)

@@ -837,19 +837,37 @@ func interruptedWait(api fleetAPI, last apitypes.Instance, sentReplace bool) (ap
 	answer, err := api.StopInstance(ctx, last.ID)
 	if err != nil {
 		// The cancel may not have reached Spork, so no claim about the models
-		// is made.
-		return last, serveError{exit: exitFailed, code: codeNoAnswer,
+		// is made. The last poll may be stale, so the JSON leaves its unload
+		// mark out. The exit code is the one of the other commands for this
+		// error: 3 when Spork is stopped, 4 when it gives no answer.
+		stale := last
+		stale.Replaces = nil
+		exit, code := exitFailed, codeNoAnswer
+		var se serveError
+		if errors.As(apiError(err), &se) {
+			exit, code = se.exit, se.code
+		}
+		return stale, serveError{exit: exit, code: code,
 			message: fmt.Sprintf("Could not cancel the load of %s. Check what is loaded with spork ps.", displayName(last))}
 	}
 	if answer.ID == "" {
 		answer = last
 	}
 	name := plain(last.Replaces.ModelName)
-	if answer.Replaces != nil && answer.Replaces.Unload != apitypes.ReplaceUnloadNotStarted {
-		// The unload began before the cancel. A cancel does not undo it, so no
-		// model is loaded: the old one is gone and the new one does not load.
-		return answer, serveError{exit: exitFailed, code: codeLoadStopped,
-			message: fmt.Sprintf("Canceled the load of %s. Spork unloaded %s, and no model is loaded.", displayName(last), name)}
+	if answer.Replaces != nil {
+		switch answer.Replaces.Unload {
+		case apitypes.ReplaceUnloadStarted:
+			// The unload runs, and a cancel does not undo it. It may still be
+			// under way when this text is printed, so the text does not claim
+			// that it ended.
+			return answer, serveError{exit: exitFailed, code: codeLoadStopped,
+				message: fmt.Sprintf("Canceled the load of %s. Spork had begun to unload %s. Check it with spork ps.", displayName(last), name)}
+		case apitypes.ReplaceUnloadDone:
+			// The unload ended, and the new model does not load: no model is
+			// loaded.
+			return answer, serveError{exit: exitFailed, code: codeLoadStopped,
+				message: fmt.Sprintf("Canceled the load of %s. Spork unloaded %s, and no model is loaded.", displayName(last), name)}
+		}
 	}
 	return answer, serveError{exit: exitInterrupted, code: codeInterrupted,
 		message: fmt.Sprintf("Stopped waiting. Canceled the load of %s. Spork did not unload %s.", displayName(last), name)}

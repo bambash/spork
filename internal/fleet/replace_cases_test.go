@@ -38,7 +38,7 @@ func TestAFitRefusedReplacementIsRefusedBeforeTheWait(t *testing.T) {
 	entry.Fit.SizeBytes = 56422 << 20
 	entry.Fit.ContextTokens = 1048576
 	entry.Fit.Geometry = fit.Geometry{Layers: 63, KVLayers: 63, KVHeads: 4, KeyDim: 128, ValueDim: 128}
-	rig := &replaceRig{held: map[string]int{}}
+	rig := newRigCounts()
 	// The machine reading is kept by the start of the loaded model, so the
 	// sample is in place before that start.
 	h, samples := mixedHarness(t, []ModelEntry{entry}, func(d *Deps) {

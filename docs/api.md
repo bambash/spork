@@ -223,6 +223,8 @@ A queued load that waits longer than 30 minutes fails with the failure code `rep
 | `started` | The unload runs. A cancel does not undo it. |
 | `done` | Spork unloaded the model for this load. |
 
+`started` also stays on a failed load whose unload was not confirmed.
+
 ### Fields of the usage history
 
 `GET /api/v1/usage/history` returns the totals of each model in each hour. The fields below count replies without token counts, and streamed replies with a speed. An hour that an older build wrote has `0` in each of them.
