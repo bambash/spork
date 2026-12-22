@@ -58,9 +58,12 @@ func (s *Server) handlePing(w http.ResponseWriter, r *http.Request) {
 		}
 		ping.Proof = proof
 		if session := query.Get(apitypes.PingSessionParameter); session != "" {
-			// The proof is empty for a session that this daemon does not
-			// know, and the field is then left out.
-			ping.SessionProof, _ = s.auth.sessions.prove(sessionID(session), challenge[0], r.Host)
+			// The run challenge goes with the proof only. A session that
+			// this daemon does not know gets neither, and no error.
+			if proved, ok := s.auth.sessions.prove(sessionID(session), challenge[0], r.Host); ok {
+				ping.SessionProof = proved
+				ping.Run = s.auth.sessions.run
+			}
 		}
 	}
 	WriteJSON(w, http.StatusOK, ping)

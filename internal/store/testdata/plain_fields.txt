@@ -111,6 +111,7 @@ internal/api/apitypes.Instance.Progress *float64
 internal/api/apitypes.Instance.ReadyAt *time.Time
 internal/api/apitypes.Instance.ReadyTimeoutSeconds float64
 internal/api/apitypes.Instance.Replaces *InstanceReplaces
+internal/api/apitypes.Instance.ReportsPromptProgress bool
 internal/api/apitypes.Instance.ServedName string
 internal/api/apitypes.Instance.SettingSources map[string]string
 internal/api/apitypes.Instance.Settings map[string]any

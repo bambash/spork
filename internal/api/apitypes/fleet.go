@@ -94,6 +94,10 @@ type Instance struct {
 	// with the reasoning_effort "none" turns that off. It is false until the
 	// instance is ready, and when Spork does not know.
 	ThinkingSwitch bool `json:"thinking_switch"`
+	// ReportsPromptProgress says whether the engine takes
+	// ChatRequest.ReturnProgress. It is false for an instance that an earlier
+	// version of Spork started.
+	ReportsPromptProgress bool `json:"reports_prompt_progress"`
 	// Failure says why the instance ended, when it did not end by a stop
 	// that somebody asked for. It is always set in the state failed. In the
 	// state stopped it is set only with one of the codes

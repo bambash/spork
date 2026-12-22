@@ -379,6 +379,7 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
         canSend={canSend}
         exchanges={state.exchanges}
         streaming={state.streaming}
+        reading={state.reading}
         draft={edit?.text ?? draft}
         onDraftChange={edit === null ? setDraft : (text) => setStarted({ ...edit, text })}
         onSend={sendDraft}

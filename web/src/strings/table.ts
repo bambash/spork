@@ -606,6 +606,8 @@ export const table = {
     "Spork removes your earlier message and its reply, then sends the edited message. You cannot undo it.",
   "chat.edit.replace.keep": "Keep the reply",
   "chat.waiting": "Waiting for the reply",
+  "chat.reading": "Reading the prompt: {percent} ({read} of {total} tokens)",
+  "chat.reading.said": "Reading the prompt: {percent}",
   "chat.speed": "{speed} for this reply, measured from its first token",
   "chat.length": "The reply reached its length limit.",
   "chat.stopped": "Stopped. The text above is what the model wrote before the stop.",

@@ -94,8 +94,9 @@ func onlyOnSpark(p machine.Profile, err error) (Result, bool) {
 // machineIdentity reports the verdict of the machine profile: whether this
 // is an RTX Spark, and whether Spork is tested on the device. On a machine
 // that is not an RTX Spark it is the one finding that lowers the grade: the
-// checks that need one skip with information.
-func machineIdentity(profile *profileSource) Check {
+// checks that need one skip with information. linux says that the system is
+// Linux, which has no Windows row in the evidence.
+func machineIdentity(profile *profileSource, linux bool) Check {
 	return Check{
 		ID: "machine.identity", Title: "The machine is an RTX Spark", Group: GroupMachine,
 		Run: func(ctx context.Context) Result {
@@ -105,7 +106,7 @@ func machineIdentity(profile *profileSource) Check {
 					Explanation: "The memory, driver and runtime checks need it, so they are skipped. Run the doctor again in a moment.",
 					Evidence:    []apitypes.DoctorEvidence{{Label: "error", Value: err.Error()}}}
 			}
-			r := Result{Evidence: identityEvidence(p), Explanation: p.Verdict.Reason}
+			r := Result{Evidence: identityEvidence(p, linux), Explanation: p.Verdict.Reason}
 			switch p.Verdict.Kind {
 			case machine.VerdictSpark:
 				r.Status, r.Summary = apitypes.DoctorOK, "This is an RTX Spark, on a device that Spork is tested on."
@@ -126,8 +127,9 @@ func machineIdentity(profile *profileSource) Check {
 
 // identityEvidence returns the facts behind the verdict: the device, the
 // version of Windows and the GPU. Each is a product name or a version. The
-// profile holds no serial number, user name or host name.
-func identityEvidence(p machine.Profile) []apitypes.DoctorEvidence {
+// profile holds no serial number, user name or host name. On Linux the
+// profile has no version of Windows, so the row is left out there.
+func identityEvidence(p machine.Profile, linux bool) []apitypes.DoctorEvidence {
 	const notRead = "not read"
 	device, windows, gpu := notRead, notRead, notRead
 	if p.Device != nil {
@@ -145,11 +147,11 @@ func identityEvidence(p machine.Profile) []apitypes.DoctorEvidence {
 			gpu = "no name from the driver"
 		}
 	}
-	return []apitypes.DoctorEvidence{
-		{Label: "device", Value: device},
-		{Label: "windows", Value: windows},
-		{Label: "gpu", Value: gpu},
+	evidence := []apitypes.DoctorEvidence{{Label: "device", Value: device}}
+	if !linux {
+		evidence = append(evidence, apitypes.DoctorEvidence{Label: "windows", Value: windows})
 	}
+	return append(evidence, apitypes.DoctorEvidence{Label: "gpu", Value: gpu})
 }
 
 // absentText returns the reason why a part of the profile is missing.

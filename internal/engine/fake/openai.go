@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/bambash/spork/internal/engine"
 )
@@ -29,6 +30,9 @@ type chatRequest struct {
 	// ReasoningEffort is "none" to turn thinking off. The fake engine reads
 	// no other value as a change.
 	ReasoningEffort string `json:"reasoning_effort"`
+	// ReturnProgress asks for the reports of the prompt. The fake engine
+	// sends them only when its Config.PromptProgress is set too.
+	ReturnProgress bool `json:"return_progress"`
 }
 
 // completionRequest is what the fake engine reads of a text completion
@@ -80,7 +84,8 @@ func (s *Server) serveChat(w http.ResponseWriter, r *http.Request) {
 	p.think = s.cfg.Thinking && req.ReasoningEffort != engine.EffortNone
 	out := &openAIWriter{
 		w: w, chat: true, stream: req.Stream, includeUsage: req.StreamOptions.IncludeUsage,
-		id: s.newID("chatcmpl-fake-"), model: s.cfg.Model, created: s.cfg.Clock.Now().Unix(),
+		progress: req.Stream && req.ReturnProgress && s.cfg.PromptProgress,
+		id:       s.newID("chatcmpl-fake-"), model: s.cfg.Model, created: s.cfg.Clock.Now().Unix(),
 	}
 	s.generate(w, r, "chat", p, limit, req.Stream, out)
 }
@@ -215,6 +220,17 @@ type openAIReply struct {
 	Choices []openAIChoice `json:"choices"`
 	// Usage is left out, null or the counts: the API has all three.
 	Usage any `json:"usage,omitempty"`
+	// PromptProgress is set in a report of the prompt, and left out otherwise.
+	PromptProgress *promptProgress `json:"prompt_progress,omitempty"`
+}
+
+// promptProgress is the "prompt_progress" of a report of the prompt. The
+// names are those of Basalt and llama.cpp.
+type promptProgress struct {
+	Total     int `json:"total"`
+	Cache     int `json:"cache"`
+	Processed int `json:"processed"`
+	TimeMS    int `json:"time_ms"`
 }
 
 // openAIWriter writes a chat reply or a text completion reply, as a stream
@@ -225,10 +241,13 @@ type openAIWriter struct {
 	chat         bool
 	stream       bool
 	includeUsage bool
-	id, model    string
-	created      int64
-	text         strings.Builder
-	reasoning    strings.Builder
+	// progress says that the client asked for the reports of the prompt,
+	// and that the engine sends them.
+	progress  bool
+	id, model string
+	created   int64
+	text      strings.Builder
+	reasoning strings.Builder
 }
 
 func (o *openAIWriter) reply(choices ...openAIChoice) openAIReply {
@@ -252,8 +271,12 @@ func (o *openAIWriter) reply(choices ...openAIChoice) openAIReply {
 	return r
 }
 
-func (o *openAIWriter) begin(usage) error {
-	if !o.stream {
+func (o *openAIWriter) begin(usage) error { return o.open() }
+
+// open starts the event stream and sends the first chunk of a chat stream,
+// with the role. It does nothing once the stream is open.
+func (o *openAIWriter) open() error {
+	if !o.stream || o.events != nil {
 		return nil
 	}
 	o.events = startEventStream(o.w)
@@ -262,6 +285,21 @@ func (o *openAIWriter) begin(usage) error {
 	}
 	empty := ""
 	return o.events.send("", o.reply(openAIChoice{Delta: &chatDelta{Role: "assistant", Content: &empty}}))
+}
+
+func (o *openAIWriter) reportsPrompt() bool { return o.progress }
+
+// reading writes one report of the prompt. The chunk has no text, as the
+// engines write it: the content is left out, which reads the same as null.
+func (o *openAIWriter) reading(u usage, read int, spent time.Duration) error {
+	if err := o.open(); err != nil {
+		return err
+	}
+	r := o.reply(openAIChoice{Delta: &chatDelta{Role: "assistant"}})
+	r.PromptProgress = &promptProgress{
+		Total: u.prompt, Cache: u.cached, Processed: read, TimeMS: int(spent / time.Millisecond),
+	}
+	return o.events.send("", r)
 }
 
 func (o *openAIWriter) token(text string) error {

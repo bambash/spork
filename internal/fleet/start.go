@@ -332,6 +332,7 @@ func (m *Manager) start(ctx context.Context, req StartRequest, note startNote) (
 		StartReason:         note.reason,
 		Replaces:            replaces,
 	}
+	in.snap.ReportsPromptProgress = capabilities.HasFeature(engine.FeaturePromptProgress)
 
 	// The state file names the process before anything shows the instance.
 	// A daemon that ends after this save finds the engine at its next start.

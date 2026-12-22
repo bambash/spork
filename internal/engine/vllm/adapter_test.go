@@ -172,6 +172,11 @@ func TestRecordedSurvey(t *testing.T) {
 	if !s.Capabilities.HasFeature(FeatureToolCalls) || !s.Capabilities.HasFeature(FeatureFixedKVCache) {
 		t.Errorf("features %v", s.Capabilities.Features)
 	}
+	// No report of the prompt was found in the port, so the build does not
+	// claim it.
+	if s.Capabilities.HasFeature(engine.FeaturePromptProgress) {
+		t.Errorf("features %v hold %q, want none", s.Capabilities.Features, engine.FeaturePromptProgress)
+	}
 	for _, api := range apis() {
 		if !s.Capabilities.Speaks(api) {
 			t.Errorf("the capabilities lack the API %q", api)

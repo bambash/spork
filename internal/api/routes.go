@@ -122,6 +122,7 @@ func (s *Server) routes() {
 
 	s.route("GET /api/v1/catalog", session, s.handleCatalog)
 	s.route("GET /api/v1/catalog/fit", session, s.handleCatalogFit)
+	s.route("GET /api/v1/catalog/fit/{id}", session, s.handleCatalogModelFit)
 
 	s.route("GET /api/v1/notifications", session, s.handleNotifications)
 	s.route("POST /api/v1/notifications/read", session, s.handleNotificationsRead)

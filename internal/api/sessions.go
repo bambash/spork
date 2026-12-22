@@ -2,7 +2,6 @@ package api
 
 import (
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -51,15 +50,17 @@ type sessionID string
 
 // sessionEntry is one session of a workbench.
 //
-// The digest of the session token is the secret of the session proof: who
-// has it can answer a challenge as the daemon does. So the digest and the
-// key that comes from it are held by functions and are in no field, as the
-// secrets of the authenticator are.
+// The digest of the session token is the secret of the session proof and of
+// the access key: who has it can answer a challenge as the daemon does, and
+// can make a credential. So the digest and the keys that come from it are
+// held by functions and are in no field, as the secrets of the authenticator
+// are.
 type sessionEntry struct {
 	id sessionID
-	// matches reports whether a digest is the digest of the session token.
-	// It compares in constant time.
-	matches func(digest [sha256.Size]byte) bool
+	// admits reports whether signature is the access signature of the
+	// session for the run challenge and the host. It compares in constant
+	// time.
+	admits func(run, host, signature string) bool
 	// digestHex returns the digest of the session token in hex, for the
 	// session file.
 	digestHex func() string
@@ -88,11 +89,13 @@ func newSessionEntry(digest [sha256.Size]byte, created, lastUsed time.Time) (ses
 	if err != nil {
 		return sessionEntry{}, err
 	}
+	access, err := proof.AccessKey(digest)
+	if err != nil {
+		return sessionEntry{}, err
+	}
 	return sessionEntry{
-		id: sessionID(proof.SessionID(digest)),
-		matches: func(candidate [sha256.Size]byte) bool {
-			return subtle.ConstantTimeCompare(candidate[:], digest[:]) == 1
-		},
+		id:        sessionID(proof.SessionID(digest)),
+		admits:    access.Check,
 		digestHex: func() string { return hex.EncodeToString(digest[:]) },
 		prove:     key.Prove,
 		created:   created,
@@ -147,18 +150,22 @@ type sessionRecord struct {
 //
 // It holds no session token. A token is 32 random bytes that only the
 // workbench keeps, and the list holds the SHA-256 digest of each one. So
-// neither the memory of the daemon nor the session file can sign anybody in.
+// the memory of the daemon and the session file hold no token.
 //
-// The digest is the secret of the session proof. So the session file lets
-// its holder answer the session proof of the ping route, as the daemon
-// does. It does not let its holder sign in. That is accepted: the file sits
-// beside the admin token file under the same access rules, and whoever can
-// read the admin token can do everything.
+// The digest is the secret of the session proof and of the access key. So
+// the session file lets its holder make a credential for each run of the
+// daemon, as the workbench does, and answer the session proof of the ping
+// route. That is accepted: the file sits beside the admin token file under
+// the same access rules, and whoever can read the admin token can do
+// everything.
 type sessionList struct {
 	path string
 	now  func() time.Time
 	rand io.Reader
 	log  *slog.Logger
+	// run is the run challenge of this daemon. It is made once at start,
+	// kept in memory only, and given to a caller only with a session proof.
+	run string
 	// stamp returns the stamp of the workbench password that is set now, or
 	// an empty text. Nil means that no password is set.
 	stamp func() string
@@ -421,14 +428,20 @@ func (l *sessionList) createFor(network, overTLS bool, stamp string) (token stri
 	return token, now.Add(sessionMaxLife), nil
 }
 
-// use reports whether token is the token of a session, and returns the name
-// of that session. A match counts as a use: the session then stays valid for
-// sessionIdleLife from now, within its sessionMaxLife.
+// use reports whether credential is a credential of a session for this run
+// of the daemon and the host, and returns the ID of that session. A match
+// counts as a use: the session then stays valid for sessionIdleLife from
+// now, within its sessionMaxLife.
 //
-// The comparison uses digests and looks at every session, so its time does
-// not tell which session matched, or how much of a token is right.
-func (l *sessionList) use(token string) (sessionID, bool) {
-	digest := proof.SessionDigest(token)
+// The session ID in the credential is public, so finding the session by it
+// needs no constant time. The signature is checked in constant time by the
+// access key. A credential that names no session, or that does not split,
+// is refused.
+func (l *sessionList) use(credential, host string) (sessionID, bool) {
+	idText, signature, ok := proof.SplitCredential(credential)
+	if !ok {
+		return "", false
+	}
 	now := l.now()
 	stamp := l.currentStamp()
 
@@ -439,7 +452,7 @@ func (l *sessionList) use(token string) (sessionID, bool) {
 	found := false
 	for i := range l.list {
 		entry := &l.list[i]
-		if !entry.matches(digest) {
+		if entry.id != sessionID(idText) || !entry.admits(l.run, host, signature) {
 			continue
 		}
 		id, found = entry.id, true

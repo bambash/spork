@@ -3,13 +3,42 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { PLAIN_SPEECH_KEY, THEME_KEY } from "../app/prefs";
 import { FakeDaemon } from "../test/fakeDaemon";
 import { fetchCalls, markSecret } from "../test/fetchLog";
+import { keyStoreSize, memoryKeyStore, storedRecords } from "../test/keyStore";
 import { settle, settleUntil, testSession, type TestSession } from "../test/sessionEnv";
 import { NoAnswerError, NotSignedInError } from "./errors";
+import type { KeyStore } from "./keyStore";
+import { sessionDigest, sessionId } from "./proof";
 import { SESSION_KEY, type SessionState } from "./session";
-import providerSource from "./provider.tsx?raw";
-import sessionSource from "./session.ts?raw";
 
 let running: TestSession[] = [];
+
+/** The public ID of a session token, as the page stores it. */
+function idOf(token: string): string {
+  return sessionId(sessionDigest(token));
+}
+
+/** The token of the one session that the daemon knows. */
+function sessionTokenOf(daemon: FakeDaemon): string {
+  const [token] = [...daemon.sessions];
+  if (token === undefined) {
+    throw new Error("The daemon knows no session.");
+  }
+  return token;
+}
+
+/** Every value that the page keeps in the browser: both storages and the key store. */
+function storedValues(): string[] {
+  const values: string[] = [];
+  for (const storage of [window.localStorage, window.sessionStorage]) {
+    for (let i = 0; i < storage.length; i++) {
+      const key = storage.key(i);
+      if (key !== null) {
+        values.push(key, storage.getItem(key) ?? "");
+      }
+    }
+  }
+  return values;
+}
 
 function make(daemon: FakeDaemon, overrides: Parameters<typeof testSession>[1] = {}): TestSession {
   const made = testSession(daemon, overrides);
@@ -62,9 +91,8 @@ describe("the sign-in with a login code", () => {
 
     // The address had no code when the first request left.
     expect(hashes[0]).toBe("");
-    const stored = window.localStorage.getItem(SESSION_KEY);
-    expect(stored).not.toBeNull();
-    expect(daemon.sessions.has(stored ?? "")).toBe(true);
+    // The storage holds the public ID of the session, and no token.
+    expect(window.localStorage.getItem(SESSION_KEY)).toBe(idOf(sessionTokenOf(daemon)));
   });
 
   test("says so when the code was used already", async () => {
@@ -139,7 +167,7 @@ describe("the proof", () => {
     expect(pings[0]?.get("challenge")).not.toBe(pings[1]?.get("challenge"));
   });
 
-  test("shows 'not Spork' for a wrong proof, keeps the token, and sends it nowhere", async () => {
+  test("shows 'not Spork' for a wrong proof, keeps the session, and sends its credential nowhere", async () => {
     const daemon = new FakeDaemon();
     const token = daemon.newSession();
     window.localStorage.setItem(SESSION_KEY, token);
@@ -149,7 +177,9 @@ describe("the proof", () => {
     const meta = t.session.client.request("GET", "/meta").catch((e: unknown) => e);
     await until(t, { kind: "notSpork" });
     expect(await meta).toBeInstanceOf(NotSignedInError);
-    expect(window.localStorage.getItem(SESSION_KEY)).toBe(token);
+    // The old token became keys before the proof, so the storage holds the
+    // ID now, and the session is kept for the daemon that proves itself.
+    expect(window.localStorage.getItem(SESSION_KEY)).toBe(idOf(token));
     expect(withToken()).toEqual([]);
   });
 
@@ -377,24 +407,304 @@ describe("a browser without random numbers", () => {
   });
 });
 
-describe("a page on plain HTTP", () => {
-  test("signs in and proves its session where the browser has no crypto.subtle", async () => {
-    const real = globalThis.crypto;
-    vi.stubGlobal("crypto", { getRandomValues: real.getRandomValues.bind(real) });
-    try {
-      const daemon = new FakeDaemon();
-      window.localStorage.setItem(SESSION_KEY, daemon.newSession());
-      const t = make(daemon);
-      t.session.start();
-      await until(t, { kind: "signedIn", proved: true });
-    } finally {
-      vi.unstubAllGlobals();
+describe("a page without Web Crypto", () => {
+  test("on plain HTTP says so, keeps no session, and removes an old token", () => {
+    const daemon = new FakeDaemon();
+    window.localStorage.setItem(SESSION_KEY, daemon.newSession());
+    const t = make(daemon, { subtle: undefined, secure: false });
+    t.session.start();
+    expect(t.session.getState()).toEqual({ kind: "httpsRequired" });
+    expect(window.localStorage.getItem(SESSION_KEY)).toBeNull();
+    expect(fetchCalls()).toHaveLength(0);
+  });
+
+  test("on a secure page says it is unsupported, and sends nothing", () => {
+    const daemon = new FakeDaemon();
+    window.localStorage.setItem(SESSION_KEY, daemon.newSession());
+    const t = make(daemon, { subtle: undefined, secure: true });
+    t.session.start();
+    expect(t.session.getState()).toEqual({ kind: "unsupported" });
+    expect(fetchCalls()).toHaveLength(0);
+  });
+});
+
+describe("what another page at the address can copy", () => {
+  test("holds neither the token nor the credential in any value, and the key store holds the ID and two keys", async () => {
+    const daemon = new FakeDaemon();
+    const token = daemon.newSession();
+    window.localStorage.setItem(SESSION_KEY, token);
+    const t = make(daemon);
+    t.session.start();
+    await until(t, { kind: "signedIn", proved: true });
+
+    // Every stored value is text, and none of it is the token or a credential.
+    const copies = storedValues();
+    for (const value of copies) {
+      expect(typeof value).toBe("string");
+      expect(value).not.toContain(token);
+      expect(value).not.toContain(daemon.credentialOf(token));
+    }
+    expect(window.localStorage.getItem(SESSION_KEY)).toBe(idOf(token));
+
+    // The record of the key store is the ID and two keys that cannot be exported.
+    const records = storedRecords();
+    expect(records).toHaveLength(1);
+    const [record] = records;
+    expect(Object.keys(record ?? {}).sort()).toEqual(["access", "check", "id"]);
+    expect(record?.id).toBe(idOf(token));
+    expect(record?.check.extractable).toBe(false);
+    expect(record?.access.extractable).toBe(false);
+  });
+
+  test("gives a credential that the daemon refuses after a restart, and the page is signed in again without a sign-in", async () => {
+    const daemon = new FakeDaemon();
+    const token = daemon.newSession();
+    window.localStorage.setItem(SESSION_KEY, token);
+    const t = make(daemon);
+    t.session.start();
+    await until(t, { kind: "signedIn", proved: true });
+    const before = daemon.credentialOf(token);
+
+    daemon.restart();
+    await expect(t.session.client.request("GET", "/meta")).rejects.toMatchObject({ status: 401 });
+    await until(t, { kind: "signedIn", proved: true });
+    expect(await t.session.client.request("GET", "/meta")).toBeDefined();
+    expect(daemon.credentialOf(token)).not.toBe(before);
+    expect(daemon.sessionOf(before)).toBeNull();
+  });
+
+  test("a late refusal of a credential that is no longer the page's changes nothing", async () => {
+    const daemon = new FakeDaemon();
+    const token = daemon.newSession();
+    window.localStorage.setItem(SESSION_KEY, token);
+    const t = make(daemon);
+    t.session.start();
+    await until(t, { kind: "signedIn", proved: true });
+    const old = `Bearer ${daemon.credentialOf(token)}`;
+    daemon.restart();
+    await expect(t.session.client.request("GET", "/meta")).rejects.toMatchObject({ status: 401 });
+    await until(t, { kind: "signedIn", proved: true });
+
+    t.session.refused(old);
+    expect(t.session.getState()).toEqual({ kind: "signedIn", proved: true });
+  });
+
+  test("a session ended by the daemon forgets its keys in the browser", async () => {
+    const daemon = new FakeDaemon();
+    const token = daemon.newSession();
+    window.localStorage.setItem(SESSION_KEY, token);
+    const t = make(daemon);
+    t.session.start();
+    await until(t, { kind: "signedIn", proved: true });
+    daemon.sessions.delete(token);
+    await expect(t.session.client.request("GET", "/meta")).rejects.toMatchObject({ status: 401 });
+    await until(t, { kind: "signedOut", reason: "ended" });
+    await settle();
+    expect(window.localStorage.getItem(SESSION_KEY)).toBeNull();
+    expect(keyStoreSize()).toBe(0);
+  });
+
+  test("a sign-out removes the keys from this browser", async () => {
+    const daemon = new FakeDaemon();
+    window.localStorage.setItem(SESSION_KEY, daemon.newSession());
+    const t = make(daemon);
+    t.session.start();
+    await until(t, { kind: "signedIn", proved: true });
+    expect(keyStoreSize()).toBe(1);
+
+    await t.session.signOut();
+    await settle();
+    expect(keyStoreSize()).toBe(0);
+    expect(window.localStorage.getItem(SESSION_KEY)).toBeNull();
+  });
+});
+
+describe("a stored session of an earlier version", () => {
+  test("an old token changes over to the ID, and the token leaves the storage", async () => {
+    const daemon = new FakeDaemon();
+    const token = daemon.newSession();
+    window.localStorage.setItem(SESSION_KEY, token);
+    const t = make(daemon);
+    t.session.start();
+    await until(t, { kind: "signedIn", proved: true });
+    expect(window.localStorage.getItem(SESSION_KEY)).toBe(idOf(token));
+    expect(storedValues().join("\n")).not.toContain(token);
+  });
+
+  test("a failing key store keeps the session in this tab only", async () => {
+    const failing: KeyStore = {
+      load: async () => null,
+      save: async () => {
+        throw new Error("The key store is full.");
+      },
+      remove: async () => undefined,
+    };
+    const daemon = new FakeDaemon();
+    const token = daemon.newSession();
+    window.localStorage.setItem(SESSION_KEY, token);
+    const t = make(daemon, { keys: failing });
+    t.session.start();
+    await until(t, { kind: "signedIn", proved: true });
+    expect(window.localStorage.getItem(SESSION_KEY)).toBeNull();
+    expect(storedValues().join("\n")).not.toContain(token);
+  });
+
+  test("an ID whose keys the browser does not have ends the session, with no loop", async () => {
+    const daemon = new FakeDaemon();
+    const token = daemon.newSession();
+    window.localStorage.setItem(SESSION_KEY, idOf(token));
+    const t = make(daemon);
+    t.session.start();
+    await until(t, { kind: "signedOut", reason: "ended" });
+    expect(window.localStorage.getItem(SESSION_KEY)).toBeNull();
+    expect(withToken()).toEqual([]);
+  });
+});
+
+/**
+ * A key store whose saves wait for the test: each save is queued, and runs
+ * when the test calls it. The other operations are those of the memory store.
+ */
+function heldStore(): { store: KeyStore; pending: (() => Promise<void>)[] } {
+  const memory = memoryKeyStore();
+  const pending: (() => Promise<void>)[] = [];
+  const store: KeyStore = {
+    load: (id) => memory.load(id),
+    remove: (id) => memory.remove(id),
+    save: (keys) =>
+      new Promise<void>((resolve, reject) => {
+        pending.push(async () => {
+          try {
+            await memory.save(keys);
+            resolve();
+          } catch (error) {
+            reject(error);
+          }
+        });
+      }),
+  };
+  return { store, pending };
+}
+
+describe("the keys of more than one tab and more than one sign-in", () => {
+  test.each([
+    ["the first tab saves first", 0],
+    ["the second tab saves first", 1],
+  ])("two tabs that change over one token keep the keys both need: %s", async (_name, first) => {
+    const daemon = new FakeDaemon();
+    const token = daemon.newSession();
+    window.localStorage.setItem(SESSION_KEY, token);
+    const { store, pending } = heldStore();
+    const a = make(daemon, { keys: store });
+    const b = make(daemon, { keys: store });
+    a.session.start();
+    b.session.start();
+    await vi.waitFor(() => expect(pending).toHaveLength(2), { timeout: 2000 });
+
+    // The first save writes the ID. The other tab hears of it while its own
+    // save is still pending.
+    const second = 1 - first;
+    await pending[first]?.();
+    a.fireStorage(SESSION_KEY, idOf(token));
+    b.fireStorage(SESSION_KEY, idOf(token));
+    await pending[second]?.();
+    await settle(40);
+
+    expect(window.localStorage.getItem(SESSION_KEY)).toBe(idOf(token));
+    expect(storedRecords()).toHaveLength(1);
+    await until(a, { kind: "signedIn", proved: true });
+    await until(b, { kind: "signedIn", proved: true });
+
+    // A reload of either tab finds the keys, and is signed in without a sign-in.
+    for (const reload of [make(daemon, { keys: store }), make(daemon, { keys: store })]) {
+      reload.session.start();
+      await until(reload, { kind: "signedIn", proved: true });
     }
   });
 
-  test("uses no crypto.subtle in the session or in the provider", () => {
-    expect(sessionSource).not.toContain("subtle");
-    expect(providerSource).not.toContain("subtle");
+  test("a second sign-in removes the keys of the session that it replaces, and a sign-out removes the last", async () => {
+    const daemon = new FakeDaemon();
+    window.localStorage.setItem(SESSION_KEY, daemon.newSession());
+    const first = make(daemon);
+    first.session.start();
+    await until(first, { kind: "signedIn", proved: true });
+    expect(keyStoreSize()).toBe(1);
+    const firstId = window.localStorage.getItem(SESSION_KEY);
+
+    window.history.replaceState(null, "", `/#code=${daemon.newCode()}`);
+    const second = make(daemon);
+    second.session.start();
+    await until(second, { kind: "signedIn", proved: true });
+    await settle();
+    expect(keyStoreSize()).toBe(1);
+    expect(window.localStorage.getItem(SESSION_KEY)).not.toBe(firstId);
+
+    await second.session.signOut();
+    await settle();
+    expect(keyStoreSize()).toBe(0);
+  });
+
+  test("a refusal from the run that refused before ends the session, with one more ping", async () => {
+    const daemon = new FakeDaemon();
+    const token = daemon.newSession();
+    window.localStorage.setItem(SESSION_KEY, token);
+    const t = make(daemon, {
+      // The route refuses the session, while the ping still knows it: the
+      // same run has refused it.
+      fetch: async (input, init) => {
+        if (new URL(input, "http://workbench.invalid").pathname === "/api/v1/meta") {
+          return new Response(
+            JSON.stringify({ error: { code: "unauthorized", message: "This request has no valid sign-in.", detail: {} } }),
+            { status: 401, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return daemon.fetch(input, init);
+      },
+    });
+    t.session.start();
+    await until(t, { kind: "signedIn", proved: true });
+    const pings = () => fetchCalls().filter((call) => call.url.includes("/api/v1/ping")).length;
+    const before = pings();
+
+    await expect(t.session.client.request("GET", "/meta")).rejects.toMatchObject({ status: 401 });
+    await until(t, { kind: "signedOut", reason: "ended" });
+    await settle();
+    // One ping after the refusal, which ends the session. No loop.
+    expect(pings() - before).toBe(1);
+    expect(window.localStorage.getItem(SESSION_KEY)).toBeNull();
+    expect(keyStoreSize()).toBe(0);
+  });
+
+  test("a sign-out after a restart the page has not noticed still ends the session on the daemon", async () => {
+    const daemon = new FakeDaemon();
+    const token = daemon.newSession();
+    window.localStorage.setItem(SESSION_KEY, token);
+    const t = make(daemon);
+    t.session.start();
+    await until(t, { kind: "signedIn", proved: true });
+
+    daemon.restart();
+    await t.session.signOut();
+    expect(daemon.sessions.size).toBe(0);
+    expect(t.session.getState()).toEqual({ kind: "signedOut", reason: "byUser" });
+    expect(keyStoreSize()).toBe(0);
+  });
+
+  test("when the keys cannot be made, the old token still leaves the storage", async () => {
+    const real = globalThis.crypto.subtle;
+    const broken = {
+      importKey: () => Promise.reject(new Error("The browser refused the key.")),
+      sign: real.sign.bind(real),
+      verify: real.verify.bind(real),
+    } as unknown as SubtleCrypto;
+    const daemon = new FakeDaemon();
+    const token = daemon.newSession();
+    window.localStorage.setItem(SESSION_KEY, token);
+    const t = make(daemon, { subtle: broken });
+    t.session.start();
+    await until(t, { kind: "notSpork" });
+    expect(window.localStorage.getItem(SESSION_KEY)).toBeNull();
+    expect(storedValues().join("\n")).not.toContain(token);
   });
 });
 

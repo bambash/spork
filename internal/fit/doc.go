@@ -78,5 +78,6 @@
 // limit is measured only on Windows. The commit limit is left out when the
 // system does not enforce it, which is a nil commit limit. When it applies, its
 // sum has no GPU terms and an unknown term, so it can never pass. The page-file
-// rule never runs.
+// rule never runs. Without coefficients, the verdict on Linux lists no
+// locked-RAM limit, because Spork cannot tell whether a load locks RAM.
 package fit

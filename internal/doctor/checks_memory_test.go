@@ -136,7 +136,7 @@ func TestMemoryHeadroomOnLinux(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r := memoryHeadroom(tt.read).Run(context.Background())
+			r := memoryHeadroom(tt.read, true).Run(context.Background())
 			if r.Status != apitypes.DoctorInfo {
 				t.Errorf("status = %s, want info (%s)", r.Status, r.Summary)
 			}
@@ -181,7 +181,7 @@ func TestMemoryHeadroom(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r := memoryHeadroom(tt.read).Run(context.Background())
+			r := memoryHeadroom(tt.read, false).Run(context.Background())
 			if r.Status != tt.status {
 				t.Errorf("status = %s, want %s (%s)", r.Status, tt.status, r.Summary)
 			}
@@ -189,7 +189,7 @@ func TestMemoryHeadroom(t *testing.T) {
 	}
 
 	t.Run("values of the healthy case", func(t *testing.T) {
-		r := memoryHeadroom(func() (winsys.MemoryStatus, error) { return healthy, nil }).Run(context.Background())
+		r := memoryHeadroom(func() (winsys.MemoryStatus, error) { return healthy, nil }, false).Run(context.Background())
 		if !strings.Contains(r.Summary, sizeText(12<<30)) || !strings.Contains(r.Summary, sizeText(90<<30)) {
 			t.Errorf("summary = %q, want the available RAM and the commit free", r.Summary)
 		}
@@ -203,15 +203,73 @@ func TestMemoryHeadroom(t *testing.T) {
 	t.Run("commit above the limit shows no free commit", func(t *testing.T) {
 		r := memoryHeadroom(func() (winsys.MemoryStatus, error) {
 			return winsys.MemoryStatus{CommitChargeBytes: 140 << 30, CommitLimitBytes: 130 << 30}, nil
-		}).Run(context.Background())
+		}, false).Run(context.Background())
 		if v, _ := evidenceOf(r, "commit free"); v != sizeText(0) {
 			t.Errorf("commit free = %q, want %q", v, sizeText(0))
 		}
 	})
 	t.Run("a failed read gives the error as evidence", func(t *testing.T) {
-		r := memoryHeadroom(func() (winsys.MemoryStatus, error) { return winsys.MemoryStatus{}, errors.New("example") }).Run(context.Background())
+		r := memoryHeadroom(func() (winsys.MemoryStatus, error) { return winsys.MemoryStatus{}, errors.New("example") }, false).Run(context.Background())
 		if _, ok := evidenceOf(r, "error"); !ok {
 			t.Errorf("evidence = %+v, want an error entry", r.Evidence)
+		}
+	})
+}
+
+// TestMemoryHeadroomWarnsOnStrictCommit checks when the headroom check warns on
+// Linux: only when the overcommit mode was read as 2 and the charge is at the
+// commit limit.
+func TestMemoryHeadroomWarnsOnStrictCommit(t *testing.T) {
+	linux := func(charge, limit uint64, enforced, strict bool) func() (winsys.MemoryStatus, error) {
+		return func() (winsys.MemoryStatus, error) {
+			return winsys.MemoryStatus{PhysicalTotalBytes: 32 << 30, PhysicalAvailableBytes: 20 << 30,
+				CommitChargeBytes: charge, CommitLimitBytes: limit,
+				Linux: &winsys.LinuxMemory{SwapTotalBytes: 8 << 30, SwapFreeBytes: 8 << 30, CommitEnforced: enforced, CommitStrict: strict}}, nil
+		}
+	}
+	const limit = 40 << 30
+	tests := []struct {
+		name string
+		read func() (winsys.MemoryStatus, error)
+		want apitypes.DoctorStatus
+	}{
+		{"strict and the charge at the limit", linux(limit, limit, true, true), apitypes.DoctorWarn},
+		{"strict and the charge above the limit", linux(limit+1, limit, true, true), apitypes.DoctorWarn},
+		{"strict and the charge below the limit", linux(limit-1, limit, true, true), apitypes.DoctorInfo},
+		{"enforced, not strict, the charge above the limit", linux(limit+1, limit, true, false), apitypes.DoctorInfo},
+		{"not enforced, the charge above the limit", linux(limit+1, limit, false, false), apitypes.DoctorInfo},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := memoryHeadroom(tt.read, true).Run(context.Background())
+			if r.Status != tt.want {
+				t.Errorf("status = %s, want %s (%s)", r.Status, tt.want, r.Summary)
+			}
+		})
+	}
+	t.Run("the warning names Linux and the overcommit mode", func(t *testing.T) {
+		r := memoryHeadroom(linux(limit, limit, true, true), true).Run(context.Background())
+		if r.Summary != "Linux cannot commit more memory now, so a load fails." {
+			t.Errorf("summary = %q", r.Summary)
+		}
+		if !strings.HasPrefix(r.Explanation, "The system refuses memory above its commit limit, because vm.overcommit_memory is 2.") {
+			t.Errorf("explanation = %q, want it to start with the overcommit mode", r.Explanation)
+		}
+	})
+	t.Run("a failed read names Linux", func(t *testing.T) {
+		failing := func() (winsys.MemoryStatus, error) { return winsys.MemoryStatus{}, errors.New("example") }
+		r := memoryHeadroom(failing, true).Run(context.Background())
+		if r.Summary != "Spork could not read the memory of Linux." {
+			t.Errorf("summary = %q", r.Summary)
+		}
+		if _, ok := evidenceOf(r, "error"); !ok {
+			t.Errorf("evidence = %+v, want an error entry", r.Evidence)
+		}
+	})
+	t.Run("a nil reader names Linux", func(t *testing.T) {
+		r := memoryHeadroom(nil, true).Run(context.Background())
+		if !strings.Contains(r.Summary, "Linux") || strings.Contains(r.Summary, "Windows") {
+			t.Errorf("summary = %q, want the word Linux and no word Windows", r.Summary)
 		}
 	})
 }

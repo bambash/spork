@@ -93,6 +93,9 @@ A client that goes away does not stop the load.
 A stream passes through as the engine sends it, one whole event at a time. When a client closes
 the connection, the gateway closes the connection to the engine, which stops the generation.
 
+A chat request can hold `return_progress: true`, which Spork passes to the engine. An engine that
+supports it sends `prompt_progress` chunks before the first token. Spork does not check support.
+
 When Spork stops while a reply runs, it waits for the time of `spork stop --wait`, and then cuts the
 reply. A cut stream ends with one last event that holds an error with the code `gateway_stopping`:
 a `data:` line in the OpenAI API, and an `event: error` in the Anthropic API.
@@ -175,7 +178,7 @@ same address and port.
 | `local_session_required` | 403 | A second line behind `https_required`. A normal request does not get it. |
 | `file_busy` | 503 | Another writer holds the config file. Send the request again. Only `PUT /api/v1/settings/control`, `PUT /api/v1/settings/updates`, and `PUT /api/v1/settings/chat` answer it. |
 
-Every route needs `Authorization: Bearer` with the admin token or a workbench session token, except
+Every route needs `Authorization: Bearer` with the admin token or the credential of a workbench session, except
 where the table says otherwise. The wire types are in
 [`internal/api/apitypes`](../internal/api/apitypes) and in the generated
 [`web/src/api/types.gen.ts`](../web/src/api/types.gen.ts). The routes are in
@@ -197,7 +200,7 @@ where the table says otherwise. The wire types are in
 | Usage | `GET /api/v1/usage/requests`, `GET /api/v1/usage/history`, `POST /api/v1/usage/clear` |
 | Bench | `GET` and `POST /api/v1/bench`, `GET /api/v1/bench/{id}`, `POST /api/v1/bench/{id}/cancel`, `POST /api/v1/bench/report` |
 | Hugging Face | `GET /api/v1/hub/search`, `GET /api/v1/hub/repo`, `GET /api/v1/hub/card`, `GET` and `POST /api/v1/hub/downloads`, `POST /api/v1/hub/downloads/{id}/pause`, `.../resume`, `.../retry`, and `.../cancel` |
-| Catalog | `GET /api/v1/catalog`, `GET /api/v1/catalog/fit` |
+| Catalog | `GET /api/v1/catalog`, `GET /api/v1/catalog/fit`, `GET /api/v1/catalog/fit/{id}` |
 | Integrations | `GET /api/v1/integrations`, `POST /api/v1/integrations/{id}/preview`, `.../apply`, `.../undo`, and `.../test` |
 | Notifications | `GET /api/v1/notifications`, `POST /api/v1/notifications/read`, `POST /api/v1/notifications/{id}/read`, `DELETE /api/v1/notifications`, `DELETE /api/v1/notifications/{id}` |
 | Setup | `GET` and `PUT /api/v1/setup`, the choices of the first-run setup only |

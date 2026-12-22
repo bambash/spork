@@ -38,6 +38,10 @@ type LinuxMemory struct {
 	// It is false only when the overcommit mode was read and is 0 or 1. The
 	// commit numbers never hold the memory of a separate GPU.
 	CommitEnforced bool
+	// CommitStrict says that the overcommit mode was read and is 2, so the
+	// system refuses memory above the commit limit. It is false when the
+	// mode could not be read.
+	CommitStrict bool
 }
 
 // PageFileSetting is one entry of the page file settings of Windows.

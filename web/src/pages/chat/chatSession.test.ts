@@ -4,7 +4,7 @@ import { ApiError } from "../../api/errors";
 import { SESSION_KEY } from "../../api/session";
 import { testApi, type TestApi } from "../../test/api";
 import { FakeChats } from "../../test/fakeChats";
-import { chatEnd, chatEvent, ChatStream, FakeDaemon, textChunk } from "../../test/fakeDaemon";
+import { chatEnd, chatEvent, ChatStream, FakeDaemon, progressChunk, textChunk } from "../../test/fakeDaemon";
 import { settleUntil } from "../../test/sessionEnv";
 import { ChatSession, troubleOf, type ChatSessionState } from "./chatSession";
 
@@ -21,7 +21,7 @@ const microtaskFrame = (callback: () => void) => {
   return () => undefined;
 };
 
-const target = { served_name: "demo-chat", model_name: "Demo Chat 1B" };
+const target = { served_name: "demo-chat", model_name: "Demo Chat 1B", reports_prompt_progress: false };
 
 /** A started API that is signed in to the daemon, with the store of the conversations in front of it. */
 async function signedIn(daemon: FakeDaemon, chats: FakeChats): Promise<TestApi> {
@@ -889,7 +889,7 @@ describe("ChatSession model", () => {
     const session = sessionOf(made, stored.id);
     await session.load();
 
-    const other = { served_name: "other-model", model_name: "Other Model" };
+    const other = { served_name: "other-model", model_name: "Other Model", reports_prompt_progress: false };
     const pending = session.send("Second", other);
     session.stop();
     await pending;
@@ -913,5 +913,56 @@ describe("ChatSession model", () => {
     await session.rename("Renamed");
 
     expect(modelsWritten(chats)).toEqual(["Demo Chat 1B"]);
+  });
+});
+
+describe("ChatSession reading", () => {
+  const reading = { served_name: "demo-chat", model_name: "Demo Chat 1B", reports_prompt_progress: true };
+
+  test("shows the reports of the prompt until the first word, and no write holds them", async () => {
+    const daemon = new FakeDaemon();
+    const chats = new FakeChats(daemon);
+    const made = await signedIn(daemon, chats);
+    const session = sessionOf(made);
+    const stream = new ChatStream();
+    daemon.chatHandler = () => stream.response;
+
+    const pending = session.send("Hi", reading);
+    await settleUntil(() => session.getState().streaming);
+    expect(session.getState().reading).toBeNull();
+    stream.send(chatEvent(progressChunk(25, 100)));
+    await settleUntil(() => session.getState().reading?.processed === 25);
+    stream.send(chatEvent(progressChunk(75, 100)));
+    await settleUntil(() => session.getState().reading?.processed === 75);
+    stream.send(chatEvent(textChunk("Hello")));
+    await settleUntil(() => session.getState().reading === null);
+    expect(session.getState().exchanges.at(-1)?.text).toBe("Hello");
+
+    stream.send(chatEvent(progressChunk(100, 100)));
+    stream.send(chatEnd(1));
+    await pending;
+    await session.close();
+    expect(session.getState().reading).toBeNull();
+    expect(JSON.stringify(chats.writes())).not.toContain("processed");
+  });
+
+  test("a stop during the reading clears it, and the reply is stopped", async () => {
+    const daemon = new FakeDaemon();
+    const chats = new FakeChats(daemon);
+    const made = await signedIn(daemon, chats);
+    const session = sessionOf(made);
+    const stream = new ChatStream();
+    daemon.chatHandler = () => stream.response;
+
+    const pending = session.send("Hi", reading);
+    await settleUntil(() => session.getState().streaming);
+    stream.send(chatEvent(progressChunk(25, 100)));
+    await settleUntil(() => session.getState().reading?.processed === 25);
+    session.stop();
+    await pending;
+    await session.close();
+
+    expect(session.getState()).toMatchObject({ reading: null, streaming: false });
+    expect(session.getState().exchanges.at(-1)?.outcome).toEqual({ kind: "stopped" });
   });
 });

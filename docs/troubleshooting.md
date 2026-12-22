@@ -18,7 +18,7 @@ ones.
 |---|---|---|
 | `driver.version` | The driver is older than the branch R616. | Install the newest driver for your device from the NVIDIA app or from the maker of the device, then restart Windows. CUDA does not work on Windows on Arm with an older driver. |
 | `memory.pagefile` | The page file starts smaller than the GPU share, or Windows chooses its size. | Set the page file. See the steps under the table. |
-| `memory.headroom` | Windows cannot commit more memory now. | Close programs that use much memory before you load a model. Check the page file. |
+| `memory.headroom` | Windows cannot commit more memory now, or Linux cannot with `vm.overcommit_memory` set to 2. | Close programs that use much memory before you load a model. On Windows, check the page file. |
 | `memory.share` | Information: the share of the GPU, and what Windows sees. | A larger share holds larger models and leaves Windows less RAM. Change it in the tool of the maker of the device or in the NVIDIA app, then restart. |
 | `env.wsl` | The memory limit of WSL leaves Windows little RAM. | Set `memory` in the `[wsl2]` section of `.wslconfig` in your user folder, then run `wsl --shutdown`. |
 | `runtime.vcredist` | The Visual C++ runtime for Arm64 is not installed. | Install it from Microsoft, at the address that the finding names, and run Doctor again. |
@@ -37,6 +37,8 @@ ones.
 | `engine.basalt`, `engine.llamacpp`, `engine.vllm` | `<Name> <version> cannot run.` | Open the **Engines** page and install the engine again. |
 | `engine.basalt`, `engine.llamacpp`, `engine.vllm` | `<Name> <version> is installed, and the NVIDIA driver <version> is older than R616.` | Install the newest driver for your device from the NVIDIA app or from the maker of the device, then restart Windows. |
 | `engine.basalt`, `engine.llamacpp`, `engine.vllm` | `<Name> <version> can run. Version <version> is available.` | Information. Open the **Engines** page to install the update. |
+
+On Linux, Doctor leaves out `memory.pagefile`, `env.wsl`, `env.ports`, `device.wifi`, `runtime.vcredist` and `runtime.webview2`.
 
 To set the page file, follow these steps:
 
@@ -422,6 +424,8 @@ the error **the certificate of the workbench could not be made or read**.
 
 The workbench shows **This browser is not signed in**, **Your session ended**, or **This sign-in link
 did not work**. Run `spork open` on the machine that runs Spork. It opens the workbench signed in.
+
+The workbench asks to sign in again once, for a tab that was open during the update to this version.
 
 A session ends:
 

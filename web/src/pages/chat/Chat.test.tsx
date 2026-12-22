@@ -8,7 +8,7 @@ import { ApiProvider } from "../../api/provider";
 import { PrefsProvider } from "../../app/prefs";
 import { signedInApi, type TestApi } from "../../test/api";
 import { consoleLines } from "../../test/fetchLog";
-import { chatEnd, chatEvent, ChatStream, FakeDaemon, fakeInstance, textChunk } from "../../test/fakeDaemon";
+import { chatEnd, chatEvent, ChatStream, FakeDaemon, fakeInstance, progressChunk, textChunk } from "../../test/fakeDaemon";
 import type { ClipboardWriter } from "../../ui/useCopy";
 import type { LogScroller } from "./followEnd";
 import type * as MarkdownParser from "./markdownParser";
@@ -1152,3 +1152,69 @@ function storedText(): string {
   const session = Object.keys(window.sessionStorage).map((key) => `${key}=${window.sessionStorage.getItem(key) ?? ""}`);
   return [...local, ...session, document.cookie, window.location.href].join("\n");
 }
+
+/** A ready daemon whose model takes the prompt report, or does not. */
+function progressDaemon(reports: boolean): FakeDaemon {
+  const daemon = new FakeDaemon();
+  daemon.instances = [
+    fakeInstance({
+      state: "ready",
+      progress: 1,
+      ready_at: "2026-01-01T00:00:03Z",
+      load_seconds: 3,
+      reports_prompt_progress: reports,
+    }),
+  ];
+  return daemon;
+}
+
+describe("Chat prompt progress", () => {
+  test("shows how much of the prompt is read, then the reply", async () => {
+    const daemon = progressDaemon(true);
+    const stream = new ChatStream();
+    daemon.chatHandler = () => stream.response;
+    const user = userEvent.setup();
+    await renderChat(daemon);
+
+    await user.type(await message(), "Hello{Enter}");
+    const log = await screen.findByRole("log", { name: "Conversation" });
+    stream.send(chatEvent(progressChunk(25, 100)));
+    expect(await within(log).findByText("Reading the prompt: 25% (25 of 100 tokens)")).toBeInTheDocument();
+    stream.send(chatEvent(progressChunk(75, 100)));
+    expect(await within(log).findByText("Reading the prompt: 75% (75 of 100 tokens)")).toBeInTheDocument();
+
+    stream.send(chatEvent(textChunk("Hi")));
+    expect(await within(log).findByText("Hi")).toBeInTheDocument();
+    expect(within(log).queryByText(/Reading the prompt/)).not.toBeInTheDocument();
+    stream.send(chatEnd(1));
+
+    expect(daemon.chats[0]).toMatchObject({ return_progress: true });
+  });
+
+  test("an engine that reports nothing gets no unknown field", async () => {
+    const daemon = progressDaemon(false);
+    const stream = new ChatStream();
+    daemon.chatHandler = () => stream.response;
+    const user = userEvent.setup();
+    await renderChat(daemon);
+
+    await user.type(await message(), "Hello{Enter}");
+    const log = await screen.findByRole("log", { name: "Conversation" });
+    expect(within(log).getByText("Waiting for the reply")).toBeInTheDocument();
+    expect(daemon.chats[0]).not.toHaveProperty("return_progress");
+    stream.send(chatEnd(0));
+  });
+
+  test("an engine with the flag that sends no report keeps the waiting line", async () => {
+    const daemon = progressDaemon(true);
+    const stream = new ChatStream();
+    daemon.chatHandler = () => stream.response;
+    const user = userEvent.setup();
+    await renderChat(daemon);
+
+    await user.type(await message(), "Hello{Enter}");
+    const log = await screen.findByRole("log", { name: "Conversation" });
+    expect(within(log).getByText("Waiting for the reply")).toBeInTheDocument();
+    stream.send(chatEnd(0));
+  });
+});

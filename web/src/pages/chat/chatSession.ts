@@ -15,6 +15,7 @@ import {
   type ConversationCreateRequest,
   type ConversationSaveRequest,
   type ConversationSettings,
+  type ChatPromptProgress,
   type ConversationSummary,
   type Instance,
 } from "../../api/types.gen";
@@ -54,6 +55,8 @@ export interface ChatSessionState {
   readonly settings: ConversationSettings;
   readonly exchanges: readonly Exchange[];
   readonly streaming: boolean;
+  /** How much of the prompt the engine has read, as it reported it. Null when it says nothing, and from the first word on. */
+  readonly reading: ChatPromptProgress | null;
   readonly load: LoadState;
   /** True while the page loads the stored conversation again. A message sent now would be lost, so none is taken. */
   readonly reloading: boolean;
@@ -63,7 +66,7 @@ export interface ChatSessionState {
 }
 
 /** The model that gets a message. */
-export type ChatTarget = Pick<Instance, "served_name" | "model_name">;
+export type ChatTarget = Pick<Instance, "served_name" | "model_name" | "reports_prompt_progress">;
 
 /** The options of a session. */
 export interface ChatSessionOptions {
@@ -123,6 +126,8 @@ export class ChatSession {
   #nextId = 0;
   #controller: AbortController | null = null;
   #buffered: Buffered | null = null;
+  // The newest report of the prompt, which the next frame shows until the first text.
+  #progress: ChatPromptProgress | null = null;
   #cancelFrame: (() => void) | null = null;
   #running: Promise<void> = Promise.resolve();
   #loading = false;
@@ -149,6 +154,7 @@ export class ChatSession {
       settings: NO_SETTINGS,
       exchanges: [],
       streaming: false,
+      reading: null,
       load,
       reloading: false,
       writing: false,
@@ -236,17 +242,22 @@ export class ChatSession {
     }
     const outcome: ChatOutcome = await streamChat({
       client: this.#client,
-      request: chatRequest(target.served_name, messages, settings),
+      request: chatRequest(target.served_name, messages, settings, target.reports_prompt_progress),
       signal: controller.signal,
       now: this.#now,
       onText: (piece) => this.#receive(id, "text", piece),
       onThinking: (piece) => this.#receive(id, "thinking", piece),
+      onProgress: (progress) => {
+        this.#progress = progress;
+        this.#schedule();
+      },
     });
     // Every outcome shows the whole text, so no frame is needed for the last of it.
     this.#flush();
     this.#controller = null;
     this.#update(id, (exchange) => ({ ...exchange, outcome }));
-    this.#set({ streaming: false });
+    this.#progress = null;
+    this.#set({ streaming: false, reading: null });
     this.#save();
   }
 
@@ -255,25 +266,35 @@ export class ChatSession {
     const pending = this.#buffered ?? { id, text: "", thinking: "" };
     this.#buffered = pending;
     pending[kind] += piece;
+    this.#schedule();
+  }
+
+  #schedule(): void {
     this.#cancelFrame ??= this.#frame(() => {
       this.#cancelFrame = null;
       this.#flush();
     });
   }
 
-  // Moves the buffered text into its exchange, and cancels the frame that was to do it.
+  // Moves the buffered text into its exchange, and cancels the frame that was to do it. With no text
+  // buffered, the newest report of the prompt is what the page shows.
   #flush(): void {
     const next = this.#buffered;
     this.#buffered = null;
     this.#cancelFrame?.();
     this.#cancelFrame = null;
-    if (next !== null) {
-      this.#update(next.id, (exchange) => ({
-        ...exchange,
-        text: exchange.text + next.text,
-        thinking: exchange.thinking + next.thinking,
-      }));
+    if (next === null) {
+      this.#set({ reading: this.#progress });
+      return;
     }
+    // The first word ends the reading, so no report is shown after it.
+    this.#progress = null;
+    this.#update(next.id, (exchange) => ({
+      ...exchange,
+      text: exchange.text + next.text,
+      thinking: exchange.thinking + next.thinking,
+    }));
+    this.#set({ reading: null });
   }
 
   #update(id: number, change: (exchange: Exchange) => Exchange): void {
