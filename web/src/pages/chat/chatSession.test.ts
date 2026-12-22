@@ -824,3 +824,94 @@ describe("ChatSession replaces the last exchange", () => {
     expect(session.getState().title).toBe("Same text");
   });
 });
+
+/** The model of each write, in order. */
+function modelsWritten(chats: FakeChats): (string | undefined)[] {
+  return chats.writes().map((request) => (request.body as { model?: string }).model);
+}
+
+describe("ChatSession model", () => {
+  test("a first reply stopped before its first word keeps the model", async () => {
+    const daemon = new FakeDaemon();
+    const chats = new FakeChats(daemon);
+    const made = await signedIn(daemon, chats);
+    reply(daemon, "Unused");
+    const session = sessionOf(made);
+    const pending = session.send("Hi", target);
+    session.stop();
+    await pending;
+    await session.close();
+
+    const models = modelsWritten(chats);
+    expect(models).not.toHaveLength(0);
+    expect(models.every((model) => model === "Demo Chat 1B")).toBe(true);
+    expect(session.getState().model).toBe("Demo Chat 1B");
+  });
+
+  test("Try again stopped before its first word keeps the model", async () => {
+    const daemon = new FakeDaemon();
+    const chats = new FakeChats(daemon);
+    const made = await signedIn(daemon, chats);
+    const stored = chats.add({
+      title: "Stored",
+      model: "Demo Chat 1B",
+      messages: [
+        { role: "user", content: "One", thinking: "", ended: "" },
+        { role: "assistant", content: "A", thinking: "", ended: "done" },
+        { role: "user", content: "Two", thinking: "", ended: "" },
+        { role: "assistant", content: "B", thinking: "", ended: "done" },
+      ],
+    });
+    const session = sessionOf(made, stored.id);
+    await session.load();
+    const lastId = session.getState().exchanges.at(-1)?.id;
+
+    const pending = session.send("Two", target, lastId);
+    session.stop();
+    await pending;
+    await session.close();
+
+    expect(modelsWritten(chats).at(-1)).toBe("Demo Chat 1B");
+  });
+
+  test("a message to another model that is stopped before its first word stores that model", async () => {
+    const daemon = new FakeDaemon();
+    const chats = new FakeChats(daemon);
+    const made = await signedIn(daemon, chats);
+    const stored = chats.add({
+      title: "Stored",
+      model: "Demo Chat 1B",
+      messages: [
+        { role: "user", content: "Hi", thinking: "", ended: "" },
+        { role: "assistant", content: "Hello", thinking: "", ended: "done" },
+      ],
+    });
+    const session = sessionOf(made, stored.id);
+    await session.load();
+
+    const other = { served_name: "other-model", model_name: "Other Model" };
+    const pending = session.send("Second", other);
+    session.stop();
+    await pending;
+    await session.close();
+
+    expect(modelsWritten(chats).at(-1)).toBe("Other Model");
+  });
+
+  test("a rename keeps the model of a conversation that ends in a prompt", async () => {
+    const daemon = new FakeDaemon();
+    const chats = new FakeChats(daemon);
+    const made = await signedIn(daemon, chats);
+    const stored = chats.add({
+      title: "Stored",
+      model: "Demo Chat 1B",
+      messages: [{ role: "user", content: "Hi", thinking: "", ended: "" }],
+    });
+    const session = sessionOf(made, stored.id);
+    await session.load();
+
+    await session.rename("Renamed");
+
+    expect(modelsWritten(chats)).toEqual(["Demo Chat 1B"]);
+  });
+});
