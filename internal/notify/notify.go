@@ -257,15 +257,43 @@ type Center struct {
 	// of the dismissal.
 	dismissed map[string]time.Time
 
-	// held holds the matches of the resolves that were made while the file was
-	// not read. The join drops the file's notices and dismissals that they
-	// name. A notice raised after the resolve is in memory, and it stays.
-	// heldOverflow says that the resolves outgrew maxDismissed: the join then
-	// drops every notice and dismissal of the file, and the list keeps the
-	// memory only.
-	held         []func(key string) bool
-	heldOverflow bool
+	// The resolves that were made while the file was not read, for the join.
+	// The join drops the file's notices and dismissals that they name. A notice
+	// raised after the resolve is in memory, and it stays. Each set holds a
+	// name once, so a repeated resolve adds nothing. Past the bounds, a new name
+	// is not kept and heldFull is set: the file's content stays, so a notice
+	// that a later resolve withdrew may show again after the read.
+	heldKeys     map[string]struct{}
+	heldPrefixes map[string]struct{}
+	heldPreds    []func(key string) bool
+	heldFull     bool
 }
+
+// heldKind says what a resolve names: one key, a prefix, or a predicate of a
+// source.
+type heldKind int
+
+const (
+	heldKey heldKind = iota
+	heldPrefix
+	heldPredicate
+)
+
+// heldName is a resolve, as the join needs it. match is set for a predicate.
+type heldName struct {
+	kind  heldKind
+	name  string
+	match func(key string) bool
+}
+
+const (
+	// maxHeldNames is the most distinct keys and prefixes that a file that was
+	// not read keeps for its join.
+	maxHeldNames = maxDismissed
+	// maxHeldPredicates is the most predicates of the sources that a file that
+	// was not read keeps for its join.
+	maxHeldPredicates = 100
+)
 
 // Open reads the file at opts.Path. A missing file gives an empty list. A
 // damaged file is moved aside, and the list starts empty. A file that cannot
@@ -384,30 +412,78 @@ func (c *Center) joinLocked(f fileForm) int {
 // heldMatchLocked reports whether a resolve made while the file was not read
 // names the key. The caller holds mu.
 func (c *Center) heldMatchLocked(key string) bool {
-	if c.heldOverflow {
+	if _, ok := c.heldKeys[key]; ok {
 		return true
 	}
-	return slices.ContainsFunc(c.held, func(match func(string) bool) bool { return match(key) })
+	for prefix := range c.heldPrefixes {
+		if strings.HasPrefix(key, prefix) {
+			return true
+		}
+	}
+	for _, match := range c.heldPreds {
+		if match(key) {
+			return true
+		}
+	}
+	return false
 }
 
 // holdLocked keeps a resolve made while the file was not read, for the join. A
-// set of keys and prefixes is bounded by maxDismissed: past it, the join drops
-// every notice and dismissal of the file. The caller holds mu.
-func (c *Center) holdLocked(match func(key string) bool) {
-	if c.heldOverflow {
+// name that is kept already adds nothing. Past a bound, the name is not kept
+// and heldFull is set, with one warning for the hold. The caller holds mu.
+func (c *Center) holdLocked(h heldName) {
+	if c.heldFull {
 		return
 	}
-	c.held = append(c.held, match)
-	if len(c.held) > maxDismissed {
-		c.heldOverflow = true
-		c.held = nil
+	switch h.kind {
+	case heldKey:
+		if _, ok := c.heldKeys[h.name]; ok {
+			return
+		}
+		if len(c.heldKeys)+len(c.heldPrefixes) >= maxHeldNames {
+			c.fullLocked()
+			return
+		}
+		if c.heldKeys == nil {
+			c.heldKeys = map[string]struct{}{}
+		}
+		c.heldKeys[h.name] = struct{}{}
+	case heldPrefix:
+		if _, ok := c.heldPrefixes[h.name]; ok {
+			return
+		}
+		if len(c.heldKeys)+len(c.heldPrefixes) >= maxHeldNames {
+			c.fullLocked()
+			return
+		}
+		if c.heldPrefixes == nil {
+			c.heldPrefixes = map[string]struct{}{}
+		}
+		c.heldPrefixes[h.name] = struct{}{}
+	case heldPredicate:
+		if len(c.heldPreds) >= maxHeldPredicates {
+			c.fullLocked()
+			return
+		}
+		c.heldPreds = append(c.heldPreds, h.match)
 	}
+}
+
+// fullLocked sets heldFull and writes the one warning of a hold. It holds no
+// key text: the count is the only detail. The caller holds mu.
+func (c *Center) fullLocked() {
+	if c.heldFull {
+		return
+	}
+	c.heldFull = true
+	c.log.Warn("the resolves of a notification file that cannot be read outgrew their bound; a withdrawn notice may show again after the read",
+		"file", c.file.Name(), "held", len(c.heldKeys)+len(c.heldPrefixes)+len(c.heldPreds))
 }
 
 // clearHeldLocked forgets the resolves that were kept for the join. The caller
 // holds mu.
 func (c *Center) clearHeldLocked() {
-	c.held, c.heldOverflow = nil, false
+	c.heldKeys, c.heldPrefixes, c.heldPreds, c.heldFull = nil, nil, nil, false
 }
 
 // validRecords keeps the records that fit their kind and repeat neither an
@@ -503,7 +579,7 @@ func (c *Center) raise(ctx context.Context, n Notice) (apitypes.NotificationEntr
 // failure shows again when it happens again. A key that is neither in the
 // list nor dismissed changes nothing.
 func (c *Center) Resolve(ctx context.Context, key string) {
-	c.resolve(ctx, func(k string) bool { return k == key })
+	c.resolveHeld(ctx, func(k string) bool { return k == key }, heldName{kind: heldKey, name: key})
 }
 
 // ResolvePrefix removes every notification whose key starts with prefix, and
@@ -513,16 +589,21 @@ func (c *Center) ResolvePrefix(ctx context.Context, prefix string) {
 	if prefix == "" {
 		return
 	}
-	c.resolve(ctx, func(k string) bool { return strings.HasPrefix(k, prefix) })
+	c.resolveHeld(ctx, func(k string) bool { return strings.HasPrefix(k, prefix) }, heldName{kind: heldPrefix, name: prefix})
 }
 
-// resolve removes the notifications whose key matches and forgets the
-// dismissed keys that match. While the file is not read, the match is kept for
-// the join, so the file's notices and dismissals for it do not come back. It
-// writes the file when either changed, and sends one resolved event for each
-// removed notification.
+// resolve is resolveHeld for a predicate of a source.
 func (c *Center) resolve(ctx context.Context, match func(key string) bool) {
-	gone, _ := c.resolveLocked(ctx, match)
+	c.resolveHeld(ctx, match, heldName{kind: heldPredicate, match: match})
+}
+
+// resolveHeld removes the notifications whose key matches and forgets the
+// dismissed keys that match. While the file is not read, h is kept for the join,
+// so the file's notices and dismissals for it do not come back. It writes the
+// file when either changed, and sends one resolved event for each removed
+// notification.
+func (c *Center) resolveHeld(ctx context.Context, match func(key string) bool, h heldName) {
+	gone, _ := c.resolveLocked(ctx, match, h)
 	for _, id := range gone {
 		c.publish(apitypes.NotifyChangeResolved, id, nil)
 	}
@@ -530,14 +611,14 @@ func (c *Center) resolve(ctx context.Context, match func(key string) bool) {
 
 // resolveLocked makes the change of resolve. It returns the IDs that it
 // removed and whether it changed anything.
-func (c *Center) resolveLocked(ctx context.Context, match func(key string) bool) ([]string, bool) {
+func (c *Center) resolveLocked(ctx context.Context, match func(key string) bool, h heldName) ([]string, bool) {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
 	c.settleLocked(ctx)
 	unread := c.file.Unread() != nil
 	c.mu.Lock()
 	if unread {
-		c.holdLocked(match)
+		c.holdLocked(h)
 	}
 	var gone []string
 	kept := make([]record, 0, len(c.items))

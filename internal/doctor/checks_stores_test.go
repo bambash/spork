@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/config"
@@ -180,5 +181,44 @@ func TestStoresReadableCheckNamesAMovedFileWhileAFileIsUnread(t *testing.T) {
 	}
 	if !named {
 		t.Errorf("evidence = %v, want the file that was moved aside", got.Evidence)
+	}
+}
+
+// TestStoresReadableCheckCapsTheNamedFiles proves that the check reads many day
+// files with a fixed number of readers, names at most maxNamedFiles of those
+// that cannot be read, counts the rest, and ends within its bound.
+func TestStoresReadableCheckCapsTheNamedFiles(t *testing.T) {
+	layout := config.Layout{Home: t.TempDir()}
+	if err := layout.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	const n = 50
+	day := time.Date(2031, 1, 1, 0, 0, 0, 0, time.UTC)
+	for i := range n {
+		name := "usage-" + day.AddDate(0, 0, i).Format("2006-01-02") + ".jsonl"
+		makeStoreFolder(t, filepath.Join(layout.HistoryDir(), name))
+	}
+	start := time.Now()
+	got := storesReadable(layout).Run(context.Background())
+	if elapsed := time.Since(start); elapsed > 30*time.Second {
+		t.Errorf("the check took %v, want it to end within its bound", elapsed)
+	}
+	if got.Status != apitypes.DoctorWarn || got.Summary != "Spork cannot read 50 of its files." {
+		t.Fatalf("result = %s %q, want a warning for 50 files", got.Status, got.Summary)
+	}
+	var named, more int
+	for _, e := range got.Evidence {
+		switch e.Label {
+		case "file":
+			named++
+		case "more":
+			if e.Value != "and 30 more" {
+				t.Errorf("the count line = %q, want %q", e.Value, "and 30 more")
+			}
+			more++
+		}
+	}
+	if named != maxNamedFiles || more != 1 {
+		t.Errorf("named %d files and %d count lines, want %d and 1", named, more, maxNamedFiles)
 	}
 }

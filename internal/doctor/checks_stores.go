@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -34,6 +35,14 @@ var storeStateNames = []string{
 	"integrations-journal.json", // internal/integrations, journalName
 	journalName,                 // this package: the doctor journal
 }
+
+// readsAtOnce is how many files the check reads at the same time. A usage
+// history can hold thousands of day files, so the check runs a fixed number of
+// readers and does not start one for each file.
+const readsAtOnce = 8
+
+// maxNamedFiles is how many files the evidence names. The rest are counted.
+const maxNamedFiles = 20
 
 // The usage history has one file for each day: usage-YYYY-MM-DD.jsonl in the
 // history folder, as internal/usage names it.
@@ -80,15 +89,7 @@ func storesReadableWith(layout config.Layout, list func(dir string) ([]os.DirEnt
 			aside := asideNames(stateEntries)
 
 			if len(unread) > 0 {
-				var evidence []apitypes.DoctorEvidence
-				for _, u := range unread {
-					evidence = append(evidence,
-						apitypes.DoctorEvidence{Label: "file", Value: homeName(layout, u.path)},
-						apitypes.DoctorEvidence{Label: "error", Value: unreadCause(u.err).Error()})
-				}
-				for _, name := range aside {
-					evidence = append(evidence, apitypes.DoctorEvidence{Label: "file", Value: filepath.Join("state", name)})
-				}
+				evidence := append(unreadEvidence(layout, unread), namesEvidence(aside)...)
 				return Result{Status: apitypes.DoctorWarn,
 					Summary:     "Spork cannot read " + strconv.Itoa(len(unread)) + " of its files.",
 					Explanation: "Spork does not change these files until it can read them. Close the program that holds them, or check their access rights. Do not delete them.",
@@ -110,14 +111,10 @@ func storesReadableWith(layout config.Layout, list func(dir string) ([]os.DirEnt
 					Evidence:    evidence}
 			}
 			if len(aside) > 0 {
-				var named []apitypes.DoctorEvidence
-				for _, name := range aside {
-					named = append(named, apitypes.DoctorEvidence{Label: "file", Value: filepath.Join("state", name)})
-				}
 				return Result{Status: apitypes.DoctorWarn,
 					Summary:     "Spork moved a damaged file aside.",
 					Explanation: "Spork started that list again from empty. Delete the file that is named here when you do not need it.",
-					Evidence:    named}
+					Evidence:    namesEvidence(aside)}
 			}
 			return Result{Status: apitypes.DoctorOK, Summary: "Spork can read its files."}
 		},
@@ -134,26 +131,76 @@ type unreadFile struct {
 // files that exist and were not read. A missing file counts as readable. When
 // ctx ends first, a read that has not finished counts as not read.
 func readAll(ctx context.Context, paths []string) []unreadFile {
+	jobs := make(chan string)
 	var (
 		wg  sync.WaitGroup
 		mu  sync.Mutex
 		out []unreadFile
 	)
-	for _, p := range paths {
+	for range readsAtOnce {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, err := store.ReadFileContext(ctx, p)
-			if err == nil || errors.Is(err, fs.ErrNotExist) {
-				return
+			for p := range jobs {
+				_, err := store.ReadFileContext(ctx, p)
+				if err == nil || errors.Is(err, fs.ErrNotExist) {
+					continue
+				}
+				mu.Lock()
+				out = append(out, unreadFile{path: p, err: err})
+				mu.Unlock()
 			}
-			mu.Lock()
-			out = append(out, unreadFile{path: p, err: err})
-			mu.Unlock()
 		}()
 	}
+feed:
+	for _, p := range paths {
+		select {
+		case jobs <- p:
+		case <-ctx.Done():
+			break feed
+		}
+	}
+	close(jobs)
 	wg.Wait()
+	slices.SortFunc(out, func(a, b unreadFile) int { return strings.Compare(a.path, b.path) })
 	return out
+}
+
+// unreadEvidence names the files that were not read, at most maxNamedFiles of
+// them, and counts the rest. The cause of each file comes after its name.
+func unreadEvidence(layout config.Layout, unread []unreadFile) []apitypes.DoctorEvidence {
+	var out []apitypes.DoctorEvidence
+	for i, u := range unread {
+		if i == maxNamedFiles {
+			break
+		}
+		out = append(out,
+			apitypes.DoctorEvidence{Label: "file", Value: homeName(layout, u.path)},
+			apitypes.DoctorEvidence{Label: "error", Value: unreadCause(u.err).Error()})
+	}
+	return append(out, moreEvidence(len(unread))...)
+}
+
+// namesEvidence names the files of the state folder that were moved aside, at
+// most maxNamedFiles of them, and counts the rest.
+func namesEvidence(names []string) []apitypes.DoctorEvidence {
+	var out []apitypes.DoctorEvidence
+	for i, name := range names {
+		if i == maxNamedFiles {
+			break
+		}
+		out = append(out, apitypes.DoctorEvidence{Label: "file", Value: filepath.Join("state", name)})
+	}
+	return append(out, moreEvidence(len(names))...)
+}
+
+// moreEvidence returns the line that counts the files after the named ones, or
+// nothing when every file is named.
+func moreEvidence(total int) []apitypes.DoctorEvidence {
+	if rest := total - maxNamedFiles; rest > 0 {
+		return []apitypes.DoctorEvidence{{Label: "more", Value: "and " + strconv.Itoa(rest) + " more"}}
+	}
+	return nil
 }
 
 // folderEntries lists a folder. A folder that does not exist has no entries; a
