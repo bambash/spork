@@ -26,8 +26,9 @@ ones.
 | `env.ports` | Information: other programs hold watched ports. | Nothing, unless Spork cannot start. |
 | `storage.space` | A disk of Spork has little free space. | Free space, or choose a models folder on another disk. |
 | `home-writable` | Spork cannot write to its home folder. | Check the access rights of the folder, or set `SPORK_HOME` to a folder that you can write to. |
-| `home-access` | Another account can change files in the home folder, `engines`, or `tools`. | Spork does not start. Set `SPORK_HOME` to a folder that does not exist yet, and Spork creates it private to your account. Install the engines again in the new home. |
-| `home-access` | Another account can read files in the home folder, `engines`, or `tools`. | Spork starts, and the secrets stay in the private `run` folder. To make the home private, set `SPORK_HOME` to a folder that does not exist yet. |
+| `home-access` | Another account can change files in the home folder, `engines`, or `tools`. | Spork does not start. Run `spork doctor --fix home-private` to make the home folder private. If the fix refuses, set `SPORK_HOME` to a folder that does not exist yet, and install the engines again in the new home. |
+| `home-access` | Another account can read files in the home folder, `engines`, or `tools`. | Spork starts, and the secrets stay in the private `run` folder. To make the home private, run `spork doctor --fix home-private`. |
+| `engine-dirs-access` | Another account can change files in a folder of `engines.dirs`. | Change the access rights of the folder, or remove it from `engines.dirs`. Spork does not change it. |
 | `device.wifi` | A network adapter reports a problem. | Restart Windows. On the reference machine the Wi-Fi adapter can stop after many standby cycles. |
 | `machine.identity` | Information: the machine is not an RTX Spark. | Nothing. The checks for an RTX Spark are skipped. |
 | `engine.basalt` | No engine is installed. | Open the **Engines** page and install Basalt. |
@@ -234,8 +235,9 @@ machine is busy, most often with the load of a model, which can make Windows pag
   keeps no access lists, such as a FAT volume. Set `SPORK_HOME` to a folder on an NTFS volume that
   your account owns.
 - **`[home_open]`**: another account can change files in the home folder, `engines`, or `tools`, and
-  Spork runs programs from them. Run `spork doctor --check home-access` to see which folder. Set
-  `SPORK_HOME` to a folder that does not exist yet, and Spork creates it private to your account.
+  Spork runs programs from them. Run `spork doctor --check home-access` to see which folder.
+  Run `spork doctor --fix home-private` to make the home folder private, or set `SPORK_HOME` to
+  a folder that does not exist yet, and Spork creates it private to your account.
 - When `spork start` fails, it prints what the daemon wrote, and the path of the start log,
   `logs\daemon-start.log`. The daemon log is `logs\daemon.log` in the home folder.
 
