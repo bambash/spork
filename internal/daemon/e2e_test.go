@@ -495,8 +495,7 @@ func TestAnUnreadableStateKeepsTheEngineForTheNextStart(t *testing.T) {
 	opts.Demo = true
 	opts.StopEngines = false
 	opts.Config.Gateway.LoadOnDemand = false
-	port := freePort(t)
-	opts.Config.Engines.PortMin, opts.Config.Engines.PortMax = port, port
+	opts.Config.Engines.PortMin, opts.Config.Engines.PortMax = engineRange(t)
 	sys := realSystem()
 	sys.checkUpdates = false
 	sys.demoTakesOver = true
