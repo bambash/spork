@@ -70,12 +70,16 @@ function downloadDaemon(): FakeDaemon {
   return daemon;
 }
 
-/** Renders the Discover tab signed in to a fake daemon, through the given fetch when there is one. */
-async function renderDiscover(daemon = hubDaemon(), fetch?: FetchOf) {
+/**
+ * Renders the Discover tab signed in to a fake daemon, through the given fetch
+ * when there is one, at the given address. It returns the history of the
+ * address: each entry is one path with its query.
+ */
+async function renderDiscover(daemon = hubDaemon(), fetch?: FetchOf, path = "/discover") {
   current = fetch === undefined ? await signedInApi(daemon) : await signedInWith(daemon, fetch);
-  const { hook } = memoryLocation({ path: "/discover" });
-  return render(
-    <Router hook={hook}>
+  const location = memoryLocation({ path, record: true });
+  const result = render(
+    <Router hook={location.hook}>
       <PrefsProvider>
         <ApiProvider api={current.api}>
           <Discover />
@@ -83,6 +87,7 @@ async function renderDiscover(daemon = hubDaemon(), fetch?: FetchOf) {
       </PrefsProvider>
     </Router>,
   );
+  return { ...result, history: location.history ?? [] };
 }
 
 /** Types a search, presses Search, and waits for the one result of the fake Hub. */
@@ -209,6 +214,53 @@ describe("Discover tab", () => {
 
     expect(screen.getByRole("table", { name: "Repos on the Hugging Face Hub" })).toBeInTheDocument();
     expect(daemon.hubRequests.filter((request) => request.path === "/api/v1/hub/search")).toHaveLength(1);
+  });
+
+  test("an address with a repo opens that repo, also with a dot in its name", async () => {
+    const daemon = hubDaemon();
+    await renderDiscover(daemon, undefined, "/discover?repo=mapleworks/heron-7b.gguf");
+
+    expect(await screen.findByRole("button", { name: "Back to the results" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "mapleworks/heron-7b.gguf", level: 2 })).toBeInTheDocument();
+    expect(screen.queryByRole("search", { name: "Search the Hub" })).not.toBeInTheDocument();
+    const reads = daemon.hubRequests.filter((request) => request.path === "/api/v1/hub/repo");
+    expect(reads).toHaveLength(1);
+    expect(reads[0]?.query.get("repo")).toBe("mapleworks/heron-7b.gguf");
+    expect(daemon.hubRequests.some((request) => request.path === "/api/v1/hub/search")).toBe(false);
+  });
+
+  test("a repo that the Hub does not have says so, and Back to the results shows the search", async () => {
+    const daemon = hubDaemon();
+    daemon.refuseHub = { status: 404, code: "hub_not_found", message: "The Hub has no repo with this name." };
+    const { history } = await renderDiscover(daemon, undefined, "/discover?repo=owner/missing");
+
+    expect(await screen.findByText("The repo could not be read.")).toBeInTheDocument();
+    expect(screen.getByText("The Hub has no repo with this name.")).toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Back to the results" }));
+    expect(screen.getByRole("search", { name: "Search the Hub" })).toBeInTheDocument();
+    expect(history).toEqual(["/models/discover"]);
+  });
+
+  test("a name that the daemon refuses is not the heading: the heading is Repo, and the message and Back to the results are there", async () => {
+    const daemon = hubDaemon();
+    daemon.refuseHub = { status: 400, code: "invalid_request", message: "A repo name is an owner and a name, with no spaces." };
+    await renderDiscover(daemon, undefined, "/discover?repo=a%20sentence%20with%20spaces");
+
+    expect(await screen.findByText("A repo name is an owner and a name, with no spaces.")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Repo", level: 2 })).toBeInTheDocument();
+    // The refusal changes the heading only: the way back keeps the focus that it got when the view opened.
+    expect(screen.getByRole("button", { name: "Back to the results" })).toHaveFocus();
+    expect(document.body.textContent).not.toContain("a sentence with spaces");
+  });
+
+  test("an address with a repo and no Hub client shows the notice of the search", async () => {
+    const daemon = new FakeDaemon();
+    await renderDiscover(daemon, undefined, "/discover?repo=owner/model");
+
+    expect(await screen.findByText("Hub search is not available")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Back to the results" })).not.toBeInTheDocument();
+    expect(daemon.hubRequests).toEqual([]);
   });
 
   test("says that the Hub is not available without the Hub client", async () => {

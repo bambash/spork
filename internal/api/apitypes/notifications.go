@@ -85,6 +85,10 @@ const (
 	// NotifyChangeResolved: a notification left the list because its fact
 	// is no longer true.
 	NotifyChangeResolved = "resolved"
+	// NotifyChangeReloaded: the file of the notifications was read after a time
+	// when it could not be read, so the list can differ in any entry. ID is
+	// empty and Entry is null. Read the list again.
+	NotifyChangeReloaded = "reloaded"
 )
 
 // CodeNotificationNotFound is the code of the error for an ID that names no

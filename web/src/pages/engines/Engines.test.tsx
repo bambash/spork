@@ -1,6 +1,6 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 
@@ -8,6 +8,7 @@ import { ApiProvider } from "../../api/provider";
 import {
   EngineChecksumSigned,
   EngineRepoNotAccepted,
+  EngineRepoVerified,
   EngineReleaseBlockedNotAccepted,
   type Engine,
   type EngineInstall,
@@ -18,7 +19,9 @@ import {
   type Model,
 } from "../../api/types.gen";
 import { PrefsProvider } from "../../app/prefs";
-import { signedInApi, type TestApi } from "../../test/api";
+import { signedInApi, testApi, type TestApi } from "../../test/api";
+import { settleUntil } from "../../test/sessionEnv";
+import { SESSION_KEY } from "../../api/session";
 import { FakeDaemon, fakeMeta, fakeModel } from "../../test/fakeDaemon";
 import { openParts } from "../../test/openParts";
 import { Engines } from "./Engines";
@@ -30,12 +33,16 @@ afterEach(() => {
   current = null;
 });
 
-/** Renders the page. By default every closed part is opened, so a test reads the content; pass false to see the default view. */
-async function renderEngines(daemon = new FakeDaemon(), opened = true) {
+/**
+ * Renders the page at the given address. By default every closed part is
+ * opened, so a test reads the content; pass false to see the default view.
+ * It returns the history of the address and the way to move the address.
+ */
+async function renderEngines(daemon = new FakeDaemon(), opened = true, path = "/engines") {
   current = await signedInApi(daemon);
-  const { hook } = memoryLocation({ path: "/engines" });
+  const location = memoryLocation({ path, record: true });
   const result = render(
-    <Router hook={hook}>
+    <Router hook={location.hook}>
       <PrefsProvider>
         <ApiProvider api={current.api}>
           <Engines />
@@ -47,7 +54,7 @@ async function renderEngines(daemon = new FakeDaemon(), opened = true) {
     await waitFor(() => expect(screen.queryByText("Looking for the engine copies")).not.toBeInTheDocument());
     await openParts();
   }
-  return result;
+  return { ...result, history: location.history ?? [], navigate: location.navigate };
 }
 
 /** One engine in each state. Invented values. */
@@ -83,6 +90,163 @@ const vllmAdvanced: EngineReleases = {
   install: { advanced: true, needs_confirm: true, download_bytes: 0, disk_bytes: 0, minutes: 0, hosts: [], unpinned_packages: false },
   releases: [],
 };
+
+/** A release of llama.cpp with invented values. */
+function llamaRelease(version: string, installed = false): EngineRelease {
+  return {
+    version, tag: `v${version}`, published_at: null, prerelease: false, notes: "", notes_cut: false, signed: false,
+    archive_bytes: 1_048_576, checksum: "", installed, newer: false, verified: true, installable: true, blocked: "",
+  };
+}
+
+/** The releases of llama.cpp: the newest is 0.12.0. Invented values. */
+function llamaReleases(releases: EngineRelease[]): EngineReleases {
+  return {
+    channel: "", engine: "llamacpp", platform: "windows-arm64", checked_at: null, check_error: "",
+    default_version: "", repository: "example/llama.cpp", trust: "verified", default_comparable: false,
+    latest: "0.12.0", can_install: true,
+    install: { advanced: false, needs_confirm: false, download_bytes: 0, disk_bytes: 0, minutes: 0, hosts: [], unpinned_packages: false },
+    releases,
+  };
+}
+
+/** A fetch that holds one read of one engine until release is called. Invented values. */
+function holdRead(
+  daemon: FakeDaemon,
+  engine: string,
+  part: "releases" | "repository" | "installs",
+): { fetch: (input: string, init: RequestInit) => Promise<Response>; release: () => void } {
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const fetch = async (input: string, init: RequestInit): Promise<Response> => {
+    if (new URL(input, "http://localhost").pathname === `/api/v1/engines/${engine}/${part}`) {
+      await gate;
+    }
+    return daemon.fetch(input, init);
+  };
+  return { fetch, release: () => release() };
+}
+
+function holdReleases(daemon: FakeDaemon, engine: string) {
+  return holdRead(daemon, engine, "releases");
+}
+
+/** Renders the page signed in through the given fetch, at the given address. */
+async function renderHeld(daemon: FakeDaemon, fetch: (input: string, init: RequestInit) => Promise<Response>, path: string) {
+  window.localStorage.setItem(SESSION_KEY, daemon.newSession());
+  current = testApi(daemon, { fetch });
+  current.api.start();
+  await settleUntil(() => current?.api.session.getState().kind === "signedIn" && current.api.stream.status() === "open");
+  const location = memoryLocation({ path, record: true });
+  render(
+    <Router hook={location.hook}>
+      <PrefsProvider>
+        <ApiProvider api={current.api}>
+          <Engines />
+        </ApiProvider>
+      </PrefsProvider>
+    </Router>,
+  );
+  return { history: location.history ?? [] };
+}
+
+/** Waits until the recommended card has read its releases: it then says that the repository has none to install. */
+async function settledCard(): Promise<void> {
+  await within(await screen.findByRole("region", { name: "Recommended engine" })).findByText(
+    "The repository has no release that Spork can install.",
+  );
+}
+
+/** An address that opens llama.cpp, with the release reads of the recommended engine held. Invented values. */
+async function renderHeldAddress(path = "/models/engines?engine=llamacpp") {
+  const daemon = machineDaemon();
+  daemon.meta = { ...fakeMeta, features: [...fakeMeta.features, "engine_install"] };
+  // A checked list with no release: the card then says so once its read has come.
+  daemon.engineReleases.basalt = { ...llamaReleases([]), engine: "basalt", repository: "example/basalt", checked_at: "2026-01-01T00:00:00Z" };
+  const held = holdReleases(daemon, "basalt");
+  await renderHeld(daemon, held.fetch, path);
+  return held;
+}
+
+describe("the address moves the view once more when the card above settles", () => {
+  // jsdom has no layout, so the rule is tested with a spy on the scroll of an element.
+  const scroll = vi.fn();
+  const element = Element.prototype as { scrollIntoView?: unknown };
+
+  afterEach(() => {
+    delete element.scrollIntoView;
+    scroll.mockClear();
+  });
+
+  test("the row is brought into view again when the releases above it settle", async () => {
+    element.scrollIntoView = scroll;
+    const held = await renderHeldAddress();
+    const row = await screen.findByRole("button", { name: /^llama\.cpp/ });
+    await waitFor(() => expect(row).toHaveFocus());
+    expect(scroll).toHaveBeenCalledTimes(1);
+
+    held.release();
+    await waitFor(() => expect(scroll).toHaveBeenCalledTimes(2));
+  });
+
+  test.each(["repository", "installs"] as const)("the second move waits for the %s of the card too, and it leaves the focus alone", async (part) => {
+    element.scrollIntoView = scroll;
+    const daemon = machineDaemon();
+    daemon.meta = { ...fakeMeta, features: [...fakeMeta.features, "engine_install"] };
+    // The badge of the card shows as soon as the releases are read, with the other read still out.
+    const releases = llamaReleases([]);
+    daemon.engineReleases.basalt = {
+      ...releases,
+      engine: "basalt",
+      repository: "example/basalt",
+      checked_at: "2026-01-01T00:00:00Z",
+      install: { ...releases.install, advanced: true },
+    };
+    const held = holdRead(daemon, "basalt", part);
+    await renderHeld(daemon, held.fetch, "/models/engines?engine=llamacpp");
+    const row = await screen.findByRole("button", { name: /^llama\.cpp/ });
+    await waitFor(() => expect(row).toHaveFocus());
+    const card = await screen.findByRole("region", { name: "Recommended engine" });
+    await within(card).findByText("Advanced");
+    expect(scroll).toHaveBeenCalledTimes(1);
+
+    // The person's focus is elsewhere when the card settles: the second move scrolls and takes no focus.
+    const folders = screen.getByRole("button", { name: /Engine folders/ });
+    folders.focus();
+    held.release();
+    await waitFor(() => expect(scroll).toHaveBeenCalledTimes(2));
+    expect(folders).toHaveFocus();
+  });
+
+  test("it does not scroll again after the person pressed a wheel between the two moves", async () => {
+    element.scrollIntoView = scroll;
+    const held = await renderHeldAddress();
+    const row = await screen.findByRole("button", { name: /^llama\.cpp/ });
+    await waitFor(() => expect(row).toHaveFocus());
+    expect(scroll).toHaveBeenCalledTimes(1);
+
+    fireEvent.wheel(document.body);
+    held.release();
+    await settledCard();
+    expect(scroll).toHaveBeenCalledTimes(1);
+  });
+
+  test("it does not scroll again after the row is closed between the two moves", async () => {
+    element.scrollIntoView = scroll;
+    const held = await renderHeldAddress();
+    const row = await screen.findByRole("button", { name: /^llama\.cpp/ });
+    await waitFor(() => expect(row).toHaveFocus());
+    expect(scroll).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(row);
+    await waitFor(() => expect(row).toHaveAttribute("aria-expanded", "false"));
+    held.release();
+    await settledCard();
+    expect(scroll).toHaveBeenCalledTimes(1);
+  });
+});
 
 function machineDaemon(): FakeDaemon {
   const daemon = new FakeDaemon();
@@ -128,6 +292,73 @@ describe("Engines", () => {
     expect(within(vllmCard).queryByText("Folder")).not.toBeInTheDocument();
 
     expect(screen.queryByRole("button", { name: /install/i })).not.toBeInTheDocument();
+  });
+
+  test("an address with an engine opens its row and gives it the focus", async () => {
+    await renderEngines(machineDaemon(), false, "/models/engines?engine=llamacpp");
+    const row = await screen.findByRole("button", { name: /^llama\.cpp/ });
+    await waitFor(() => expect(row).toHaveAttribute("aria-expanded", "true"));
+    await waitFor(() => expect(row).toHaveFocus());
+    expect(screen.getByRole("button", { name: /^vLLM/ })).toHaveAttribute("aria-expanded", "false");
+  });
+
+  test("an address of an engine that is not installed opens its row as Not found", async () => {
+    await renderEngines(machineDaemon(), false, "/models/engines?engine=vllm");
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /^vLLM Not found/ })).toHaveAttribute("aria-expanded", "true"),
+    );
+    expect(screen.getByRole("button", { name: /^llama\.cpp/ })).toHaveAttribute("aria-expanded", "false");
+  });
+
+  test("an address of an unknown engine shows one plain line, and does not repeat the name", async () => {
+    await renderEngines(machineDaemon(), false, "/models/engines?engine=no-such-engine");
+    expect(await screen.findByText("This address names an engine that Spork does not have.")).toBeInTheDocument();
+    expect(screen.queryByText(/no-such-engine/)).not.toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Basalt" })).toBeInTheDocument();
+  });
+
+  test("an address of an older version names the newest release", async () => {
+    const daemon = machineDaemon();
+    daemon.meta = { ...fakeMeta, features: [...fakeMeta.features, "engine_install"] };
+    daemon.engineReleases.llamacpp = llamaReleases([llamaRelease("0.12.0"), llamaRelease("0.10.0")]);
+    await renderEngines(daemon, false, "/models/engines?engine=llamacpp&version=0.10.0");
+    expect(
+      await screen.findByText("This address names another version of llama.cpp. The newest release that Spork knows is 0.12.0."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^llama\.cpp/ })).toHaveAttribute("aria-expanded", "true");
+  });
+
+  test.each([
+    ["0.12.0", "the newest release"],
+    ["0.10.0", "an installed release"],
+  ])("an address of %s (%s) names no other version", async (version) => {
+    const daemon = machineDaemon();
+    daemon.meta = { ...fakeMeta, features: [...fakeMeta.features, "engine_install"] };
+    daemon.engineReleases.llamacpp = llamaReleases([llamaRelease("0.12.0"), llamaRelease("0.10.0", true)]);
+    // The releases are offered only for a repository with a channel.
+    daemon.engineRepositories.llamacpp = { ...(daemon.engineRepositories.llamacpp as EngineRepository), has_channel: true, trust: EngineRepoVerified };
+    await renderEngines(daemon, false, `/models/engines?engine=llamacpp&version=${version}`);
+    // The line can come only with the releases. The newest release is drawn only once they are read.
+    expect(await screen.findByText(/^Latest release of example\/llama\.cpp: 0\.12\.0\./)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^llama\.cpp/ })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.queryByText(/This address names another version/)).not.toBeInTheDocument();
+  });
+
+  test("closing the row removes the engine from the address, keeps the theme, and adds no history entry", async () => {
+    const { history, navigate } = await renderEngines(machineDaemon(), false, "/models/engines?engine=llamacpp&theme=linen");
+    const user = userEvent.setup();
+    const row = await screen.findByRole("button", { name: /^llama\.cpp/ });
+    await waitFor(() => expect(row).toHaveAttribute("aria-expanded", "true"));
+
+    await user.click(row);
+    await waitFor(() => expect(history).toEqual(["/models/engines?theme=linen"]));
+    expect(row).toHaveAttribute("aria-expanded", "false");
+
+    // The same address opens the row again.
+    act(() => {
+      navigate("/models/engines?engine=llamacpp&theme=linen");
+    });
+    await waitFor(() => expect(row).toHaveAttribute("aria-expanded", "true"));
   });
 
   test("counts the models that each engine would serve, with a link to Models", async () => {

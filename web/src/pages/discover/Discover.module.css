@@ -217,3 +217,9 @@
   align-items: end;
   padding-top: var(--space-3);
 }
+
+/* The name of a repo has no break in it: a long one wraps inside the heading, and the page never scrolls sideways. */
+.repoHeading h2 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

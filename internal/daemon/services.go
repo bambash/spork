@@ -716,6 +716,9 @@ func buildGateway(ctx context.Context, w *wiring, fleetMgr *fleet.Manager) error
 	w.demand.store(demand)
 	w.daemon.setGateway(demand)
 	keys := gateway.NewKeys(gateway.KeysOptions{Dir: w.layout.StateDir(), Now: w.clock.Now, Logger: w.log})
+	// The shutdowns run in reverse order, so the last uses are written after
+	// the gateway has stopped.
+	w.onShutdown("gateway keys", keys.Flush)
 	host := newGatewayHost(w, demand, keys)
 	host.observer = w.usage
 	host.engineNames = names
