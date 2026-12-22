@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { buildSite, loadRelease, markSvg, nonAffiliation } from "../build.mjs";
+import { buildSite, LINKS, loadRelease, markSvg, nonAffiliation } from "../build.mjs";
 import { checkSite } from "../check.mjs";
 
 const ready = existsSync(fileURLToPath(new URL("../../web/node_modules/@fontsource-variable", import.meta.url)));
@@ -49,6 +49,10 @@ test("the statement comes from docs/non-affiliation.txt", () => {
   const source = fileURLToPath(new URL("../../docs/non-affiliation.txt", import.meta.url));
   assert.equal(nonAffiliation(), readFileSync(source, "utf8").trim());
   assert.match(nonAffiliation(), /^Spork is an independent open-source project\./);
+});
+
+test("the Linux link goes to the Linux and WSL2 section of the install guide", () => {
+  assert.equal(LINKS.install_linux, "https://github.com/bambash/spork/blob/main/docs/guide/install.md#linux-and-wsl2");
 });
 
 test("the mark comes from Mark.tsx", () => {
