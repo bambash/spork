@@ -7,7 +7,7 @@ import { memoryLocation } from "wouter/memory-location";
 import { App } from "../App";
 import type { Fetch } from "../api/client";
 import { SESSION_KEY, type SessionEnv } from "../api/session";
-import { TopicNotification } from "../api/types.gen";
+import { NotifyChangeReloaded, TopicNotification } from "../api/types.gen";
 import { signedInApi, testApi, type TestApi } from "../test/api";
 import { FakeDaemon, fakeMeta, fakeNotification } from "../test/fakeDaemon";
 import { fetchCalls } from "../test/fetchLog";
@@ -408,5 +408,16 @@ describe("a notice of a newer release of Spork", () => {
     await waitFor(() => expect(metaReads()).toBeGreaterThan(before));
     const rail = screen.getByRole("region", { name: "Appearance" });
     expect(await within(rail).findByRole("link", { name: /^Spork 0\.2\.0 is available/ })).toHaveAttribute("href", release);
+  });
+
+  test("a reloaded change reads the meta again and shows no popup", async () => {
+    const daemon = withNotifications();
+    await renderApp(daemon);
+    await bell();
+    const metaReads = () => fetchCalls().filter((call) => call.url.includes("/api/v1/meta")).length;
+    const before = metaReads();
+    act(() => daemon.publish(TopicNotification, { change: NotifyChangeReloaded, id: "", entry: null }));
+    await waitFor(() => expect(metaReads()).toBeGreaterThan(before));
+    expect(screen.queryByRole("region", { name: "New notifications" })).not.toBeInTheDocument();
   });
 });
