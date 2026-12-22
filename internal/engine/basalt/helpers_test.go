@@ -137,7 +137,7 @@ func buildAdapter(t testing.TB, files Files) (*Adapter, *fakeRunner) {
 	t.Helper()
 	runner := buildRunner(t, "v0.8.0", mainHelp(t), serveHelp(t))
 	return New(Options{
-		Runner: runner, Files: files,
+		GOOS: "windows", Runner: runner, Files: files,
 		Environ: func() []string { return []string{"PATH=" + filepath.Join(os.TempDir(), "enginetest-path")} },
 	}), runner
 }

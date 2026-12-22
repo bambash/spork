@@ -6,6 +6,7 @@ import (
 	"io"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -125,8 +126,47 @@ func TestSMIRunEndsWithItsContext(t *testing.T) {
 	}
 }
 
+func TestFindToolUsesNativeNameOnLinux(t *testing.T) {
+	var asked string
+	program := filepath.Join(t.TempDir(), "nvidia-smi")
+	got, err := findTool("linux", func(string) string { return "" }, func(name string) (string, error) {
+		asked = name
+		return program, nil
+	})
+	if err != nil || got != program || asked != "nvidia-smi" {
+		t.Errorf("findTool = %q, %v, asked %q; want native nvidia-smi", got, err, asked)
+	}
+}
+
+func TestFindToolDoesNotTryWindowsNameOnLinux(t *testing.T) {
+	var asked []string
+	_, err := findTool("linux", func(string) string { return "" }, func(name string) (string, error) {
+		asked = append(asked, name)
+		return "", errors.New("not found")
+	})
+	if !errors.Is(err, ErrToolMissing) {
+		t.Fatalf("findTool error = %v, want ErrToolMissing", err)
+	}
+	if !slices.Equal(asked, []string{"nvidia-smi", wslToolPath}) {
+		t.Errorf("lookups = %q, want nvidia-smi then %s", asked, wslToolPath)
+	}
+}
+
+func TestFindToolUsesTheWSLPathWhenPATHHasNoTool(t *testing.T) {
+	program := filepath.Join(t.TempDir(), "nvidia-smi")
+	got, err := findTool("linux", func(string) string { return "" }, func(name string) (string, error) {
+		if name == wslToolPath {
+			return program, nil
+		}
+		return "", errors.New("not found")
+	})
+	if err != nil || got != program {
+		t.Errorf("findTool = %q, %v, want %q", got, err, program)
+	}
+}
+
 func TestFindTool(t *testing.T) {
-	program := filepath.Join(t.TempDir(), toolFile)
+	program := filepath.Join(t.TempDir(), "nvidia-smi")
 	tests := []struct {
 		name     string
 		lookPath func(string) (string, error)
@@ -150,6 +190,18 @@ func TestFindTool(t *testing.T) {
 	if _, err := findTool("windows", func(string) string { return "" },
 		func(string) (string, error) { return filepath.Join(t.TempDir(), "nvidia-smi.bat"), nil }); !errors.Is(err, ErrToolMissing) {
 		t.Errorf("findTool took a file that is not a program: %v", err)
+	}
+}
+
+func TestToolEnvOmitsLinuxLibraryPath(t *testing.T) {
+	got := toolEnv(func(name string) string {
+		if name == "LD_LIBRARY_PATH" {
+			return "/cuda/lib"
+		}
+		return ""
+	})
+	if slices.Contains(got, "LD_LIBRARY_PATH=/cuda/lib") {
+		t.Errorf("toolEnv = %v, must not contain LD_LIBRARY_PATH", got)
 	}
 }
 

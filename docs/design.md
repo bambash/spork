@@ -65,8 +65,9 @@ tests, demos and screenshots. It needs no GPU.
 
 - Training and fine-tuning.
 - Image, audio and video generation engines.
-- Machines other than RTX Spark. Spork starts on them, says that the machine is not an
-  RTX Spark, and makes no promises.
+- Machines other than RTX Spark, except Basalt on Linux x86-64/WSL2. Spork starts on other
+  machines, says that the machine is not an RTX Spark, and makes no promises about other engines
+  or features.
 - A cloud account, a remote relay, or multi-machine clustering.
 - Running as a Windows service.
 
@@ -551,7 +552,7 @@ with each call. The install steps for each engine are in field-notes.md. In shor
 
 | Engine | Source | Verification | Extra steps |
 |---|---|---|---|
-| Basalt | Release archive and a signed manifest | Signature of the manifest with the pinned public key, then SHA-256 of the archive | cuBLAS libraries beside the binary, from a known copy or from NVIDIA's pinned archive; a Python environment made with `uv sync --locked`; the engine's own `doctor` |
+| Basalt | Release archive and a signed manifest | Signature of the manifest with the pinned public key, then SHA-256 of the archive | On Windows on Arm, cuBLAS libraries beside the binary from a known copy or NVIDIA's pinned archive; on Linux, the system cuBLAS libraries, which Spork does not download; a Python environment made with `uv sync --locked`; the engine's own `doctor` |
 | llama.cpp | Release archive, and for upstream a runtime archive of the same CUDA version | GitHub digest (upstream) or the publisher's checksum file (Unsloth) | CUDA runtime libraries beside the binary, from the runtime archive (upstream) |
 | vLLM port | Release archive with a wheel | SHA-256 of the wheel from the archive | A Python 3.13 Arm64 environment made with `uv`; packages from the NVIDIA index |
 
@@ -564,9 +565,9 @@ repository asks again. The install refuses an unverified release from a reposito
 `repository_not_accepted`, and a release without a checksum with `checksum_missing`, before it downloads the
 archive. From its default repository Basalt still needs the signature: acceptance does not relax it.
 
-Spork provides `uv` itself (one verified download) and never uses the system Python. It gets the cuBLAS
-libraries of Basalt from NVIDIA itself when no copy on the machine has them, so a first install needs nothing
-on the disk.
+Spork provides `uv` itself (one verified download) and never uses the system Python. On Windows on Arm,
+it gets the cuBLAS libraries of Basalt from NVIDIA itself when no copy on the machine has them. On Linux,
+Basalt uses the system cuBLAS libraries, and Spork does not download them.
 
 Spork installs Basalt from any repository. It installs llama.cpp and the vLLM port from the repository that their
 settings name. The vLLM port is not signed (D65), so its install takes the digests of the release API, checks the
@@ -584,23 +585,27 @@ of these steps, each with a stable failure code:
    version comes from the machine profile. A version that Spork cannot read is a warning.
 3. Download the archive and check its size and SHA-256 from the manifest before the file gets its
    name.
-4. Unpack it in `engines\.staging\<job>` under the limits of the unpack, and check the layout: one
-   top folder with `bin\basalt.exe`, `pyproject.toml` and `uv.lock` (FN-44).
-5. Put `cublas64_13.dll` and `cublasLt64_13.dll` beside the program. A healthy copy that Spork knows
+4. Unpack it in the install staging folder under the limits of the unpack, and check the layout: one
+   top folder with the platform launcher (`bin\basalt.exe` on Windows, `bin/basalt` on Linux),
+   `pyproject.toml` and `uv.lock` (FN-44). Extra archives are unpacked beside the program, and the
+   channel checks the complete copy.
+5. On Windows on Arm, put `cublas64_13.dll` and `cublasLt64_13.dll` beside the program. A healthy copy that Spork knows
    lends them first, the default copy first, so an update needs no download. When no copy has them,
    download the `libcublas` archive that Spork pins for the platform from NVIDIA's CUDA
    redistributables: the address, the size and the SHA-256 from NVIDIA's manifest, of the CUDA release
    that the Basalt archive names. Check its size and SHA-256 before the file gets its name. Unpack only
    the two libraries and NVIDIA's licence file (as `LICENSE-cublas.txt`), each under a name that Spork
    gives, never a path from the archive, with every entry checked as the unpack checks it. Check the
-   size and the SHA-256 of each file against the pin. Only Windows on Arm is pinned; on another
-   platform the step fails with `cublas_not_found`. Record the SHA-256 of each file and the folder or
+   size and the SHA-256 of each file against the pin. Only Windows on Arm is pinned. On Linux,
+   Basalt skips this step and its doctor checks the system loader instead; a missing library ends
+   the install with `cublas_not_found`. Record the SHA-256 of each file and the folder or
    the address that they came from, and for a download the package and the SHA-256 of the archive.
    Before an install starts, the Engines page says that the install can download NVIDIA software
    under NVIDIA's licence, and links the licence. The releases answer names that licence in
    `libraries_licence` only when an install of the engine can download libraries on this system.
-6. Get the pinned `uv` into `tools\uv\<version>` once, checked by its size and SHA-256. The hash of
-   its program is checked again before each use.
+6. Get the pinned `uv` into `tools\uv\<version>` once, checked by its size and SHA-256. Its ZIP or
+   tar.gz archive can hold the program in one top folder, which the pin names. The hash of its
+   program is checked again before each use.
 7. Move the copy to `engines\basalt\<version>` with a marker file in it, and run `uv sync --locked`
    there. A virtual environment holds absolute paths, so it is made in the folder where it stays
    (FN-44). `uv` gets only the system variables and the proxy settings, its cache in `cache\uv`, and
@@ -967,9 +972,9 @@ from the fleet while the fleet still lists the instance of a result.
 
 ## 9. Build, test and release
 
-- Go 1.26, `CGO_ENABLED=0` for release builds, target `windows/arm64`. All packages also
-  compile on Linux so CI can test them. Windows-only code lives in `_windows.go` files
-  with stubs.
+- Go 1.26, `CGO_ENABLED=0` for release builds, target `windows/arm64`. A source build can also
+  target `linux/amd64` for Basalt. All packages also compile on Linux so CI can test them.
+  Windows-only code lives in `_windows.go` files with stubs.
 - The workbench builds with Vite into `internal/webui/dist`, which the Go build embeds.
   A placeholder is committed so the Go build works without Node.
 - CI is GitHub Actions. The `PR` workflow runs on every pull request to `main` that is
@@ -1083,3 +1088,4 @@ edit old rows; supersede them.
 | D85 | 2026-12-21 | Adds to D75. A term of the fit model can be soft: it cannot prove a failure by itself. A limit whose sum passes its capacity, while the sum of its other known terms does not, is tight and not over. For Basalt, three kinds of term are soft: the cache when `kv-pool` is unset or `on`, every term of the Windows RAM limit, and the commit charge of the reading. With a soft cache the weights take the GPU before it. The locked-RAM limit has no soft term, and a refusing term still makes its limit over. llama.cpp and vLLM have no soft term. | A Basalt pack loaded three times while its label read will not fit. Its pool grows with the conversations, so the load held far less than the 126 GiB estimate of its full-context cache (FN-47). An engine at its RAM floor runs slower and does not fail (FN-09). The reading kept before that load held a commit charge that the load could not have added to without passing the commit limit (FN-21). A label of will not fit must rest on terms that the load cannot undercut. The other engines keep their rules until a measurement covers them. |
 | D86 | 2026-12-21 | The workbench pauses its event stream on `pagehide`, and when its tab has been hidden for 30 seconds. It opens the stream again on `pageshow` and when the tab shows, after a new session proof, and then reads every query again. | A browser allows six HTTP/1.1 connections to one origin for all its tabs together, and each open page holds one for its stream. Six kept or open pages took every connection, so the next page waited 12 s for a request and then showed that Spork does not answer. A page that nobody sees needs no live events, and the daemon keeps none to replay, so the page reads its state again when it shows. The 30 s wait keeps a quick switch of tabs from closing the stream. |
 | D87 | 2026-12-21 | Adds to D85. The RAM tier of a Basalt load has two terms. The locked-RAM limit counts the cap (`resident-budget-gib`), because the engine checks the cap at the start and FN-46 records failures by the cap. The Windows RAM and commit limits count what the placement puts in RAM: the weights that the GPU does not hold, at least 1.5 GiB (an estimate, FN-48) and at most the cap. With no cap the tier stays unknown. A limit that is tight only by a cache that grows with the conversations shows `shorter_context` with the largest context at which each limit that holds that cache is at or below its tight threshold, or no step when no context is. | After D85 a library of eight Basalt packs read tight. Two of them were tight only because the tier counted at its cap while their weights fit on the GPU, and a load with a cap of 8 GiB put 1.5 GiB in RAM (FN-48). A pack that fits the share failed with no cap and loaded with a cap of 8 GiB (FN-46), so a pack with no cap keeps the step `set_ram_tier`. The loaded pack showed `smaller_model`, which does not help, and a shorter context does. |
+| D88 | 2026-12-21 | Basalt supports Linux x86-64/WSL2 from source builds. The RTX Spark product target and the API schema stay unchanged. | Upstream publishes Linux x86-64 archives and WSL2 guidance (FN-49). Spork's adapter and installer were Windows-only. No release of Spork is built for Linux, and nothing is measured there yet. |

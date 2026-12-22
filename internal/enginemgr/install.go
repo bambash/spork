@@ -232,11 +232,14 @@ func NewInstaller(opts InstallOptions) (*Installer, error) {
 		uvPins: opts.UVPins, libraryPins: opts.LibraryPins, freeSpace: opts.FreeSpace, freePort: opts.FreePort,
 		environ: opts.Environ, events: opts.Events, onEnd: opts.OnEnd, now: opts.Now, log: opts.Logger,
 	}
-	for _, c := range opts.Channels {
-		in.channels[c.Engine()] = c
-	}
 	if in.platform == "" {
 		in.platform = Platform()
+	}
+	for _, c := range opts.Channels {
+		if bc, ok := c.(basaltChannel); ok {
+			c = bc.withPlatform(in.platform)
+		}
+		in.channels[c.Engine()] = c
 	}
 	if in.uvPins == nil {
 		in.uvPins = DefaultUVPins()

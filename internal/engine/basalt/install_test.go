@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -256,6 +257,62 @@ func TestCheckLayout(t *testing.T) {
 				t.Errorf("root = %s, want %s", root, want)
 			}
 		})
+	}
+}
+
+func TestArchiveNameUsesThePlatformFormat(t *testing.T) {
+	if got, want := ArchiveName("1.2.0", "linux-x64"), "basalt-v1.2.0-linux-x64.tar.gz"; got != want {
+		t.Errorf("Linux archive = %q, want %q", got, want)
+	}
+	if got, want := ArchiveName("1.2.0", "windows-arm64"), "basalt-v1.2.0-windows-arm64.zip"; got != want {
+		t.Errorf("Windows archive = %q, want %q", got, want)
+	}
+}
+
+func TestCheckLayoutLinux(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Linux executable bits are not available on Windows")
+	}
+	dir := t.TempDir()
+	const top = "basalt-v1.2.0-linux-x64"
+	writeTree(t, dir, map[string]string{
+		top + "/bin/basalt":     "invented launcher",
+		top + "/pyproject.toml": "[project]\n",
+		top + "/uv.lock":        "version = 1\n",
+	}, nil)
+	if err := os.Chmod(filepath.Join(dir, top, "bin", "basalt"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	root, err := CheckLayout(dir, "1.2.0", "linux-x64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(dir, top); root != want {
+		t.Errorf("root = %q, want %q", root, want)
+	}
+}
+
+func TestCheckLayoutLinuxRequiresExecutable(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Linux executable bits are not available on Windows")
+	}
+	dir := t.TempDir()
+	const top = "basalt-v1.2.0-linux-x64"
+	writeTree(t, dir, map[string]string{
+		top + "/bin/basalt":     "invented launcher",
+		top + "/pyproject.toml": "[project]\n",
+		top + "/uv.lock":        "version = 1\n",
+	}, nil)
+	_, err := CheckLayout(dir, "1.2.0", "linux-x64")
+	wantInstallCode(t, err, "layout_wrong")
+}
+
+func TestInstallLibrariesForPlatform(t *testing.T) {
+	if got := InstallLibrariesForPlatform("linux-x64"); len(got) != 0 {
+		t.Errorf("Linux libraries = %q, want none", got)
+	}
+	if got, want := InstallLibrariesForPlatform("windows-arm64"), InstallLibraries(); !slices.Equal(got, want) {
+		t.Errorf("Windows libraries = %q, want %q", got, want)
 	}
 }
 

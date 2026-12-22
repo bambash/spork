@@ -6,6 +6,22 @@ import (
 	"testing"
 )
 
+func TestDefaultUVPinIncludesLinuxAMD64(t *testing.T) {
+	pin, ok := DefaultUVPins()["linux-x64"]
+	if !ok {
+		t.Fatal("no pinned uv for linux-x64")
+	}
+	if pin.Version != "0.14.0" || pin.Exe != "uv" || pin.Dir != "uv-x86_64-unknown-linux-gnu" || pin.Format != "tar.gz" {
+		t.Errorf("pin = %+v, want the Linux uv archive", pin)
+	}
+	if !strings.HasSuffix(pin.URL, "uv-x86_64-unknown-linux-gnu.tar.gz") {
+		t.Errorf("URL = %q, want the Linux x64 archive", pin.URL)
+	}
+	if pin.Size <= 0 || !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(pin.SHA256) {
+		t.Errorf("size or SHA-256 is not pinned: %+v", pin)
+	}
+}
+
 // TestDefaultUVPinIsComplete checks the pinned uv of Windows on Arm: a
 // version, an https address, a size, a SHA-256 of 64 hex digits and the
 // program name.

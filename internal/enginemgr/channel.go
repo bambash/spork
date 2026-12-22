@@ -126,10 +126,25 @@ type Source struct {
 	ID, Repository string
 }
 
+// doctorFailureChannel lets a channel give a more specific install failure
+// for a doctor result.
+type doctorFailureChannel interface {
+	doctorFailure(RunResult) error
+}
+
 // basaltChannel is the channel of Basalt.
 type basaltChannel struct {
-	spec    basalt.InstallSpec
-	adapter *basalt.Adapter
+	spec     basalt.InstallSpec
+	adapter  *basalt.Adapter
+	platform string
+}
+
+// withPlatform returns a channel that uses the layout of platform. The
+// installer attaches it without changing the Channel interface of other
+// engines and their tests.
+func (c basaltChannel) withPlatform(platform string) Channel {
+	c.platform = platform
+	return c
 }
 
 // NewBasaltChannel returns the channel of Basalt. The adapter probes the
@@ -238,7 +253,9 @@ func (c basaltChannel) CheckLayout(dir, version, platform string) (string, error
 func (c basaltChannel) CheckComplete(string) error { return nil }
 
 // Libraries returns the cuBLAS files that the archive lacks.
-func (c basaltChannel) Libraries() []string { return basalt.InstallLibraries() }
+func (c basaltChannel) Libraries() []string {
+	return basalt.InstallLibrariesForPlatform(c.platform)
+}
 
 // LibrariesLicence returns "": the pinned archive of the platform gives the
 // licence.
@@ -257,11 +274,25 @@ func (c basaltChannel) DoctorCommand(root string, port int, environ []string) (C
 		return Command{}, err
 	}
 	return Command{
-		Program: filepath.Join(root, "bin", basalt.ExecutableName),
+		Program: filepath.Join(root, "bin", basalt.ExecutableNameForPlatform(c.platform)),
 		Args:    basalt.DoctorArgs(port),
 		Dir:     root,
 		Env:     env,
 	}, nil
+}
+
+// doctorFailure maps a Linux cuBLAS failure in the doctor output to the
+// install failure that tells the owner how to fix the system loader.
+func (c basaltChannel) doctorFailure(res RunResult) error {
+	if c.adapter == nil || !strings.HasPrefix(c.platform, "linux-") || res.ExitCode == 0 {
+		return nil
+	}
+	logTail := strings.Join(res.Tail, "\n") + "\n" + string(res.Stdout)
+	exit := c.adapter.Explain(res.ExitCode, logTail)
+	if exit.Cause != basalt.CauseCublasMissing {
+		return nil
+	}
+	return fail(apitypes.InstallFailureCublasNotFound, "%s", exit.Message)
 }
 
 // Probe describes the copy at root as the Basalt adapter does.

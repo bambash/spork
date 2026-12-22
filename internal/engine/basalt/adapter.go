@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -12,9 +13,28 @@ import (
 	"github.com/bambash/spork/internal/engine"
 )
 
-// ExecutableName is the file name of the launcher, in the bin folder of an
-// install root.
-const ExecutableName = "basalt.exe"
+const (
+	// ExecutableName is the Windows file name of the launcher, in the bin
+	// folder of an install root.
+	ExecutableName      = "basalt.exe"
+	linuxExecutableName = "basalt"
+)
+
+// ExecutableNameForPlatform returns the launcher name of a release platform.
+func ExecutableNameForPlatform(platform string) string {
+	if strings.HasPrefix(platform, "linux-") {
+		return linuxExecutableName
+	}
+	return ExecutableName
+}
+
+// executableNameForGOOS returns the native launcher of one system.
+func executableNameForGOOS(goos string) string {
+	if goos == "windows" {
+		return ExecutableName
+	}
+	return linuxExecutableName
+}
 
 // Times of the adapter.
 const (
@@ -50,6 +70,8 @@ type Options struct {
 	Logger *slog.Logger
 	// CheckTimeout limits a settings check. Zero means a minute.
 	CheckTimeout time.Duration
+	// GOOS selects the launcher layout. Empty means runtime.GOOS.
+	GOOS string
 }
 
 // Adapter is the engine adapter of Basalt. It keeps no state, so several
@@ -61,13 +83,17 @@ type Adapter struct {
 	environ      func() []string
 	log          *slog.Logger
 	checkTimeout time.Duration
+	goos         string
 }
 
 // New returns the adapter of Basalt.
 func New(opts Options) *Adapter {
 	a := &Adapter{
 		runner: opts.Runner, files: opts.Files, http: opts.HTTP,
-		environ: opts.Environ, log: opts.Logger, checkTimeout: opts.CheckTimeout,
+		environ: opts.Environ, log: opts.Logger, checkTimeout: opts.CheckTimeout, goos: opts.GOOS,
+	}
+	if a.goos == "" {
+		a.goos = runtime.GOOS
 	}
 	if a.runner == nil {
 		a.runner = NewRunner()
@@ -88,6 +114,10 @@ func New(opts Options) *Adapter {
 		a.checkTimeout = checkTimeout
 	}
 	return a
+}
+
+func (a *Adapter) executableName() string {
+	return executableNameForGOOS(a.goos)
 }
 
 // ID returns engine.Basalt.
@@ -147,7 +177,7 @@ func (a *Adapter) Candidates(env func(string) string) []string {
 		if !strings.EqualFold(filepath.Base(dir), "bin") {
 			continue
 		}
-		if !a.isFile(filepath.Join(dir, ExecutableName)) {
+		if !a.isFile(filepath.Join(dir, a.executableName())) {
 			continue
 		}
 		root := filepath.Dir(dir)

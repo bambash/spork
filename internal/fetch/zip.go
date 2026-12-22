@@ -52,8 +52,8 @@ const (
 	unpackLockSuffix = ".unpack.lock"
 )
 
-// Limits bounds what ExtractZip writes. A field that is zero or less means
-// the default of the package, not "no limit".
+// Limits bounds what archive extraction writes. A field that is zero or less
+// means the default of the package, not "no limit".
 type Limits struct {
 	// MaxTotalBytes is the largest sum of the sizes of all files. The
 	// default is 32 GiB.
@@ -213,8 +213,8 @@ func (e *ArchiveError) Error() string {
 //   - has the path of another entry when letter case is ignored;
 //   - holds more or fewer bytes than the archive states.
 //
-// These rules are those of Windows. They hold on every system, because the
-// archives are made for Windows.
+// These rules are conservative on every system. They reject names that
+// Windows or another system could interpret as a path or a device.
 //
 // The limits are checked against the sizes that the archive states, before
 // anything is written. Then every byte that is written is counted, and an
@@ -259,7 +259,16 @@ func (c *Client) ExtractZip(ctx context.Context, zipPath, destDir string, limits
 // go into a work folder beside destDir, which gets the name destDir only
 // after the last entry. total is the sum of the sizes of the planned files.
 // A failure leaves nothing at destDir and removes the work folder.
-func (c *Client) writeArchive(ctx context.Context, destDir string, plans []entryPlan, total uint64) (err error) {
+func (c *Client) writeArchive(ctx context.Context, destDir string, plans []entryPlan, total uint64) error {
+	return c.writeArchiveStream(destDir, total, func(root *os.Root) error {
+		return writeEntries(ctx, root, plans)
+	})
+}
+
+// writeArchiveStream writes entries into a new folder and gives that folder
+// its final name only after every entry succeeds. The callback writes through
+// root, which keeps every path inside the new folder.
+func (c *Client) writeArchiveStream(destDir string, total uint64, write func(*os.Root) error) (err error) {
 	destDir = filepath.Clean(destDir)
 	unlock, err := c.lockAcross(destDir+unpackLockSuffix, ErrUnpackRunning)
 	if err != nil {
@@ -287,8 +296,17 @@ func (c *Client) writeArchive(ctx context.Context, destDir string, plans []entry
 		}
 	}()
 
-	if err = writeEntries(ctx, work, plans); err != nil {
-		return err
+	root, err := os.OpenRoot(work)
+	if err != nil {
+		return fmt.Errorf("open the folder for the archive: %w", err)
+	}
+	writeErr := write(root)
+	closeErr := root.Close()
+	if writeErr != nil {
+		return writeErr
+	}
+	if closeErr != nil {
+		return fmt.Errorf("close the folder for the archive: %w", closeErr)
 	}
 	if runtime.GOOS != "windows" {
 		// os.MkdirTemp makes a folder that only its owner can enter.
@@ -401,18 +419,18 @@ func (c *Client) ExtractZipFiles(ctx context.Context, zipPath, destDir string, f
 	chosen := make([]entryPlan, 0, len(files))
 	var total uint64
 	for _, f := range files {
-		i := slices.IndexFunc(plans, func(p entryPlan) bool { return !p.dir && p.file.Name == f.Entry })
+		i := slices.IndexFunc(plans, func(p entryPlan) bool { return !p.dir && p.name == f.Entry })
 		if i < 0 {
 			return &MissingEntryError{Entry: f.Entry}
 		}
 		plan := plans[i]
 		// planEntries held the stated size to MaxFileBytes, so it fits an int64.
-		if f.Size > 0 && plan.file.UncompressedSize64 != uint64(f.Size) {
-			return &EntrySizeError{Entry: f.Entry, Want: f.Size, Got: int64(plan.file.UncompressedSize64)}
+		if f.Size > 0 && plan.size != uint64(f.Size) {
+			return &EntrySizeError{Entry: f.Entry, Want: f.Size, Got: int64(plan.size)}
 		}
 		plan.path = f.Name
 		chosen = append(chosen, plan)
-		total += plan.file.UncompressedSize64
+		total += plan.size
 	}
 	return c.writeArchive(ctx, destDir, chosen, total)
 }
@@ -470,7 +488,10 @@ func openArchive(file io.ReaderAt, size int64, limits Limits) (*zip.Reader, erro
 
 // entryPlan is one entry that passed every check and can be written.
 type entryPlan struct {
-	file *zip.File
+	name string
+	mode fs.FileMode
+	size uint64
+	open func() (io.ReadCloser, error)
 	// path is the checked name with the separators of this system.
 	path string
 	dir  bool
@@ -547,7 +568,10 @@ func planEntries(files []*zip.File, archiveSize int64, limits Limits) (plans []e
 				return nil, 0, &ArchiveError{Reason: ReasonTotalTooLarge}
 			}
 		}
-		plans = append(plans, entryPlan{file: file, path: filepath.Join(parts...), dir: dir})
+		plans = append(plans, entryPlan{
+			name: file.Name, mode: file.Mode(), size: file.UncompressedSize64, open: file.Open,
+			path: filepath.Join(parts...), dir: dir,
+		})
 	}
 	// The size of the archive file is a fact. The packed sizes in its
 	// directory are claims, and entries can share their data.
@@ -558,18 +582,7 @@ func planEntries(files []*zip.File, archiveSize int64, limits Limits) (plans []e
 }
 
 // writeEntries writes the entries into the folder dir.
-func writeEntries(ctx context.Context, dir string, plans []entryPlan) error {
-	// The root refuses every path that leaves dir, also through a link. No
-	// such path passes the name check, so this is a second lock on the
-	// same door.
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return fmt.Errorf("open the folder for the archive: %w", err)
-	}
-	// The root holds the folder open. Close it before the caller renames
-	// the folder.
-	defer root.Close()
-
+func writeEntries(ctx context.Context, root *os.Root, plans []entryPlan) error {
 	buf := make([]byte, copyBuffer)
 	for _, plan := range plans {
 		if err := ctx.Err(); err != nil {
@@ -581,7 +594,7 @@ func writeEntries(ctx context.Context, dir string, plans []entryPlan) error {
 		}
 		if folder != "." {
 			if err := root.MkdirAll(folder, 0o755); err != nil {
-				return fmt.Errorf("unpack the archive entry %q: %w", plan.file.Name, err)
+				return fmt.Errorf("unpack the archive entry %q: %w", plan.name, err)
 			}
 		}
 		if plan.dir {
@@ -590,10 +603,10 @@ func writeEntries(ctx context.Context, dir string, plans []entryPlan) error {
 		if err := writeEntry(ctx, root, plan, buf); err != nil {
 			var refused *ArchiveError
 			if errors.As(err, &refused) {
-				refused.Entry = plan.file.Name
+				refused.Entry = plan.name
 				return refused
 			}
-			return fmt.Errorf("unpack the archive entry %q: %w", plan.file.Name, err)
+			return fmt.Errorf("unpack the archive entry %q: %w", plan.name, err)
 		}
 	}
 	return nil
@@ -601,15 +614,15 @@ func writeEntries(ctx context.Context, dir string, plans []entryPlan) error {
 
 // writeEntry writes one file.
 func writeEntry(ctx context.Context, root *os.Root, plan entryPlan, buf []byte) error {
-	perm := fs.FileMode(0o644)
-	if plan.file.Mode()&0o111 != 0 {
-		perm = 0o755
-	}
-	src, err := plan.file.Open()
+	src, err := plan.open()
 	if err != nil {
 		return err
 	}
 	defer src.Close()
+	perm := fs.FileMode(0o644)
+	if plan.mode&0o111 != 0 {
+		perm = 0o755
+	}
 	// O_EXCL: two entries never write one file. The name check finds the
 	// collisions that show in the names. This finds the ones that only the
 	// file system knows, such as the short names of Windows.
@@ -617,7 +630,7 @@ func writeEntry(ctx context.Context, root *os.Root, plan entryPlan, buf []byte) 
 	if err != nil {
 		return err
 	}
-	err = copyEntry(ctx, dst, src, int64(plan.file.UncompressedSize64), buf)
+	err = copyEntry(ctx, dst, src, int64(plan.size), buf)
 	if err == nil {
 		// The folder gets its final name right after the last entry. A
 		// power cut must not leave a file there with a size and no bytes.

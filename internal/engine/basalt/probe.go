@@ -36,6 +36,20 @@ const (
 // and that the engine needs at its first matrix product (FN-32).
 func cublasLibraries() []string { return []string{"cublas64_13.dll", "cublasLt64_13.dll"} }
 
+func pythonExecutable(root, goos string) string {
+	if goos == "linux" {
+		return filepath.Join(root, ".venv", "bin", "python")
+	}
+	return filepath.Join(root, ".venv", "Scripts", "python.exe")
+}
+
+func visionExecutable(goos string) string {
+	if goos == "linux" {
+		return "basalt-vision"
+	}
+	return "basalt-vision.exe"
+}
+
 // versionPattern is the text of a version: three numbers, an optional "v" in
 // front, and an optional suffix that a fork may add. The whole answer is one
 // line.
@@ -49,15 +63,16 @@ var versionPattern = regexp.MustCompile(`^v?\d+\.\d+\.\d+(?:[-+.][0-9A-Za-z.+-]{
 // "doctor" or "config check", and never runs Python.
 //
 // A copy that cannot serve is broken: its launcher does not answer, or it has
-// no Python environment, or a cuBLAS library is missing. The launcher would
-// start, and the server or the first load would fail. A copy that can serve
-// with a part missing is degraded: the vision sidecar is optional, because
-// "vision dynamic" encodes inside the engine.
+// no Python environment. On Windows, a missing cuBLAS library also makes the
+// copy broken. Linux leaves that check to Basalt's doctor, which knows the
+// system loader. A copy that can serve with a part missing is degraded: the
+// vision sidecar is optional, because "vision dynamic" encodes inside the
+// engine.
 func (a *Adapter) Probe(ctx context.Context, dir string) (engine.Installation, error) {
 	root, exe, ok := a.findRoot(dir)
 	if !ok {
 		return engine.Installation{}, engine.NewError(engine.CodeNotAnInstall, "",
-			"the folder holds no copy of Basalt: there is no bin\\%s in it", ExecutableName)
+			"the folder holds no copy of Basalt: there is no %s in it", filepath.Join("bin", a.executableName()))
 	}
 	inst := engine.Installation{Engine: engine.Basalt, Root: root, Executable: exe, Health: engine.HealthOK}
 
@@ -75,16 +90,19 @@ func (a *Adapter) Probe(ctx context.Context, dir string) (engine.Installation, e
 	if problem != nil {
 		broken = append(broken, *problem)
 	}
-	if !a.isFile(filepath.Join(root, ".venv", "Scripts", "python.exe")) {
+	if !a.isFile(pythonExecutable(root, a.goos)) {
 		broken = append(broken, engine.Problem{Code: ProblemPythonMissing, Message: "The Python environment of this copy is missing. " +
 			"Run \"uv sync --locked\" in the install folder, or let Spork repair the install."})
 	}
-	for _, lib := range a.missingLibraries(filepath.Dir(exe), envValue(env, "PATH")) {
-		broken = append(broken, engine.Problem{Code: ProblemCublasMissing, Message: "The library " + lib + " is not beside basalt.exe and not in a folder of the search path. " +
-			"Copy the cuBLAS 13 libraries for Windows on Arm next to basalt.exe, or let Spork repair the install."})
+	if a.goos == "windows" {
+		for _, lib := range a.missingLibraries(filepath.Dir(exe), envValue(env, "PATH")) {
+			broken = append(broken, engine.Problem{Code: ProblemCublasMissing, Message: "The library " + lib + " is not beside basalt.exe and not in a folder of the search path. " +
+				"Copy the cuBLAS 13 libraries for Windows on Arm next to basalt.exe, or let Spork repair the install."})
+		}
 	}
-	if !a.isFile(filepath.Join(filepath.Dir(exe), "basalt-vision.exe")) {
-		degraded = append(degraded, engine.Problem{Code: ProblemVisionMissing, Message: "basalt-vision.exe is missing from the bin folder. " +
+	vision := visionExecutable(a.goos)
+	if !a.isFile(filepath.Join(filepath.Dir(exe), vision)) {
+		degraded = append(degraded, engine.Problem{Code: ProblemVisionMissing, Message: vision + " is missing from the bin folder. " +
 			"Models still serve, and images work with \"vision dynamic\" only."})
 	}
 
@@ -108,17 +126,19 @@ func (a *Adapter) findRoot(dir string) (root, exe string, ok bool) {
 	if !filepath.IsAbs(dir) {
 		return "", "", false
 	}
-	if a.isFile(filepath.Join(dir, "bin", ExecutableName)) {
-		return dir, filepath.Join(dir, "bin", ExecutableName), true
+	name := a.executableName()
+	if a.isFile(filepath.Join(dir, "bin", name)) {
+		return dir, filepath.Join(dir, "bin", name), true
 	}
-	if strings.EqualFold(filepath.Base(dir), "bin") && a.isFile(filepath.Join(dir, ExecutableName)) {
-		return filepath.Dir(dir), filepath.Join(dir, ExecutableName), true
+	if strings.EqualFold(filepath.Base(dir), "bin") && a.isFile(filepath.Join(dir, name)) {
+		return filepath.Dir(dir), filepath.Join(dir, name), true
 	}
 	return "", "", false
 }
 
 // readVersion runs "basalt --version" and returns the version, or a problem.
 func (a *Adapter) readVersion(ctx context.Context, exe, root string, env []string) (string, *engine.Problem) {
+	program := filepath.Base(exe)
 	res, err := a.runner.Run(ctx, Command{
 		Path: exe, Args: []string{"--version"}, Dir: root, Env: env,
 		Timeout: versionTimeout, MaxOutput: 4 << 10,
@@ -127,13 +147,13 @@ func (a *Adapter) readVersion(ctx context.Context, exe, root string, env []strin
 	case ctx.Err() != nil:
 		return "", nil
 	case errors.Is(err, ErrTimeout):
-		return "", &engine.Problem{Code: ProblemNoAnswer, Message: "basalt.exe did not answer \"--version\" in time. " +
+		return "", &engine.Problem{Code: ProblemNoAnswer, Message: program + " did not answer \"--version\" in time. " +
 			"Run it by hand to see why, or reinstall the engine."}
 	case err != nil:
-		return "", &engine.Problem{Code: ProblemNotRunning, Message: "basalt.exe does not start. " +
+		return "", &engine.Problem{Code: ProblemNotRunning, Message: program + " does not start. " +
 			"The file may be damaged, or it may be built for another processor. Reinstall the engine."}
 	case res.ExitCode != 0:
-		return "", &engine.Problem{Code: ProblemExit, Message: "basalt.exe ended with an error when asked for its version. " +
+		return "", &engine.Problem{Code: ProblemExit, Message: program + " ended with an error when asked for its version. " +
 			"Run it by hand to see why, or reinstall the engine."}
 	}
 	answer := res.Stdout
@@ -142,7 +162,7 @@ func (a *Adapter) readVersion(ctx context.Context, exe, root string, env []strin
 	}
 	version := strings.TrimSpace(string(answer))
 	if !versionPattern.MatchString(version) {
-		return "", &engine.Problem{Code: ProblemVersion, Message: "basalt.exe answered \"--version\" with text that is not a version, so it may not be Basalt. " +
+		return "", &engine.Problem{Code: ProblemVersion, Message: program + " answered \"--version\" with text that is not a version, so it may not be Basalt. " +
 			"Check the install folder, or reinstall the engine."}
 	}
 	return version, nil

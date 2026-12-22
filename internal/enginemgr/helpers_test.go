@@ -1,8 +1,10 @@
 package enginemgr
 
 import (
+	"archive/tar"
 	"archive/zip"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -97,6 +99,41 @@ func zipOf(t *testing.T, files map[string]string) []byte {
 		}
 	}
 	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+// tarOf returns a gzip-compressed tar archive of the files, in name order.
+func tarOf(t *testing.T, files map[string]string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	compressed := gzip.NewWriter(&buf)
+	writer := tar.NewWriter(compressed)
+	names := make([]string, 0, len(files))
+	for name := range files {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		mode := int64(0o644)
+		if strings.HasSuffix(name, "/basalt") || strings.HasSuffix(name, "/basalt-vision") || name == "uv" || strings.HasSuffix(name, "/uv") {
+			mode = 0o755
+		}
+		header := &tar.Header{Name: name, Mode: mode, Size: int64(len(files[name])), Typeflag: tar.TypeReg}
+		if err := writer.WriteHeader(header); err != nil {
+			t.Fatal(err)
+		}
+		if len(files[name]) > 0 {
+			if _, err := writer.Write([]byte(files[name])); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := compressed.Close(); err != nil {
 		t.Fatal(err)
 	}
 	return buf.Bytes()
@@ -241,12 +278,16 @@ func (r *fakeRunner) Run(ctx context.Context, c Command) (RunResult, error) {
 	switch c.Args[0] {
 	case "sync":
 		if r.syncExit == 0 {
-			path := filepath.Join(c.Dir, ".venv", "Scripts", "python.exe")
-			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-				return RunResult{}, err
-			}
-			if err := os.WriteFile(path, []byte("invented python"), 0o755); err != nil {
-				return RunResult{}, err
+			for _, path := range []string{
+				filepath.Join(c.Dir, ".venv", "Scripts", "python.exe"),
+				filepath.Join(c.Dir, ".venv", "bin", "python"),
+			} {
+				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+					return RunResult{}, err
+				}
+				if err := os.WriteFile(path, []byte("invented python"), 0o755); err != nil {
+					return RunResult{}, err
+				}
 			}
 		}
 		return RunResult{ExitCode: r.syncExit, Tail: []string{"Resolved 12 packages", "Installed 12 packages"}}, nil
@@ -352,7 +393,7 @@ func newFixture(t *testing.T) *fixture {
 	online := fetch.New(fopts)
 	fopts.Offline = true
 	cached := fetch.New(fopts)
-	adapter := basalt.New(basalt.Options{Runner: versionRunner{version: testVersion}, Environ: func() []string { return nil }})
+	adapter := basalt.New(basalt.Options{GOOS: "windows", Runner: versionRunner{version: testVersion}, Environ: func() []string { return nil }})
 	spec := basalt.InstallSpec{
 		Feed:         fetch.Feed{BaseURL: fx.srv.URL, Owner: testOwner, Repo: testRepo},
 		DownloadBase: fx.srv.URL + "/download",
