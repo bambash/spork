@@ -123,7 +123,7 @@ export function PopupStack({ popups, latest, onClose, onExpire, onOpenList }: Po
   return (
     <>
       {popups.length > 0 ? (
-        <section aria-label={t("notify.region")} className={styles.region} onKeyDown={onKeyDown}>
+        <section aria-label={t("notify.region")} className={styles.region} data-popups="" onKeyDown={onKeyDown}>
           <ol role="list" className={styles.stack}>
             {popups.map((entry) => (
               <li key={entry.id}>

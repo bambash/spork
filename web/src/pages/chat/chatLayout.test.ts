@@ -98,6 +98,13 @@ describe("chat layout style sheets", () => {
     expect(panel).not.toMatch(/box-shadow/);
   });
 
+  test("on this page the newest popup sits under the masthead, so none covers the message box", () => {
+    const region = ruleOf(chatCss, "main:has(.page) ~ [data-popups]");
+    expect(region).toMatch(/top:\s*calc\(var\(--pass-height\)/);
+    expect(region).toMatch(/bottom:\s*auto;/);
+    expect(ruleOf(chatCss, "main:has(.page) ~ [data-popups] li:not(:first-child)")).toMatch(/display:\s*none;/);
+  });
+
   test("the actions show on focus, and always on a touch screen", () => {
     const text = withoutComments(exchangeCss);
     expect(text).toMatch(/\.actions:focus-within\s*,?[^{]*\{/);

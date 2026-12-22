@@ -11,6 +11,18 @@ main:has(.page) > div:has(.page) {
   grid-template-rows: auto 1fr;
 }
 
+/* The newest popup sits under the masthead on this page: at the bottom of the
+   window it covers the message box. The others stay in the list of the bell,
+   as in a narrow window. */
+main:has(.page) ~ [data-popups] {
+  top: calc(var(--pass-height) + var(--line-strong) + var(--line) + var(--space-2));
+  bottom: auto;
+}
+
+main:has(.page) ~ [data-popups] li:not(:first-child) {
+  display: none;
+}
+
 /* The page column. The page sets the width of the masthead; the column keeps
    the measure of a reading line and centers in the page. */
 .chat {
