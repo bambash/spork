@@ -341,7 +341,7 @@ func (g *Gateway) serveProxy(w http.ResponseWriter, r *http.Request, c *call, ro
 		// A swap is about to stop this instance.
 		p, retiring = &swapping, true
 	}
-	if g.demand == nil || !g.demand.enabled || !named {
+	if g.demand == nil || !named {
 		refuse(w, r, c, *p)
 		return
 	}
@@ -352,8 +352,14 @@ func (g *Gateway) serveProxy(w http.ResponseWriter, r *http.Request, c *call, ro
 	}
 	// A draft is refused before the load checks, the scope check, a failed
 	// load record and any swap, so a request for it stops and starts nothing.
+	// The answer is the same with load on demand off: no load makes a draft
+	// answer alone.
 	if m.Draft {
 		refuse(w, r, c, draftRefusal)
+		return
+	}
+	if !g.demand.enabled {
+		refuse(w, r, c, *p)
 		return
 	}
 	// A model of an engine that does not load on demand is never loaded
