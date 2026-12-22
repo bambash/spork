@@ -313,6 +313,9 @@ func (k *checker) measurement(path string, m *apitypes.CatalogMeasurement, forma
 	if m.EngineVersion != "" && (len(m.EngineVersion) > maxEngineVersionBytes || !versionPattern.MatchString(m.EngineVersion)) {
 		k.fail(path+".engine_version", "%q is not the version of an engine", m.EngineVersion)
 	}
+	if m.MemoryKind != apitypes.MachineMemoryUnified && m.MemoryKind != apitypes.MachineMemoryDiscrete {
+		k.fail(path+".memory_kind", "%q is not %q or %q", m.MemoryKind, apitypes.MachineMemoryUnified, apitypes.MachineMemoryDiscrete)
+	}
 	k.provenance(path+".provenance", m.Provenance)
 	if len(m.Speeds) == 0 || len(m.Speeds) > maxSpeeds {
 		k.fail(path+".speeds", "has %d entries, want 1 to %d", len(m.Speeds), maxSpeeds)

@@ -114,8 +114,8 @@ type CatalogMemory struct {
 // CatalogMeasurement is one set of speeds of a variant, measured on one
 // machine with one engine.
 type CatalogMeasurement struct {
-	// Device is the product name of the machine that the speeds were
-	// measured on.
+	// Device names the machine that the speeds were measured on, in words that
+	// a reader understands, such as its product name or its setup.
 	Device string `json:"device"`
 	// Engine is the ID of the engine that served the variant. It serves the
 	// format of the variant.
@@ -123,6 +123,10 @@ type CatalogMeasurement struct {
 	// EngineVersion is the version of the engine, or empty when it was not
 	// recorded.
 	EngineVersion string `json:"engine_version"`
+	// MemoryKind says whether the GPU of the machine shares its memory with
+	// the CPU: MachineMemoryUnified or MachineMemoryDiscrete. Setup shows a
+	// speed of the kind that the machine of the reader has.
+	MemoryKind MachineMemoryKind `json:"memory_kind"`
 	// Provenance is the source of the speeds.
 	Provenance CatalogProvenance `json:"provenance"`
 	// Speeds are the speeds, 1 to 8, at most one for each workload.

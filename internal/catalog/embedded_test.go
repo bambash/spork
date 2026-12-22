@@ -116,6 +116,9 @@ func TestEmbeddedSpeedsNameTheMachineAndTheEngine(t *testing.T) {
 				if m.Device == "" || m.Engine != v.Engine {
 					t.Errorf("variant %s: measurement %+v names no device or another engine", v.ID, m)
 				}
+				if m.MemoryKind != apitypes.MachineMemoryUnified && m.MemoryKind != apitypes.MachineMemoryDiscrete {
+					t.Errorf("variant %s: measurement %+v names no kind of memory", v.ID, m)
+				}
 			}
 		}
 	}

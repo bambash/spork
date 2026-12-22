@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "version": 4,
+  "version": 5,
   "families": [
     {
       "id": "qwen4-35b-a3b",
@@ -31,12 +31,23 @@
               "device": "ASUS ProArt P16 (H7607BA)",
               "engine": "basalt",
               "engine_version": "0.8.0",
+              "memory_kind": "unified",
               "provenance": { "field_note": "", "source": "Field notes: Reference speeds" },
               "speeds": [
                 { "workload": "conversation", "tokens_per_second": 124, "tokens_per_second_high": 0 },
                 { "workload": "structured", "tokens_per_second": 297, "tokens_per_second_high": 0 },
                 { "workload": "prose", "tokens_per_second": 94, "tokens_per_second_high": 0 },
                 { "workload": "prompt", "tokens_per_second": 6300, "tokens_per_second_high": 7400 }
+              ]
+            },
+            {
+              "device": "a WSL2 machine with an RTX 5080",
+              "engine": "basalt",
+              "engine_version": "0.10.0",
+              "memory_kind": "discrete",
+              "provenance": { "field_note": "FN-85", "source": "" },
+              "speeds": [
+                { "workload": "conversation", "tokens_per_second": 239, "tokens_per_second_high": 244 }
               ]
             }
           ],
@@ -66,6 +77,7 @@
               "device": "ASUS ProArt P16 (H7607BA)",
               "engine": "basalt",
               "engine_version": "0.8.0",
+              "memory_kind": "unified",
               "provenance": { "field_note": "", "source": "Field notes: Reference speeds" },
               "speeds": [
                 { "workload": "conversation", "tokens_per_second": 98, "tokens_per_second_high": 0 },
@@ -190,6 +202,7 @@
               "device": "ASUS ProArt P16 (H7607BA)",
               "engine": "basalt",
               "engine_version": "0.8.0",
+              "memory_kind": "unified",
               "provenance": { "field_note": "", "source": "Field notes: Reference speeds" },
               "speeds": [
                 { "workload": "conversation", "tokens_per_second": 25, "tokens_per_second_high": 0 },
