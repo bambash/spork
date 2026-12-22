@@ -13,7 +13,7 @@ import { Spinner } from "../../ui/Spinner";
 import { Table, TBody, TD, TH, THead, TR } from "../../ui/Table";
 import { isNotAvailable, useFleet } from "../serve/fleet";
 import { messageOf } from "../serve/Serve";
-import { CatalogFit, type CatalogFitState } from "./CardFit";
+import { CardFit, type CatalogFitState } from "./CardFit";
 import { FIT_FEATURE, loadedKey, useCatalogFit } from "./catalogFit";
 import {
   CATALOG_FEATURE,
@@ -55,11 +55,11 @@ interface CardContext {
 export function CatalogView({
   noMainFolder = false,
   folderPending = false,
-  engineWorking = false,
+  engineWorking,
 }: {
   readonly noMainFolder?: boolean | undefined;
   readonly folderPending?: boolean | undefined;
-  /** An engine is working, so the memory fit can be checked. */
+  /** True when an engine is working, false when none is, and undefined while the engines are read. */
   readonly engineWorking?: boolean | undefined;
 }) {
   const t = useT();
@@ -71,9 +71,12 @@ export function CatalogView({
   const list = useHubDownloads(downloads);
   const fleet = useFleet();
   const loaded = loadedKey(fleet.data?.instances ?? []);
-  const fitOn = enabled && features.includes(FIT_FEATURE) && engineWorking;
-  // The wait for the fleet means one read of the labels at the open, not two.
-  const fit = useCatalogFit(fitOn && !fleet.isPending, loaded);
+  const fitFeature = enabled && features.includes(FIT_FEATURE);
+  // Until the engines and the fleet are read, each card with a download shows its section as checking.
+  // The labels are read only once both are known, so the open does not read twice.
+  const waiting = fitFeature && (engineWorking === undefined || fleet.isPending);
+  const working = engineWorking === true;
+  const fit = useCatalogFit(fitFeature && working && !fleet.isPending, loaded, true);
 
   if (!enabled || (catalog.isError && isNotAvailable(catalog.error))) {
     return null;
@@ -96,7 +99,13 @@ export function CatalogView({
       </Notice>
     );
   } else {
-    const fitState: CatalogFitState | null = fitOn ? { list: fit.data, checking: fit.isLoading, loaded } : null;
+    // No section when the feature is off, or when no engine works. A failed list leaves no section either.
+    let fitState: CatalogFitState | null = null;
+    if (waiting) {
+      fitState = { list: undefined, checking: true, reading: true, loaded };
+    } else if (fitFeature && working) {
+      fitState = { list: fit.data, checking: fit.isLoading, reading: fit.isFetching, loaded };
+    }
     const context: CardContext = { downloads, list: list.data, noMainFolder, folderPending, fit: fitState };
     body = (
       <>
@@ -169,7 +178,7 @@ function Variant({ family, variant, context }: VariantProps) {
           {variant.note_provenance === null ? null : <Source text={sourceText(t, variant.note_provenance)} />}
         </p>
       )}
-      <CatalogFit variant={variant} fit={context.fit} />
+      <CardFit variant={variant} fit={context.fit} />
       {variant.measurements.length === 0 ? null : (
         <Disclosure label={t("catalog.speeds.title")}>
           <Speeds

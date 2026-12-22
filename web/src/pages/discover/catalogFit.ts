@@ -26,8 +26,11 @@ const CATALOG_ANSWER_KEY = "catalog.fit.model";
 const SETTLING_ANSWERS = 6;
 
 /**
- * The key of the instances that hold an engine. It changes when a load starts
- * and when it ends, so a read of the labels follows the machine.
+ * The key of the instances that are active. It changes when an instance becomes
+ * active and when it stops being active, so the labels are read again when a
+ * model starts to load and when one is unloaded. The reading that the labels
+ * use is the one from before the load, so a read at the end of a load can give
+ * the same labels. That read costs one request and changes nothing.
  */
 export function loadedKey(instances: readonly Instance[]): string {
   return instances
@@ -38,16 +41,19 @@ export function loadedKey(instances: readonly Instance[]): string {
 
 /**
  * Reads GET /api/v1/catalog/fit while signed in and enabled. loaded is part of
- * the key, so the page asks again when a load starts or ends. A daemon without
- * the route gives an error, and the page shows no label.
+ * the key, so the page asks again when the active instances change. A daemon
+ * without the route gives an error, and the page shows no label. keepShown
+ * keeps the list of the earlier key on screen until the new list answers. The
+ * cards use it, so an open section keeps its height. Setup does not use it.
  */
-export function useCatalogFit(enabled: boolean, loaded: string): UseQueryResult<FitListResponse> {
+export function useCatalogFit(enabled: boolean, loaded: string, keepShown: boolean): UseQueryResult<FitListResponse> {
   const client = useApiClient();
   const state = useSessionState();
   return useQuery({
     queryKey: [CATALOG_FIT_KEY, loaded],
     queryFn: ({ signal }) => client.request<FitListResponse>("GET", "/catalog/fit", { signal }),
     enabled: state.kind === "signedIn" && enabled,
+    ...(keepShown ? { placeholderData: keepPreviousData } : {}),
     staleTime: Number.POSITIVE_INFINITY,
     // A kept answer of an earlier load would show again when the key returns.
     gcTime: 0,

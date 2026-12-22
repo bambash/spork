@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 
-import type { CatalogVariant, FitListResponse } from "../../api/types.gen";
+import type { CatalogVariant, FitAnswer, FitListResponse } from "../../api/types.gen";
 import { useT } from "../../strings";
 import { Status } from "../../ui/Badge";
 import { Disclosure } from "../../ui/Disclosure";
@@ -11,44 +11,60 @@ import { messageOf } from "../serve/messages";
 import { catalogFitReason, useCatalogFitAnswer } from "./catalogFit";
 import styles from "./Discover.module.css";
 
-/** What the cards of the catalog know about the fit of the memory. */
+/** What the cards know about the fit of the memory. */
 export interface CatalogFitState {
-  /** The list of labels, or undefined while it is not read or cannot be read. */
+  /** The list of labels. While a read runs, it is the list of the earlier key. Undefined before the first answer. */
   readonly list: FitListResponse | undefined;
-  /** The list is being read for the first time. */
+  /** The section waits for the list: the engines or the fleet are not read yet, or the list is read for the first time. */
   readonly checking: boolean;
-  /** The key of the instances that hold an engine. A change asks for new numbers. */
+  /** A read of the list or of the engines is under way. The label reads Checking… meanwhile. */
+  readonly reading: boolean;
+  /** The key of the instances that are active. A change asks for new numbers. */
   readonly loaded: string;
 }
 
-/** The label of a card, in the words of the Models page. A label the page does not know, or none, reads as not known. */
+/**
+ * The label of a card, in the words of the Models page. A label the page does not
+ * know, or none, reads as not known. All label words share one size and weight;
+ * the icon of a status carries the difference.
+ */
 export function FitWord({ label }: { readonly label: string | null }) {
   const t = useT();
   const word = labelWord(t, label ?? "");
   switch (label) {
     case "tight":
-      return <Status tone="caution">{word}</Status>;
+      return (
+        <Status tone="caution" className={styles.fitWord}>
+          {word}
+        </Status>
+      );
     case "will_not_fit":
-      return <Status tone="failure">{word}</Status>;
+      return (
+        <Status tone="failure" className={styles.fitWord}>
+          {word}
+        </Status>
+      );
     default:
-      return <span className={styles.quiet}>{word}</span>;
+      return <span className={styles.fitWord}>{word}</span>;
   }
 }
 
 /**
- * The memory fit of one catalog variant: a closed section whose button shows
- * the label. One press opens the numbers, which are read then. The section
- * shows nothing when the page has no list, when the variant has no download
- * source, or when the list does not have the variant and says it is truncated.
- * The label never changes the Download button.
+ * The memory fit of one catalog variant: a closed section whose button shows the
+ * label of the current list. One press opens the numbers, which are read then.
+ * The label never comes from the numbers. While a read runs, an open section
+ * keeps the numbers of the earlier key, so its height stays. The section shows
+ * nothing when the page has no list, when the variant has no download source,
+ * or when a truncated list has no entry for the variant.
  */
-export function CatalogFit({ variant, fit }: { readonly variant: CatalogVariant; readonly fit: CatalogFitState | null }) {
+export function CardFit({ variant, fit }: { readonly variant: CatalogVariant; readonly fit: CatalogFitState | null }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const list = fit?.list;
   const entry = list?.models.find((item) => item.model === variant.id);
-  const hasLabel = entry !== undefined && entry.label !== null;
-  const answer = useCatalogFitAnswer(variant.id, open && hasLabel, fit?.loaded ?? "");
+  const label = entry?.label ?? null;
+  const reason = entry?.unavailable ?? null;
+  const answer = useCatalogFitAnswer(variant.id, open && label !== null, fit?.loaded ?? "");
 
   if (fit === null || variant.download === null) {
     return null;
@@ -60,15 +76,21 @@ export function CatalogFit({ variant, fit }: { readonly variant: CatalogVariant;
     return null;
   }
 
-  // The numbers of this variant, once they are read. They decide the label while they are on show.
-  const shown = answer.data?.model === variant.id ? answer.data : undefined;
-  const label = shown !== undefined ? (shown.verdict?.label ?? null) : (entry?.label ?? null);
-  const reason = shown !== undefined ? shown.unavailable : (entry?.unavailable ?? null);
-  // The check covers memory only. The disk limit of a download would read as room, so a passing disk limit is left out.
-  const limits = shown?.verdict?.limits.filter((item) => item.code !== "disk" || item.status !== "pass");
+  // The numbers show only for a label of the list. An earlier answer shows only while a read is under way.
+  // A failed read shows no numbers.
+  const answerData: FitAnswer | undefined = answer.data?.model === variant.id ? answer.data : undefined;
+  const current = answerData !== undefined && (!answer.isPlaceholderData || fit.reading || answer.isFetching);
+  const shown = label !== null && !answer.isError && current ? answerData : undefined;
 
   const status: ReactNode =
-    list === undefined ? <span className={styles.quiet}>{t("serve.fit.checking")}</span> : <FitWord label={label} />;
+    list === undefined || fit.reading ? (
+      <span className={styles.fitWord}>{t("serve.fit.checking")}</span>
+    ) : (
+      <FitWord label={label} />
+    );
+
+  // The check covers memory only. The disk limit of a download would read as room, so a passing disk limit is left out.
+  const limits = shown?.verdict?.limits.filter((item) => item.code !== "disk" || item.status !== "pass");
 
   let body: ReactNode;
   if (list === undefined) {
