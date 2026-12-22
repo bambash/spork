@@ -635,6 +635,12 @@ export interface CatalogVariant {
    */
   download: CatalogDownload | null;
   /**
+   * Memory holds the facts that the fit check needs before the files are on
+   * the disk. It is null when the catalog does not know them: the variant
+   * then gets no fit label before a download.
+   */
+  memory: CatalogMemory | null;
+  /**
    * Measurements are the speeds that were measured, each on one machine
    * with one engine. At most 8.
    */
@@ -675,6 +681,46 @@ export interface CatalogDownload {
   /**
    * Provenance is the source of the claim that this choice is the
    * variant.
+   */
+  provenance: CatalogProvenance;
+}
+/**
+ * CatalogMemory holds the context length and the cache shape of a variant, as
+ * the library reads them from its files. A label before a download then agrees
+ * with the label after it.
+ */
+export interface CatalogMemory {
+  /**
+   * ContextTokens is the context length that the model states.
+   */
+  context_tokens: number /* int64 */;
+  /**
+   * Layers is the number of transformer layers.
+   */
+  layers: number /* int64 */;
+  /**
+   * KVLayers is the number of layers that keep a cache.
+   */
+  kv_layers: number /* int64 */;
+  /**
+   * KVHeads is the number of key and value heads.
+   */
+  kv_heads: number /* int64 */;
+  /**
+   * KeyDim is the size of one key head.
+   */
+  key_dim: number /* int64 */;
+  /**
+   * ValueDim is the size of one value head.
+   */
+  value_dim: number /* int64 */;
+  /**
+   * LatentDim is the size of the latent vector of a model with multi-head
+   * latent attention, or 0.
+   */
+  latent_dim: number /* int64 */;
+  /**
+   * Provenance is the source of the facts.
    */
   provenance: CatalogProvenance;
 }
@@ -3296,7 +3342,9 @@ export const FitPlanIgnoredGPUBusy: FitPlanUse = "ignored_gpu_busy";
 
 /**
  * FitListResponse is the answer of GET /api/v1/models/fit: one label for each
- * model of the library, in the order of GET /api/v1/models.
+ * model of the library, in the order of GET /api/v1/models. It is also the
+ * answer of GET /api/v1/catalog/fit, in the order of the catalog, with only the
+ * variants that have a download source and memory facts.
  */
 export interface FitListResponse {
   /**
@@ -3320,7 +3368,8 @@ export interface FitListResponse {
  */
 export interface FitListEntry {
   /**
-   * Model is the ID of the model.
+   * Model is the ID of the model, or of the catalog variant on the catalog
+   * route.
    */
   model: string;
   /**

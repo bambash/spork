@@ -279,6 +279,13 @@ export const table = {
   "setup.model.running": "You can leave this page. The download goes on in Spork.",
   "setup.model.line": "{name}. {details}",
   "setup.model.failed": "The download did not finish.",
+  // The fit of a pick before its download. The words of a label come from serve.fit.label.
+  "setup.model.fit.checking": "Checking whether this model fits.",
+  "setup.model.fit.fits": "{label}. Spork expects this model to load on this machine.",
+  "setup.model.fit.streams": "{label}. Part of the model is read from the disk, so replies are slower.",
+  "setup.model.fit.tight": "Memory is close to the limit for this model on this machine.",
+  "setup.model.fit.willNotFit": "Spork expects this model to fail to load. You can still download it.",
+  "setup.model.fit.settling": "Spork has no fresh memory reading yet, so it cannot say whether this model fits.",
   "setup.load.named": "Load {model}",
   "setup.load.choose": "Choose another model on Serve",
   "setup.load.noEngine": "Loading needs an engine.",

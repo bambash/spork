@@ -709,6 +709,8 @@ from the SSD, with the measured speed), **will not fit**. Each label shows its a
 Where the engine can plan a load itself (Basalt `--gpu-plan`), Spork uses the engine's
 answer when the GPU is free.
 
+`GET /api/v1/catalog/fit` rates the catalog variants before a download. It uses the machine reading, the proposed settings, and the rules of the library labels, and it treats the files as on the disk. The setup page compares the download size with the free space of the models disk by itself. The setup page shows the label, and a pick that will not fit is not the first pick while another one can be downloaded.
+
 ### 5.3 Catalog and rules
 
 Model knowledge is **data, not code**: a versioned catalog with a schema.
@@ -716,6 +718,7 @@ Model knowledge is **data, not code**: a versioned catalog with a schema.
 - An entry names a family, its variants, where to download them, the engine and recipe
   defaults, the memory facts, measured speeds, and the provenance of each claim
   (device, memory share, driver, engine version, date).
+- The memory facts of a variant are its context length and cache shape, as the metadata of its files states them. A variant without them gets no label before a download.
 - A rule matches on architecture, quantisation, engine and engine capabilities. It sets
   recipe values and gives the reason. Each rule says whether it was verified on hardware.
 - The catalog ships inside the binary. A newer signed copy can be fetched. A broken
@@ -1120,4 +1123,5 @@ edit old rows; supersede them.
 | D90 | 2026-12-21 | Adds to D75 and D85. The window of samples starts 6 seconds after the last instance ended, or 60 seconds back when that is later. A start that finds no usable sample within 16 seconds of that end keeps the reading from before the load of the ended instance. Without such a reading, as after a daemon restart, it keeps none, and the labels say `no_idle_reading`. With no instance, the kept reading is dropped 16 seconds after the last end. The commit charge of a Basalt load stays a soft term. | The memory of a pack of 55 GiB was free within 3 s of the stop (FN-21). The 6 s assume that the time grows with the size, up to a share of 96 GiB. A start does not wait for a sample, because a label must not hold up a load. A hard commit charge would refuse a pack larger than the share that loaded with a cap of 8 GiB (FN-46): with the 35.2 GiB charge of the idle machine, its sum passes the commit limit of 126.5 GiB. |
 | D91 | 2026-12-21 | Adds to D39. The state file keeps the boot ID of Linux with each instance. With an equal boot ID, the process ID and the start time prove the first process of an engine, whatever program it runs. With another boot ID, the process has ended, and Spork asks and stops nothing. With no boot ID, the program name must match as before. | `basalt serve` on Linux replaces itself with Python, so the program name changes while the process stays (FN-49). A start time on Linux counts from the start of the system, so it needs the boot ID to name one process. |
 | D92 | 2026-12-21 | Completes D82. Every secret file is written with `WriteSecretFile` or `WriteSecretJSON`. The guard test holds two lists: the functions that must use the named write, and the functions that write through `store` without it, each with its reason. The daemon removes the temporary files in the instance folders at its start, at any age. | A new write fails the build until somebody says whether it holds a secret. Only the fleet writes in an instance folder, and it does not run at that moment. |
+| D93 | 2026-12-21 | The fleet rates catalog variants before a download, on a route of its own. The call finds the copy of the engine when none is kept. | One set of rules gives the same label before and after a download. A new machine has no library model whose settings read would find the copy. |
 | D94 | 2026-12-21 | Adds to D83 and D84. The Doctor fix `home-private` makes the home folder private after a confirmation, and an undo puts the old access rights back. The journal of Doctor writes to an open home; `Ensure` still refuses it. | An open home refuses every start, and the daemon does not start, so the command line is the only way to fix it. The old rights are recorded before the change, so the undo can put them back exactly. A failed change puts them back at once. |

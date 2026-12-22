@@ -714,6 +714,7 @@ func TestNoAnswerOfAnyRouteSetsACookie(t *testing.T) {
 		request(http.MethodPost, "/api/v1/library/gguf-tern-9b-0a1b2c3d/delete", at, withBearer(s.token), withJSON(`{"token":"example-token"}`)),
 		request(http.MethodGet, "/api/v1/library/storage", at, withBearer(s.token)),
 		request(http.MethodGet, "/api/v1/catalog", at, withBearer(s.token)),
+		request(http.MethodGet, "/api/v1/catalog/fit", at, withBearer(s.token)),
 		request(http.MethodGet, "/api/v1/notifications", at, withBearer(s.token)),
 		request(http.MethodPost, "/api/v1/notifications/"+note.ID+"/read", at, withBearer(s.token)),
 		request(http.MethodPost, "/api/v1/notifications/read", at, withBearer(s.token)),

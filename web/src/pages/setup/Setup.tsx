@@ -20,7 +20,7 @@ import { attentionFindings, useDoctorReport } from "../doctor/report";
 import { sizeText } from "../../ui/format";
 import { Notice } from "../../ui/Notice";
 import { Spinner } from "../../ui/Spinner";
-import { isNotAvailable } from "../serve/fleet";
+import { isActive, isNotAvailable } from "../serve/fleet";
 import { messageOf } from "../serve/messages";
 import { ConnectStep } from "./steps/ConnectStep";
 import { EngineStep } from "./steps/EngineStep";
@@ -309,7 +309,14 @@ function CurrentStep({
     case "folder":
       return <FolderStep saved={facts.folders} />;
     case "model":
-      return <ModelStep engines={facts.engines} freeBytes={facts.freeBytes} features={features} />;
+      return (
+        <ModelStep
+          engines={facts.engines}
+          freeBytes={facts.freeBytes}
+          features={features}
+          modelActive={facts.instances.some(isActive)}
+        />
+      );
     case "load":
       return <LoadStep facts={facts} onDo={onDo} />;
     case "reply":

@@ -935,3 +935,214 @@ describe("the setup page: saved choices", () => {
     expect(Object.keys(window.sessionStorage)).toEqual(sessionKeys);
   });
 });
+
+/** The fit list of the catalog: one entry for each model ID. Invented values. */
+function catalogFitOf(...entries: FitListResponse["models"]): FitListResponse {
+  return { models: entries, truncated: false, basis: FitBasisCurrent };
+}
+
+/** A machine with Basalt working, no model, the catalog, the downloads and the fit feature. */
+function readyToDownload(list: FitListResponse | null): FakeDaemon {
+  const daemon = readyToLoad(["catalog", "downloads", "fit"]);
+  daemon.models = [];
+  daemon.catalog = basaltCatalog();
+  daemon.catalogFit = list;
+  return daemon;
+}
+
+describe("the setup page: the fit of a pick", () => {
+  const primary = /^Download Heron 7B/;
+
+  test.each<[string, FitListResponse["models"][number], string]>([
+    ["fits", { model: "heron-7b-q4-k-m", label: FitLabelFits, unavailable: null }, "Fits. Spork expects this model to load on this machine."],
+    [
+      "streams from disk",
+      { model: "heron-7b-q4-k-m", label: "streams_from_disk", unavailable: null },
+      "Streams from disk. Part of the model is read from the disk, so replies are slower.",
+    ],
+    ["tight", { model: "heron-7b-q4-k-m", label: FitLabelTight, unavailable: null }, "Memory is close to the limit for this model on this machine."],
+    [
+      "will not fit",
+      { model: "heron-7b-q4-k-m", label: FitLabelWillNotFit, unavailable: null },
+      "Spork expects this model to fail to load. You can still download it.",
+    ],
+  ])("the primary pick shows its %s line, and Download stays enabled", async (_name, entry, sentence) => {
+    await renderSetup(readyToDownload(catalogFitOf(entry)));
+    const model = stepOf("3. Download a model");
+    expect(await within(model).findByText(sentence)).toBeInTheDocument();
+    expect(within(model).getByRole("button", { name: primary })).toBeEnabled();
+  });
+
+  test("the words of a tight pick are Tight, in caution, before its line", async () => {
+    await renderSetup(readyToDownload(catalogFitOf({ model: "heron-7b-q4-k-m", label: FitLabelTight, unavailable: null })));
+    const model = stepOf("3. Download a model");
+    expect(await within(model).findByText("Tight")).toBeInTheDocument();
+    expect(within(model).getByText("Memory is close to the limit for this model on this machine.")).toBeInTheDocument();
+  });
+
+  test("a pick that will not fit yields the primary place to a pick that fits", async () => {
+    const user = userEvent.setup();
+    const daemon = readyToDownload(
+      catalogFitOf(
+        { model: "heron-7b-q4-k-m", label: FitLabelWillNotFit, unavailable: null },
+        { model: "heron-7b-q8", label: FitLabelFits, unavailable: null },
+      ),
+    );
+    const catalog = daemon.catalog;
+    const first = catalog.families[0]?.variants[0];
+    const family = catalog.families[0];
+    if (first === undefined || family === undefined) {
+      throw new Error("the catalog has no variant");
+    }
+    catalog.families.push({
+      ...family,
+      id: "heron-7b-q8-family",
+      variants: [{ ...first, id: "heron-7b-q8", quant: "Q8_0", download: first.download === null ? null : { ...first.download, choice: "gguf:heron-7b-Q8_0.gguf" } }],
+    });
+    await renderSetup(daemon);
+    const model = stepOf("3. Download a model");
+    expect(await within(model).findByRole("button", { name: /^Download Heron 7B Q8_0/ })).toBeEnabled();
+    await user.click(within(model).getByRole("button", { name: "Other models (1)" }));
+    expect(within(model).getByText("Will not fit")).toBeInTheDocument();
+    expect(within(model).getByRole("button", { name: /^Download Heron 7B Q4_K_M/ })).toBeEnabled();
+  });
+
+  test("one pick that will not fit shows Open Discover and Download, and Download starts the download", async () => {
+    const user = userEvent.setup();
+    const daemon = readyToDownload(catalogFitOf({ model: "heron-7b-q4-k-m", label: FitLabelWillNotFit, unavailable: null }));
+    await renderSetup(daemon);
+    const model = stepOf("3. Download a model");
+    expect(await within(model).findByRole("button", { name: "Open Discover" })).toBeInTheDocument();
+    await user.click(within(model).getByRole("button", { name: primary }));
+    await waitFor(() => expect(daemon.hubDownloads).toHaveLength(1));
+  });
+
+  test.each<[string, FitListResponse["models"][number], string]>([
+    ["a settling reading", { model: "heron-7b-q4-k-m", label: null, unavailable: "machine_settling" }, "Spork has no fresh memory reading yet, so it cannot say whether this model fits."],
+    [
+      "no idle reading",
+      { model: "heron-7b-q4-k-m", label: null, unavailable: "no_idle_reading" },
+      "Spork has no memory reading from before the running load. Unload the model to check another one.",
+    ],
+  ])("%s shows its sentence and no label", async (_name, entry, sentence) => {
+    await renderSetup(readyToDownload(catalogFitOf(entry)));
+    const model = stepOf("3. Download a model");
+    expect(await within(model).findByText(sentence)).toBeInTheDocument();
+    expect(model).not.toHaveTextContent(/Fits|Tight|Will not fit|Streams from disk/);
+  });
+
+  test.each<[string, FitListResponse | null, FitListResponse["models"][number] | null]>([
+    ["the route is missing", null, null],
+    ["an unknown label", null, { model: "heron-7b-q4-k-m", label: "mystery", unavailable: null }],
+    ["no copy of the engine is kept", null, { model: "heron-7b-q4-k-m", label: null, unavailable: "engine_not_checked" }],
+  ])("%s shows no fit words, no alert, and Download stays enabled", async (_name, list, entry) => {
+    await renderSetup(readyToDownload(entry === null ? list : catalogFitOf(entry)));
+    const model = stepOf("3. Download a model");
+    expect(await within(model).findByRole("button", { name: primary })).toBeEnabled();
+    expect(model).not.toHaveTextContent(/Fits|Tight|Will not fit|Streams from disk|cannot say whether|no memory reading/);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test("without the fit feature the page never reads the fit", async () => {
+    const daemon = readyToLoad(["catalog", "downloads"]);
+    daemon.models = [];
+    daemon.catalog = basaltCatalog();
+    daemon.catalogFit = catalogFitOf({ model: "heron-7b-q4-k-m", label: FitLabelFits, unavailable: null });
+    await renderSetup(daemon);
+    expect(await within(stepOf("3. Download a model")).findByRole("button", { name: primary })).toBeEnabled();
+    expect(daemon.catalogFitReads).toBe(0);
+  });
+});
+
+/** Two families of Heron 7B: Q4_K_M first, then Q8_0 in a second family. Invented values. */
+function twoFamilyCatalog(): Catalog {
+  const catalog = basaltCatalog();
+  const family = catalog.families[0];
+  const variant = family?.variants[0];
+  if (family === undefined || variant === undefined) {
+    throw new Error("the fake catalog has no variant");
+  }
+  catalog.families.push({
+    ...family,
+    id: "heron-7b-q8-family",
+    variants: [{ ...variant, id: "heron-7b-q8", quant: "Q8_0", download: variant.download === null ? null : { ...variant.download, choice: "gguf:heron-7b-Q8_0.gguf" } }],
+  });
+  return catalog;
+}
+
+describe("the setup page: the held primary pick", () => {
+  test("a press on Download under Other models keeps the primary pick first and the row in Other models", async () => {
+    const user = userEvent.setup();
+    const daemon = readyToDownload(
+      catalogFitOf(
+        { model: "heron-7b-q4-k-m", label: FitLabelWillNotFit, unavailable: null },
+        { model: "heron-7b-q8", label: FitLabelFits, unavailable: null },
+      ),
+    );
+    daemon.catalog = twoFamilyCatalog();
+    await renderSetup(daemon);
+    const model = stepOf("3. Download a model");
+    expect(await within(model).findByRole("button", { name: /^Download Heron 7B Q8_0/ })).toBeEnabled();
+    await user.click(within(model).getByRole("button", { name: "Other models (1)" }));
+    await user.click(within(model).getByRole("button", { name: /^Download Heron 7B Q4_K_M/ }));
+    await waitFor(() => expect(daemon.hubDownloads).toHaveLength(1));
+    // The first pick keeps its place, and the row that downloads stays in Other models.
+    expect(within(model).getByText(/^Heron 7B Q8_0/, { selector: "p" })).toBeInTheDocument();
+    // No second download starts while one runs, so the primary button waits disabled.
+    expect(within(model).getByRole("button", { name: /^Download Heron 7B Q8_0/ })).toBeDisabled();
+    expect(within(model).getByText(/^Heron 7B Q4_K_M/, { selector: "span" }).closest("li")).not.toBeNull();
+  });
+
+  test("a page opened while a download runs keeps that pick first when the labels arrive", async () => {
+    const daemon = readyToDownload(null);
+    daemon.catalog = twoFamilyCatalog();
+    daemon.hubDownloads = [
+      fakeDownload({
+        repo: fakeHubRepo.id,
+        commit: fakeHubRepo.commit,
+        choice: "gguf:heron-7b-Q8_0.gguf",
+        state: "queued",
+      }),
+    ];
+    const first = await renderSetup(daemon);
+    expect(await within(stepOf("3. Download a model")).findByText(/^Heron 7B Q8_0/, { selector: "p" })).toBeInTheDocument();
+    first.unmount();
+    current?.api.stop();
+    // The labels arrive on a new page: the first pick would win by label, but the running download holds its place.
+    daemon.catalogFit = catalogFitOf(
+      { model: "heron-7b-q4-k-m", label: FitLabelFits, unavailable: null },
+      { model: "heron-7b-q8", label: FitLabelWillNotFit, unavailable: null },
+    );
+    await renderSetup(daemon);
+    const model = stepOf("3. Download a model");
+    expect(await within(model).findByText(/^Heron 7B Q8_0/, { selector: "p" })).toBeInTheDocument();
+    expect(within(model).getByRole("button", { name: "Other models (1)" })).toBeInTheDocument();
+  });
+
+  test("a pick with no room on the models disk shows no fit label under Other models", async () => {
+    const user = userEvent.setup();
+    const daemon = readyToDownload(
+      catalogFitOf(
+        { model: "heron-7b-q4-k-m", label: FitLabelFits, unavailable: null },
+        { model: "heron-7b-q8", label: FitLabelFits, unavailable: null },
+      ),
+    );
+    const catalog = twoFamilyCatalog();
+    const second = catalog.families[1]?.variants[0];
+    if (second === undefined || second.download === null) {
+      throw new Error("the second family has no download");
+    }
+    second.download = { ...second.download, size_bytes: 1_000_000_000_000_000 };
+    daemon.catalog = catalog;
+    // The free space of the models disk is read only with the machine feature.
+    daemon.meta = { ...daemon.meta, features: [...daemon.meta.features, "machine"] };
+    await renderSetup(daemon);
+    const model = stepOf("3. Download a model");
+    expect(await within(model).findByRole("button", { name: /^Download Heron 7B Q4_K_M/ })).toBeEnabled();
+    await user.click(within(model).getByRole("button", { name: "Other models (1)" }));
+    const row = within(model).getByText(/^Heron 7B Q8_0/, { selector: "span" }).closest("li");
+    expect(row).not.toBeNull();
+    expect(row).toHaveTextContent("Needs");
+    expect(row).not.toHaveTextContent("Fits");
+  });
+});

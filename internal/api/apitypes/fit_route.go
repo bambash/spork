@@ -1,7 +1,9 @@
 package apitypes
 
 // FitListResponse is the answer of GET /api/v1/models/fit: one label for each
-// model of the library, in the order of GET /api/v1/models.
+// model of the library, in the order of GET /api/v1/models. It is also the
+// answer of GET /api/v1/catalog/fit, in the order of the catalog, with only the
+// variants that have a download source and memory facts.
 type FitListResponse struct {
 	// Models holds one entry for each model, at most 512. It is never null.
 	Models []FitListEntry `json:"models"`
@@ -16,7 +18,8 @@ type FitListResponse struct {
 // FitListEntry is the label of one model in the list. Exactly one of Label
 // and Unavailable is set.
 type FitListEntry struct {
-	// Model is the ID of the model.
+	// Model is the ID of the model, or of the catalog variant on the catalog
+	// route.
 	Model string `json:"model"`
 	// Label is the verdict of the model. It is null when Unavailable is set.
 	Label *FitLabel `json:"label" tstype:"FitLabel | null,required"`
