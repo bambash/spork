@@ -10,7 +10,9 @@
 }
 
 /* Two classes, so these win over the rule of the Table that keeps a cell on one line.
-   A long name or a long engine wraps at every width, and never widens the table. */
+   A long name or a long engine wraps at every width, and never widens the table.
+   The size is a short number with its unit: it has no rule here and keeps the one line
+   of the Table, so a narrow column never breaks inside the unit. */
 /* The state text is a status: its own element keeps the text on one line, so it is set here, one level down. */
 .row .stateRow > span {
   white-space: normal;
@@ -20,7 +22,6 @@
 .row > .name,
 .row > .state,
 .row > .fit,
-.row > .size,
 .row > .engine {
   white-space: normal;
   overflow-wrap: anywhere;

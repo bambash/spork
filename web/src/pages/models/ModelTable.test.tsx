@@ -113,10 +113,14 @@ const sheet = import.meta.glob<string>("./ModelTable.module.css", { query: "?raw
 const css = Object.values(sheet)[0] ?? "";
 
 describe("the layout of the table", () => {
-  test("a long name, state, fit, size and engine wrap with two-class selectors, which beat the rule of the Table", () => {
+  test("a long name, state, fit and engine wrap with two-class selectors, which beat the rule of the Table", () => {
     expect(css).toMatch(/\.row > \.name,[\s\S]*?\{\s*white-space: normal;/);
     expect(css).toMatch(/\.row > \.engine[\s\S]*?\{\s*white-space: normal;/);
     expect(css).not.toMatch(/(^|\n)\s*\.name \{/);
+  });
+
+  test("the size keeps one line at table width, so a narrow column does not break inside its unit", () => {
+    expect(css).not.toMatch(/\.row > \.size[,\s]/);
   });
 
   test("the loaded row is painted once, on the row, with clear space at the first cell", () => {

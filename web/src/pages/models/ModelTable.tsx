@@ -228,7 +228,7 @@ function ModelRow({
         ) : null}
       </TD>
       <TD className={styles.fit}>{fit === null ? "" : labelWord(t, fit)}</TD>
-      <TD numeric className={styles.size}>{sizeText(t, model.size_bytes) ?? t("reading.none")}</TD>
+      <TD numeric>{sizeText(t, model.size_bytes) ?? t("reading.none")}</TD>
       <TD className={styles.engine}>{engine}</TD>
       <TD className={styles.actions}>
         <div className={styles.actionRow}>
