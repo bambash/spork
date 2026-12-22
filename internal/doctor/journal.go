@@ -41,6 +41,11 @@ type journalEntry struct {
 	Previous string `json:"previous"`
 	// Value is the value that the fix set.
 	Value string `json:"value"`
+	// Record is what the fix needs to put the target back exactly, when the
+	// words of Previous cannot say it. It is set only for a fix with a
+	// Record function, and it holds the access rights of a folder, which
+	// hold SIDs. No answer, log or error shows it.
+	Record string `json:"record,omitempty"`
 	// AppliedAt is the time of the apply.
 	AppliedAt time.Time `json:"applied_at"`
 }
@@ -62,11 +67,13 @@ func (j journal) load() (journalFile, error) {
 	return f, nil
 }
 
-// save writes the journal in one step. It makes the folders of the home
-// directory first, because the command line can apply a fix before the
-// daemon ever ran.
+// save writes the journal in one step. It makes the home folder and the state
+// folder first, because the command line can apply a fix before the daemon
+// ever ran. It uses EnsureState, not Ensure: a home that other accounts can
+// open is the case that a fix makes private, and its journal must still be
+// written before the change.
 func (j journal) save(f journalFile) error {
-	if err := j.layout.Ensure(); err != nil {
+	if err := j.layout.EnsureState(); err != nil {
 		return fmt.Errorf("make the folders of the home directory: %w", err)
 	}
 	if f.Entries == nil {

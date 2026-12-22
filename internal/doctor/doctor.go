@@ -198,6 +198,14 @@ type Fix struct {
 	// Restore sets the value of the target back to previous, a value that
 	// Read returned.
 	Restore func(ctx context.Context, target, previous string) error
+	// ChangeFor gives the change text of a preview, with the target named.
+	// Nil means Change. A report never uses it, because people share reports.
+	ChangeFor func(target string) string
+	// Record returns what Restore needs to put the target back exactly, when
+	// the words of Read cannot say it. Only the journal holds it: no answer,
+	// log or error shows it. With Record, Restore gets the record in place of
+	// the words, and a new apply replaces an old journal entry.
+	Record func(ctx context.Context, target string) (string, error)
 }
 
 // wire returns the fix as the API shows it.
@@ -220,6 +228,9 @@ type Error struct {
 	Code string
 	// Message is for people.
 	Message string
+	// keepUndo says that the apply failed and the old state is not back, so
+	// the journal keeps the entry that can undo it.
+	keepUndo bool
 }
 
 // Error returns the message for people.
@@ -240,13 +251,16 @@ func Registry(deps Deps) []Check {
 		runtimeWebView2(deps.WebView2),
 	}
 	checks = append(checks, engineChecks(deps.Engines, profile)...)
+	if len(cleanFolders(deps.Config.Engines.Dirs)) > 0 {
+		checks = append(checks, engineDirsAccess(deps.Config.Engines.Dirs, config.CheckFolderAccess))
+	}
 	return append(checks,
 		storageSpace(profile),
 		envWSL(deps.Env, deps.Memory),
 		envPorts(deps.Env, deps.Config, deps.DaemonPorts, deps.EnginePorts),
 		envHF(deps.Env, deps.Now),
 		homeWritable(deps.Layout),
-		homeAccess(deps.Layout, config.CheckHomeAccess),
+		homeAccess(deps.Layout, config.CheckHomeAccess, config.NewHomePrivacy(deps.Layout)),
 		portsFree(deps.Config, deps.DaemonPorts),
 	)
 }
