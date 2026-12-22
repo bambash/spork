@@ -87,7 +87,10 @@ it adds `context_length`, `context_window`, `max_output_tokens`, `max_completion
 ### Load on demand
 
 A request for a model that is not loaded, of an engine in `gateway.on_demand_engines`, loads the
-model and waits:
+model and waits. When another model is loaded, Spork swaps the models: it unloads the loaded one,
+once no request for it is in flight. A swap never unloads a pinned model.
+
+While the model loads:
 
 - A request with `"stream": true` gets the status 200 at once, a comment line
   `: spork is loading the model` every 5 seconds, and then the reply.

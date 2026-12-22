@@ -3,6 +3,24 @@
 This page lists what Spork does. Each section links to the page of the guide that has the
 steps.
 
+## Load on demand
+
+Name a model in a request, and Spork loads it.
+
+- **Load:** A request for a model that isn't loaded starts the load. The request waits.
+- **Swap:** When another model is loaded, Spork waits for its replies, unloads it, and loads
+  the model that the request names. A pinned model is never swapped out. To switch models
+  from a coding agent, change the model name.
+- **Idle unload:** An idle model unloads after the idle time that you set.
+- **One gateway:** The gateway serves the OpenAI API and the Anthropic API at one local
+  address. Once an API key exists, every request needs a key. A key needs the scope
+  `inference+models` to start a load.
+
+Load on demand is on by default for Basalt models. To add other engines, set
+`gateway.on_demand_engines`.
+
+For the steps, see [Serving](serving.md).
+
 ## Built for Basalt
 
 [Basalt](https://github.com/jesdga95/basalt) is the fastest engine measured on RTX Spark.
@@ -29,24 +47,6 @@ Spork sets up and maintains Basalt:
 
 For the steps, see [Engines](engines.md).
 
-## Models
-
-Name a model in a request, and Spork loads it.
-
-- **Auto-loading:** A request for a model that isn't loaded starts the load. The request
-  waits.
-- **Hot swapping:** Spork unloads the running model to make room, unless that model is
-  pinned or is answering a request. To switch models from a coding agent, change the model
-  name.
-- **Idle unload:** An idle model unloads after the idle time that you set.
-- **One gateway:** The gateway serves the OpenAI API and the Anthropic API at one local
-  address. It requires an API key.
-
-Auto-loading is on by default for Basalt models. To add other engines, set
-`gateway.on_demand_engines`.
-
-For the steps, see [Serving](serving.md).
-
 ## Hugging Face
 
 Spork uses the Hugging Face Hub API directly. You don't need Python or another download
@@ -63,8 +63,8 @@ For the steps, see [Models](models.md).
 
 ## More features
 
-- **Doctor:** Grades the laptop and explains each finding. Run `spork doctor`.
-- **Engines:** Runs the copies of [llama.cpp](https://github.com/ggml-org/llama.cpp) (GGUF)
+- **Doctor:** Grades the machine and explains each finding. Run `spork doctor`.
+- **Engines:** On RTX Spark, runs the copies of [llama.cpp](https://github.com/ggml-org/llama.cpp) (GGUF)
   and [vLLM for RTX Spark](https://github.com/devjeonghwan/vllm-for-rtx-spark)
   (safetensors) that are on your disk.
 - **Library:** Lists the models in all your model folders.

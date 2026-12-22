@@ -1,20 +1,27 @@
 # Spork
 
-**The local inference workshoppe for RTX Spark.** One utensil, every model.
+**Run Basalt on RTX Spark and RTX Blackwell.** One utensil, every model.
 
 [![Built by Varroa](https://img.shields.io/badge/built_by-Varroa-1f2328)](https://varroa.dev)
 
-Spork is the first thing to install on a new RTX Spark laptop. Spork does the following:
+Spork runs the [Basalt](https://github.com/jesdga95/basalt) engine, loads the model that a
+request names, and serves it over the OpenAI and Anthropic APIs. RTX Spark with Windows 11
+on Arm is the first target. Spork also runs Basalt on Linux x86-64 with an RTX Blackwell GPU,
+including under WSL2.
 
-- Checks that the laptop is set up to run large models.
-- Installs and updates the [Basalt](https://github.com/jesdga95/basalt) engine, and runs
+Spork does the following:
+
+- **Load on demand:** Loads a Basalt model when a request names it.
+- **Swap:** Unloads the loaded model to make room for the one that a request names. A pinned
+  model stays loaded.
+- **Engines:** Installs and updates Basalt. On RTX Spark, Spork also runs
   [llama.cpp](https://github.com/ggml-org/llama.cpp) and
   [vLLM](https://github.com/devjeonghwan/vllm-for-rtx-spark).
-- Downloads models from Hugging Face.
-- Loads a model when a request names it, and serves it over the OpenAI and Anthropic APIs.
-- Sets up Claude Code, Codex, OpenCode, Pi, OpenClaw, and Hermes Agent.
+- **Models:** Downloads models from Hugging Face.
+- **Doctor:** Checks the machine and explains each finding.
+- **Coding agents:** Sets up Claude Code, Codex, OpenCode, Pi, OpenClaw, and Hermes Agent.
 
-Spork runs on your laptop, needs no account, and sends no telemetry. For the full list, see
+Spork runs on your machine, needs no account, and sends no telemetry. For the full list, see
 [Features](docs/guide/features.md).
 
 > **Alpha release.** Spork is under active development. Things may break in future releases.
@@ -42,13 +49,21 @@ The rows use different quantizations. For every measurement and its conditions, 
 
 ## Install
 
-Spork needs a laptop with the NVIDIA RTX Spark chip, Windows 11 on Arm, and NVIDIA driver
-branch R616 or later. It has run on one device: the ASUS ProArt P16 (H7607BA). To add your
-laptop to the support list, see [Devices](docs/devices.md).
+| | RTX Spark | RTX Blackwell GPU, Linux x86-64 |
+|---|---|---|
+| System | Windows 11 on Arm | Linux x86-64, including under WSL2 |
+| NVIDIA driver | Branch R616 or newer | Branch R580 or newer |
+| System libraries | None to install | glibc 2.38 or newer, `GLIBCXX_3.4.32`, and the CUDA 13 cuBLAS libraries |
+| Engines | Basalt, llama.cpp, and vLLM | Basalt |
+| Program | Release zip file | Source build |
+| Tested on | ASUS ProArt P16 (H7607BA) | NVIDIA GeForce RTX 5080, under WSL2 |
 
-A source build can also install and run Basalt on Linux x86-64, also under WSL2. For the
-requirements, see [Linux and WSL2](docs/guide/install.md#linux-and-wsl2).
-No release of Spork is built for Linux.
+To add your device to the list of tested devices, see [Devices](docs/devices.md).
+
+No release of Spork is built for Linux. To build Spork there, see
+[Linux and WSL2](docs/guide/install.md#linux-and-wsl2).
+
+To install a release on RTX Spark:
 
 1. Download `spork-windows-arm64.zip` and `SHA256SUMS` from the
    [latest release](https://github.com/bambash/spork/releases/latest) into the same folder.
@@ -77,7 +92,8 @@ spork serve --demo            # try Spork with pretend models; needs no GPU
 spork doctor                  # check the machine; works while Spork is stopped
 spork start                   # run Spork in the background
 spork open                    # open the workbench in your browser
-spork keys create my-agent    # make an API key for the gateway; it is shown once
+# make an API key that can load a model on demand; it is shown once
+spork keys create my-agent --scope inference+models
 spork stop                    # stop Spork
 ```
 
