@@ -23,7 +23,7 @@ import {
 import { PrefsProvider } from "../../app/prefs";
 import { translate, type StringKey } from "../../strings";
 import { signedInApi, type TestApi } from "../../test/api";
-import { FakeDaemon, fakeCatalog, fakeInstance, fakeMeta } from "../../test/fakeDaemon";
+import { FakeDaemon, fakeCatalog, fakeEngine, fakeInstance, fakeMeta } from "../../test/fakeDaemon";
 import { Discover } from "./Discover";
 
 let current: TestApi | null = null;
@@ -90,6 +90,10 @@ function routeGate(daemon: FakeDaemon) {
     release(): void {
       open();
       hold = null;
+    },
+    /** Ends the failure of fail(). */
+    mend(): void {
+      failing = null;
     },
     answered(path: string): number {
       return answered.get(path) ?? 0;
@@ -649,5 +653,155 @@ describe("the memory fit on the catalog cards", () => {
     const card = firstCard(await findCatalog());
     await waitFor(() => expect(fitButton(card)).toHaveTextContent("Will not fit"));
     expect(within(card).getByRole("button", { name: "Download Heron 7B, Q4_K_M, GGUF" })).toBeEnabled();
+  });
+
+  test("a second open keeps the label when the numbers answered before the list", async () => {
+    const daemon = daemonWith(...FIT_FEATURES);
+    daemon.catalogFit = listWith(FIRST, FitLabelFits);
+    daemon.catalogFitAnswers[FIRST] = answerOf(FIRST, verdictOf(FitLabelFits, { limits: [limitOf("gpu_memory")] }));
+    const gate = routeGate(daemon);
+    await renderDiscover(daemon);
+    const card = firstCard(await findCatalog());
+    await waitFor(() => expect(fitButton(card)).toHaveTextContent("Fits"));
+    const user = userEvent.setup();
+    await user.click(fitButton(card));
+    expect(await within(card).findByText(GPU_PASSES)).toBeInTheDocument();
+
+    // The list holds. The numbers of the new key answer first, and the list follows.
+    daemon.catalogFit = listWith(FIRST, FitLabelTight);
+    daemon.catalogFitAnswers[FIRST] = answerOf(FIRST, verdictOf(FitLabelTight, { limits: [limitOf("disk", { status: "over" })] }));
+    gate.hold("/api/v1/catalog/fit", true);
+    act(() => {
+      daemon.instances = [fakeInstance({ id: "i-a", state: "ready" })];
+      daemon.publish(TopicFleetInstance, daemon.instances[0]);
+    });
+    await waitFor(() => expect(current?.api.queries.getQueryState(ANSWER_KEY(FIRST, "i-a"))?.status).toBe("success"));
+    // The list must come after the numbers in time, or both reads can share one millisecond.
+    await waitFor(() =>
+      expect(Date.now()).toBeGreaterThan(current?.api.queries.getQueryState(ANSWER_KEY(FIRST, "i-a"))?.dataUpdatedAt ?? 0),
+    );
+    gate.release();
+    await waitFor(() => expect(fitButton(card)).toHaveTextContent("Tight"));
+    expect(await within(card).findByText("Free disk space: Over")).toBeInTheDocument();
+
+    // The section closes and opens again. The numbers read again, and the label stays.
+    await user.click(fitButton(card));
+    gate.hold("/api/v1/catalog/fit/", false);
+    await user.click(fitButton(card));
+    await waitFor(() => expect(current?.api.queries.getQueryState(ANSWER_KEY(FIRST, "i-a"))?.fetchStatus).toBe("fetching"));
+    expect(fitButton(card)).toHaveTextContent("Tight");
+    gate.release();
+    await waitFor(() => expect(current?.api.queries.getQueryState(ANSWER_KEY(FIRST, "i-a"))?.fetchStatus).toBe("idle"));
+    expect(fitButton(card)).toHaveTextContent("Tight");
+  });
+
+  test("after missed events, a new label still waits for its numbers", async () => {
+    const daemon = daemonWith(...FIT_FEATURES);
+    daemon.catalogFit = listWith(FIRST, FitLabelFits);
+    daemon.catalogFitAnswers[FIRST] = answerOf(FIRST, verdictOf(FitLabelFits, { limits: [limitOf("gpu_memory")] }));
+    const gate = routeGate(daemon);
+    await renderDiscover(daemon);
+    const card = firstCard(await findCatalog());
+    await waitFor(() => expect(fitButton(card)).toHaveTextContent("Fits"));
+    await userEvent.setup().click(fitButton(card));
+    expect(await within(card).findByText(GPU_PASSES)).toBeInTheDocument();
+    // The numbers and the list must come before the change in time, or both reads can share one millisecond.
+    await waitFor(() => expect(Date.now()).toBeGreaterThan(current?.api.queries.getQueryState(LIST_KEY(""))?.dataUpdatedAt ?? 0));
+    await waitFor(() =>
+      expect(Date.now()).toBeGreaterThan(current?.api.queries.getQueryState(ANSWER_KEY(FIRST, ""))?.dataUpdatedAt ?? 0),
+    );
+
+    // The list and the numbers change. Only the numbers hold, and the missed events read both again.
+    daemon.catalogFit = listWith(FIRST, FitLabelTight);
+    daemon.catalogFitAnswers[FIRST] = answerOf(FIRST, verdictOf(FitLabelTight, { limits: [limitOf("disk", { status: "over" })] }));
+    gate.hold("/api/v1/catalog/fit/", false);
+    act(() => {
+      void current?.api.queries.invalidateQueries();
+    });
+    await waitFor(() => expect(daemon.catalogFitReads).toBe(2));
+    await waitFor(() => expect(current?.api.queries.getQueryState(LIST_KEY(""))?.fetchStatus).toBe("idle"));
+    expect(fitButton(card)).toHaveTextContent("Checking…");
+    expect(within(card).getByText(GPU_PASSES)).toBeInTheDocument();
+
+    gate.release();
+    await waitFor(() => expect(fitButton(card)).toHaveTextContent("Tight"));
+    expect(await within(card).findByText("Free disk space: Over")).toBeInTheDocument();
+    expect(within(card).queryByText(GPU_PASSES)).not.toBeInTheDocument();
+  });
+
+  test.each<[string, boolean]>([
+    ["a failed first read", false],
+    ["a failed later read", true],
+  ])("a card recovers at the next load after %s", async (_name, laterRead) => {
+    const daemon = daemonWith(...FIT_FEATURES);
+    daemon.catalogFit = listWith(FIRST, FitLabelFits);
+    const gate = routeGate(daemon);
+    if (!laterRead) {
+      gate.fail("/api/v1/catalog/fit");
+    }
+    await renderDiscover(daemon);
+    const card = firstCard(await findCatalog());
+    if (laterRead) {
+      await waitFor(() => expect(fitButton(card)).toHaveTextContent("Fits"));
+      gate.fail("/api/v1/catalog/fit");
+      act(() => {
+        daemon.instances = [fakeInstance({ id: "i-a", state: "ready" })];
+        daemon.publish(TopicFleetInstance, daemon.instances[0]);
+      });
+    }
+    await waitFor(() => expect(fitButton(card)).toHaveTextContent("Not known"));
+    const user = userEvent.setup();
+    await user.click(fitButton(card));
+    expect(within(card).getByText(t("catalog.fit.listFailed"))).toBeInTheDocument();
+
+    // The daemon answers again. The next load reads the labels and the numbers.
+    gate.mend();
+    daemon.catalogFit = listWith(FIRST, FitLabelTight);
+    daemon.catalogFitAnswers[FIRST] = answerOf(FIRST, verdictOf(FitLabelTight, { limits: [limitOf("disk", { status: "over" })] }));
+    act(() => {
+      daemon.instances = [fakeInstance({ id: "i-b", state: "ready" })];
+      daemon.publish(TopicFleetInstance, daemon.instances[0]);
+    });
+    await waitFor(() => expect(fitButton(card)).toHaveTextContent("Tight"));
+    expect(await within(card).findByText("Free disk space: Over")).toBeInTheDocument();
+    expect(within(card).queryByText(t("catalog.fit.listFailed"))).not.toBeInTheDocument();
+  });
+
+  test("a card recovers after missed events, with the same active instances", async () => {
+    const daemon = daemonWith(...FIT_FEATURES);
+    daemon.catalogFit = listWith(FIRST, FitLabelFits);
+    const gate = routeGate(daemon);
+    gate.fail("/api/v1/catalog/fit");
+    await renderDiscover(daemon);
+    const card = firstCard(await findCatalog());
+    await waitFor(() => expect(fitButton(card)).toHaveTextContent("Not known"));
+
+    gate.mend();
+    act(() => {
+      void current?.api.queries.invalidateQueries();
+    });
+    await waitFor(() => expect(fitButton(card)).toHaveTextContent("Fits"));
+  });
+
+  test("reads the labels again when an engine works again", async () => {
+    const daemon = daemonWith(...FIT_FEATURES);
+    daemon.catalogFit = listWith(FIRST, FitLabelFits);
+    await renderDiscover(daemon);
+    const card = firstCard(await findCatalog());
+    await waitFor(() => expect(fitButton(card)).toHaveTextContent("Fits"));
+
+    daemon.engines = [{ ...fakeEngine, state: "failed" }];
+    await act(async () => {
+      await current?.api.queries.invalidateQueries({ queryKey: ["engines"] });
+    });
+    await waitFor(() => expect(within(card).queryByRole("button", { name: /^Memory fit/ })).not.toBeInTheDocument());
+
+    daemon.catalogFit = listWith(FIRST, FitLabelTight);
+    daemon.engines = [fakeEngine];
+    await act(async () => {
+      await current?.api.queries.invalidateQueries({ queryKey: ["engines"] });
+    });
+    await waitFor(() => expect(fitButton(card)).toHaveTextContent("Tight"));
+    expect(daemon.catalogFitReads).toBe(2);
   });
 });
