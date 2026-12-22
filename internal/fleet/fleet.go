@@ -105,11 +105,9 @@ type Deps struct {
 	// BootID returns the text that names this run of the system, or an empty
 	// text when the system needs none. Nil means proc.BootID.
 	BootID func() (string, error)
-	// ReadState reads the state file at path into v. It returns an error that
-	// satisfies errors.Is(err, fs.ErrNotExist) for a file that does not exist,
-	// and a *store.DecodeError for a file whose content does not decode. Nil
-	// means store.ReadJSON.
-	ReadState func(path string, v any) error
+	// ReadFile reads the state file. Nil means the system. A test gives a
+	// function that fails.
+	ReadFile func(path string) ([]byte, error)
 	// Logger takes the messages of the fleet. Nil means slog.Default.
 	Logger *slog.Logger
 	// InFlight returns the number of gateway requests that an instance
@@ -125,10 +123,12 @@ type Deps struct {
 	// to take over. Tests of the daemon set it, so that no engine outlives
 	// a test.
 	StopOnClose bool
-	// NoRestore makes New skip the state file. The fleet starts empty: it
-	// neither takes over nor stops a process that an earlier daemon
-	// started, and it leaves the folder of the instances as it is. A demo
-	// daemon sets it, because its home folder belongs to one run.
+	// NoRestore makes New skip the content of the state file. The fleet
+	// starts empty: it neither takes over nor stops a process that an
+	// earlier daemon started, and it leaves the folder of the instances as
+	// it is. A state file that exists and cannot be read still refuses the
+	// start. A demo daemon sets it, because its home folder belongs to one
+	// run.
 	NoRestore bool
 	// Machine reads the profile of the machine, for the launch settings
 	// that Spork proposes. The fleet calls it only for a model of an engine
@@ -221,9 +221,9 @@ type Manager struct {
 	random   io.Reader
 	portFree func(port int) bool
 	environ  func() []string
-	// readState reads the state file. It is store.ReadJSON unless a test or
-	// the daemon replaces it.
-	readState func(path string, v any) error
+	// stateFile holds the state file. New reads it, and a save writes it
+	// only once the read has settled the content.
+	stateFile *store.File
 	// boot names this run of the system. It is empty when it is not known.
 	// New sets it, and it never changes.
 	boot string
@@ -529,10 +529,7 @@ func New(deps Deps) (*Manager, error) {
 	}
 	m.boot = boot
 	m.bootless = err == nil && boot == ""
-	m.readState = deps.ReadState
-	if m.readState == nil {
-		m.readState = store.ReadJSON
-	}
+	m.stateFile = store.NewFile(m.statePath(), store.FileOptions{Now: m.clock.Now, ReadFile: deps.ReadFile})
 	if m.inFlight == nil {
 		m.inFlight = func(string) int { return 0 }
 	}
@@ -555,11 +552,14 @@ func New(deps Deps) (*Manager, error) {
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 	m.policy = apitypes.FleetPolicy{Pinned: []string{}}
 	m.policyCtx, m.endPolicyCtx = context.WithCancel(m.ctx)
-	if !deps.NoRestore {
-		if err := m.restore(); err != nil {
-			m.cancel()
-			return nil, fmt.Errorf("build the fleet: %w", err)
-		}
+	if deps.NoRestore {
+		err = m.settleStateFile()
+	} else {
+		err = m.restore()
+	}
+	if err != nil {
+		m.cancel()
+		return nil, fmt.Errorf("build the fleet: %w", err)
 	}
 	return m, nil
 }
