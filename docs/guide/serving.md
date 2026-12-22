@@ -23,13 +23,13 @@ The gateway also answers on `localhost` and `[::1]` with the same port. `spork s
 
 1. Open the **Models** page.
 2. In the row of the model, select **Load**. The row shows **Starting**, then **Loaded** when the model is ready.
-3. Optional: to change a launch setting, select the settings button of the row. The panel under the table shows the settings of the model.
+3. Optional: to change a launch setting, select the settings button of the row, the icon with sliders. The panel under the table shows the settings of the model.
 4. Optional: to keep the changes for later loads, select **Save for this model** in **Advanced settings**.
 5. Select **Load** in the panel to load the model with the changed settings.
 
 If you change no setting, **Load** in the row sends no settings. Spork then uses the saved settings of the model, the proposal, or the engine defaults, as [Proposed settings](#proposed-settings) explains.
 
-If a setting that you changed is refused, **Advanced settings** opens in the panel and shows how many settings to fix.
+If Spork refuses a setting that you changed, the panel stays open with your changes. **Advanced settings** opens and shows the setting to fix.
 
 To close the panel, select **Close**. You can also press Escape when the focus is on the heading of the panel or on **Close**. Changes that you did not save are dropped.
 
@@ -56,8 +56,8 @@ machine with its launch settings. The check starts no engine.
 | **Will not fit** | A limit is over. The load is expected to fail. | Select the settings button of the model. Follow the next step. You can still select **Load**. |
 
 Spork checks five limits: GPU memory, free RAM of Windows, locked RAM, the commit limit of Windows,
-and free disk space. The open row shows the limit that binds and one next step. To see the numbers,
-select **How Spork checked** in the row.
+and free disk space. The panel of the model shows the limit that binds and one next step. To see the
+numbers, select **How Spork checked** in the panel.
 
 - While a model is loaded, Spork uses the memory readings from before that load.
 

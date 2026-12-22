@@ -42,7 +42,10 @@ The **Models** page lists the models first. These sections are closed until you 
 | **Prep** | The conversion of a model into a Basalt pack. It opens when a conversion runs. |
 | **Model folders** | The main folder and the other folders. It opens when no main folder is set. |
 
-To load a model from the **Library**, select the model, then select **Load**. Its row also shows where its files are. Select **Advanced settings** in the row to change its launch settings.
+To load a model, select **Load** in its row.
+
+To change its launch settings, select the settings button of the row, the icon with sliders. A panel
+opens under the table. It shows the files of the model and its settings.
 
 ## The model table
 
@@ -156,8 +159,8 @@ Keep these limits in mind:
 
 You can delete a model of the main models folder. Spork never deletes a model in another folder.
 
-1. Unload the model first. Select **Unload** in its row.
-2. On the **Models** page, find the model in the table.
+1. On the **Models** page, find the model in the table.
+2. If the model is loaded, select **Unload** in its row.
 3. Select the menu button of its row, then select **Delete**.
 4. Read the list of paths and the size in the dialog.
 5. Select **Delete** in the dialog.
