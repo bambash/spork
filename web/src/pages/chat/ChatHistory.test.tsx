@@ -1243,4 +1243,63 @@ describe("a message during a load, through the store", () => {
     expect(daemon.chats).toHaveLength(0);
     expect(await screen.findByRole("textbox", { name: "Message" })).toHaveValue("Second");
   });
+
+  /** A conversation with one reply, and a waiting edit of its message: the box then holds "Second". */
+  async function waitingEditInStore(daemon: FakeDaemon, chats: FakeChats, user: ReturnType<typeof userEvent.setup>) {
+    await renderAt(daemon, chats, "/chat");
+    await say("First");
+    await screen.findByText("Hello there.");
+    act(() => {
+      daemon.instances = [
+        ...daemon.instances,
+        fakeInstance({ id: "i-load", state: "loading", model: "demo-chat-2", model_name: "Demo Chat 2B", served_name: "demo-chat-2" }),
+      ];
+      daemon.publish("fleet.instance", daemon.instances[1]);
+    });
+    await user.click(await screen.findByRole("button", { name: "Edit and send again" }));
+    await user.clear(screen.getByRole("textbox", { name: "Edit your last message" }));
+    await user.type(screen.getByRole("textbox", { name: "Edit your last message" }), "Second{Enter}");
+    await user.click(await screen.findByRole("button", { name: "Replace and send" }));
+    await screen.findByText("Demo Chat 2B is loading. Your message goes to it when it is ready.");
+  }
+
+  test("a waiting edit, with New conversation, keeps its text in the draft and sends nothing", async () => {
+    const { daemon, chats } = readyStore();
+    const user = userEvent.setup();
+    await waitingEditInStore(daemon, chats, user);
+
+    const list = await screen.findByRole("navigation", { name: "Conversations" });
+    await user.click(within(list).getByRole("button", { name: "New conversation" }));
+    expect(await screen.findByRole("textbox", { name: "Message" })).toHaveValue("Second");
+    expect(daemon.chats).toHaveLength(1);
+  });
+
+  test("a waiting edit, with another conversation opened, keeps its text in the draft and sends nothing", async () => {
+    const { daemon, chats } = readyStore();
+    chats.add({ title: "Stored", messages: [{ role: "user", content: "Old", thinking: "", ended: "" }] });
+    const user = userEvent.setup();
+    await waitingEditInStore(daemon, chats, user);
+
+    const list = await screen.findByRole("navigation", { name: "Conversations" });
+    await user.click(within(list).getByRole("link", { name: "Stored" }));
+    expect(await screen.findByRole("textbox", { name: "Message" })).toHaveValue("Second");
+    expect(daemon.chats).toHaveLength(1);
+  });
+
+  test("a waiting edit, with the conversation loaded again, keeps its text in the draft and sends nothing", async () => {
+    const { daemon, chats } = readyStore();
+    const user = userEvent.setup();
+    await waitingEditInStore(daemon, chats, user);
+
+    // Another window changes the conversation, so the page says so and offers to load it again.
+    act(() => {
+      chats.changeElsewhere(idOf(chats, "First"), { title: "Changed elsewhere" });
+    });
+    await screen.findByText("This conversation changed in another window.");
+
+    await user.click(screen.getByRole("button", { name: "Load the conversation again" }));
+    await waitFor(() => expect(screen.queryByText("This conversation changed in another window.")).not.toBeInTheDocument());
+    expect(await screen.findByRole("textbox", { name: "Message" })).toHaveValue("Second");
+    expect(daemon.chats).toHaveLength(1);
+  });
 });

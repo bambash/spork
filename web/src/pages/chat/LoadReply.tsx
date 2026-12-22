@@ -92,7 +92,7 @@ export function LoadReply({ wait, view, instances }: LoadReplyProps) {
         </li>
       );
     }
-      case "stopped": {
+    case "stopped": {
       const note = loadedNoteOf(t, view.instance, instances);
       return (
         <li className={styles.reply}>

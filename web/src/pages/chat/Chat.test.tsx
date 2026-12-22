@@ -1179,7 +1179,14 @@ const LOADING_LINE = "Demo Chat 2B is loading. Your message goes to it when it i
 describe("a message during a load", () => {
   test("a message to a model that loads waits, then is sent once", async () => {
     const daemon = loadingDaemon();
-    daemon.chatHandler = () => quickReply("Hi.");
+    // The first request gets a reply that ends. A later request would get a reply that never ends.
+    const first = new ChatStream();
+    const later = new ChatStream();
+    let calls = 0;
+    daemon.chatHandler = () => {
+      calls += 1;
+      return calls === 1 ? first.response : later.response;
+    };
     const user = userEvent.setup();
     await renderChat(daemon);
 
@@ -1191,11 +1198,13 @@ describe("a message during a load", () => {
       daemon.updateInstance("i-load", becomesReady);
     });
     await waitFor(() => expect(daemon.chats).toHaveLength(1));
-    // A short wait for a second send, which would come only after the reply ends.
-    await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
-    expect(daemon.chats).toHaveLength(1);
     expect(daemon.chats[0]).toMatchObject({ model: "demo-chat-2" });
+    first.send(chatEvent(textChunk("Hi.")));
+    first.send(chatEnd(1));
     expect(await screen.findByText("Hi.")).toBeInTheDocument();
+    // The reply has ended when Stop is gone. A second send would show Stop again and a second request.
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument());
+    expect(daemon.chats).toHaveLength(1);
   });
 
   test("the box keeps the text, read-only, until the model is ready", async () => {
@@ -1217,29 +1226,30 @@ describe("a message during a load", () => {
     expect(await message()).not.toHaveAttribute("readonly");
   });
 
-  test("Stop ends the wait, sends no message and no DELETE for a load of another window, and keeps the text", async () => {
+  test("Stop ends the wait with no stop sentence, sends nothing, sends no DELETE, and keeps the text", async () => {
     const daemon = loadingDaemon();
     const user = userEvent.setup();
     await renderChat(daemon);
 
     await user.type(await message(), "Hello{Enter}");
     await screen.findByText(LOADING_LINE);
-    await user.click(screen.getByRole("button", { name: "Stop" }));
-    expect(await screen.findByText("The load was stopped.")).toBeInTheDocument();
+    // A click on Stop must not submit the form: the button is Send for the moment the state changes.
+    expect(fireEvent.click(screen.getByRole("button", { name: "Stop" }))).toBe(false);
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument());
+    expect(screen.queryByText("The load was stopped.")).not.toBeInTheDocument();
     expect(await message()).toHaveValue("Hello");
     expect(await message()).not.toHaveAttribute("readonly");
 
     act(() => {
       daemon.updateInstance("i-load", becomesReady);
     });
-    // The loaded note of a stopped wait shows once the page has read the ready model. Nothing is sent by then.
-    expect(await screen.findByText("Demo Chat 2B is loaded.")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText(LOADING_LINE)).not.toBeInTheDocument());
     expect(daemon.chats).toHaveLength(0);
     expect(daemon.stops).toHaveLength(0);
     expect(await message()).toHaveValue("Hello");
   });
 
-  test("Escape stops the wait", async () => {
+  test("Escape stops the wait with no stop sentence, and sends nothing", async () => {
     const daemon = loadingDaemon();
     const user = userEvent.setup();
     await renderChat(daemon);
@@ -1247,9 +1257,52 @@ describe("a message during a load", () => {
     await user.type(await message(), "Hello{Enter}");
     await screen.findByText(LOADING_LINE);
     await user.keyboard("{Escape}");
-    expect(await screen.findByText("The load was stopped.")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument());
+    expect(screen.queryByText("The load was stopped.")).not.toBeInTheDocument();
+    act(() => {
+      daemon.updateInstance("i-load", becomesReady);
+    });
+    await waitFor(() => expect(screen.queryByText(LOADING_LINE)).not.toBeInTheDocument());
     expect(daemon.chats).toHaveLength(0);
     expect(await message()).toHaveValue("Hello");
+  });
+
+  test("a load that fails after Stop shows no failure in the log", async () => {
+    const daemon = loadingDaemon();
+    const user = userEvent.setup();
+    await renderChat(daemon);
+
+    await user.type(await message(), "Hello{Enter}");
+    await screen.findByText(LOADING_LINE);
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+    act(() => {
+      daemon.updateInstance("i-load", {
+        state: "failed",
+        failure: { class: "crash", code: "crash", message: "Invented engine message.", log_tail: [], advice: null },
+      });
+    });
+    // The page has read the failed instance when the line above the box stops saying that the model loads.
+    await waitFor(() => expect(screen.queryByText(LOADING_LINE)).not.toBeInTheDocument());
+    expect(screen.queryByText("The model did not load.")).not.toBeInTheDocument();
+    expect(screen.queryByText("Invented engine message.")).not.toBeInTheDocument();
+    expect(daemon.chats).toHaveLength(0);
+    expect(await message()).toHaveValue("Hello");
+  });
+
+  test("Stop during a reply is a click that does not submit, also with a new draft in the box", async () => {
+    const daemon = readyDaemon();
+    const stream = new ChatStream();
+    daemon.chatHandler = () => stream.response;
+    const user = userEvent.setup();
+    await renderChat(daemon);
+
+    await user.type(await message(), "First{Enter}");
+    await waitFor(() => expect(daemon.chats).toHaveLength(1));
+    await user.type(await message(), "Second");
+    expect(fireEvent.click(screen.getByRole("button", { name: "Stop" }))).toBe(false);
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument());
+    expect(daemon.chats).toHaveLength(1);
+    expect(await message()).toHaveValue("Second");
   });
 
   test("a load that fails shows its advice, and the text stays", async () => {
@@ -1316,8 +1369,10 @@ describe("a message during a load", () => {
       daemon.fleet = "off";
       daemon.publish("fleet.instance", daemon.instances[0]);
     });
-    // The read has run when the page still shows the wait: the list is not the reason to end it.
-    await waitFor(() => expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument());
+    // The daemon has refused the read, and the page has had the answer before it checks the wait.
+    await waitFor(() => expect(daemon.refusedFleetReads).toBeGreaterThan(0));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
     expect(screen.getByText(LOADING_LINE)).toBeInTheDocument();
     expect(await message()).toHaveAttribute("readonly");
     expect(daemon.chats).toHaveLength(0);
@@ -1393,6 +1448,110 @@ describe("a message during a load", () => {
     await waitFor(() => expect(daemon.chats).toHaveLength(2));
     expect(daemon.chats[1]).toMatchObject({ model: "demo-chat-2" });
     expect(await screen.findByText("Hello again")).toBeInTheDocument();
+  });
+});
+
+/**
+ * Sends a message to the ready model, adds a second model that loads, and edits the message into a
+ * waiting one. An optional draft is typed first, so it stays in the draft while the edit is open.
+ */
+async function startWaitingEdit(daemon: FakeDaemon, user: ReturnType<typeof userEvent.setup>, draftText: string): Promise<void> {
+  daemon.chatHandler = () => quickReply("Hi.");
+  await user.type(await message(), "Hello{Enter}");
+  await screen.findByText("Hi.");
+  act(() => {
+    daemon.instances = [...daemon.instances, loadingInstanceOf()];
+    daemon.publish("fleet.instance", daemon.instances[1]);
+  });
+  if (draftText !== "") {
+    await user.type(await message(), draftText);
+  }
+  await user.click(await screen.findByRole("button", { name: "Edit and send again" }));
+  await user.clear(screen.getByRole("textbox"));
+  await user.type(screen.getByRole("textbox"), "Hello again{Enter}");
+  await user.click(await screen.findByRole("button", { name: "Replace and send" }));
+  await screen.findByText(LOADING_LINE);
+}
+
+/** The second model of the page, as it loads. Invented names. */
+function loadingInstanceOf() {
+  return fakeInstance({ id: "i-load", state: "loading", model: "demo-chat-2", model_name: "Demo Chat 2B", served_name: "demo-chat-2" });
+}
+
+/** Renders the page under the draft provider, and returns the view and how to draw the page again. */
+async function leavablePage(daemon: FakeDaemon) {
+  const signed = await signedInApi(daemon);
+  current = signed;
+  const { hook } = memoryLocation({ path: "/chat" });
+  const tree = (page: ReactNode) => (
+    <Router hook={hook}>
+      <PrefsProvider>
+        <ApiProvider api={signed.api}>
+          <ChatDraftProvider ended={false}>{page}</ChatDraftProvider>
+        </ApiProvider>
+      </PrefsProvider>
+    </Router>
+  );
+  const view = render(tree(<Chat now={() => 0} frame={microtaskFrame} />));
+  return { view, tree };
+}
+
+describe("a wait that ends unsent keeps its text", () => {
+  test("a waiting edit, with the page left and opened again, keeps its text beside the draft and sends nothing", async () => {
+    const daemon = readyDaemon();
+    const user = userEvent.setup();
+    const { view, tree } = await leavablePage(daemon);
+    await startWaitingEdit(daemon, user, "Keep");
+
+    view.rerender(tree(<p>Elsewhere</p>));
+    view.rerender(tree(<Chat now={() => 0} frame={microtaskFrame} />));
+    expect(await message()).toHaveValue("Keep\n\nHello again");
+    expect(daemon.chats).toHaveLength(1);
+  });
+
+  test("a waiting edit with an empty draft leaves its text alone in the box", async () => {
+    const daemon = readyDaemon();
+    const user = userEvent.setup();
+    const { view, tree } = await leavablePage(daemon);
+    await startWaitingEdit(daemon, user, "");
+
+    view.rerender(tree(<p>Elsewhere</p>));
+    view.rerender(tree(<Chat now={() => 0} frame={microtaskFrame} />));
+    expect(await message()).toHaveValue("Hello again");
+    expect(daemon.chats).toHaveLength(1);
+  });
+
+  test("Stop on a waiting edit keeps its text in the draft, and the edit closes", async () => {
+    const daemon = readyDaemon();
+    const user = userEvent.setup();
+    await renderChat(daemon);
+    await startWaitingEdit(daemon, user, "Keep");
+
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument());
+    expect(await message()).toHaveValue("Keep\n\nHello again");
+    expect(await message()).not.toHaveAttribute("readonly");
+    expect(daemon.chats).toHaveLength(1);
+  });
+});
+
+describe("the model button during a load", () => {
+  test("with a model ready and another loading, the button names the loading model and is off", async () => {
+    const daemon = loadingDaemon();
+    await renderChat(daemon);
+
+    expect(await screen.findByText(LOADING_LINE)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Model: Demo Chat 2B" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Model: Demo Chat 1B" })).not.toBeInTheDocument();
+  });
+
+  test("with nothing ready and a model loading, the button names the loading model", async () => {
+    const daemon = loadingDaemon();
+    daemon.instances = daemon.instances.filter((instance) => instance.id === "i-load");
+    await renderChat(daemon);
+
+    expect(await screen.findByText(LOADING_LINE)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Model: Demo Chat 2B" })).toBeDisabled();
   });
 });
 

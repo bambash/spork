@@ -36,8 +36,15 @@ export interface MessageBoxProps {
   /** Sends the draft. Enter and the send button call it. */
   readonly onSubmit: () => void;
   readonly onStop: () => void;
-  /** The rows of the model list. The one that is chosen names the model on the button. */
+  /** The rows of the model list. The one that is chosen is the model of the ready state. */
   readonly models: readonly ModelRow[];
+  /**
+   * The model that gets the next message, named on the button, or null for no button. True in
+   * `loading` while a load is that model: the button then shows the name and is off.
+   */
+  readonly named: { readonly name: string; readonly loading: boolean } | null;
+  /** The ID of the line above the box. A waiting box describes itself by it. */
+  readonly lineId: string;
   readonly onChooseModel: (id: string) => void;
   /** The settings of the conversation, as the daemon holds them. */
   readonly settings: ConversationSettings;
@@ -79,6 +86,8 @@ export function MessageBox({
   onSubmit,
   onStop,
   models,
+  named,
+  lineId,
   onChooseModel,
   settings,
   onSettings,
@@ -97,7 +106,6 @@ export function MessageBox({
   // The text that the panel keeps: all fields while it is open, and after a close only the fields that
   // do not read. Every other field shows the settings of the conversation, which can change elsewhere.
   const [edit, setEdit] = useState<Partial<SettingsDraft> | null>(null);
-  const current = models.find((row) => row.chosen);
   // A reply that runs and a message that waits both keep the box in place: Stop is shown, and nothing can change.
   const busy = streaming || waiting;
   const base = draftOf(settings);
@@ -110,7 +118,7 @@ export function MessageBox({
   const problem = Object.keys(problems).length > 0;
 
   // The list closes when a reply starts, or when no model can be chosen: the button is then off or gone.
-  if (open === "model" && (busy || current === undefined)) {
+  if (open === "model" && (busy || named === null || named.loading)) {
     setOpen(null);
   }
 
@@ -247,7 +255,7 @@ export function MessageBox({
           label={t(editing ? "chat.edit.label" : "chat.input.label")}
           hideLabel
           placeholder={t("chat.input.placeholder")}
-          aria-describedby={hintId}
+          aria-describedby={waiting ? lineId : hintId}
           rows={1}
           value={draft}
           readOnly={waiting}
@@ -290,29 +298,39 @@ export function MessageBox({
                   </span>
                 </>
               ) : null}
-              {current === undefined ? null : (
+              {named === null ? null : (
                 <Button
                   ref={modelButton}
                   size="small"
                   variant="quiet"
                   className={styles.model}
-                  disabled={busy}
+                  disabled={busy || named.loading}
                   icon={<IconModel size={16} className={styles.modelIcon} />}
-                  title={current.name}
-                  aria-label={t("chat.model.button", { name: current.name })}
+                  title={named.name}
+                  aria-label={t("chat.model.button", { name: named.name })}
                   aria-haspopup="menu"
                   aria-expanded={open === "model"}
                   aria-controls={open === "model" ? panelId : undefined}
                   onClick={toggleModels}
                 >
-                  <span className={styles.name}>{current.name}</span>
+                  <span className={styles.name}>{named.name}</span>
                   <IconChevronDown size={16} />
                 </Button>
               )}
               <div className={styles.send}>
                 {/* One button for both: the focus stays on it from Send to Stop and back. */}
                 {busy ? (
-                  <IconButton label={t("action.stop")} variant="primary" type="button" hideTooltip onClick={onStop}>
+                  <IconButton
+                    label={t("action.stop")}
+                    variant="primary"
+                    type="button"
+                    hideTooltip
+                    onClick={(event) => {
+                      // The button turns into Send while the state changes, and a default action would submit the form.
+                      event.preventDefault();
+                      onStop();
+                    }}
+                  >
                     <IconStop />
                   </IconButton>
                 ) : (

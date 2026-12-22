@@ -27,7 +27,7 @@ import { hasReplyText, type Exchange } from "./exchange";
 import { pageScroller, type LogScroller } from "./followEnd";
 import { chooseTarget, modelRows, readyTarget, type ChosenModel } from "./ModelChoice";
 import { LoadReply, saidOf } from "./LoadReply";
-import { WaitStore, waitView, type Outgoing } from "./loadWait";
+import { WaitStore, waitView, type LoadWait, type Outgoing } from "./loadWait";
 import { NoModel, NoModelLine } from "./NoModel";
 import { RenameConversation } from "./RenameConversation";
 import { ReplaceReply } from "./ReplaceReply";
@@ -114,6 +114,11 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
   // The draft lives above the page, in memory, so a model swap, a load, a
   // failed fleet read and a visit to another page keep it. It is not stored anywhere else.
   const { draft, setDraft } = useChatDraft();
+  // The draft as of the last render, for the ends of a wait that run outside a render.
+  const draftNow = useRef(draft);
+  useLayoutEffect(() => {
+    draftNow.current = draft;
+  });
   const address = params?.id ?? null;
   const mode = history.mode;
 
@@ -228,12 +233,53 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
   const choice = chooseTarget(instances, open.chosen, state.model);
   // The model that the box names: the ready one, also while a load runs.
   const named = readyTarget(instances, open.chosen, state.model);
-  // The rows of the model list. The button of the box names the chosen one.
+  // The rows of the model list. The button of the box names the model that gets the next message.
   const models = modelRows(instances, named);
+  const boxName =
+    choice.kind === "loading"
+      ? { name: choice.instance.model_name, loading: true }
+      : named === null
+        ? null
+        : { name: named.model_name, loading: false };
   const view = wait === null ? null : waitView(wait, instances, NO_LOAD);
   // A message that waits takes the box as a reply does: the text is read-only and Stop ends the wait.
   const busy = view !== null && (view.kind === "waiting" || view.kind === "ready");
   const canSend = !state.reloading && !busy && choice.kind !== "none";
+
+  // The text of a waiting edit goes into the draft when its wait ends without a send. The edit is not
+  // in the draft, so it would be lost. Alone when the draft is empty, else after an empty line.
+  const keepEdit = useCallback(
+    (ended: LoadWait | null): void => {
+      if (ended === null || ended.message.from !== "edit") {
+        return;
+      }
+      const text = ended.message.text;
+      const kept = draftNow.current.trim() === "" ? text : `${draftNow.current}\n\n${text}`;
+      draftNow.current = kept;
+      setDraft(kept);
+    },
+    [setDraft],
+  );
+  // A wait ends when its conversation is left: another one, a new one, or the page itself.
+  useEffect(() => {
+    const key = open.key;
+    return () => {
+      const left = waits.get();
+      if (left !== null && left.key === key) {
+        waits.set(null);
+        keepEdit(left);
+      }
+    };
+  }, [open.key, waits, keepEdit]);
+
+  // A reload renumbers the exchanges, so a wait ends with it. Its text stays in the draft.
+  const loadAgain = (): void => {
+    if (wait !== null) {
+      waits.set(null);
+      keepEdit(wait);
+    }
+    void session.load();
+  };
 
   // The notice above the box: a refused save, or the setting turned off while this conversation is open.
   // A new conversation with the setting off shows nothing, as before.
@@ -246,7 +292,7 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
         streaming={state.streaming}
         reloading={state.reloading}
         writing={state.writing}
-        onLoadAgain={() => void session.load()}
+        onLoadAgain={loadAgain}
         onSaveAgain={() => session.saveAgain()}
         onKeepAsNew={() => session.keepAsNew()}
       />
@@ -307,6 +353,8 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
       return;
     }
     dispatch({ text: edit.text, replaces: edit.id, from: "edit" });
+    // The question is answered. A waiting edit stays in the box, with its text, until its wait ends.
+    setStarted((value) => (value === null ? null : { ...value, asking: false }));
   };
   const sendDraft = (): void => {
     if (edit !== null) {
@@ -346,7 +394,11 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
   // Stop ends a wait that the page shows. It cancels nothing: the load belongs to the daemon.
   const stopAll = (): void => {
     if (wait !== null && busy) {
-      waits.set({ ...wait, stopped: true });
+      waits.set(null);
+      keepEdit(wait);
+      if (wait.message.from === "edit") {
+        setStarted(null);
+      }
       return;
     }
     session.stop();
@@ -427,7 +479,7 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
         kind="failure"
         title={t("chat.openFailed")}
         actions={
-          <Button size="small" onClick={() => void session.load()}>
+          <Button size="small" onClick={loadAgain}>
             {t("action.tryAgain")}
           </Button>
         }
@@ -463,6 +515,7 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
         onSendAgain={sendAgain}
         onTryAgain={tryAgain}
         models={models}
+        named={boxName}
         onChooseModel={(servedName) => {
           const picked = instances.find((instance) => instance.served_name === servedName);
           if (picked !== undefined) {

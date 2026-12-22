@@ -12,7 +12,10 @@ const bravo: ModelRow = { id: "bravo", name: "Bravo 3B", chosen: false };
 
 // The props of the box with the rows given. The callbacks are fresh mocks.
 function props(models: readonly ModelRow[]): MessageBoxProps {
+  const chosen = models.find((row) => row.chosen);
   return {
+    named: chosen === undefined ? null : { name: chosen.name, loading: false },
+    lineId: "line-test",
     inputRef: createRef<HTMLTextAreaElement>(),
     draft: "",
     onDraftChange: vi.fn(),
@@ -292,5 +295,42 @@ describe("MessageBox thinking", () => {
     await user.click(thinking() as HTMLElement);
 
     expect(p.onSettings).toHaveBeenLastCalledWith({ instructions: "", temperature: 0.4, max_tokens: null, thinking_off: true });
+  });
+
+  test("Stop cancels the default action of its click, so the form is not submitted", () => {
+    const streamingProps = { ...props([alpha]), streaming: true };
+    const { unmount } = render(<MessageBox {...streamingProps} />);
+    expect(fireEvent.click(screen.getByRole("button", { name: "Stop" }))).toBe(false);
+    expect(streamingProps.onStop).toHaveBeenCalledTimes(1);
+    expect(streamingProps.onSubmit).not.toHaveBeenCalled();
+    unmount();
+
+    const waitingProps = { ...props([alpha]), waiting: true };
+    render(<MessageBox {...waitingProps} />);
+    expect(fireEvent.click(screen.getByRole("button", { name: "Stop" }))).toBe(false);
+    expect(waitingProps.onStop).toHaveBeenCalledTimes(1);
+    expect(waitingProps.onSubmit).not.toHaveBeenCalled();
+  });
+
+  test("the model button names the model that gets the next message, and is off while a load is that model", () => {
+    const { unmount } = render(<MessageBox {...props([alpha])} named={{ name: "Loading 2B", loading: true }} />);
+    const button = screen.getByRole("button", { name: "Model: Loading 2B" });
+    expect(button).toBeDisabled();
+    unmount();
+
+    render(<MessageBox {...props([])} named={null} />);
+    expect(screen.queryByRole("button", { name: /^Model:/ })).not.toBeInTheDocument();
+  });
+
+  test("a waiting box is described by the line above it, not by the key hint", () => {
+    render(
+      <>
+        <p id="line-test">Loading 2B is loading. Your message goes to it when it is ready.</p>
+        <MessageBox {...props([alpha])} waiting />
+      </>,
+    );
+    const box = screen.getByRole("textbox", { name: "Message" });
+    expect(box).toHaveAttribute("readonly");
+    expect(box).toHaveAccessibleDescription("Loading 2B is loading. Your message goes to it when it is ready.");
   });
 });

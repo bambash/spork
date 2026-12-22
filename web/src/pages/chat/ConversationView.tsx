@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, type ReactNode } from "react";
 
 import { useT } from "../../strings";
 import { Button } from "../../ui/Button";
@@ -39,6 +39,8 @@ export interface ConversationViewProps {
   readonly onTryAgain: (exchange: Exchange) => void;
   /** The rows of the model list. The chosen one names the model on the box. */
   readonly models: readonly ModelRow[];
+  /** The model that gets the next message, named on the button, or null. See MessageBox. */
+  readonly named: { readonly name: string; readonly loading: boolean } | null;
   readonly onChooseModel: (id: string) => void;
   /** The settings of the conversation, and the function that sets them. */
   readonly settings: ConversationSettings;
@@ -79,6 +81,7 @@ export function ConversationView({
   onSendAgain,
   onTryAgain,
   models,
+  named,
   onChooseModel,
   settings,
   onSettings,
@@ -97,6 +100,7 @@ export function ConversationView({
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const logRef = useRef<HTMLOListElement>(null);
   const latestRef = useRef<HTMLButtonElement>(null);
+  const lineId = useId();
   const empty = exchanges.length === 0 && !loading;
   // The button goes away when the log follows again. The focus moves first, or it falls to the page.
   const keepFocus = useCallback((): void => {
@@ -230,7 +234,7 @@ export function ConversationView({
             </Button>
           </div>
         ) : null}
-        <p className={styles.line} role="status">
+        <p id={lineId} className={styles.line} role="status">
           {line}
         </p>
         {note}
@@ -244,6 +248,8 @@ export function ConversationView({
           onSubmit={submit}
           onStop={onStop}
           models={models}
+          named={named}
+          lineId={lineId}
           onChooseModel={onChooseModel}
           settings={settings}
           onSettings={onSettings}

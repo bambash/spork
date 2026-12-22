@@ -676,6 +676,8 @@ export class FakeDaemon {
   refuseStream = false;
   /** "off" answers every fleet route with 503 not_available, as a daemon without the fleet. */
   fleet: "on" | "off" = "on";
+  /** The reads of the fleet that the fake daemon refused while the fleet is off. */
+  refusedFleetReads = 0;
   /** "off" answers the chat route with 503 not_available. */
   chatService: "on" | "off" = "on";
   models: Model[] = [fakeModel];
@@ -1672,6 +1674,7 @@ export class FakeDaemon {
   // A route of the fleet answers 503 when this daemon has no fleet.
   #fleet(answer: () => Response): Response {
     if (this.fleet === "off") {
+      this.refusedFleetReads += 1;
       return error(503, "not_available", "This Spork runs without the service that this route needs: fleet.", {
         feature: "fleet",
       });
