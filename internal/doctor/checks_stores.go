@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/config"
@@ -17,8 +18,8 @@ import (
 
 // storeStateNames are the files of the state folder that the stores of Spork
 // read and write whole. The packages that own them are above this one in the
-// dependency rules, so this package cannot import them. A test in internal/daemon
-// fails when a package moves its file to another name.
+// dependency rules, so this package keeps a copy of each name. The comment on
+// each name is the constant that holds it in its package.
 var storeStateNames = []string{
 	"prep.json",                 // internal/prep
 	"engines.json",              // internal/enginemgr, FileName
@@ -34,6 +35,14 @@ var storeStateNames = []string{
 	journalName,                 // this package: the doctor journal
 }
 
+// The usage history has one file for each day: usage-YYYY-MM-DD.jsonl in the
+// history folder, as internal/usage names it.
+const (
+	usageDayPrefix = "usage-"
+	usageDaySuffix = ".jsonl"
+	usageDayLayout = "2006-01-02"
+)
+
 // storesAsidePrefix is the start of the name of a state file that a store moved
 // aside. The file of the fleet has its own check, and its prefix is left out.
 const storesAsidePrefix = ".unreadable-"
@@ -44,30 +53,62 @@ const storesAsidePrefix = ".unreadable-"
 // side, so a held file costs about one wait in all. The content of each file is
 // dropped at once: no check decodes, logs or shows it.
 func storesReadable(layout config.Layout) Check {
+	return storesReadableWith(layout, os.ReadDir)
+}
+
+// storesReadableWith is storesReadable with the listing of a folder as a
+// function. A test gives a function that fails.
+func storesReadableWith(layout config.Layout, list func(dir string) ([]os.DirEntry, error)) Check {
 	return Check{
 		ID: "stores-readable", Title: "The files of Spork are readable", Group: GroupSpork,
-		Run: func(context.Context) Result {
-			paths := make([]string, 0, len(storeStateNames)+1)
+		Run: func(ctx context.Context) Result {
+			stateEntries, stateErr := folderEntries(list, layout.StateDir())
+			historyEntries, historyErr := folderEntries(list, layout.HistoryDir())
+
+			paths := make([]string, 0, len(storeStateNames)+1+len(historyEntries))
 			for _, name := range storeStateNames {
 				paths = append(paths, filepath.Join(layout.StateDir(), name))
 			}
 			paths = append(paths, layout.SessionsFile())
-			unread := readAll(paths)
-
-			var evidence []apitypes.DoctorEvidence
-			for _, u := range unread {
-				evidence = append(evidence,
-					apitypes.DoctorEvidence{Label: "file", Value: homeName(layout, u.path)},
-					apitypes.DoctorEvidence{Label: "error", Value: unreadCause(u.err).Error()})
+			for _, e := range historyEntries {
+				// A folder with the name of a day file cannot be read, so it counts.
+				if isUsageDay(e.Name()) {
+					paths = append(paths, filepath.Join(layout.HistoryDir(), e.Name()))
+				}
 			}
+			unread := readAll(ctx, paths)
+			aside := asideNames(stateEntries)
+
 			if len(unread) > 0 {
+				var evidence []apitypes.DoctorEvidence
+				for _, u := range unread {
+					evidence = append(evidence,
+						apitypes.DoctorEvidence{Label: "file", Value: homeName(layout, u.path)},
+						apitypes.DoctorEvidence{Label: "error", Value: unreadCause(u.err).Error()})
+				}
+				for _, name := range aside {
+					evidence = append(evidence, apitypes.DoctorEvidence{Label: "file", Value: filepath.Join("state", name)})
+				}
 				return Result{Status: apitypes.DoctorWarn,
 					Summary:     "Spork cannot read " + strconv.Itoa(len(unread)) + " of its files.",
 					Explanation: "Spork does not change these files until it can read them. Close the program that holds them, or check their access rights. Do not delete them.",
 					Evidence:    evidence}
 			}
-
-			aside := asideNames(layout)
+			if stateErr != nil || historyErr != nil {
+				var evidence []apitypes.DoctorEvidence
+				if stateErr != nil {
+					evidence = append(evidence, apitypes.DoctorEvidence{Label: "folder", Value: "state"},
+						apitypes.DoctorEvidence{Label: "error", Value: unreadCause(stateErr).Error()})
+				}
+				if historyErr != nil {
+					evidence = append(evidence, apitypes.DoctorEvidence{Label: "folder", Value: "history"},
+						apitypes.DoctorEvidence{Label: "error", Value: unreadCause(historyErr).Error()})
+				}
+				return Result{Status: apitypes.DoctorWarn,
+					Summary:     "Spork cannot list a folder of its files.",
+					Explanation: "Spork cannot look for the files that it moved aside, or for the usage history. Check that your account can read the home folder.",
+					Evidence:    evidence}
+			}
 			if len(aside) > 0 {
 				var named []apitypes.DoctorEvidence
 				for _, name := range aside {
@@ -90,8 +131,9 @@ type unreadFile struct {
 }
 
 // readAll reads each path at the same time, drops the content, and returns the
-// files that exist and were not read. A missing file counts as readable.
-func readAll(paths []string) []unreadFile {
+// files that exist and were not read. A missing file counts as readable. When
+// ctx ends first, a read that has not finished counts as not read.
+func readAll(ctx context.Context, paths []string) []unreadFile {
 	var (
 		wg  sync.WaitGroup
 		mu  sync.Mutex
@@ -101,7 +143,7 @@ func readAll(paths []string) []unreadFile {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, err := store.ReadFile(p)
+			_, err := store.ReadFileContext(ctx, p)
 			if err == nil || errors.Is(err, fs.ErrNotExist) {
 				return
 			}
@@ -114,14 +156,20 @@ func readAll(paths []string) []unreadFile {
 	return out
 }
 
-// asideNames returns the names of the files that a store moved aside, in the
-// state folder. A folder that does not exist has none. The fleet's files are
-// left out: the fleet-state check names them.
-func asideNames(layout config.Layout) []string {
-	entries, err := os.ReadDir(layout.StateDir())
-	if err != nil {
-		return nil
+// folderEntries lists a folder. A folder that does not exist has no entries; a
+// folder that cannot be listed is an error, and it is not read as empty.
+func folderEntries(list func(dir string) ([]os.DirEntry, error), dir string) ([]os.DirEntry, error) {
+	entries, err := list(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
 	}
+	return entries, err
+}
+
+// asideNames returns the names of the files that a store moved aside, from the
+// entries of the state folder. The fleet's files are left out: the fleet-state
+// check names them.
+func asideNames(entries []os.DirEntry) []string {
 	var names []string
 	for _, e := range entries {
 		name := e.Name()
@@ -131,6 +179,21 @@ func asideNames(layout config.Layout) []string {
 		names = append(names, name)
 	}
 	return names
+}
+
+// isUsageDay reports whether a name in the history folder is the file of one
+// day of the usage history.
+func isUsageDay(name string) bool {
+	day, ok := strings.CutPrefix(name, usageDayPrefix)
+	if !ok {
+		return false
+	}
+	day, ok = strings.CutSuffix(day, usageDaySuffix)
+	if !ok {
+		return false
+	}
+	_, err := time.Parse(usageDayLayout, day)
+	return err == nil
 }
 
 // homeName returns the name of a file inside the home folder, such as

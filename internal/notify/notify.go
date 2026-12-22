@@ -239,7 +239,8 @@ type Options struct {
 // list and is held for memory only, never while the file is read or written.
 // The order is writeMu, then the lock of the file, then mu, which the read
 // takes inside the decode function. A reader takes mu only, so a list never
-// waits for a write.
+// waits for a write. A List that settles the file writes the merged list
+// itself, so a List can write, but it never waits for a change.
 type Center struct {
 	file   *store.File
 	events events.Publisher
@@ -256,9 +257,14 @@ type Center struct {
 	// of the dismissal.
 	dismissed map[string]time.Time
 
-	// joinHook is called under the lock of the file, before the content
-	// joins the list. A test uses it to prove the order of the join. Nil in use.
-	joinHook func()
+	// held holds the matches of the resolves that were made while the file was
+	// not read. The join drops the file's notices and dismissals that they
+	// name. A notice raised after the resolve is in memory, and it stays.
+	// heldOverflow says that the resolves outgrew maxDismissed: the join then
+	// drops every notice and dismissal of the file, and the list keeps the
+	// memory only.
+	held         []func(key string) bool
+	heldOverflow bool
 }
 
 // Open reads the file at opts.Path. A missing file gives an empty list. A
@@ -309,9 +315,6 @@ func (c *Center) adopt(data []byte) error {
 	if err != nil {
 		return err
 	}
-	if c.joinHook != nil {
-		c.joinHook()
-	}
 	c.mu.Lock()
 	dropped := c.joinLocked(f)
 	c.mu.Unlock()
@@ -335,16 +338,19 @@ func decodeFile(data []byte) (fileForm, error) {
 	return f, nil
 }
 
-// joinLocked joins what the file holds with the list. A dismissed key joins
+// joinLocked joins what the file holds with the list. A key that a resolve named
+// while the file was not read leaves the file's content. A dismissed key joins
 // with the later of its two times. A notification of the file joins unless its
 // ID or its key is in the list, or its key was dismissed at or after the time
-// that the notification was made. It returns how many records of the file
-// are not used. The caller holds mu.
+// that the notification was made. A notification in the list that was made
+// less than DismissedFor after the file dismissed its key leaves: the owner
+// dismissed the fact before the notice was made. It returns how many records of
+// the file are not used. The caller holds mu.
 func (c *Center) joinLocked(f fileForm) int {
 	items, dropped := validRecords(f.Notifications)
 	now := c.now()
 	for key, at := range f.Dismissed {
-		if key == "" || len(key) > MaxKeyBytes {
+		if key == "" || len(key) > MaxKeyBytes || c.heldMatchLocked(key) {
 			continue
 		}
 		// A time after now would keep the key away for longer than
@@ -357,7 +363,7 @@ func (c *Center) joinLocked(f fileForm) int {
 		}
 	}
 	for _, r := range items {
-		if c.indexOfID(r.ID) >= 0 || c.indexOfKey(r.Key) >= 0 {
+		if c.heldMatchLocked(r.Key) || c.indexOfID(r.ID) >= 0 || c.indexOfKey(r.Key) >= 0 {
 			continue
 		}
 		if at, ok := c.dismissed[r.Key]; ok && !r.Created.After(at) {
@@ -365,9 +371,43 @@ func (c *Center) joinLocked(f fileForm) int {
 		}
 		c.items = append(c.items, r)
 	}
+	c.items = slices.DeleteFunc(c.items, func(r record) bool {
+		at, ok := c.dismissed[r.Key]
+		return ok && !r.Created.Before(at) && r.Created.Sub(at) < DismissedFor
+	})
+	c.clearHeldLocked()
 	slices.SortStableFunc(c.items, func(a, b record) int { return a.Created.Compare(b.Created) })
 	c.trimLocked()
 	return dropped
+}
+
+// heldMatchLocked reports whether a resolve made while the file was not read
+// names the key. The caller holds mu.
+func (c *Center) heldMatchLocked(key string) bool {
+	if c.heldOverflow {
+		return true
+	}
+	return slices.ContainsFunc(c.held, func(match func(string) bool) bool { return match(key) })
+}
+
+// holdLocked keeps a resolve made while the file was not read, for the join. A
+// set of keys and prefixes is bounded by maxDismissed: past it, the join drops
+// every notice and dismissal of the file. The caller holds mu.
+func (c *Center) holdLocked(match func(key string) bool) {
+	if c.heldOverflow {
+		return
+	}
+	c.held = append(c.held, match)
+	if len(c.held) > maxDismissed {
+		c.heldOverflow = true
+		c.held = nil
+	}
+}
+
+// clearHeldLocked forgets the resolves that were kept for the join. The caller
+// holds mu.
+func (c *Center) clearHeldLocked() {
+	c.held, c.heldOverflow = nil, false
 }
 
 // validRecords keeps the records that fit their kind and repeat neither an
@@ -399,6 +439,11 @@ func (c *Center) settleLocked(ctx context.Context) {
 	if !settled {
 		return
 	}
+	// The join has run inside the read when the file had content. A missing or
+	// damaged file has nothing to drop, so the kept resolves end here.
+	c.mu.Lock()
+	c.clearHeldLocked()
+	c.mu.Unlock()
 	logRead(c.log, c.file, err, true)
 	c.saveLocked(ctx)
 }
@@ -472,8 +517,10 @@ func (c *Center) ResolvePrefix(ctx context.Context, prefix string) {
 }
 
 // resolve removes the notifications whose key matches and forgets the
-// dismissed keys that match. It writes the file when either changed, and
-// sends one resolved event for each removed notification.
+// dismissed keys that match. While the file is not read, the match is kept for
+// the join, so the file's notices and dismissals for it do not come back. It
+// writes the file when either changed, and sends one resolved event for each
+// removed notification.
 func (c *Center) resolve(ctx context.Context, match func(key string) bool) {
 	gone, _ := c.resolveLocked(ctx, match)
 	for _, id := range gone {
@@ -487,7 +534,11 @@ func (c *Center) resolveLocked(ctx context.Context, match func(key string) bool)
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
 	c.settleLocked(ctx)
+	unread := c.file.Unread() != nil
 	c.mu.Lock()
+	if unread {
+		c.holdLocked(match)
+	}
 	var gone []string
 	kept := make([]record, 0, len(c.items))
 	for _, r := range c.items {
@@ -516,8 +567,10 @@ func (c *Center) resolveLocked(ctx context.Context, match func(key string) bool)
 }
 
 // List returns the notifications, the newest first, with the number of
-// unread ones. It tries to read a file that is not read, but it does not wait
-// for a change that another request makes: then it shows the list in memory.
+// unread ones. When no change is in progress, it tries to read a file that is
+// not read. A read that settles writes the merged list, so List can write the
+// file. It never waits: when a change holds the lock, List shows the list in
+// memory.
 func (c *Center) List(ctx context.Context) apitypes.NotificationList {
 	if c.writeMu.TryLock() {
 		c.settleLocked(ctx)

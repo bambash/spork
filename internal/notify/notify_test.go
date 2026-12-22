@@ -666,12 +666,11 @@ func heldReader(held *bool) func(string) ([]byte, error) {
 
 // openHeld opens the list on the fixture's file, with a read that fails while
 // held is true.
-func (f *fixture) openHeld(held *bool, joinHook func()) *Center {
+func (f *fixture) openHeld(held *bool) *Center {
 	file := store.NewFile(f.path, store.FileOptions{Damaged: store.MoveDamagedAside, MaxBytes: maxFileBytes,
 		Now: f.clock.Now, ReadFile: heldReader(held)})
 	c := openWith(file, Options{Events: f.events, Now: f.clock.Now, Rand: &counter{n: 0x1000},
 		Logger: slog.New(slog.NewTextHandler(f.logs, nil))})
-	c.joinHook = joinHook
 	return c
 }
 
@@ -691,7 +690,7 @@ func TestNotificationsThatCannotBeReadAreKept(t *testing.T) {
 	}
 
 	held := true
-	h := f.openHeld(&held, nil)
+	h := f.openHeld(&held)
 	if n := len(h.List(t.Context()).Notifications); n != 0 {
 		t.Fatalf("the list shows %d entries of a file that was not read, want 0", n)
 	}
@@ -730,7 +729,7 @@ func TestOldNotificationsJoinTheNewOnes(t *testing.T) {
 	}
 
 	held := true
-	h := f.openHeld(&held, nil)
+	h := f.openHeld(&held)
 	again, raised, err := h.Raise(t.Context(), failed(2))
 	if err != nil || !raised {
 		t.Fatalf("raise of the key of the file = %v, %v; want a new notification in memory", raised, err)
@@ -753,9 +752,10 @@ func TestOldNotificationsJoinTheNewOnes(t *testing.T) {
 	}
 }
 
-// TestTheFileCountsAsReadOnlyAfterItsNoticesJoin proves the order of the join:
-// a request that finds the file read sees the notices of the file.
-func TestTheFileCountsAsReadOnlyAfterItsNoticesJoin(t *testing.T) {
+// TestTheNoticesOfTheFileJoinBeforeTheReadReturns proves the order of the join:
+// when the read of the file returns, the list in memory holds the file's notices.
+// It calls the read with the decode function of the list, and it checks at once.
+func TestTheNoticesOfTheFileJoinBeforeTheReadReturns(t *testing.T) {
 	f := newFixture(t)
 	c := f.open()
 	one, _, err := c.Raise(t.Context(), failed(1))
@@ -763,21 +763,112 @@ func TestTheFileCountsAsReadOnlyAfterItsNoticesJoin(t *testing.T) {
 		t.Fatal(err)
 	}
 	held := true
-	h := f.openHeld(&held, nil)
-	result := make(chan bool, 1)
-	// The hook runs under the lock of the file, before the notices join. A
-	// request that waits for the file must see the notice once the file counts
-	// as read.
-	h.joinHook = func() {
-		go func() {
-			readOK := h.file.Unread() == nil
-			result <- readOK && hasID(h.List(t.Context()), one.ID)
-		}()
+	h := f.openHeld(&held)
+	held = false
+	f.clock.add(2 * time.Second)
+	settled, err := h.file.Retry(h.adopt)
+	if !settled || err != nil {
+		t.Fatalf("Retry = %v, %v; want the file read", settled, err)
+	}
+	h.mu.Lock()
+	list := h.listLocked()
+	h.mu.Unlock()
+	if !hasID(list, one.ID) {
+		t.Errorf("the list when the read returns = %+v, want the notice of the file", list)
+	}
+}
+
+// TestADismissalOfTheFileStopsAHeldRaise proves that a notice raised while the
+// file was not read does not stay when the file dismissed its key. The dismissal
+// is still remembered after the join.
+func TestADismissalOfTheFileStopsAHeldRaise(t *testing.T) {
+	f := newFixture(t)
+	c := f.open()
+	entry, _, err := c.Raise(t.Context(), failed(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Dismiss(t.Context(), entry.ID); err != nil {
+		t.Fatal(err)
+	}
+	held := true
+	h := f.openHeld(&held)
+	if _, raised, err := h.Raise(t.Context(), failed(1)); err != nil || !raised {
+		t.Fatalf("raise during the hold = %v, %v; want a notice in memory", raised, err)
 	}
 	held = false
 	f.clock.add(2 * time.Second)
-	h.List(t.Context())
-	if !<-result {
-		t.Error("the file counted as read before its notice joined the list")
+	if n := len(h.List(t.Context()).Notifications); n != 0 {
+		t.Errorf("after the join the list has %d notices, want 0: the file dismissed the key", n)
+	}
+	if _, raised, _ := h.Raise(t.Context(), failed(1)); raised {
+		t.Error("the dismissal of the file was forgotten")
+	}
+}
+
+// TestAResolveDuringTheHoldRemovesTheFilesNotice proves that a fact that ends
+// while the file is not read leaves the file's notice when the file reads.
+func TestAResolveDuringTheHoldRemovesTheFilesNotice(t *testing.T) {
+	f := newFixture(t)
+	c := f.open()
+	if _, _, err := c.Raise(t.Context(), failed(1)); err != nil {
+		t.Fatal(err)
+	}
+	held := true
+	h := f.openHeld(&held)
+	h.Resolve(t.Context(), failed(1).Key)
+	held = false
+	f.clock.add(2 * time.Second)
+	if n := len(h.List(t.Context()).Notifications); n != 0 {
+		t.Errorf("after the read the list has %d notices, want 0: the fact ended during the hold", n)
+	}
+	if n := len(f.open().List(t.Context()).Notifications); n != 0 {
+		t.Errorf("the file holds %d notices after the read, want 0", n)
+	}
+}
+
+// TestAResolveDuringTheHoldForgetsTheFilesDismissal proves that a fact that ends
+// while the file is not read forgets the file's dismissal of its key, so a later
+// failure shows.
+func TestAResolveDuringTheHoldForgetsTheFilesDismissal(t *testing.T) {
+	f := newFixture(t)
+	c := f.open()
+	entry, _, err := c.Raise(t.Context(), failed(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Dismiss(t.Context(), entry.ID); err != nil {
+		t.Fatal(err)
+	}
+	held := true
+	h := f.openHeld(&held)
+	h.Resolve(t.Context(), failed(1).Key)
+	held = false
+	f.clock.add(2 * time.Second)
+	if _, raised, err := h.Raise(t.Context(), failed(1)); err != nil || !raised {
+		t.Errorf("a later failure after the read = %v, %v; want a notice", raised, err)
+	}
+}
+
+// TestARaiseAfterAResolveDuringTheHoldStays proves that a notice raised after the
+// resolve, during the hold, is in the list after the join.
+func TestARaiseAfterAResolveDuringTheHoldStays(t *testing.T) {
+	f := newFixture(t)
+	c := f.open()
+	if _, _, err := c.Raise(t.Context(), failed(1)); err != nil {
+		t.Fatal(err)
+	}
+	held := true
+	h := f.openHeld(&held)
+	h.Resolve(t.Context(), failed(1).Key)
+	again, raised, err := h.Raise(t.Context(), failed(1))
+	if err != nil || !raised {
+		t.Fatalf("raise after the resolve = %v, %v; want a notice", raised, err)
+	}
+	held = false
+	f.clock.add(2 * time.Second)
+	list := h.List(t.Context())
+	if len(list.Notifications) != 1 || !hasID(list, again.ID) {
+		t.Errorf("after the join the list = %+v, want only the notice raised after the resolve", list)
 	}
 }

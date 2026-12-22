@@ -354,16 +354,19 @@ func (k *Keys) loadUsed() {
 	}
 	settled, err := k.usedFile.Retry(k.joinUsed)
 	if !settled {
-		if err != nil && !k.usedWarned {
+		var unread *store.NotReadError
+		if errors.As(err, &unread) && !k.usedWarned {
 			k.usedWarned = true
-			k.log.Warn("the last use of the API keys cannot be read, so Spork changes nothing in the file until it can")
+			k.log.Warn("the last use of the API keys cannot be read, so Spork changes nothing in the file until it can",
+				"file", k.usedFile.Name(), "error", unread.Err.Error())
 		}
 		return
 	}
 	k.usedWarned = false
 	var damaged *store.DamagedError
 	if errors.As(err, &damaged) {
-		k.log.Warn("the last use of the API keys is damaged, so the next save replaces it")
+		k.log.Warn("the last use of the API keys is damaged, so the next save replaces it",
+			"file", k.usedFile.Name(), "error", damaged.Err.Error())
 	}
 }
 

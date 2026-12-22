@@ -2,6 +2,7 @@ package doctor
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -120,5 +121,64 @@ func makeStoreFolder(t *testing.T, path string) {
 	t.Helper()
 	if err := os.MkdirAll(path, 0o700); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestStoresReadableCheckNamesADayFileThatCannotBeRead proves that the usage
+// history is part of the check: a day file that another program holds is named.
+func TestStoresReadableCheckNamesADayFileThatCannotBeRead(t *testing.T) {
+	layout := config.Layout{Home: t.TempDir()}
+	if err := layout.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	writeStoreFile(t, filepath.Join(layout.HistoryDir(), "usage-2031-03-04.jsonl"), "{}\n")
+	makeStoreFolder(t, filepath.Join(layout.HistoryDir(), "usage-2031-03-05.jsonl"))
+	got := storesReadable(layout).Run(context.Background())
+	if got.Status != apitypes.DoctorWarn || got.Summary != "Spork cannot read 1 of its files." {
+		t.Fatalf("result = %s %q, want a warning for one file", got.Status, got.Summary)
+	}
+	if len(got.Evidence) == 0 || got.Evidence[0].Value != filepath.Join("history", "usage-2031-03-05.jsonl") {
+		t.Errorf("evidence = %v, want the day file that cannot be read", got.Evidence)
+	}
+}
+
+// TestStoresReadableCheckSaysWhenAFolderCannotBeListed proves that a folder that
+// cannot be listed is a warning with its own sentence, not the sentence of no
+// moved files.
+func TestStoresReadableCheckSaysWhenAFolderCannotBeListed(t *testing.T) {
+	layout := config.Layout{Home: t.TempDir()}
+	list := func(dir string) ([]os.DirEntry, error) {
+		if dir == layout.StateDir() {
+			return nil, errors.New("the folder cannot be listed")
+		}
+		return os.ReadDir(dir)
+	}
+	got := storesReadableWith(layout, list).Run(context.Background())
+	if got.Status != apitypes.DoctorWarn || got.Summary != "Spork cannot list a folder of its files." {
+		t.Fatalf("result = %s %q, want the listing warning", got.Status, got.Summary)
+	}
+}
+
+// TestStoresReadableCheckNamesAMovedFileWhileAFileIsUnread proves that a file that
+// was moved aside is named together with a file that cannot be read.
+func TestStoresReadableCheckNamesAMovedFileWhileAFileIsUnread(t *testing.T) {
+	layout := config.Layout{Home: t.TempDir()}
+	if err := layout.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	makeStoreFolder(t, filepath.Join(layout.StateDir(), "setup.json"))
+	writeStoreFile(t, filepath.Join(layout.StateDir(), "notifications.unreadable-20261222T080000Z.json"), "{")
+	got := storesReadable(layout).Run(context.Background())
+	if got.Status != apitypes.DoctorWarn || got.Summary != "Spork cannot read 1 of its files." {
+		t.Fatalf("result = %s %q, want the unread warning", got.Status, got.Summary)
+	}
+	named := false
+	for _, e := range got.Evidence {
+		if e.Value == filepath.Join("state", "notifications.unreadable-20261222T080000Z.json") {
+			named = true
+		}
+	}
+	if !named {
+		t.Errorf("evidence = %v, want the file that was moved aside", got.Evidence)
 	}
 }

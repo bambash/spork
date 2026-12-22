@@ -107,8 +107,8 @@ func (u *UseLog) adopt(data []byte) error {
 
 // readAgainLocked tries to read the file again while it is not read. It makes
 // one try and does not wait, so a request never waits for a held file. When the
-// read settles with content, the record is written with the merged uses. The
-// caller holds mu.
+// read settles with content, the record is marked dirty. The next Note or Flush writes
+// the merged uses. The caller holds mu.
 func (u *UseLog) readAgainLocked() {
 	if u.file.Unread() == nil {
 		return
