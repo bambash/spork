@@ -322,6 +322,13 @@ func (m *Manager) record(in *instance, readiness engine.Readiness) engine.State 
 		in.snap.ContextLength = readiness.ContextLength
 		in.changed = true
 	}
+	// The switch is known only with the answer that says ready. The adapter
+	// asks for it once per load, and the answer that comes after is not
+	// polled again.
+	if readiness.State == engine.StateReady && in.snap.ThinkingSwitch != readiness.ThinkingOff {
+		in.snap.ThinkingSwitch = readiness.ThinkingOff
+		in.changed = true
+	}
 
 	next := current
 	switch readiness.State {

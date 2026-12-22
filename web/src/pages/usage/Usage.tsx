@@ -13,7 +13,7 @@ import { Segmented } from "../../ui/Segmented";
 import { Spinner } from "../../ui/Spinner";
 import { Table, TBody, TD, TH, THead, TR } from "../../ui/Table";
 import { isNotAvailable } from "../serve/fleet";
-import { messageOf } from "../serve/Serve";
+import { messageOf } from "../serve/messages";
 import {
   apiKey,
   byModel,

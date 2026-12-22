@@ -160,12 +160,16 @@ export function useUsageHistory(span: Span): UseQueryResult<UsageHistoryResponse
 }
 
 /** POST /api/v1/usage/clear. The log and the totals are read again after it. */
+/** The time of the last clear, in the cache. A copy of the past read before it is no longer true. */
+export const usageClearedKey = [...queryKeys.usageHistory, "cleared"] as const;
+
 export function useClearUsage(): UseMutationResult<void, unknown, void> {
   const client = useApiClient();
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: () => client.request<void>("POST", "/usage/clear"),
     onSettled: () => {
+      queryClient.setQueryData(usageClearedKey, Date.now());
       void queryClient.invalidateQueries({ queryKey: queryKeys.usageRequests });
       void queryClient.invalidateQueries({ queryKey: queryKeys.usageHistory });
     },

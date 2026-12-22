@@ -509,7 +509,7 @@ An engine adapter answers these questions and does nothing else:
 | Which model formats can it serve? | `Formats` |
 | Which settings exist, which does Spork own, and which does it refuse? Which setting is the context length, and does the cache of the engine grow with the conversation? | `Schema`, `ManagedKeys`, `RefusedKeys` |
 | How do I start this model with this recipe? | `Plan` returns the executable, arguments, environment, working directory, and files to write |
-| Is it ready? | `Ready` (per engine: Basalt answers 200 before the load starts) |
+| Is it ready? | `Ready` (per engine: Basalt answers 200 before the load starts). It also says whether a chat request can turn the thinking of the loaded model off. |
 | How fast and how full is it? | `Metrics`, normalised to one schema |
 | How do I stop it cleanly? | The stop rule in the plan: how long to wait after the request before the process tree is ended. It is data, so the fleet saves it and can use it after a daemon restart. |
 | Why did it end? | `ClassifyExit`, from the exit code and the end of the log |
@@ -905,7 +905,7 @@ classified reason and the log tail.
 | A web page in the user's browser calls the admin API or the gateway | Host allow-list, Origin check, JSON-only bodies, no CORS headers. The admin API also needs a bearer token, which a browser never sends on its own |
 | Another user on the same machine | The admin API needs a token. The token file, the session list and the key files are readable by the owner only. The control listener and the gateway hold their addresses with exclusive use, so no other program shares an address with Spork while Spork runs. The workbench keeps its session in browser storage, which is scoped to the port, and not in a cookie, which is not |
 | Another program that takes Spork's port after Spork has stopped | The command line and the tray prove every connection before they send the admin token. The workbench asks for a proof after a page load, after a failed request and when the event stream breaks. Every session ends when the daemon did not stop cleanly, and each one 30 days after its last use |
-| A script injected into the workbench | The workbench shows model cards, logs, file names and model output as text: no raw HTML, and no HTML from Markdown. As a second line, the content security policy allows scripts from the workbench's own origin only, no inline script, and no connection to another origin |
+| A script injected into the workbench | The workbench shows model cards, logs, file names and model output as text: no raw HTML, and no HTML from Markdown. As a second line, the content security policy allows scripts, styles, fonts, images and connections from the workbench's own origin only. It allows no inline script, no inline style, no worker and no form target. The API server sets it on every answer, and a browser check runs every page under it |
 | A machine on the network | The control listener binds the network only with `control.host` = `0.0.0.0`, `control.lan` true and a workbench password (D40). It then answers only under the addresses of the machine, over HTTPS only (D61). A device signs in with the password, with at most 5 wrong tries a minute. A session made over plain HTTP from the network is limited and ends at the first start after the change. A session made over HTTPS has every right of a session of this machine. The gateway binds the LAN only with `gateway.lan` and at least one API key, and then every request but the health check needs a key (D37) |
 | A secret in a process list or a log | Keys travel by environment or by file. Logs and errors are scrubbed |
 | A tampered download | Signature or SHA-256 before anything is unpacked or run |
@@ -991,7 +991,7 @@ and scripts are in the binary. It is the same in the native window and in a brow
 
 | Area | Purpose |
 |---|---|
-| Home | What is being served now, machine vitals, the memory plate, the inspection grade, what needs attention |
+| Home | The loaded model, the numbers of today, usage by day and by model, the gateway address, the inspection grade; the machine vitals and the memory plate one step away |
 | Models | The library: families, variants, details, launch |
 | Discover | The catalog, Hugging Face search, downloads |
 | Serve | Loaded models, recipes, effective command line, logs, the gateway and keys |
@@ -1165,3 +1165,4 @@ edit old rows; supersede them.
 | D100 | 2026-12-21 | Adds to D74, D91 and D96. The preparation record and the run file keep the boot ID of Linux. A record of another boot has ended. A run file of another boot reads as no daemon. | A start time on Linux counts from the start of the system. |
 | D101 | 2026-12-21 | Adds to D80. A start or a swap to a model whose architecture the engine copy does not know is refused with 409 `model_not_supported`, before the place is reserved. Spork reads the program files of the copy and runs nothing. It says that the copy cannot load the model only when a name that every release holds is found in the files, and the model's name is absent from all of them. Every other result is silent. `ignore_unsupported` skips the check at a start. A load on demand never skips it. | A table by version is wrong for a fork and for each release after the release of Spork. A wrong "cannot run" hides a model that works, so every doubt is silent. |
 | D102 | 2026-12-21 | Adds to D9 and D88. A vitals sample names Linux as its system. On Linux the fit model leaves out the commit limit when the system does not enforce it, never runs the page-file rule, and leaves the locked-RAM limit unknown. A verdict lists only the limits that apply. The panel shows the free RAM step, not the page file step, for a binding commit limit on Linux. | Linux hands out memory past `CommitLimit` by default. A separate GPU has its own memory. The page-lock ratio and the page-file rule are measured with the Windows driver, so they can prove neither a pass nor a failure on Linux. |
+| D103 | 2026-12-21 | Chat turns thinking off with `reasoning_effort: "none"`. After a load, the adapter compares the prompts that the engine renders with and without the field. The instance carries the result as `thinking_switch`. | A list of model names goes stale. An engine's list of levels names `none` for models that still think, so a list cannot show the switch. |
