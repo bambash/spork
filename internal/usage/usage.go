@@ -162,6 +162,9 @@ type Options struct {
 	// Logger takes the failures of the history files. Nil means
 	// slog.Default.
 	Logger *slog.Logger
+	// ReadFile reads a history file. Nil means the system. A test gives a
+	// function that fails.
+	ReadFile func(path string) ([]byte, error)
 }
 
 // Recorder keeps the request log and the usage history. It is safe for
@@ -172,6 +175,8 @@ type Recorder struct {
 	retention int
 	now       func() time.Time
 	log       *slog.Logger
+	// readFile reads a history file. Nil means the system.
+	readFile func(path string) ([]byte, error)
 
 	mu sync.Mutex
 	// ring holds the last requests. next is the place of the next one, and
@@ -197,6 +202,7 @@ func New(opts Options) (*Recorder, error) {
 		retention: opts.RetentionDays,
 		now:       opts.Now,
 		log:       opts.Logger,
+		readFile:  opts.ReadFile,
 		days:      map[string]*day{},
 	}
 	if r.retention <= 0 {
@@ -255,7 +261,9 @@ func (r *Recorder) Requests() apitypes.UsageRequestsResponse {
 	return apitypes.UsageRequestsResponse{Requests: out, Capacity: len(r.ring)}
 }
 
-// Close writes the totals that are in memory only.
+// Close writes the totals that are in memory only. A day whose file is not read
+// at the close is not written, and its file is kept as it is. The counts of this
+// run for that day are lost: they cannot join a file that Spork cannot read.
 func (r *Recorder) Close(_ context.Context) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
