@@ -18,6 +18,13 @@ import { RowProgress } from "./RowProgress";
 import { rowFacts, rowStateOf, stateText, type RowState } from "./rows";
 import styles from "./ModelTable.module.css";
 
+/**
+ * The time in milliseconds after a Cancel, or after the row changes from Cancel to Unload, in which a press on
+ * Unload does nothing. The second press of a double click lands on the button that the first press turned into
+ * Unload. A desktop double click is about 500 ms, the same as the Stop of the Chat page. A press after it unloads.
+ */
+const CANCEL_DOUBLE_PRESS_MS = 500;
+
 /** The panel that a row opens: the launch settings, the files, or the reason of a failed load. */
 export type PanelView = "settings" | "files" | "failure";
 
@@ -118,6 +125,15 @@ function ModelRow({
 }: ModelRowProps) {
   const t = useT();
   const state = rowStateOf(model, instances, pending);
+  // When the last Cancel was pressed, or the row changed from Cancel to Unload, from Date.now(), or null.
+  const cancelMoment = useRef<number | null>(null);
+  const shownAction = useRef(state.action);
+  useEffect(() => {
+    if (shownAction.current === "cancel" && state.action === "unload") {
+      cancelMoment.current = Date.now();
+    }
+    shownAction.current = state.action;
+  }, [state.action]);
   const instance = state.instance;
   const draft = isDraft(model);
   const other = isOther(model);
@@ -144,7 +160,19 @@ function ModelRow({
         icon={<IconUnload />}
         busy={state.busy}
         aria-label={t("models.row.unload", { model: model.name })}
-        onClick={() => onUnload(instance)}
+        onKeyDown={(event) => {
+          // A held key sends a repeat, and a repeat never unloads.
+          if (event.repeat) {
+            event.preventDefault();
+          }
+        }}
+        onClick={() => {
+          // A press that belongs to the same double press as a Cancel never unloads.
+          const recent = cancelMoment.current !== null && Date.now() - cancelMoment.current < CANCEL_DOUBLE_PRESS_MS;
+          if (!recent) {
+            onUnload(instance);
+          }
+        }}
       >
         {t("action.unload")}
       </Button>
@@ -167,6 +195,7 @@ function ModelRow({
       <Button
         aria-label={t("models.row.cancel", { model: model.name })}
         onClick={() => {
+          cancelMoment.current = Date.now();
           if (instance !== null) {
             onCancel(instance.id);
           }
