@@ -174,7 +174,7 @@ func TestOneStepOfAChunkedBodyHasOneDeadline(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var r io.Reader = iotest.OneByteReader(strings.NewReader(tt.body))
+			r := iotest.OneByteReader(strings.NewReader(tt.body))
 			if tt.chunked {
 				r = httputil.NewChunkedReader(r)
 			}
