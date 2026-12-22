@@ -366,9 +366,41 @@ func TestSecondApplyKeepsTheFirstRecord(t *testing.T) {
 // TestFailedApplyPutsTheAccessRightsBack checks that a failed apply puts the
 // access rights back, as it puts the content back. The journal is broken, as
 // in TestApplyFailureRevokesTheKeyAndPutsTheFileBack.
+// The journal can fail before or after the write, and the platforms differ
+// on which: a broken journal stops the apply before the write on Linux. So
+// this test puts the write and the failure in order by hand.
 func TestFailedApplyPutsTheAccessRightsBack(t *testing.T) {
-	ctx := context.Background()
 	e, f := rightsEnv(t)
+	e.install(t)
+	writeFile(t, e.settingsPath(), sampleSettings)
+	tool, err := e.svc.tool("claude-code")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := e.svc.look(tool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The apply wrote its content, and then it failed.
+	writeFile(t, e.settingsPath(), sampleApplied)
+	e.svc.putBack(v, fakePrefix+"open")
+	if len(f.restores) != 1 || f.restores[0] != fakePrefix+"open" {
+		t.Errorf("the failed apply restored the access rights %d times, want 1", len(f.restores))
+	}
+	if f.state[e.settingsPath()] != "open" {
+		t.Error("the failed apply did not put the access rights back")
+	}
+	if got := readFile(t, e.settingsPath()); got != sampleSettings {
+		t.Error("the failed apply did not put the content back")
+	}
+}
+
+// TestBrokenJournalChangesNothing checks that a broken journal fails the
+// apply and leaves the file as it was. Where the failure falls, before or
+// after the write, depends on the platform, so the rights are not counted.
+func TestBrokenJournalChangesNothing(t *testing.T) {
+	ctx := context.Background()
+	e, _ := rightsEnv(t)
 	e.install(t)
 	writeFile(t, e.settingsPath(), sampleSettings)
 	p, err := e.svc.Preview(ctx, "claude-code")
@@ -378,9 +410,6 @@ func TestFailedApplyPutsTheAccessRightsBack(t *testing.T) {
 	writeFile(t, filepath.Join(e.spork, "state"), "not a folder")
 	if _, err := e.svc.Apply(ctx, "claude-code", p.Token); err == nil {
 		t.Fatal("apply succeeded with a broken journal")
-	}
-	if len(f.restores) != 1 {
-		t.Errorf("the failed apply restored the access rights %d times, want 1", len(f.restores))
 	}
 	if got := readFile(t, e.settingsPath()); got != sampleSettings {
 		t.Error("a failed apply changed the file")
