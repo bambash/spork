@@ -112,7 +112,7 @@ export const routes: readonly RouteEntry[] = [
     summary: "page.engines.summary",
     element: <ModelsPage tab="engines" />,
   },
-  // The old addresses of the Discover and Engines pages. They redirect to their tabs.
+  // The old addresses of the Discover and Engines tabs. They redirect to the tabs.
   {
     id: "discover-old",
     path: "/discover",

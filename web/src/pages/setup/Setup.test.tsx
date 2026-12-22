@@ -321,7 +321,7 @@ describe("the setup page: the steps", () => {
     const daemon = realMachine(new FakeDaemon(), ["engine_install"]);
     daemon.engines = [{ ...basalt, state: "failed", problem: "The program did not answer." }];
     await renderSetup(daemon);
-    expect(screen.getByRole("link", { name: "Open Engines" })).toHaveAttribute("href", "/engines");
+    expect(screen.getByRole("link", { name: "Open Engines" })).toHaveAttribute("href", "/models/engines");
     expect(screen.queryByRole("button", { name: /Install Basalt/ })).not.toBeInTheDocument();
   });
 });
@@ -768,7 +768,7 @@ describe("the setup page: the engine install", () => {
     const daemon = realMachine(new FakeDaemon());
     await renderSetup(daemon);
     const step = stepOf("1. Install an engine");
-    expect(within(step).getByRole("link", { name: "Open Engines" })).toHaveAttribute("href", "/engines");
+    expect(within(step).getByRole("link", { name: "Open Engines" })).toHaveAttribute("href", "/models/engines");
     expect(within(step).queryByRole("button", { name: /^Install Basalt/ })).not.toBeInTheDocument();
   });
 });

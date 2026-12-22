@@ -365,7 +365,7 @@ async function checkProbes(browser, origin, failures, tally, mode) {
   await settle("blob download");
 
   // A search form submits to the API. Its page must not navigate. A demo
-  // daemon has no Hub client, so its Discover page shows a notice and no form.
+  // daemon has no Hub client, so its Discover tab shows a notice and no form.
   await browser.open(`${origin}/models/discover?theme=linen`, { width: 1280, height: 800 });
   await browser.waitFor(READY);
   await browser.waitFor(HEADING);

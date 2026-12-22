@@ -32,12 +32,12 @@ ones.
 | `engine-dirs-access` | Another account can change files in a folder of `engines.dirs`. | Change the access rights of the folder, or remove it from `engines.dirs`. Spork does not change it. |
 | `device.wifi` | A network adapter reports a problem. | Restart Windows. On the reference machine the Wi-Fi adapter can stop after many standby cycles. |
 | `machine.identity` | Information: the machine is not an RTX Spark. | Nothing. The checks for an RTX Spark are skipped. |
-| `engine.basalt` | No engine is installed. | Open the **Engines** page and install Basalt. |
-| `engine.basalt` | No engine can run. | Open the **Engines** page and install the engine again. |
-| `engine.basalt`, `engine.llamacpp`, `engine.vllm` | `<Name> <version> cannot run: <file> is missing.` The file is a library, such as `cublas64_13.dll`. | Open the **Engines** page and install the engine again. The install puts the missing libraries beside the program. |
-| `engine.basalt`, `engine.llamacpp`, `engine.vllm` | `<Name> <version> cannot run.` | Open the **Engines** page and install the engine again. |
+| `engine.basalt` | No engine is installed. | Open the **Engines** tab of the **Models** page and install Basalt. |
+| `engine.basalt` | No engine can run. | Open the **Engines** tab and install the engine again. |
+| `engine.basalt`, `engine.llamacpp`, `engine.vllm` | `<Name> <version> cannot run: <file> is missing.` The file is a library, such as `cublas64_13.dll`. | Open the **Engines** tab and install the engine again. The install puts the missing libraries beside the program. |
+| `engine.basalt`, `engine.llamacpp`, `engine.vllm` | `<Name> <version> cannot run.` | Open the **Engines** tab and install the engine again. |
 | `engine.basalt`, `engine.llamacpp`, `engine.vllm` | `<Name> <version> is installed, and the NVIDIA driver <version> is older than R616.` | Install the newest driver for your device from the NVIDIA app or from the maker of the device, then restart Windows. |
-| `engine.basalt`, `engine.llamacpp`, `engine.vllm` | `<Name> <version> can run. Version <version> is available.` | Information. Open the **Engines** page to install the update. |
+| `engine.basalt`, `engine.llamacpp`, `engine.vllm` | `<Name> <version> can run. Version <version> is available.` | Information. Open the **Engines** tab to install the update. |
 
 On Linux, Doctor leaves out `memory.pagefile`, `env.wsl`, `env.ports`, `device.wifi`, `runtime.vcredist` and `runtime.webview2`.
 
@@ -95,7 +95,7 @@ The **Models** page shows why a load failed, and one next step. Select **See why
 | A library of the engine is built for another processor. | Install the engine again, from a build for Windows on Arm. | | `library_wrong_processor` |
 | No model passed the checks of Basalt. Basalt probably does not run the architecture of this model. | Update Basalt, or choose another model. | | `model_not_supported` |
 | This llama.cpp does not know the architecture of the model. | Update llama.cpp, or choose another model. | [FN-79](field-notes.md) | `architecture_unknown` |
-| The engine copy does not know the architecture of the model, so Spork refused the load before it stopped the running model. | Update the engine on the Engines page, or choose another model. To try the load anyway, run `spork load` with `--ignore-unsupported`. | [FN-79](field-notes.md) | `model_not_supported` |
+| The engine copy does not know the architecture of the model, so Spork refused the load before it stopped the running model. | Update the engine on the Engines tab of the Models page, or choose another model. To try the load anyway, run `spork load` with `--ignore-unsupported`. | [FN-79](field-notes.md) | `model_not_supported` |
 | The model was not ready in the time that this engine gets for a load, so Spork ended the engine. | Load the model again, because a large model can take a long time to load. | [FN-65](field-notes.md) | `ready_timeout` |
 | The engine cannot read the model file. The file is incomplete or damaged, or this engine does not read its format. | Download the model again, then load it. | [FN-73](field-notes.md) | `model_file` |
 | The expert cache probably did not fit in the GPU memory that was free. | Lower the expert cache size (`moe-cache-mib`) in the launch settings, and load again. | | `expert_cache_memory` |

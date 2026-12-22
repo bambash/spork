@@ -62,7 +62,7 @@ step at a time.
 |---|---|
 | **Install an engine** | Select **Check for Basalt releases**, then select **Install Basalt**. |
 | **Choose a models folder** | Type the full path of an existing folder, then select **Save folder**. |
-| **Download a model** | Select the **Download** button of the first model, or open **Discover**. |
+| **Download a model** | Select the **Download** button of the first model, or open the **Discover** tab of the **Models** page. |
 | **Load the model** | Select the **Load** button. |
 | **Get a first reply** | Select **Send**. |
 | **Connect a tool** | Run `spork launch claude-code`, or open **Integrations**. Then select **Finish**. |
@@ -92,9 +92,9 @@ Open **Settings**, then select **Run setup**.
 The **Home** page shows **Get started** until an engine works and a model is on the machine. Each
 step shows its state as **Done**, **Next**, or **Later**. Only the next step has a link.
 
-1. **Install an engine.** Open **Engines**, then install Basalt, the recommended engine.
+1. **Install an engine.** Open the **Engines** tab of the **Models** page, then install Basalt, the recommended engine.
 2. **Choose a folder for models.** Open **Models**, then set **Main folder**.
-3. **Download a model.** Open **Discover**, then select **Download** on a model.
+3. **Download a model.** Open the **Discover** tab of the **Models** page, then select **Download** on a model.
 4. **Load a model.** Open **Models**, then select **Load**.
 5. **Connect a client.** Open **Integrations**, then set up a tool.
 
@@ -114,6 +114,7 @@ model on **Models**, and set up a client on **Integrations**.
 
 - Token counts come from the engine. A streamed reply without token counts adds a request and no tokens.
 - To see each request, select **Open the request log**.
+- To delete the request log and the usage history, select **Clear usage** on that page.
 
 ## Run Doctor
 

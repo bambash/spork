@@ -1,4 +1,4 @@
-// The downloads of the Hub as the Discover page shows them: the list, the
+// The downloads of the Hub as the Discover tab shows them: the list, the
 // start of a download and the actions on one, and the rules that turn a
 // download into the text of the list.
 

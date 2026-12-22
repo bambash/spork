@@ -21,7 +21,7 @@ The Qwen4 rows use different quantizations. For the conditions of each measureme
 
 Spork sets up and maintains Basalt:
 
-- Installs and updates Basalt from the **Engines** page.
+- Installs and updates Basalt from the **Engines** tab of the **Models** page.
 - Verifies the signature and the checksum of each release.
 - Builds the Python environment that Basalt needs. Spork never changes your system Python.
 - Keeps versions side by side. You choose the default version.
@@ -52,7 +52,7 @@ For the steps, see [Serving](serving.md).
 Spork uses the Hugging Face Hub API directly. You don't need Python or another download
 tool.
 
-- Search the Hub from the **Discover** page, by format and by task.
+- Search the Hub from the **Discover** tab of the **Models** page, by format and by task.
 - Choose a pack, a quantization, or a checkpoint. Spork selects the files.
 - A download checks the free space, resumes after a stop, and is verified against the
   SHA-256 that the Hub publishes.

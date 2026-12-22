@@ -1,4 +1,4 @@
-// The Hub as the Discover page reads it: a search, the detail of a repo and
+// The Hub as the Discover tab reads it: a search, the detail of a repo and
 // its model card, and the rules that prepare a card for the renderer.
 //
 // The page asks the daemon only when the user presses Search or opens a
