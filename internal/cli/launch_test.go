@@ -343,27 +343,55 @@ func (c *cancelAfterStart) Do(ctx context.Context, method, path string, in, out 
 
 // TestLaunchInterruptSaysThatTheLoadGoesOn: a Ctrl+C while the model loads
 // says that the load goes on, as spork load does. The tool does not run.
+// The read after the Ctrl+C answers the state in the table, and the command
+// makes exactly one read: the look before the cancel is the last poll, and the
+// fleet is read once more for the text.
 func TestLaunchInterruptSaysThatTheLoadGoesOn(t *testing.T) {
 	const model = "other-model-3b"
-	r := newLaunchRig(t)
-	r.fake.instances = nil
-	starting := apitypes.Instance{ID: "i-example1", Model: model, ServedName: model, State: apitypes.InstanceStarting}
-	r.fake.ends = &starting
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	r.deps.api = func(config.Layout) (launchAPI, error) {
-		return &cancelAfterStart{launchAPI: r.fake, cancel: cancel}, nil
+	id := "i-example1"
+	cases := []struct {
+		name string
+		read apitypes.Instance
+		want string
+	}{
+		{
+			name: "the read finds the load still loading",
+			read: apitypes.Instance{ID: id, Model: model, ServedName: model, State: apitypes.InstanceStarting},
+			want: "Stopped waiting. Spork goes on loading " + model + ". Stop it with spork unload " + model + ". [interrupted]",
+		},
+		{
+			name: "the read finds the model ready",
+			read: apitypes.Instance{ID: id, Model: model, ServedName: model, State: apitypes.InstanceReady},
+			want: "Stopped waiting. " + model + " is ready, and it stays loaded. Unload it with spork unload " + model + ". [interrupted]",
+		},
 	}
-	err := runLaunch(ctx, r.deps, "claude-code", model, nil, &r.stdout, &r.stderr)
-	want := "Stopped waiting. Spork goes on loading " + model + ". Stop it with spork unload " + model + ". [interrupted]"
-	if err == nil || err.Error() != want {
-		t.Fatalf("launch error = %v, want %q", err, want)
-	}
-	if code := exitCodeOf(err, &r.stderr); code != ExitError {
-		t.Errorf("exit code = %d, want %d", code, ExitError)
-	}
-	if len(r.cmds) != 0 {
-		t.Error("the tool ran although the model did not load")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newLaunchRig(t)
+			r.fake.instances = nil
+			read := tc.read
+			r.fake.ends = &read
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			r.deps.api = func(config.Layout) (launchAPI, error) {
+				return &cancelAfterStart{launchAPI: r.fake, cancel: cancel}, nil
+			}
+			err := runLaunch(ctx, r.deps, "claude-code", model, nil, &r.stdout, &r.stderr)
+			if err == nil || err.Error() != tc.want {
+				t.Fatalf("launch error = %v, want %q", err, tc.want)
+			}
+			if code := exitCodeOf(err, &r.stderr); code != ExitError {
+				t.Errorf("exit code = %d, want %d", code, ExitError)
+			}
+			// The three reads are the look before the start, the look that the
+			// cancel follows, and the read after the Ctrl+C.
+			if n := countCalls(r.fake.calls, "GET /api/v1/fleet"); n != 3 {
+				t.Errorf("the fleet was read %d times, want 3", n)
+			}
+			if len(r.cmds) != 0 {
+				t.Error("the tool ran although the model did not load")
+			}
+		})
 	}
 }
 

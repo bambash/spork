@@ -404,13 +404,8 @@ func TestLoadWaitsUntilReady(t *testing.T) {
 	}
 	got := runCmd(t, newLoadCmd(fakeServeDeps(f)), "demo-mirepoix-9b")
 	got.wantCode(t, ExitOK)
-	// The detail of a load is the engine's own text, so the progress line shows
-	// the percentage only.
-	if !strings.Contains(got.stderr, "Loading Mirepoix 9B: 42%\n") {
+	if !strings.Contains(got.stderr, "Loading Mirepoix 9B: 42% loading tensors\n") {
 		t.Errorf("stderr = %q, want the progress line", got.stderr)
-	}
-	if strings.Contains(got.stderr, "loading tensors") {
-		t.Errorf("stderr = %q: the detail of a normal load is printed", got.stderr)
 	}
 	if want := "Mirepoix 9B is ready. Clients call it as mirepoix-9b. It loaded in 12.4 s.\n"; got.stdout != want {
 		t.Errorf("stdout = %q, want %q", got.stdout, want)

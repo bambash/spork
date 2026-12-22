@@ -447,10 +447,16 @@ func progressLine(in apitypes.Instance, fleet []apitypes.Instance) string {
 			return "Unloading " + plain(in.Replaces.ModelName)
 		}
 	}
-	// The detail of a load is the engine's own text. It is not printed here.
-	line := "Loading " + displayName(in)
+	var parts []string
 	if in.Progress != nil {
-		line += fmt.Sprintf(": %d%%", int(math.Round(*in.Progress*100)))
+		parts = append(parts, fmt.Sprintf("%d%%", int(math.Round(*in.Progress*100))))
+	}
+	if in.Detail != "" {
+		parts = append(parts, plain(in.Detail))
+	}
+	line := "Loading " + displayName(in)
+	if len(parts) > 0 {
+		line += ": " + strings.Join(parts, " ")
 	}
 	return line
 }
@@ -544,7 +550,8 @@ func newLoadCmd(deps *serveDeps) *cobra.Command {
 			"Ctrl+C ends the wait only, and Spork goes on loading the model. The one exception: " +
 			"Ctrl+C during the wait of a load that this command sent with --replace cancels that " +
 			"load, before Spork unloads the loaded model. After Spork has begun to unload the " +
-			"loaded model, Ctrl+C cancels nothing, and Spork goes on loading the new model.",
+			"loaded model, Ctrl+C cancels nothing, and Spork goes on loading the new model. " +
+			"When the load had already failed or stopped, the command says how it ended, and it exits with 7.",
 		Args:              usageArgs(1, 1),
 		ValidArgsFunction: completeModels(deps, libraryRefs),
 		RunE: func(cmd *cobra.Command, args []string) error {

@@ -579,13 +579,15 @@ func TestInterruptedWaitForALoadThatIsStopping(t *testing.T) {
 type lookThenInterrupt struct {
 	*fakeFleet
 	intr chan struct{}
+	// at is the call of Fleet that the Ctrl+C ends. The calls before it answer.
+	at int
 }
 
 func (l lookThenInterrupt) Fleet(ctx context.Context) ([]apitypes.Instance, error) {
 	l.mu.Lock()
 	i := l.fleetCalls
 	l.mu.Unlock()
-	if i != 1 {
+	if i != l.at {
 		return l.fakeFleet.Fleet(ctx)
 	}
 	l.intr <- struct{}{}
@@ -613,7 +615,7 @@ func runInterruptedLoad(t *testing.T, before apitypes.Instance, read fleetStep, 
 	intr := make(chan struct{}, 1)
 	deps := fakeServeDeps(f)
 	deps.interrupts = func() (<-chan struct{}, func()) { return intr, func() {} }
-	deps.api = func(config.Layout) (fleetAPI, error) { return lookThenInterrupt{f, intr}, nil }
+	deps.api = func(config.Layout) (fleetAPI, error) { return lookThenInterrupt{f, intr, 1}, nil }
 	args := []string{"demo-mirepoix-9b"}
 	if asJSON {
 		args = append(args, "--json")
@@ -728,6 +730,43 @@ func TestLoadInterruptJSONIsTheReadInstance(t *testing.T) {
 	defer f.mu.Unlock()
 	if f.fleetCalls != 3 {
 		t.Errorf("calls of Fleet = %d, want 3", f.fleetCalls)
+	}
+}
+
+// TestLoadReplaceReadFindsStoppingEndsWithSeven: a load that this command sent
+// with --replace has a last poll of loading. The read finds the load stopping,
+// with the loaded model unloaded. The text is the one for a stopping load, and
+// the exit is 7, as the guide says for this read.
+func TestLoadReplaceReadFindsStoppingEndsWithSeven(t *testing.T) {
+	const model = "demo-mirepoix-9b"
+	brioche := readyInst("i-0", "demo-brioche-27b")
+	loadingNow := fleetInst("i-1", model, apitypes.InstanceLoading)
+	stopping := loaded(replacing("i-1", model, apitypes.InstanceStopping, brioche, apitypes.ReplaceUnloadDone))
+	f := &fakeFleet{models: demoModels(),
+		startAnswer: fleetInst("i-1", model, apitypes.InstanceStarting),
+		steps: []fleetStep{
+			{insts: []apitypes.Instance{brioche}},
+			{insts: []apitypes.Instance{loadingNow}},
+			{},
+			{insts: []apitypes.Instance{stopping}},
+		}}
+	intr := make(chan struct{}, 1)
+	deps := fakeServeDeps(f)
+	deps.interrupts = func() (<-chan struct{}, func()) { return intr, func() {} }
+	deps.api = func(config.Layout) (fleetAPI, error) { return lookThenInterrupt{f, intr, 2}, nil }
+	got := runCmd(t, newLoadCmd(deps), model, "--replace")
+	got.wantCode(t, exitFailed)
+	want := "Stopped waiting. Mirepoix 9B loaded, and Spork then began to unload it. Check it with spork ps. [load_stopped]"
+	if !strings.Contains(got.stderr, want) {
+		t.Errorf("stderr = %q, want %q", got.stderr, want)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fleetCalls != 4 {
+		t.Errorf("calls of Fleet = %d, want 4: the look, the poll, the Ctrl+C look and the read", f.fleetCalls)
+	}
+	if len(f.canceled) != 0 {
+		t.Errorf("cancels = %v, want none: the read does not cancel", f.canceled)
 	}
 }
 
