@@ -83,7 +83,10 @@ is built for Linux. The rest of Spork still targets RTX Spark.
 What is measured ([FN-49](../field-notes.md)):
 
 - An install of Basalt 0.10.0 on WSL2 with an NVIDIA GeForce RTX 5080 and driver 610.88.
-- Not yet: a start of the engine, a load of a model, and Linux without WSL2.
+- A start of the engine and a load of a model on the same machine.
+- Not yet: Linux without WSL2.
+- A restart of Spork does not take a running engine back yet. Unload the model before you
+  restart Spork. Otherwise, the engine keeps its GPU memory until you end it.
 
 | Need | Requirement |
 |---|---|

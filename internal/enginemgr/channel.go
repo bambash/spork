@@ -127,7 +127,8 @@ type Source struct {
 }
 
 // doctorFailureChannel lets a channel give a more specific install failure
-// for a doctor result.
+// for a doctor result. The install captures the standard output of its check
+// in RunResult.Stdout, and RunResult.Tail holds those lines too.
 type doctorFailureChannel interface {
 	doctorFailure(RunResult) error
 }
@@ -287,8 +288,7 @@ func (c basaltChannel) doctorFailure(res RunResult) error {
 	if c.adapter == nil || !strings.HasPrefix(c.platform, "linux-") || res.ExitCode == 0 {
 		return nil
 	}
-	logTail := strings.Join(res.Tail, "\n") + "\n" + string(res.Stdout)
-	exit := c.adapter.Explain(res.ExitCode, logTail)
+	exit := c.adapter.ExplainDoctor(res.ExitCode, res.Stdout, strings.Join(res.Tail, "\n"))
 	if exit.Cause != basalt.CauseCublasMissing {
 		return nil
 	}

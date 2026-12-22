@@ -134,11 +134,14 @@ func causes() []logCause {
 			"driver version is insufficient", "driver is too old", "driver too old", "cuda driver version is insufficient",
 			"requires a newer driver", "update the nvidia driver",
 		}, "The NVIDIA driver is too old for this build of Basalt. Use R616 or newer on Windows on Arm, or R580 or newer on Linux."},
-		{CauseCublasMissing, engine.ExitMissingLibrary, nil,
-			"Basalt cannot load a cuBLAS library. On Windows on Arm, put cublas64_13.dll and cublasLt64_13.dll next to basalt.exe. " +
-				"On Linux, install libcublas.so.13 and libcublasLt.so.13 in the ldconfig cache. Spork does not pass LD_LIBRARY_PATH to Basalt."},
+		{CauseCublasMissing, engine.ExitMissingLibrary, nil, cublasMissingMessage},
 	}
 }
+
+// cublasMissingMessage says how to fix a cuBLAS library that Basalt cannot
+// load. The doctor of Linux gives the same cause, so both paths share it.
+const cublasMissingMessage = "Basalt cannot load a cuBLAS library. On Windows on Arm, put cublas64_13.dll and cublasLt64_13.dll next to basalt.exe. " +
+	"On Linux, install libcublas.so.13 and libcublasLt.so.13 in the ldconfig cache. Spork does not pass LD_LIBRARY_PATH to Basalt."
 
 func packPatterns() []string {
 	return []string{

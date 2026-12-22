@@ -357,3 +357,28 @@ func TestCandidates(t *testing.T) {
 		t.Errorf("an empty search path gives %q", got)
 	}
 }
+
+// TestFileNamesFollowOneRule checks the names of the files of each system.
+// Windows has its own names. Every other system has the Unix names.
+func TestFileNamesFollowOneRule(t *testing.T) {
+	cases := []struct {
+		goos, launcher, vision, python string
+	}{
+		{"windows", "basalt.exe", "basalt-vision.exe", filepath.Join("root", ".venv", "Scripts", "python.exe")},
+		{"linux", "basalt", "basalt-vision", filepath.Join("root", ".venv", "bin", "python")},
+		{"darwin", "basalt", "basalt-vision", filepath.Join("root", ".venv", "bin", "python")},
+	}
+	for _, tc := range cases {
+		t.Run(tc.goos, func(t *testing.T) {
+			if got := executableNameForGOOS(tc.goos); got != tc.launcher {
+				t.Errorf("launcher = %q, want %q", got, tc.launcher)
+			}
+			if got := visionExecutable(tc.goos); got != tc.vision {
+				t.Errorf("vision sidecar = %q, want %q", got, tc.vision)
+			}
+			if got := pythonExecutable("root", tc.goos); got != tc.python {
+				t.Errorf("Python = %q, want %q", got, tc.python)
+			}
+		})
+	}
+}

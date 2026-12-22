@@ -1,0 +1,8 @@
+basalt doctor: the NVIDIA driver 610.88 (CUDA 13.3)
+basalt doctor: GPU 0 RTX 5080 (12.0)
+basalt doctor: error: cuBLAS 13 did not load (libcublasLt.so.13: cannot open shared object file: No such file or directory): install the CUDA 13 toolkit or its cuBLAS package from https://developer.nvidia.com/cuda-downloads and put its library folder on the loader path (ldconfig, or LD_LIBRARY_PATH)
+basalt doctor: RAM: 50 GiB total, 16 GiB available
+basalt doctor: Python 3.14.11 (/opt/basalt/.venv/bin/python) with the packages uv.lock pins
+basalt doctor: port 8080 on 127.0.0.1 is free
+basalt doctor: error: a problem above stops `basalt serve`
+exit 1
