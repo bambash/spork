@@ -85,6 +85,7 @@ func TestDescribeGivesTheDocumentedLimits(t *testing.T) {
 		"gateway.lan":                     {TypeBool, false, nil, none, none},
 		"gateway.load_on_demand":          {TypeBool, false, nil, none, none},
 		"gateway.on_demand_engines":       {TypeString, true, []string{"basalt", "llamacpp", "vllm"}, none, none},
+		"network.addresses":               {TypeString, true, nil, none, none},
 		"models.dir":                      {TypeString, false, nil, none, none},
 		"models.extra_dirs":               {TypeString, true, nil, none, none},
 		"engines.port_min":                {TypeInt, false, nil, 1, 65535},

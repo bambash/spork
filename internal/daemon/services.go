@@ -547,6 +547,7 @@ func buildServices(ctx context.Context, w *wiring) error {
 		// say why the listener holds 127.0.0.1 or refuses the network.
 		ControlFallbackReason: w.controlBind.reason,
 		Addrs:                 gateway.SystemAddrs,
+		FurtherAddrs:          w.cfg.Network.Addrs(),
 		EndSessions:           w.endSessions,
 		GatewayPort:           portOf(w.gatewayAddr),
 		Version:               w.version,

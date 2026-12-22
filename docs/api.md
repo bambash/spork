@@ -54,8 +54,8 @@ The gateway removes your key before it passes a request on, and adds the key of 
   drops a whole pair that holds a `;`, so `?beta=true;x=1` sends no query.
 - A request from a web page is refused: the gateway answers no `OPTIONS` request and refuses a
   foreign `Origin`.
-- The `Host` header must name an address that the gateway holds. On a network address, use the IP
-  address of the machine, not a host name.
+- The `Host` header must name an address that the gateway holds. On a network address, the gateway
+  also holds each address in `network.addresses`. Use the IP address of the machine, not a host name.
 
 ### The model name rule
 
@@ -170,7 +170,7 @@ Anthropic paths:
 | `invalid_request` | 400 | The body is not a JSON object, the `model` field is not text, the body nests deeper than 128 levels, or more than one model is loaded and the body names none. |
 | `invalid_api_key` | 401 | The request needs a valid key. |
 | `key_scope` | 403 | The key may not list the models or start a load. |
-| `forbidden_host` | 403 | The `Host` header names an address that the gateway does not hold. |
+| `forbidden_host` | 403 | The `Host` header names an address that the gateway does not hold. An address in `network.addresses` counts as held on a network address. |
 | `forbidden_origin` | 403 | The request comes from a web page. |
 | `not_found` | 404 | The gateway has no such route. |
 | `model_not_found` | 404 | No loaded model has the name in the `model` field. |
@@ -222,7 +222,7 @@ same address and port.
 | Code | Status | Meaning |
 |---|---|---|
 | `https_required` | 403 | A plain HTTP request from another device. A page load is redirected to `https://`. Other requests get this error. Spork also answers it when the certificate is not ready. |
-| `forbidden_host` | 403 | The `Host` header is not `127.0.0.1`, or an IPv4 address of this machine that Spork names. A host name gets this error. |
+| `forbidden_host` | 403 | The `Host` header is not `127.0.0.1`, an IPv4 address of this machine that Spork names, or an address in `network.addresses`. A host name gets this error. |
 | `local_session_required` | 403 | A second line behind `https_required`. A normal request does not get it. |
 | `file_busy` | 503 | Another writer holds the config file. Send the request again. Only `PUT /api/v1/settings/control`, `PUT /api/v1/settings/updates`, and `PUT /api/v1/settings/chat` answer it. |
 | `request_timeout` | 408 | The body did not arrive within 30 seconds. The answer closes the connection. The chat route has the limits of the gateway. |

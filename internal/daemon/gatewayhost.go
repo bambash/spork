@@ -93,6 +93,10 @@ type gatewayHost struct {
 	// bind on every address. The gateway reads the same function for its
 	// Host check.
 	addrs func() ([]netip.Addr, error)
+	// further are the further addresses of network.addresses, read at the
+	// start. The gateway admits them as hosts on the network, and the client
+	// URLs of a listener on the network name them last.
+	further []netip.Addr
 	// listen binds the listeners of one gateway. Tests replace it.
 	listen func(host string, port int, lan bool) ([]net.Listener, error)
 	// pid is the ID of this process. The run file of this daemon names it.
@@ -123,6 +127,7 @@ func newGatewayHost(w *wiring, targets gateway.Targets, keys *gateway.Keys) *gat
 		keys:        keys,
 		log:         w.log,
 		addrs:       gateway.SystemAddrs,
+		further:     w.cfg.Network.Addrs(),
 		listen: func(host string, port int, lan bool) ([]net.Listener, error) {
 			return gateway.ListenWith(gateway.ListenOptions{Clock: w.clock, Logger: w.log, LAN: lan}, host, port)
 		},
@@ -139,7 +144,8 @@ func (h *gatewayHost) bind(host string, port int, lan bool) (*servedGateway, err
 	}
 	gw, err := gateway.New(gateway.Options{
 		Targets: h.targets, Logger: h.log, Addrs: h.addrs,
-		Keys: h.keys, RequireKey: lanFor(host), Observer: h.observer,
+		Further: h.further,
+		Keys:    h.keys, RequireKey: lanFor(host), Observer: h.observer,
 	})
 	if err != nil {
 		for _, l := range listeners {
@@ -401,23 +407,33 @@ func (h *gatewayHost) settingsOf(saved config.Gateway) apitypes.GatewaySettings 
 
 // clientURLs returns the base URLs that clients use for a gateway. On every
 // address that is 127.0.0.1 and each address of the machine, because a
-// client needs an address that it can reach.
+// client needs an address that it can reach. On the network, the further
+// addresses come last, so the first URL is the same as without them.
 func (h *gatewayHost) clientURLs(s *servedGateway) []string {
 	port := strconv.Itoa(s.port)
 	url := func(ip string) string { return "http://" + net.JoinHostPort(ip, port) + "/v1" }
+	var out []string
 	if addr, err := netip.ParseAddr(s.host); err != nil || !addr.Unmap().IsUnspecified() {
 		// The first listener holds the address that the host names. On
 		// loopback it is 127.0.0.1.
 		ip, _, _ := net.SplitHostPort(s.addr)
-		return []string{url(ip)}
+		out = []string{url(ip)}
+	} else {
+		out = []string{url("127.0.0.1")}
+		machine, err := h.addrs()
+		if err != nil {
+			h.log.Warn("the addresses of this machine could not be read", "error", err)
+		}
+		for _, a := range machine {
+			out = append(out, url(a.String()))
+		}
 	}
-	out := []string{url("127.0.0.1")}
-	machine, err := h.addrs()
-	if err != nil {
-		h.log.Warn("the addresses of this machine could not be read", "error", err)
-	}
-	for _, a := range machine {
-		out = append(out, url(a.String()))
+	if s.lan {
+		for _, a := range h.further {
+			if u := url(a.String()); !slices.Contains(out, u) {
+				out = append(out, u)
+			}
+		}
 	}
 	return out
 }

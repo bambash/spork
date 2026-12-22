@@ -150,7 +150,7 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 	// code reads no file, so the password file is read only for a live code.
 	// While the file cannot be read, that code is not used: it works again
 	// when the file can be read.
-	network := !s.hosts.fromThisMachine(r.RemoteAddr)
+	network := !s.hosts.local(r)
 	var stamp passwordStamp
 	if network && s.auth.holdsNonce(in.Code) {
 		stamp = s.auth.passwords.storedStamp()

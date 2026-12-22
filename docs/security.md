@@ -43,6 +43,20 @@ The network traffic of each listener differs:
 
 Use the network mode only on a network that you trust. Spork changes no firewall rule: Windows decides whether another device reaches the port.
 
+### Further addresses
+
+The setting `network.addresses` names up to 8 further private IPv4 addresses at which other devices
+reach this machine. Use it for an address that forwards to this machine, such as the address of
+Windows in front of WSL2.
+
+- Spork checks no ownership of an address. Name only an address that forwards to this machine.
+- The `Host` check, the `Origin` check, and the workbench certificate accept each such address. Only
+  the listeners on the network use them.
+- A request under such an address never counts as a request of this machine, also from a loopback
+  address. Its workbench traffic needs HTTPS on the control port.
+- Under a forwarded port, the log may show one sender address for every device, because the
+  forwarding side connects to Spork.
+
 ## The certificate of the workbench
 
 Spork makes a certificate authority of its own, called the certificate authority of Spork (the
@@ -54,9 +68,9 @@ and `127.0.0.0/8`. All of them are IPv4 ranges. The authority covers no other ad
 
 | Question | Answer |
 |---|---|
-| Who makes it | Spork. It makes the authority once. It makes the workbench certificate again when the machine has a new address, and 30 days before the certificate ends. |
+| Who makes it | Spork. It makes the authority once. It makes the workbench certificate again when the machine has a new address, when `network.addresses` has a new address, and 30 days before the certificate ends. |
 | Where | `run\ca.pem` and `run\ca.key` hold the authority. `run\workbench.pem` and `run\workbench.key` hold the workbench certificate. Only your account can read the `run` folder. |
-| What the workbench certificate names | `127.0.0.1` and the IPv4 addresses of the machine in these ranges. It names no host name. |
+| What the workbench certificate names | `127.0.0.1`, the IPv4 addresses of the machine in these ranges, and the addresses in `network.addresses`. It names no host name. |
 | What the authority can sign | Server certificates for IPv4 addresses in these ranges. Its certificate bars IPv6 addresses and host names. |
 | What a device that trusts the authority accepts | Any certificate that this authority signs for an address in these ranges. |
 | What it does not prove | That the program is Spork. A copy of the `run` folder gives the same proof. |
@@ -297,8 +311,9 @@ copied or taken with the laptop. They apply to the workbench on the network.
   - Clear the site data of the address.
   - If you cannot sign out, stop Spork and delete `run\sessions.json`. Every browser then signs in
     once more.
-- A proxy or a tunnel on this machine in front of the workbench. Every caller behind it counts as a
-  caller on this machine. Do not put one in front of the workbench.
+- A proxy or a tunnel in front of the workbench counts every request under `127.0.0.1` as a request of
+  this machine. A request under a further address never does. Do not put one in front of the
+  workbench, including a port on Windows that forwards to `127.0.0.1` of a WSL2 machine.
 
 ## Report a problem
 

@@ -107,6 +107,72 @@ The [upstream platform guide](https://github.com/jesdga95/basalt/blob/v0.10.0/do
 lists the WSL2 driver-library and pinned-memory limitations. Spork does not change the driver,
 CUDA installation, or WSL configuration.
 
+### Reach Spork under WSL2 from another device
+
+By default, WSL2 gives Linux an address that only Windows reaches. Choose one of these ways:
+
+| Way | What you change |
+|---|---|
+| Forward the ports | A port rule and a firewall rule on Windows, and `network.addresses` in Spork. |
+| Mirrored network | The WSL settings. Spork needs no further address. |
+
+#### Forward the ports
+
+In this example, `192.168.1.20` is the address of Windows. Spork runs none of the Windows commands.
+You run them yourself.
+
+1. In Linux, run `ip -4 addr show eth0`. The address after `inet`, before the `/`, is the address of
+   Linux under the default network of WSL2.
+2. In Linux, name the address of Windows:
+
+   ```
+   spork config set network.addresses 192.168.1.20
+   ```
+
+3. Turn on the network for the [gateway](serving.md#use-the-gateway-from-another-machine), the
+   [workbench](network.md#turn-on-network-mode), or both. Then run `spork restart`.
+4. On Windows, in PowerShell as administrator, forward each port that you use. Replace
+   `<linux-address>` with the address of Linux:
+
+   ```
+   netsh interface portproxy add v4tov4 listenaddress=192.168.1.20 listenport=7775 connectaddress=<linux-address> connectport=7775
+   netsh interface portproxy add v4tov4 listenaddress=192.168.1.20 listenport=8765 connectaddress=<linux-address> connectport=8765
+   ```
+
+5. Allow only the ports that you forward in the firewall. This example forwards both ports. The rule
+   applies only when Windows marks the network as private:
+
+   ```
+   New-NetFirewallRule -DisplayName "Spork" -Direction Inbound -Action Allow -Protocol TCP -LocalPort 7775,8765 -Profile Private
+   ```
+
+6. On the other device, run `curl http://192.168.1.20:7775/health`. For the workbench, open
+   `https://192.168.1.20:8765/`. Compare the certificate fingerprint with the one in
+   [Get the address and the fingerprints](network.md#get-the-address-and-the-fingerprints).
+
+Keep these rules in mind:
+
+- Use the same port on both sides. Spork refuses another port with `forbidden_host`.
+- Never use `127.0.0.1` or `localhost` as `connectaddress`. Spork can then take another device for
+  this machine.
+- The address of Linux can change when WSL restarts. Then remove the forward and add it again.
+- To remove a forward, run `netsh interface portproxy delete v4tov4 listenaddress=192.168.1.20 listenport=7775`
+  once for each port that you forward.
+- To remove the firewall rule, run `Remove-NetFirewallRule -DisplayName "Spork"`.
+
+#### Use the mirrored network
+
+Use this way when you want no forwarded port. Spork needs no further address in this way, so leave
+`network.addresses` empty.
+
+1. Use Windows 11 22H2 or newer.
+2. Set `networkingMode=mirrored` in the `[wsl2]` section of `.wslconfig`. See the
+   [WSL networking guide](https://learn.microsoft.com/windows/wsl/networking).
+3. Allow the ports in the Hyper-V firewall.
+4. Restart WSL, and then start Spork.
+5. Turn on the network for the [gateway](serving.md#use-the-gateway-from-another-machine), the
+   [workbench](network.md#turn-on-network-mode), or both. Then run `spork restart`.
+
 ## Where Spork keeps its files
 
 On Windows, Spork keeps its own files in `%LOCALAPPDATA%\Spork`. On Linux, it uses

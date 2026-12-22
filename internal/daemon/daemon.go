@@ -211,10 +211,11 @@ func run(ctx context.Context, opts Options, sys system) error {
 	httpsFailed := false
 	if bind.host == controlEveryAddress {
 		certs, err = tlscert.Open(tlscert.Options{
-			Files: tlscert.FilesOf(layout),
-			Addrs: gateway.SystemAddrs,
-			Now:   sys.clock.Now,
-			Log:   log,
+			Files:   tlscert.FilesOf(layout),
+			Addrs:   gateway.SystemAddrs,
+			Further: cfg.Network.Addrs(),
+			Now:     sys.clock.Now,
+			Log:     log,
 		})
 		if err != nil {
 			log.ErrorContext(ctx, "the certificate of the workbench could not be made or read, so the workbench refuses other devices until it can be; "+

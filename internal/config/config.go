@@ -18,6 +18,7 @@ package config
 type Config struct {
 	Control Control `toml:"control" json:"control"`
 	Gateway Gateway `toml:"gateway" json:"gateway"`
+	Network Network `toml:"network" json:"network"`
 	Models  Models  `toml:"models" json:"models"`
 	Engines Engines `toml:"engines" json:"engines"`
 	Updates Updates `toml:"updates" json:"updates"`
@@ -64,6 +65,18 @@ type Gateway struct {
 	// LoadOnDemand false does. The daemon reads it at start, and the Settings
 	// page changes it while the daemon runs.
 	OnDemandEngines []string `toml:"on_demand_engines" json:"on_demand_engines"`
+}
+
+// Network holds the further addresses at which other devices reach this
+// machine.
+type Network struct {
+	// Addresses are the addresses at which other devices reach this machine,
+	// and that no interface of it holds: such as the address of Windows in
+	// front of WSL2. Each is a private IPv4 address without a port, and each
+	// is named once: at most MaxNetworkAddresses. The daemon reads them at
+	// start. A listener on loopback ignores them. A request to one of them
+	// never counts as a request of this machine.
+	Addresses []string `toml:"addresses" json:"addresses"`
 }
 
 // Models names the folders that hold models.
@@ -216,6 +229,7 @@ func Default() Config {
 	return Config{
 		Control: Control{Host: "127.0.0.1", Port: 8765, LAN: false},
 		Gateway: Gateway{Host: "127.0.0.1", Port: 7775, LAN: false, LoadOnDemand: true, OnDemandEngines: []string{EngineBasalt}},
+		Network: Network{Addresses: []string{}},
 		Models:  Models{Dir: "", ExtraDirs: []string{}},
 		Engines: Engines{PortMin: 7781, PortMax: 7799, Dirs: []string{}},
 		Updates: Updates{Check: true},

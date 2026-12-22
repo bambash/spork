@@ -1854,3 +1854,77 @@ func TestHTTPSRequiredIsLoggedAtDebug(t *testing.T) {
 		t.Errorf("the refusal is not in the log:\n%s", h.logs.String())
 	}
 }
+
+// A request under a further address is never local, so it needs HTTPS: a
+// page load goes to the same address over HTTPS, and every other plain
+// request is refused. A sign-in over TLS works, and its session is a session
+// of the network, also when the request comes from loopback.
+func TestAForwardedPortNeedsHTTPS(t *testing.T) {
+	m := newNetworkMachine()
+	h := newHarness(t, withFurther(m, testFurtherAddr))
+	fastPasswords(h)
+	setPassword(t, h, testPassword)
+	host := testFurtherAddr + ":" + strconv.Itoa(testPort)
+
+	for _, remote := range []string{testLocal, testRemote} {
+		wantRedirectToHTTPS(t, h.serve(request(http.MethodGet, "/models", withHost(host), withRemote(remote))), "https://"+host+"/models")
+		wantError(t, h.signInWith(testPassword, withRemote(remote), withHost(host)), http.StatusForbidden, apitypes.CodeHTTPSRequired)
+	}
+
+	wantStatus(t, h.signInWith(testPassword, withRemote(testLocal), withHost(host), withTLS()), http.StatusOK)
+	h.srv.auth.sessions.mu.Lock()
+	defer h.srv.auth.sessions.mu.Unlock()
+	networks := 0
+	for _, e := range h.srv.auth.sessions.list {
+		if e.network && e.tls {
+			networks++
+		}
+	}
+	if networks != 1 {
+		t.Errorf("sessions of the network over TLS = %d, want 1", networks)
+	}
+}
+
+// The refusal of a Host names no address of the machine and no further
+// address, and it names the setting. A page under DNS rebinding can read it.
+func TestTheRefusedHostLearnsNoAddress(t *testing.T) {
+	m := newNetworkMachine()
+	h := newHarness(t, withFurther(m, testFurtherAddr))
+	for _, host := range []string{"198.51.100.99:7776", "workbench-host:7776", testFurtherAddr + ":7777"} {
+		rec := h.serve(request(http.MethodGet, "/api/v1/ping", withHost(host), withRemote(testRemote)))
+		wantError(t, rec, http.StatusForbidden, apitypes.CodeForbiddenHost)
+		body := rec.Body.String()
+		for _, addr := range []string{testMachineAddr, testMachineAddr2, "2001:db8::5", testFurtherAddr} {
+			if strings.Contains(body, addr) {
+				t.Errorf("Host %s: the refusal names %s: %s", host, addr, body)
+			}
+		}
+		if !strings.Contains(body, "network.addresses") {
+			t.Errorf("Host %s: the refusal does not name the setting: %s", host, body)
+		}
+	}
+}
+
+// A valid login code traded over TLS under a further address, from loopback,
+// makes a session of the network. The request is not local, so the session
+// keeps the network mark and the TLS mark.
+func TestALoginCodeUnderAFurtherAddressIsANetworkSession(t *testing.T) {
+	m := newNetworkMachine()
+	h := newHarness(t, withFurther(m, testFurtherAddr))
+	host := testFurtherAddr + ":" + strconv.Itoa(testPort)
+
+	code := h.nonce().Nonce
+	wantStatus(t, h.serve(tradeRequest(code, withHost(host), withRemote(testLocal), withTLS())), http.StatusOK)
+
+	h.srv.auth.sessions.mu.Lock()
+	defer h.srv.auth.sessions.mu.Unlock()
+	networks := 0
+	for _, e := range h.srv.auth.sessions.list {
+		if e.network && e.tls {
+			networks++
+		}
+	}
+	if networks != 1 {
+		t.Errorf("sessions of the network over TLS = %d, want 1", networks)
+	}
+}

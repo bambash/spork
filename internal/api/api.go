@@ -105,6 +105,12 @@ type Options struct {
 	// Addrs returns the addresses of the machine, for the checks on every
 	// address. Nil means gateway.SystemAddrs. A test passes its own.
 	Addrs func() ([]netip.Addr, error)
+	// FurtherAddrs are the further addresses of network.addresses: the
+	// addresses at which other devices reach this machine through a forwarded
+	// port, and that no interface holds. On the network they join the hosts,
+	// the origins and the URLs of the workbench. A request under one of them
+	// never counts as a request of this machine, also from loopback.
+	FurtherAddrs []netip.Addr
 	// EndSessions makes New end every session of the workbench that an
 	// earlier daemon left. The daemon sets it when the daemon before it did
 	// not stop cleanly: a program that took the port in between may hold a
@@ -391,6 +397,7 @@ func New(opts Options) (*Server, error) {
 
 	hosts := newHostRules(opts.ControlPort, controlHost == "0.0.0.0", addrs, now, log)
 	hosts.https = opts.Certificates != nil
+	hosts.further = opts.FurtherAddrs
 	s := &Server{
 		log:      log,
 		now:      now,

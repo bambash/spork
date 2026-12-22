@@ -841,3 +841,72 @@ func TestReadNamesTheUnusableFile(t *testing.T) {
 		t.Errorf("a missing authority: error = %v, want fs.ErrNotExist", err)
 	}
 }
+
+// openWithFurther opens the manager of the files with the further addresses.
+func openWithFurther(t *testing.T, files Files, c *clock, mc *machine, further ...netip.Addr) *Manager {
+	t.Helper()
+	opts := testOptions(files, c, mc, quietLog())
+	opts.Further = further
+	m, err := Open(opts)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	return m
+}
+
+// A further address is named by the leaf, and a reopen keeps the leaf until
+// the set of addresses changes. The authority stays in both cases.
+func TestTheLeafNamesAFurtherAddress(t *testing.T) {
+	files := testFiles(t)
+	c := &clock{t: t0}
+	mc := &machine{addrs: []netip.Addr{netip.MustParseAddr("192.168.1.20")}}
+	further := netip.MustParseAddr("192.168.1.30")
+
+	m := openWithFurther(t, files, c, mc, further)
+	leaf := leafOf(t, m)
+	if !slicesContainsAddr(leaf.Leaf.IPAddresses, "192.168.1.30") {
+		t.Fatalf("the leaf does not name the further address: %v", leaf.Leaf.IPAddresses)
+	}
+	if err := verifyFor(leaf.Leaf, rootsOf(m.authority), "192.168.1.30"); err != nil {
+		t.Errorf("a device that trusts the authority does not accept the leaf for the further address: %v", err)
+	}
+	fp, authority := m.Info().Fingerprint, m.Info().AuthorityFingerprint
+
+	again := openWithFurther(t, files, c, mc, further)
+	if got := again.Info().Fingerprint; got != fp {
+		t.Errorf("a reopen without a change issued the leaf again")
+	}
+
+	changed := openWithFurther(t, files, c, mc, netip.MustParseAddr("192.168.1.31"))
+	if got := changed.Info().Fingerprint; got == fp {
+		t.Errorf("a new further address did not issue the leaf again")
+	}
+	if got := changed.Info().AuthorityFingerprint; got != authority {
+		t.Errorf("a new further address replaced the authority")
+	}
+	if !slicesContainsAddr(leafOf(t, changed).Leaf.IPAddresses, "192.168.1.31") {
+		t.Errorf("the new leaf does not name 192.168.1.31")
+	}
+}
+
+// The ranges of network.addresses and of the certificate are the same, less
+// loopback: a further address that the certificate may name is accepted, and
+// every other address is refused.
+func TestNetworkAddressesMatchTheRanges(t *testing.T) {
+	candidates := []string{
+		"9.255.255.255", "10.0.0.0", "10.255.255.255", "11.0.0.0",
+		"172.15.255.255", "172.16.0.0", "172.31.255.255", "172.32.0.0",
+		"192.167.255.255", "192.168.0.0", "192.168.255.255", "192.169.0.0",
+		"100.63.255.255", "100.64.0.0", "100.127.255.255", "100.128.0.0",
+		"169.253.255.255", "169.254.0.0", "169.254.255.255", "169.255.0.0",
+		"127.0.0.1", "127.255.255.255", "128.0.0.1", "0.0.0.0",
+	}
+	for _, text := range candidates {
+		addr := netip.MustParseAddr(text)
+		accepted := len(config.Network{Addresses: []string{text}}.Addrs()) == 1
+		want := Permitted(addr) && !addr.IsLoopback()
+		if accepted != want {
+			t.Errorf("%s: network.addresses accepts it = %v, want %v (Permitted = %v)", text, accepted, want, Permitted(addr))
+		}
+	}
+}

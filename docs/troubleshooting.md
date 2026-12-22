@@ -466,13 +466,32 @@ device. Other causes:
 3. Install the authority on the device. See
    [Use the workbench from another device](guide/network.md#install-the-authority).
 
-## The workbench answers forbidden_host to another device
+## Spork answers forbidden_host to another device
 
-**Cause.** The `Host` header names an address that Spork does not hold in network mode. Spork holds
-`127.0.0.1` and the IPv4 addresses of the laptop in the ranges of the security model. A host name and
-a public IPv4 address are not held.
+**Cause.** The `Host` header names an address that the listener does not hold. The two listeners
+hold different addresses:
 
-**What to do.** Open the **Network** address from `spork status`.
+- The gateway holds the address of each listener, and `[::1]` when a listener uses IPv6. On `0.0.0.0`,
+  it also holds `127.0.0.1`, `localhost`, and each other address of the machine, a public one too.
+  On any network address, it also holds each address in `network.addresses`.
+- The workbench, at the **Network** address, holds `127.0.0.1`, the IPv4 addresses of the machine
+  in the [ranges of the security model](security.md#the-certificate-of-the-workbench), and the
+  addresses in `network.addresses`. It refuses a public address.
+
+Both listeners refuse a host name. The cause is one of these:
+
+| Cause | What to do |
+|---|---|
+| The address is a host name, such as `workbench-host`. | Use an IP address. |
+| The address is public, and the workbench is the listener. | Use the **Network** address from `spork status`. |
+| The address forwards to the machine, and it is not in `network.addresses`. | Add it. See [Reach Spork under WSL2 from another device](guide/install.md#reach-spork-under-wsl2-from-another-device). |
+| The port is not the port that Spork holds. | Use the port that `spork status` shows. |
+| You changed `network.addresses`, and Spork did not restart. | Run `spork restart`. |
+
+**What to do.**
+
+- For the gateway, use the address in **Base URL for clients**. Open it with `spork status`.
+- For the workbench, open the **Network** address from `spork status`.
 
 ## The workbench answers https_required
 
@@ -586,9 +605,12 @@ Check these in order:
 5. **The model name.** `model_not_found` (404) means that no loaded model has the name in the
    `model` field. `GET /v1/models` lists the names.
    - `model_ambiguous` (409) means that two models have the name. Send one of the model IDs in the message.
-6. **From another machine.** `forbidden_host` (403) means that the client used a host name: use the
-   IP address of the machine. Check that the gateway listens on a network address, that a key
-   exists, and that the Windows firewall allows the port.
+6. **From another machine.** `forbidden_host` (403) means that the client used a host name, or an
+   address that Spork does not accept: use the IP address of the machine. Under WSL2 with a
+   forwarded port, add the address of Windows to `network.addresses`; see
+   [Spork answers forbidden_host to another device](#spork-answers-forbidden_host-to-another-device).
+   Check also that the gateway listens on a network address, that a key exists, and that the Windows
+   firewall allows the port.
 7. **From a web page.** `forbidden_origin` (403): the gateway takes no request from a web page. Call
    it from a program.
 8. **The body.** `unsupported_media_type` (415): send `Content-Type: application/json`.

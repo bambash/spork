@@ -354,6 +354,69 @@ func TestValidate(t *testing.T) {
 			want:   []found{{CodeRepeatedEntry, "gateway.on_demand_engines"}},
 			says:   []string{`Entry 3 of gateway.on_demand_engines is "vllm"`, "Name each value once."},
 		},
+		// network.addresses.
+		{
+			name:   "a further address of the private ranges and the link-local range",
+			change: func(c *Config) { c.Network.Addresses = []string{"192.168.1.20", "10.0.0.5", "169.254.3.4"} },
+		},
+		{
+			name:   "a further address with both listeners on loopback",
+			change: func(c *Config) { c.Network.Addresses = []string{"172.16.9.9"} },
+		},
+		{
+			name:   "a host name as a further address",
+			change: func(c *Config) { c.Network.Addresses = []string{"pc.example"} },
+			want:   []found{{CodeInvalidAddress, "network.addresses"}},
+			says:   []string{`Entry 1 of network.addresses is "pc.example"`, "192.168.1.20", "169.254.0.0/16"},
+		},
+		{
+			name:   "a public address as a further address",
+			change: func(c *Config) { c.Network.Addresses = []string{"192.168.1.20", "8.8.8.8"} },
+			want:   []found{{CodeInvalidAddress, "network.addresses"}},
+			says:   []string{`Entry 2 of network.addresses is "8.8.8.8"`},
+		},
+		{
+			name:   "a loopback address as a further address",
+			change: func(c *Config) { c.Network.Addresses = []string{"127.0.0.1"} },
+			want:   []found{{CodeInvalidAddress, "network.addresses"}},
+		},
+		{
+			name:   "a wildcard as a further address",
+			change: func(c *Config) { c.Network.Addresses = []string{"*"} },
+			want:   []found{{CodeInvalidAddress, "network.addresses"}},
+		},
+		{
+			name:   "a port in a further address",
+			change: func(c *Config) { c.Network.Addresses = []string{"192.168.1.20:7775"} },
+			want:   []found{{CodeInvalidAddress, "network.addresses"}},
+		},
+		{
+			name:   "an IPv6 address as a further address",
+			change: func(c *Config) { c.Network.Addresses = []string{"fd00::1"} },
+			want:   []found{{CodeInvalidAddress, "network.addresses"}},
+		},
+		{
+			name:   "a further address named twice",
+			change: func(c *Config) { c.Network.Addresses = []string{"192.168.1.20", "192.168.1.20"} },
+			want:   []found{{CodeRepeatedEntry, "network.addresses"}},
+			says:   []string{`Entry 2 of network.addresses is "192.168.1.20", which is in the list already.`},
+		},
+		{
+			name: "eight further addresses",
+			change: func(c *Config) {
+				c.Network.Addresses = []string{"192.168.1.1", "192.168.1.2", "192.168.1.3", "192.168.1.4",
+					"192.168.1.5", "192.168.1.6", "192.168.1.7", "192.168.1.8"}
+			},
+		},
+		{
+			name: "nine further addresses give one problem",
+			change: func(c *Config) {
+				c.Network.Addresses = []string{"192.168.1.1", "192.168.1.2", "192.168.1.3", "192.168.1.4",
+					"192.168.1.5", "192.168.1.6", "192.168.1.7", "192.168.1.8", "8.8.8.8"}
+			},
+			want: []found{{CodeTooManyEntries, "network.addresses"}},
+			says: []string{"network.addresses has 9 entries. Use at most 8."},
+		},
 		{
 			name:   "every engine that the load on demand takes",
 			change: func(c *Config) { c.Gateway.OnDemandEngines = []string{"vllm", "llamacpp", "basalt"} },
@@ -651,6 +714,8 @@ func TestCodesAreStable(t *testing.T) {
 		CodePortRangeInvalid:   "port_range_invalid",
 		CodeInvalidChoice:      "invalid_choice",
 		CodeRepeatedEntry:      "repeated_entry",
+		CodeInvalidAddress:     "invalid_address",
+		CodeTooManyEntries:     "too_many_entries",
 		CodeInvalidHost:        "invalid_host",
 		CodeLANRequiredForHost: "lan_required_for_host",
 		CodePathNotAbsolute:    "path_not_absolute",
