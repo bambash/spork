@@ -478,7 +478,9 @@ export function Engines() {
   // The recommended card sits above the row. Its release lines come with its read, and they push the row down: the page scrolls to the row once more when they have settled.
   const listed = engines.data?.engines;
   const card = listed?.find((engine) => engine.id === DEMO_ENGINE) ?? listed?.find((engine) => engine.id === RECOMMENDED_ENGINE);
-  const cardReleases = useEngineReleases(card?.id ?? "", installs && askedId !== null && card !== undefined);
+  // The read is asked only for an address. Without one, the observer holds no card's key, so it shares no state with the card.
+  const cardId = installs && askedId !== null && card !== undefined ? card.id : "";
+  const cardReleases = useEngineReleases(cardId, cardId !== "");
   // A failed read counts as settled: it adds no lines to the card.
   const cardSettled = !installs || card === undefined || cardReleases.isSuccess || cardReleases.isError;
   const settledRef = useRef(cardSettled);
