@@ -56,11 +56,17 @@ const sparkReason = "This machine runs Windows on Arm and has an NVIDIA GPU with
 // something else. A caller must never take VerdictUnknown for "no". The one
 // reading of the tool that says no is a list without a GPU that reports a
 // memory size.
-func judge(profile Profile) Verdict {
+//
+// goos is the name of the system. On Linux the reason names Linux and never
+// Windows. The rule is the same on every system: Spork reads no RTX Spark
+// on Linux, so the verdict is that the machine is not one.
+func judge(goos string, profile Profile) Verdict {
 	result := func(kind VerdictKind, format string, args ...any) Verdict {
 		return Verdict{Kind: kind, Reason: fmt.Sprintf(format, args...)}
 	}
 	switch {
+	case goos == "linux" && profile.Windows == nil:
+		return result(VerdictNotSpark, "This system is Linux. Spork does not identify an RTX Spark on Linux.")
 	case profile.Windows == nil && profile.WindowsAbsent != nil && profile.WindowsAbsent.Code == AbsentNotSupported:
 		return result(VerdictNotSpark, "This system is not Windows. An RTX Spark runs Windows on Arm.")
 	case profile.Windows == nil:

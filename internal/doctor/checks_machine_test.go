@@ -3,6 +3,7 @@ package doctor
 import (
 	"context"
 	"errors"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -71,6 +72,70 @@ func resultText(r Result) string {
 		parts = append(parts, e.Label, e.Value)
 	}
 	return strings.Join(parts, " ")
+}
+
+// linuxProfile returns the profile of an invented Linux system, as Spork reads
+// it there: no Windows facts, and the verdict that it is not an RTX Spark.
+func linuxProfile() machine.Profile {
+	return machine.Profile{
+		WindowsAbsent: &machine.Absent{Code: machine.AbsentNotSupported, Message: "Spork does not read this part of the profile on Linux."},
+		GPUAbsent:     &machine.Absent{Code: machine.AbsentToolMissing, Message: "Example: no NVIDIA tool."},
+		Disks: []machine.Disk{{Name: "/", FreeBytes: 1 << 40, TotalBytes: 2 << 40,
+			Folders: []machine.DiskFolder{{Role: machine.FolderHome, Path: "/example/home/spork"}}}},
+		Verdict: machine.Verdict{Kind: machine.VerdictNotSpark, Reason: "This system is Linux. Spork does not identify an RTX Spark on Linux."},
+	}
+}
+
+// TestNoCheckNamesWindowsOnLinux runs the checks outside the Spork group on a
+// Linux system, with four memory readers. No title, summary, explanation or
+// evidence names Windows, a page file or a drive.
+func TestNoCheckNamesWindowsOnLinux(t *testing.T) {
+	healthy := func() (winsys.MemoryStatus, error) {
+		return winsys.MemoryStatus{PhysicalTotalBytes: 32 << 30, PhysicalAvailableBytes: 20 << 30,
+			CommitChargeBytes: 5 << 30, CommitLimitBytes: 40 << 30,
+			Linux: &winsys.LinuxMemory{SwapTotalBytes: 8 << 30, SwapFreeBytes: 8 << 30, CommitEnforced: false}}, nil
+	}
+	atLimit := func() (winsys.MemoryStatus, error) {
+		return winsys.MemoryStatus{PhysicalTotalBytes: 32 << 30, PhysicalAvailableBytes: 1 << 30,
+			CommitChargeBytes: 40 << 30, CommitLimitBytes: 40 << 30,
+			Linux: &winsys.LinuxMemory{SwapTotalBytes: 8 << 30, SwapFreeBytes: 0, CommitEnforced: true, CommitStrict: true}}, nil
+	}
+	failing := func() (winsys.MemoryStatus, error) {
+		return winsys.MemoryStatus{}, errors.New("example: the memory counters could not be read")
+	}
+	readers := map[string]func() (winsys.MemoryStatus, error){
+		"healthy":             healthy,
+		"failing":             failing,
+		"nil":                 nil,
+		"mode 2 at the limit": atLimit,
+	}
+	words := regexp.MustCompile(`(?i)windows|page file|\bdrive\b`)
+	for name, read := range readers {
+		t.Run(name, func(t *testing.T) {
+			deps := testDeps(t)
+			deps.GOOS = "linux"
+			deps.Profile = func(context.Context) (machine.Profile, error) { return linuxProfile(), nil }
+			deps.Memory = read
+			deps.Env = fakeEnv{}
+			checks := machineChecks(deps)
+			if len(checks) == 0 {
+				t.Fatal("no checks outside the Spork group")
+			}
+			for _, c := range checks {
+				r := c.Run(context.Background())
+				for _, text := range []string{c.Title, r.Summary, r.Explanation} {
+					if words.MatchString(text) {
+						t.Errorf("the check %s names Windows on Linux: %q", c.ID, text)
+					}
+				}
+				for _, e := range r.Evidence {
+					if words.MatchString(e.Label) || words.MatchString(e.Value) {
+						t.Errorf("the check %s names Windows on Linux in the evidence %q: %q", c.ID, e.Label, e.Value)
+					}
+				}
+			}
+		})
+	}
 }
 
 // machineChecks returns the checks of the registry outside the Spork group.
@@ -144,7 +209,7 @@ func TestMachineIdentity(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r := machineIdentity(tt.source).Run(context.Background())
+			r := machineIdentity(tt.source, false).Run(context.Background())
 			if r.Status != tt.status {
 				t.Fatalf("status = %s, want %s (%s)", r.Status, tt.status, r.Summary)
 			}
@@ -193,7 +258,7 @@ func TestMachineChecksHoldNoPersonalData(t *testing.T) {
 	small.PageFiles.Settings[0].Size.InitialBytes = 1 << 30
 	for _, p := range []machine.Profile{sparkProfile(), small, notSparkProfile()} {
 		src := fixedProfile(p)
-		checks := []Check{machineIdentity(src), driverVersion(src), memoryShare(src), memoryPagefile(src), runtimeVCRedist(src, installedVC)}
+		checks := []Check{machineIdentity(src, false), driverVersion(src), memoryShare(src), memoryPagefile(src), runtimeVCRedist(src, installedVC)}
 		for _, c := range checks {
 			text := resultText(c.Run(context.Background()))
 			if strings.Contains(text, "fixture-user") || strings.Contains(text, `X:\`) {

@@ -11,30 +11,36 @@ import (
 )
 
 func TestVolumeName(t *testing.T) {
-	tests := []struct{ path, want string }{
-		{`K:\spork-home`, "K:"},
-		{`k:\spork-home\models`, "K:"},
-		{`K:/spork-home`, "K:"},
-		{`K:`, "K:"},
-		{`\\example-server\models\gguf`, `\\example-server\models`},
-		{`//example-server/models/gguf`, `\\example-server\models`},
-		{`\\example-server\models`, `\\example-server\models`},
-		{`\\?\K:\spork-home`, "K:"},
-		{`\\?\UNC\example-server\models\gguf`, `\\example-server\models`},
-		{`\\?\Volume{00000000-0000-0000-0000-000000000000}\folder`, `\\?\Volume{00000000-0000-0000-0000-000000000000}`},
-		{`\\example-server`, ""},
-		{`\\example-server\`, ""},
-		{`\\?\`, ""},
-		{`relative\folder`, ""},
-		{`\rooted`, ""},
-		{`1:\folder`, ""},
-		{``, ""},
-		{`/srv/example-models`, "/"},
-		{`/`, "/"},
+	tests := []struct{ goos, path, want string }{
+		{"windows", `K:\spork-home`, "K:"},
+		{"windows", `k:\spork-home\models`, "K:"},
+		{"windows", `K:/spork-home`, "K:"},
+		{"windows", `K:`, "K:"},
+		{"windows", `\\example-server\models\gguf`, `\\example-server\models`},
+		{"windows", `//example-server/models/gguf`, `\\example-server\models`},
+		{"windows", `\\example-server\models`, `\\example-server\models`},
+		{"windows", `\\?\K:\spork-home`, "K:"},
+		{"windows", `\\?\UNC\example-server\models\gguf`, `\\example-server\models`},
+		{"windows", `\\?\Volume{00000000-0000-0000-0000-000000000000}\folder`, `\\?\Volume{00000000-0000-0000-0000-000000000000}`},
+		{"windows", `\\example-server`, ""},
+		{"windows", `\\example-server\`, ""},
+		{"windows", `\\?\`, ""},
+		{"windows", `relative\folder`, ""},
+		{"windows", `\rooted`, ""},
+		{"windows", `1:\folder`, ""},
+		{"windows", ``, ""},
+		// A path with one leading slash is not a full path on Windows.
+		{"windows", `/srv/example-models`, ""},
+		{"windows", `/`, ""},
+		{"linux", `/srv/example-models`, "/"},
+		{"linux", `/`, "/"},
+		{"linux", `//srv/x`, "/"},
+		{"linux", `relative/x`, ""},
+		{"linux", ``, ""},
 	}
 	for _, tt := range tests {
-		if got := volumeName(tt.path); got != tt.want {
-			t.Errorf("volumeName(%q) = %q, want %q", tt.path, got, tt.want)
+		if got := volumeName(tt.goos, tt.path); got != tt.want {
+			t.Errorf("volumeName(%q, %q) = %q, want %q", tt.goos, tt.path, got, tt.want)
 		}
 	}
 }
@@ -81,7 +87,9 @@ func TestDisksOfALinuxSystem(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			facts := &fakeFacts{disks: map[string]winsys.DiskSpace{home: big, models: tt.models}}
 			folders := Folders{Home: home, Models: models}
-			disks, without := diskReader(facts, folders).disks(context.Background(), folders.list())
+			reader := diskReader(facts, folders)
+			reader.deps.GOOS = "linux"
+			disks, without := reader.disks(context.Background(), folders.list())
 			if len(without) != 0 {
 				t.Errorf("folders without a disk = %+v", without)
 			}

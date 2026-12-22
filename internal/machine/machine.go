@@ -21,6 +21,7 @@ package machine
 import (
 	"context"
 	"fmt"
+	"runtime"
 	"time"
 )
 
@@ -41,6 +42,10 @@ type Deps struct {
 	Folders func() Folders
 	// Now returns the current time. Nil means the time of the system.
 	Now func() time.Time
+	// GOOS is the name of the system, as runtime.GOOS gives it. Empty
+	// means runtime.GOOS. The words of the profile and the verdict follow
+	// it, so a test sets it and runs the same on any system.
+	GOOS string
 }
 
 // SystemDeps returns the Deps of the real machine: the facts come from
@@ -80,6 +85,9 @@ func New(deps Deps) *Reader {
 	}
 	if deps.Now == nil {
 		deps.Now = time.Now
+	}
+	if deps.GOOS == "" {
+		deps.GOOS = runtime.GOOS
 	}
 	return &Reader{deps: deps, toolTimeout: ToolTimeout, diskTimeout: DiskTimeout}
 }
@@ -129,8 +137,18 @@ func (r *Reader) Read(ctx context.Context) (Profile, error) {
 		return Profile{}, fmt.Errorf("read the machine profile: %w", err)
 	}
 
-	profile.Verdict = judge(profile)
+	profile.Verdict = judge(r.deps.GOOS, profile)
 	return profile, nil
+}
+
+// systemName returns the name of the system for a sentence: "Linux" on
+// Linux, and "Windows" on every other system, which the profile reads as
+// Windows.
+func (r *Reader) systemName() string {
+	if r.deps.GOOS == "linux" {
+		return "Linux"
+	}
+	return "Windows"
 }
 
 // fillDevices puts the devices of the NVIDIA tool into the profile, or the
