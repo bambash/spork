@@ -87,7 +87,7 @@ terminal. Spork does not set this for you.
 
 ## The model does not load
 
-The **Models** page shows why a load failed, and one next step. Open **Details** to see the failure code, the class and the engine log.
+The **Models** page shows why a load failed, and one next step. Select **See why** on the row of the model. In the panel, open **Details** to see the failure code, the class and the engine log.
 
 | The page says | What to do | Field note | Code |
 |---|---|---|---|

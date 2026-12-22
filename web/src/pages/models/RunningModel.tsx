@@ -5,9 +5,7 @@ import { formatClockTime, isNotAvailable, type Comeback, useInstanceLog } from "
 import { adviceOf } from "../serve/advice";
 import { InstanceTicket } from "../serve/InstanceTicket";
 import { LaunchDetails } from "../serve/LaunchDetails";
-import { messageOf } from "../serve/messages";
 import { useT, type Translate } from "../../strings";
-import { Button } from "../../ui/Button";
 import { EmptyState } from "../../ui/EmptyState";
 import { Link } from "../../ui/Link";
 import { Notice } from "../../ui/Notice";
@@ -98,19 +96,8 @@ export function RunningSection({ fleet, current }: RunningSectionProps) {
     );
   }
   if (fleet.isError) {
-    return (
-      <Notice
-        kind="failure"
-        title={t("serve.fleet.failed")}
-        actions={
-          <Button size="small" onClick={() => void fleet.refetch()}>
-            {t("action.tryAgain")}
-          </Button>
-        }
-      >
-        {messageOf(t, fleet.error)}
-      </Notice>
-    );
+    // The notice with the retry is above the table, where it shows without a press.
+    return <p className={styles.quiet}>{t("serve.fleet.failed")}</p>;
   }
   if (current === null) {
     return <EmptyState title={t("serve.instance.empty")}>{t("serve.instance.hint")}</EmptyState>;

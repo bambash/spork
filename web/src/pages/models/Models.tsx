@@ -26,6 +26,7 @@ import { Disclosure } from "../../ui/Disclosure";
 import { EmptyState } from "../../ui/EmptyState";
 import { formatAmount, sizeText } from "../../ui/format";
 import { Link } from "../../ui/Link";
+import { IconUnload } from "../../ui/icons";
 import { Notice } from "../../ui/Notice";
 import { Section } from "../../ui/Section";
 import { Spinner } from "../../ui/Spinner";
@@ -39,6 +40,7 @@ import { useEngines } from "../engines/engineData";
 import { FIT_DEBOUNCE_MS, labelsOf, optionsKeyOf, useDebounced, useEngineChecks, useFitList, useModelFit } from "../serve/fit";
 import {
   canLoad,
+  canUnload,
   currentInstance,
   isActive,
   isDraft,
@@ -606,8 +608,44 @@ export function Models() {
   // The notices of the running model: the ready notice of a load of this page, and the problems of the instance.
   const listedCurrent = current !== null && all.some((model) => model.id === current.model && canLoad(model));
   const readyHere = current !== null && started !== null && current.id === started.id && current.state === InstanceReady;
+  // The unload of the running model when no row of the table shows it: the row is missing, hidden by the search,
+  // or the list cannot be read. Such a model still has an Unload here, with the question of a running request.
+  const unloadable = current !== null && (canUnload(current) || (current.state === "stopped" && current.failure?.code === FailureStopFailed));
+  const rowShowsCurrent = current !== null && listed.some((model) => model.id === current.model);
   const instanceNotices = (
     <>
+      {fleet.isError && !isNotAvailable(fleet.error) ? (
+        <Notice
+          kind="failure"
+          live
+          title={t("serve.fleet.failed")}
+          actions={
+            <Button size="small" onClick={() => void fleet.refetch()}>
+              {t("action.tryAgain")}
+            </Button>
+          }
+        >
+          {messageOf(t, fleet.error)}
+        </Notice>
+      ) : null}
+      {current !== null && unloadable && !rowShowsCurrent ? (
+        <Notice
+          kind="info"
+          live
+          title={t("serve.instance.title")}
+          actions={
+            <Button
+              icon={<IconUnload />}
+              busy={current.state === "stopping" || (unload.isPending && unload.variables === current.id)}
+              onClick={() => onUnload(current)}
+            >
+              {t("action.unload")}
+            </Button>
+          }
+        >
+          {t("models.running.unlisted", { model: current.model_name })}
+        </Notice>
+      ) : null}
       {readyHere ? (
         <Notice kind="success" live title={t("serve.ready.title")}>
           {t("serve.ready.body")}

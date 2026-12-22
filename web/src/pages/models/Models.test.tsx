@@ -22,6 +22,7 @@ import type { HubDownload } from "../../api/types.gen";
 import { FIT_DEBOUNCE_MS, FIT_SETTLING_MS } from "../serve/fit";
 import { settleUntil } from "../../test/sessionEnv";
 import { Page } from "../../shell/Page";
+import logStyles from "./EngineLog.module.css";
 import { Models } from "./Models";
 
 let current: TestApi | null = null;
@@ -1985,6 +1986,8 @@ describe("the fit and the panel of a row, ported from the Serve page", () => {
     await user.click(within(failure).getByRole("button", { name: "Open launch settings" }));
     const settings = await screen.findByRole("region", { name: "Demo Chat 1B" });
     expect(await within(settings).findByRole("button", { name: /^Advanced settings/ })).toBeInTheDocument();
+    // The focus goes to the heading of the panel, which stays: the control that was pressed has left the panel.
+    await waitFor(() => expect(within(settings).getByRole("heading", { level: 2, name: "Demo Chat 1B" })).toHaveFocus());
   });
 });
 
@@ -2085,5 +2088,59 @@ describe("an unload that the daemon refuses", () => {
     expect(await screen.findByText("The model did not unload.")).toBeInTheDocument();
     expect(screen.getByText("The engine did not answer the stop.")).toBeInTheDocument();
     expect(within(await rowOf("Tern 9B")).getByRole("button", { name: "Unload Tern 9B" })).toBeInTheDocument();
+  });
+});
+
+describe("the unload and the reads of the running model", () => {
+  test("a running model with no row keeps its Unload in view, and it still asks about a running request", async () => {
+    const daemon = libraryDaemon();
+    daemon.models = [tern, plover];
+    daemon.instances = [fakeInstance({ state: "ready", in_flight: 0 })];
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    await user.click(await screen.findByRole("button", { name: "Unload" }));
+    await waitFor(() => expect(daemon.stops).toEqual([daemon.instances[0]?.id]));
+  });
+
+  test("a failed read of the fleet shows its notice above the table, with Try again", async () => {
+    const daemon = libraryDaemon();
+    const fetch: FetchOf = async (input, init) => {
+      if ((init.method ?? "GET") === "GET" && new URL(input, "http://localhost").pathname === "/api/v1/fleet") {
+        const body = { error: { code: "internal", message: "The fleet could not be read.", detail: {} } };
+        return new Response(JSON.stringify(body), { status: 500, headers: { "Content-Type": "application/json" } });
+      }
+      return daemon.fetch(input, init);
+    };
+    await renderModels(daemon, fetch);
+    expect(await screen.findByText("The running model could not be read.")).toBeInTheDocument();
+    expect(screen.getByText("The fleet could not be read.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+  });
+
+  test("the engine log of a failed load dims its harmless lines, and the note names them", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [
+      fakeInstance({
+        id: "i-test0009",
+        state: "failed",
+        failure: {
+          class: "out_of_memory", code: "load_failed", message: "The engine ran out of memory.",
+          log_tail: ["expected start line", "cudamalloc failed"],
+          advice: {
+            code: "gpu_memory", certain: true, cause: "The model did not fit.", next_step: "Load a smaller variant.",
+            action: "launch_settings", field_note: "", setting: "", harmless_lines: [0],
+          },
+        },
+      }),
+    ];
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    await user.click(within(await rowOf("Demo Chat 1B")).getByRole("button", { name: "See why Demo Chat 1B did not load" }));
+    await screen.findByRole("region", { name: "Why Demo Chat 1B did not load" });
+    const dimmed = String(logStyles.dimmed);
+    expect(screen.getByText("expected start line").className).toContain(dimmed);
+    expect(screen.getByText("cudamalloc failed").className).not.toContain(dimmed);
+    const note = screen.getByText("The dimmed lines are expected at the start of the engine. They are not the cause.");
+    expect(screen.getByLabelText("Engine log")).toHaveAttribute("aria-describedby", note.id);
   });
 });

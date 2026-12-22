@@ -55,7 +55,7 @@ describe("textOf", () => {
 
 describe("targetPath", () => {
   test.each([
-    { kind: "load_failed", target: "serve", path: "/serve" },
+    { kind: "load_failed", target: "serve", path: "/models" },
     { kind: "download_finished", target: "models", path: "/models" },
     { kind: "download_failed", target: "discover", path: "/discover" },
   ])("leads $kind to its page", ({ kind, target, path }) => {
