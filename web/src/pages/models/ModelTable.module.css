@@ -1,0 +1,141 @@
+/* The table of models. Above 46rem it is a table. Below it, each row is a card:
+   the name, then the state and the fit, the size, and the actions. The Table
+   stacks under 36rem by itself; the rules here take over from 46rem down, so
+   the card has the same layout at every width under 46rem. */
+
+
+.row > td,
+.row > th {
+  vertical-align: top;
+}
+
+.name {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.nameText {
+  font-weight: var(--weight-medium);
+}
+
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  margin-top: var(--space-1);
+  color: var(--ink-2);
+  font: var(--type-small);
+  font-weight: normal;
+}
+
+.separator {
+  color: var(--ink-3);
+}
+
+.answering {
+  color: var(--ink);
+}
+
+.badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-top: var(--space-1);
+}
+
+.note {
+  display: block;
+  margin-top: var(--space-1);
+  color: var(--ink-2);
+  font: var(--type-small);
+  font-weight: normal;
+  white-space: normal;
+}
+
+.stateRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.fit,
+.size,
+.engine {
+  white-space: normal;
+}
+
+.actionRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+/* The loaded row is tinted, with an edge. In a contrast theme the tint goes,
+   so the edge becomes a border. */
+.loaded > th,
+.loaded > td {
+  background: var(--basil-wash);
+}
+
+.loaded > th:first-child {
+  box-shadow: inset 3px 0 0 var(--basil);
+}
+
+@media (forced-colors: active) {
+  .loaded > th:first-child {
+    box-shadow: none;
+    border-left: 3px solid Highlight;
+  }
+}
+
+/* Below 46rem, each row is a card. The engine is still read by a screen
+   reader, and the eye does not see it. The row is a grid of two columns. */
+@container (max-width: 46rem) {
+  .table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .table tr,
+  .table th,
+  .table td {
+    display: block;
+  }
+
+  .table .row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--space-2) var(--space-4);
+    align-items: start;
+  }
+
+  .table .row > .name {
+    grid-column: 1 / -1;
+  }
+
+  .table .row > .engine {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .table .row > .actions {
+    grid-column: 1 / -1;
+  }
+
+  .table .row > td,
+  .table .row > th {
+    padding: 0;
+    text-align: left;
+  }
+}

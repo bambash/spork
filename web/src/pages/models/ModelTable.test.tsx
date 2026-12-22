@@ -1,0 +1,131 @@
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, test, vi } from "vitest";
+
+import { ModelKindDraft, ModelKindOther, type Instance, type Model } from "../../api/types.gen";
+import { PrefsProvider } from "../../app/prefs";
+import { fakeInstance } from "../../test/fakeDaemon";
+import type { ModelLoad } from "../serve/swap";
+import { ModelTable, type ModelTableProps } from "./ModelTable";
+import { RowProgress } from "./RowProgress";
+import { UnloadDialog } from "./UnloadDialog";
+
+/** A model with invented values. */
+function model(overrides: Partial<Model>): Model {
+  return {
+    id: "gguf-tern-9b-0a1b2c3d", name: "Tern 9B", engine: "llamacpp", format: "gguf",
+    size_bytes: 1_048_576, context_length: 4096, vision: false, demo: false,
+    path: "/models/main/tern-9b.gguf", ...overrides,
+  };
+}
+
+const tern = model({});
+const plover = model({ id: "basalt-plover-3b-1a2b3c4d", name: "Plover 3B", engine: "basalt", format: "basalt_pack" });
+const draft = model({ id: "gguf-kestrel-0b5", name: "Kestrel Draft 0.5B", kind: ModelKindDraft });
+const unknown = model({ id: "gguf-invented-stats", name: "invented-stats.gguf", kind: ModelKindOther, engine: "" });
+
+/** A load with nothing running. */
+function idleLoad(): ModelLoad {
+  return { pending: null, failed: null, start: vi.fn(), cancel: vi.fn(), dismiss: vi.fn() };
+}
+
+function setup(overrides: Partial<ModelTableProps> = {}) {
+  const props: ModelTableProps = {
+    models: [tern, plover],
+    instances: [],
+    load: idleLoad(),
+    fitOf: () => null,
+    engineName: (id) => id,
+    openId: null,
+    deletable: () => true,
+    onLoad: vi.fn(),
+    onUnload: vi.fn(),
+    onPanel: vi.fn(),
+    onDelete: vi.fn(),
+    ...overrides,
+  };
+  render(
+    <PrefsProvider>
+      <ModelTable {...props} />
+    </PrefsProvider>,
+  );
+  return props;
+}
+
+const TABLE = "Models that Spork found on this machine";
+
+describe("ModelTable", () => {
+  test("has the roles of a table, its rows, its row headers and its column headers", () => {
+    setup();
+    expect(screen.getByRole("table", { name: TABLE })).toBeInTheDocument();
+    expect(screen.getAllByRole("row")).toHaveLength(3);
+    expect(screen.getAllByRole("rowheader")).toHaveLength(2);
+    expect(screen.getAllByRole("columnheader")).toHaveLength(6);
+  });
+
+  test("names every action with its model", () => {
+    setup();
+    const names = within(screen.getAllByRole("row")[1] as HTMLElement)
+      .getAllByRole("button")
+      .map((button) => button.getAttribute("aria-label"));
+    expect(names).toEqual(["Load Tern 9B", "Load settings of Tern 9B", "Actions for Tern 9B"]);
+  });
+
+  test("a model that will not fit keeps its Load, enabled", () => {
+    setup({ fitOf: (entry) => (entry.id === tern.id ? "will_not_fit" : null) });
+    expect(screen.getByRole("button", { name: "Load Tern 9B" })).toBeEnabled();
+  });
+
+  test("Load of other rows is off while another model loads, and the row of the loading model has Unload", () => {
+    const loading = fakeInstance({ id: "i-plover", model: plover.id, model_name: plover.name, state: "loading" });
+    setup({ instances: [loading] });
+    expect(screen.getByRole("button", { name: "Load Tern 9B" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Unload Plover 3B" })).toBeEnabled();
+  });
+
+  test("a draft and a file of an unknown type have no Load and a Files button", () => {
+    setup({ models: [draft, unknown] });
+    expect(screen.queryByRole("button", { name: /^Load / })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Files of Kestrel Draft 0.5B" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Files of invented-stats.gguf" })).toBeInTheDocument();
+  });
+
+  test("a click on Load calls back with the model", async () => {
+    const user = userEvent.setup();
+    const props = setup();
+    await user.click(screen.getByRole("button", { name: "Load Tern 9B" }));
+    expect(props.onLoad).toHaveBeenCalledWith(tern);
+  });
+
+  test("a loading row shows its progress, and a bar without a value claims none", () => {
+    const loading = fakeInstance({ id: "i-tern", model: tern.id, model_name: tern.name, state: "loading", progress: 0.5 });
+    setup({ instances: [loading] });
+    expect(screen.getByRole("progressbar", { name: "Loading" })).toHaveAttribute("aria-valuenow", "50");
+  });
+});
+
+describe("RowProgress", () => {
+  test("has no value when the engine reports none", () => {
+    render(<RowProgress label="Loading" value={null} />);
+    const bar = screen.getByRole("progressbar", { name: "Loading" });
+    expect(bar).not.toHaveAttribute("aria-valuenow");
+  });
+});
+
+describe("UnloadDialog", () => {
+  test("says how many replies it cuts, and starts on the safe answer", async () => {
+    const user = userEvent.setup();
+    const onUnload = vi.fn();
+    const instance: Instance = fakeInstance({ model: tern.id, model_name: tern.name, state: "ready", in_flight: 2 });
+    render(
+      <PrefsProvider>
+        <UnloadDialog instance={instance} onUnload={onUnload} onClose={vi.fn()} />
+      </PrefsProvider>,
+    );
+    expect(screen.getByRole("alertdialog", { name: "Unload Tern 9B?" })).toBeInTheDocument();
+    expect(screen.getByText("It answers 2 requests now. An unload cuts the replies.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Keep it loaded" })).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Unload" }));
+    expect(onUnload).toHaveBeenCalledTimes(1);
+  });
+});

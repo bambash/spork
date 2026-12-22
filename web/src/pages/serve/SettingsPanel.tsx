@@ -220,7 +220,7 @@ export interface LaunchSettingsProps {
   readonly problems: Readonly<Record<string, string>>;
   readonly loadMessage: string | null;
   /** The title of the load failure. Default: serve.settings.loadFailed. */
-  readonly loadTitle?: string;
+  readonly loadTitle?: string | undefined;
   readonly describeError: (error: unknown) => string;
   /**
    * Starts the load. options holds the values of the form. changed is false
@@ -232,6 +232,8 @@ export interface LaunchSettingsProps {
   readonly endActions?: ReactNode;
   /** True while a load of another model runs: this row cannot load now, and says why. Default: false. */
   readonly locked?: boolean;
+  /** The line that says why Load is off while locked. Default: the text of one model at a time. */
+  readonly lockedText?: string | undefined;
   /**
    * Reports the values of the form: the options that Load would send, and
    * whether a field changed. It gets null while a field holds text that is no
@@ -252,6 +254,8 @@ interface SettingsFormProps {
   readonly onLoad: (options: StartOptions, changed: boolean) => void;
   readonly endActions?: ReactNode;
   readonly locked?: boolean;
+  /** The line that says why Load is off while locked. Default: the text of one model at a time. */
+  readonly lockedText?: string | undefined;
   /** Gives the Load of the form to the caller, to move the focus to it. */
   readonly loadRef?: Ref<HTMLButtonElement>;
   /** Reports the values of the form. See LaunchSettingsProps. */
@@ -275,6 +279,7 @@ function SettingsForm({
   onLoad,
   endActions,
   locked = false,
+  lockedText,
   loadRef,
   onDraftChange,
   fit,
@@ -422,7 +427,7 @@ function SettingsForm({
         />
       ) : null}
       {noOptions ? <Notice kind="info" title={t("serve.settings.noOptions")} /> : null}
-      {locked ? <p className={styles.quiet}>{t("serve.oneAtATime")}</p> : null}
+      {locked ? <p className={styles.quiet}>{lockedText ?? t("serve.oneAtATime")}</p> : null}
       {loadNotice}
       {fit}
       <div className={styles.rowActions} data-row-actions="true">
@@ -507,6 +512,7 @@ function SettingsForm({
 interface BareLoadProps {
   readonly busy: boolean;
   readonly locked: boolean;
+  readonly lockedText?: string | undefined;
   readonly endActions: ReactNode;
   readonly onLoad: () => void;
   readonly handoff: { current: boolean };
@@ -515,7 +521,7 @@ interface BareLoadProps {
 
 // The Load of a row whose settings are not read yet. When it leaves with the
 // focus, the form marks the handoff, so the focus moves to the Load of the form.
-function BareLoad({ busy, locked, endActions, onLoad, handoff, fit }: BareLoadProps) {
+function BareLoad({ busy, locked, lockedText, endActions, onLoad, handoff, fit }: BareLoadProps) {
   const t = useT();
   const ref = useRef<HTMLButtonElement>(null);
   useLayoutEffect(
@@ -526,7 +532,7 @@ function BareLoad({ busy, locked, endActions, onLoad, handoff, fit }: BareLoadPr
   );
   return (
     <>
-      {locked ? <p className={styles.quiet}>{t("serve.oneAtATime")}</p> : null}
+      {locked ? <p className={styles.quiet}>{lockedText ?? t("serve.oneAtATime")}</p> : null}
       {fit}
       <div className={styles.rowActions} data-row-actions="true">
         <Button ref={ref} variant="primary" icon={<IconLoad />} busy={busy} disabled={locked} onClick={onLoad}>
@@ -549,6 +555,7 @@ export function LaunchSettings({
   onLoad,
   endActions,
   locked = false,
+  lockedText,
   onDraftChange,
   fit,
 }: LaunchSettingsProps) {
@@ -573,6 +580,7 @@ export function LaunchSettings({
     <BareLoad
       busy={busy}
       locked={locked}
+      lockedText={lockedText}
       endActions={endActions}
       onLoad={() => onLoad({}, false)}
       handoff={handoff}
@@ -611,6 +619,7 @@ export function LaunchSettings({
       onLoad={onLoad}
       endActions={endActions}
       locked={locked}
+      lockedText={lockedText}
       loadRef={loadRef}
       onDraftChange={onDraftChange}
       fit={fit}

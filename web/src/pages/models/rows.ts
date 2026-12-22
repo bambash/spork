@@ -1,0 +1,142 @@
+// The rows of the Models page as code: what a row shows and which button it
+// has, the facts of a row, and the order of the rows.
+
+import { FailureStopFailed, InstanceFailed, InstanceQueued, InstanceReady, InstanceStarting, InstanceLoading, InstanceStopped, InstanceStopping, type Instance, type Model } from "../../api/types.gen";
+import type { Translate } from "../../strings";
+import { formatAmount } from "../../ui/format";
+import { canLoad, isActive, isDraft, isOther } from "../serve/fleet";
+import { phaseOf, type LoadInput } from "../serve/swap";
+
+/** The states of a row. Each one has its own text and button. */
+export type RowKind =
+  | "waiting"
+  | "unloadingFirst"
+  | "starting"
+  | "progress"
+  | "loaded"
+  | "notConfirmed"
+  | "failed"
+  | "onDisk";
+
+/** The button of a row: Load, Unload, Cancel, or none. */
+export type RowAction = "load" | "unload" | "cancel" | "none";
+
+/** What a row shows, and what its one button does. */
+export interface RowState {
+  readonly kind: RowKind;
+  readonly action: RowAction;
+  /** The instance that the row shows, or null. */
+  readonly instance: Instance | null;
+  /** The replies that the loaded model answers, while this row waits for them. */
+  readonly replies: number;
+  /** The name of the loaded model that this row unloads first, or null. */
+  readonly replaces: string | null;
+  /** True when Load is off because another model is queued, starting, loading or stopping, or a load is pending. */
+  readonly locked: boolean;
+  /** True while the button shows that its action runs. */
+  readonly busy: boolean;
+}
+
+// The states of an instance that hold the engine but are not ready.
+const BUSY_STATES: readonly string[] = [InstanceQueued, InstanceStarting, InstanceLoading, InstanceStopping];
+
+/**
+ * Reports whether another model holds the engine, or a load of another model
+ * is pending. Load of this row is off then, so a swap never cuts a load.
+ */
+function otherBusy(model: string, instances: readonly Instance[], pending: LoadInput | null): boolean {
+  if (pending !== null && pending.model !== model) {
+    return true;
+  }
+  return instances.some((instance) => instance.model !== model && BUSY_STATES.includes(instance.state));
+}
+
+/**
+ * Returns the state of the row of a model, and its button. The first rule
+ * that holds decides. A load of this row that waits or unloads comes first,
+ * then the instance of the model, then the files on the disk.
+ */
+export function rowStateOf(model: Model, instances: readonly Instance[], pending: LoadInput | null): RowState {
+  const locked = otherBusy(model.id, instances, pending);
+  const base = { instance: null, replies: 0, replaces: null, locked, busy: false } as const;
+
+  if (pending !== null && pending.model === model.id) {
+    const phase = phaseOf(pending, instances);
+    if (phase === "waiting") {
+      const replaced = instances.find((instance) => instance.id === pending.replaces?.id);
+      const replies = replaced?.in_flight ?? 0;
+      if (replies > 0) {
+        return { ...base, kind: "waiting", action: "cancel", replies, replaces: pending.replaces?.name ?? null, locked: false };
+      }
+      return { ...base, kind: "unloadingFirst", action: "none", replaces: pending.replaces?.name ?? null, locked: false };
+    }
+    if (phase === "unloading") {
+      return { ...base, kind: "unloadingFirst", action: "none", replaces: pending.replaces?.name ?? null, locked: false };
+    }
+    return { ...base, kind: "starting", action: "load", busy: true, locked: false };
+  }
+
+  const active = instances.find((instance) => instance.model === model.id && isActive(instance)) ?? null;
+  if (active !== null) {
+    if (active.state === InstanceReady) {
+      return { ...base, kind: "loaded", action: "unload", instance: active, replies: active.in_flight };
+    }
+    return {
+      ...base,
+      kind: "progress",
+      action: "unload",
+      instance: active,
+      replies: active.in_flight,
+      busy: active.state === InstanceStopping,
+    };
+  }
+
+  const newest = instances.find((instance) => instance.model === model.id) ?? null;
+  if (newest !== null && newest.state === InstanceStopped && newest.failure?.code === FailureStopFailed) {
+    return { ...base, kind: "notConfirmed", action: "unload", instance: newest };
+  }
+  if (newest !== null && newest.state === InstanceFailed) {
+    return { ...base, kind: "failed", action: "load", instance: newest };
+  }
+  if (!canLoad(model)) {
+    return { ...base, kind: "onDisk", action: "none" };
+  }
+  return { ...base, kind: "onDisk", action: "load" };
+}
+
+/**
+ * Returns the short facts of a row: the format, the context and whether the
+ * model reads images. The context is the one of the instance when it runs.
+ */
+export function rowFacts(t: Translate, model: Model, instance: Instance | null): string[] {
+  const parts: string[] = [];
+  if (model.format !== "") {
+    parts.push(model.format.toUpperCase());
+  }
+  const context = instance !== null && instance.context_length > 0 ? instance.context_length : model.context_length;
+  if (context > 0) {
+    parts.push(t("serve.context.tokens", { amount: formatAmount(context) }));
+  }
+  if (model.vision) {
+    parts.push(t("models.facts.vision"));
+  }
+  return parts;
+}
+
+/**
+ * Returns the models in the order of their rows: the favorites first, then the
+ * other models, then the drafts, then the files of an unknown type. Each part
+ * keeps the order of the daemon. A loaded model keeps its place: a row that
+ * moves under the pointer would swap a model by a second press.
+ */
+export function orderRows(models: readonly Model[], favorites: ReadonlySet<string>): Model[] {
+  const loadable = models.filter((model) => canLoad(model) && !isDraft(model) && !isOther(model));
+  const fav = loadable.filter((model) => favorites.has(model.id));
+  const rest = loadable.filter((model) => !favorites.has(model.id));
+  return [
+    ...fav,
+    ...rest,
+    ...models.filter((model) => isDraft(model)),
+    ...models.filter((model) => isOther(model)),
+  ];
+}

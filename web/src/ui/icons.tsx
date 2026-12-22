@@ -123,6 +123,9 @@ export const IconUnload = createIcon(
   <path d="M10 4.5 15.5 11.5h-11ZM4.5 15.25h11" />,
 );
 
+/** Settings: the sliders of a model's launch settings. */
+export const IconSliders = createIcon("sliders", <path d="M4.5 6h11M4.5 14h11M7.5 4.5v3M12.5 12.5v3" />);
+
 /** A square: stop what is running. */
 export const IconStop = createIcon("stop", <rect x="5" y="5" width="10" height="10" rx="1.5" />);
 
