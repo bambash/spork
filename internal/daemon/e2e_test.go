@@ -63,6 +63,20 @@ func freePort(t *testing.T) int {
 	return ln.Addr().(*net.TCPAddr).Port
 }
 
+// engineRangeSize is the number of ports that a test gives the engines. The
+// system can give one port to another listener at once, so a range of one
+// port can be taken before an engine asks for it.
+const engineRangeSize = 8
+
+// engineRange returns the first and the last port of a range of free ports
+// for the engines of a test. A test sets the range in the configuration. It
+// reads the port of an engine from the instance, not from the range.
+func engineRange(t *testing.T) (int, int) {
+	t.Helper()
+	first := freePortRange(t, engineRangeSize)
+	return first, first + engineRangeSize - 1
+}
+
 // control sends one request to the control API of the running daemon.
 type control struct {
 	t     *testing.T
@@ -183,8 +197,7 @@ func TestDemoServesAChatEndToEnd(t *testing.T) {
 	// This test checks the answer of a gateway without a model.
 	opts.Config.Gateway.LoadOnDemand = false
 	opts.Demo = true
-	port := freePort(t)
-	opts.Config.Engines.PortMin, opts.Config.Engines.PortMax = port, port
+	opts.Config.Engines.PortMin, opts.Config.Engines.PortMax = engineRange(t)
 	r := start(t, opts)
 
 	a := &control{t: t, base: "http://" + r.info.ControlAddr, host: r.info.ControlAddr, http: &http.Client{Transport: &http.Transport{Proxy: nil}}}
@@ -383,8 +396,7 @@ func TestDemoServesAChatEndToEnd(t *testing.T) {
 func TestDemoLoadsAModelOnDemand(t *testing.T) {
 	opts := testOptions(t)
 	opts.Demo = true
-	port := freePort(t)
-	opts.Config.Engines.PortMin, opts.Config.Engines.PortMax = port, port
+	opts.Config.Engines.PortMin, opts.Config.Engines.PortMax = engineRange(t)
 	r := start(t, opts)
 
 	a := &control{t: t, base: "http://" + r.info.ControlAddr, host: r.info.ControlAddr, http: &http.Client{Transport: &http.Transport{Proxy: nil}}}
@@ -429,8 +441,7 @@ func TestDemoKeepsTheModelServingAcrossARestart(t *testing.T) {
 	opts.Demo = true
 	opts.StopEngines = false
 	opts.Config.Gateway.LoadOnDemand = false
-	port := freePort(t)
-	opts.Config.Engines.PortMin, opts.Config.Engines.PortMax = port, port
+	opts.Config.Engines.PortMin, opts.Config.Engines.PortMax = engineRange(t)
 	// A demo daemon restores no state and stops its engines at its end.
 	// Only a test system lets it take over, to test the take-over.
 	sys := realSystem()
@@ -484,8 +495,7 @@ func TestAnUnreadableStateKeepsTheEngineForTheNextStart(t *testing.T) {
 	opts.Demo = true
 	opts.StopEngines = false
 	opts.Config.Gateway.LoadOnDemand = false
-	port := freePort(t)
-	opts.Config.Engines.PortMin, opts.Config.Engines.PortMax = port, port
+	opts.Config.Engines.PortMin, opts.Config.Engines.PortMax = engineRange(t)
 	sys := realSystem()
 	sys.checkUpdates = false
 	sys.demoTakesOver = true
@@ -600,13 +610,14 @@ func TestDemoKeepsTheSavedSettingsOfAModelAcrossARestart(t *testing.T) {
 // instance of the first demo model, which writes speed tokens a second.
 func demoServing(t *testing.T, speed float64) (*running, *control, apitypes.Instance) {
 	t.Helper()
-	return demoServingPorts(t, speed, 1)
+	return demoServingPorts(t, speed, engineRangeSize)
 }
 
 // demoServingPorts is demoServing with a range of ports of the given size. A
 // replacement needs two free ports, because the old and the new model hold a
 // port for a moment. The gateway's connections take ports from the same pool,
-// so a test that replaces needs a range wider than two.
+// so a test that replaces needs a range wider than two. The range also needs
+// more than one port in case the system gives a port to another listener.
 func demoServingPorts(t *testing.T, speed float64, ports int) (*running, *control, apitypes.Instance) {
 	t.Helper()
 	opts := testOptions(t)

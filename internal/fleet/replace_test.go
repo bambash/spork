@@ -86,6 +86,13 @@ func newReplaceRig(t *testing.T, changes ...func(*Deps)) (*harness, *replaceRig)
 	return newHarness(t, all...), rig
 }
 
+// heldOf returns the number of holds that the instance has now.
+func (r *replaceRig) heldOf(id string) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.held[id]
+}
+
 // anyHeld reports whether any instance has a hold now.
 func (r *replaceRig) anyHeld() bool {
 	r.mu.Lock()
@@ -112,7 +119,8 @@ func (h *harness) wantNoStops() {
 	}
 }
 
-// wantNoQueued fails when a replacement is still queued or has a hold.
+// wantNoQueued fails when a replacement is still queued or has a hold. The
+// hold ends after the state turns ready, so the look waits for its end.
 func (h *harness) wantNoQueued(rig *replaceRig) {
 	h.t.Helper()
 	for _, in := range h.m.List() {
@@ -120,8 +128,8 @@ func (h *harness) wantNoQueued(rig *replaceRig) {
 			h.t.Fatalf("instance %s is still queued", in.ID)
 		}
 	}
-	if rig != nil && rig.anyHeld() {
-		h.t.Fatal("an instance is still held")
+	if rig != nil {
+		wantHoldsReleased(h, rig)
 	}
 }
 
@@ -200,6 +208,9 @@ func TestReplaceHoldsTheOldModelBeforeItCounts(t *testing.T) {
 		in, ok := h.m.Get(queued.ID)
 		return ok && in.State == apitypes.InstanceReady
 	})
+	// The hold ends when the replacement returns, which is after the state
+	// turns ready. The checks wait for that end.
+	h.eventually("the end of the hold of the old model", func() bool { return rig.heldOf(old.ID) == 0 })
 	if n := rig.unheldOf(old.ID); n != 0 {
 		t.Errorf("the count of the old instance was read %d times with no hold, want none", n)
 	}

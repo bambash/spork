@@ -371,8 +371,7 @@ func demoDaemon(t *testing.T) (*running, *control) {
 	t.Helper()
 	opts := testOptions(t)
 	opts.Demo = true
-	port := freePort(t)
-	opts.Config.Engines.PortMin, opts.Config.Engines.PortMax = port, port
+	opts.Config.Engines.PortMin, opts.Config.Engines.PortMax = engineRange(t)
 	r := start(t, opts)
 	return r, newControl(t, r)
 }
