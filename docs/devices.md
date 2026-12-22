@@ -55,4 +55,3 @@ A maintainer reads each report and adds one row to the table of tried devices.
 | Date | The date of the report |
 
 A result that the **Machine** column marks as another machine does not count for the row.
-</content>
