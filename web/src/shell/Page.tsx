@@ -17,6 +17,8 @@ export interface PageProps {
   readonly strapline: string;
   /** Keeps the title for a screen reader only and leaves the strapline out. */
   readonly bare?: boolean | undefined;
+  /** The open part of the page, for a screen reader only, after the title: ": Discover". */
+  readonly titlePart?: string | undefined;
   readonly children: ReactNode;
 }
 
@@ -25,7 +27,7 @@ export interface PageProps {
  * The shell builds the header from the route registry, so every page has the
  * same one. A page adds its own controls to the header with PageActions.
  */
-export function Page({ title, strapline, bare = false, children }: PageProps) {
+export function Page({ title, strapline, bare = false, titlePart, children }: PageProps) {
   const [actions, setActions] = useState<HTMLElement | null>(null);
   return (
     <ActionsContext.Provider value={actions}>
@@ -40,6 +42,7 @@ export function Page({ title, strapline, bare = false, children }: PageProps) {
               <>
                 <h1 id={PAGE_TITLE_ID} tabIndex={-1} className={styles.title}>
                   {title}
+                  {titlePart ? <span className="visually-hidden">{titlePart}</span> : null}
                 </h1>
                 <p className={styles.strapline}>{strapline}</p>
               </>

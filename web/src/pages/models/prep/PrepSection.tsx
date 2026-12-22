@@ -59,7 +59,7 @@ function EngineLine({ overview }: { readonly overview: PrepOverview }) {
   if (version === "") {
     return (
       <p className={styles.quiet}>
-        {t("prep.engine.none")} <Link href="/engines">{t("prep.engine.open")}</Link>
+        {t("prep.engine.none")} <Link href="/models/engines">{t("prep.engine.open")}</Link>
       </p>
     );
   }
@@ -106,7 +106,7 @@ function PlanView({
       <LeaderList items={items} unknownText={t("prep.plan.unknown")} />
       {plan.output_path !== "" ? <p className={styles.path}>{plan.output_path}</p> : null}
       <Command command={commandText(plan.command)} label={t("prep.plan.command")} />
-      <Notice kind="caution" title={t("prep.notice.noDrafter")} actions={<Link href="/discover">{t("prep.notice.discover")}</Link>} />
+      <Notice kind="caution" title={t("prep.notice.noDrafter")} actions={<Link href="/models/discover">{t("prep.notice.discover")}</Link>} />
       <Notice kind="caution" title={t("prep.notice.long")}>
         <p>{t("prep.notice.power")}</p>
         <p>{t("prep.notice.source")}</p>

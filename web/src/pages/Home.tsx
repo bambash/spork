@@ -73,6 +73,9 @@ function AboutSpork() {
       <p className={styles.hint}>
         <Link href="/about">{t("home.about.credits")}</Link>
       </p>
+      <p className={styles.hint}>
+        <Link href="/usage">{t("home.usage.log")}</Link>
+      </p>
     </Disclosure>
   );
 }

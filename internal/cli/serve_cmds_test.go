@@ -837,6 +837,76 @@ func TestPsTable(t *testing.T) {
 	}
 }
 
+// leftInst is a stopped instance whose engine process Spork left running.
+func leftInst(id, model, message string) apitypes.Instance {
+	in := fleetInst(id, model, apitypes.InstanceStopped)
+	in.Failure = &apitypes.InstanceFailure{
+		Class: "unknown", Code: apitypes.FailureLeftRunning, Message: message, LogTail: []string{},
+	}
+	return in
+}
+
+// TestPsNamesAProcessThatWasLeftRunning checks that spork ps names each process
+// that Spork left running, after the table, and that --json does not change.
+func TestPsNamesAProcessThatWasLeftRunning(t *testing.T) {
+	const message = "Spork left the process 4242 (python) running, because it has no proof that this is the engine that it started. It can still hold GPU memory. If it is the engine, end it with this command: kill 4242"
+	const second = "Spork left the process 4243 (python) running, because it has no proof that this is the engine that it started. It can still hold GPU memory. If it is the engine, end it with this command: kill 4243"
+	ready := readyInst("i-ready", "demo-mirepoix-9b")
+	left := leftInst("i-left", "demo-brioche-27b", message)
+	other := leftInst("i-other", "demo-garnish-2b-vision", second)
+	ended := fleetInst("i-ended", "demo-garnish-2b-vision", apitypes.InstanceStopped)
+	ended.Failure = &apitypes.InstanceFailure{Class: "unknown", Code: apitypes.FailureEndedWhileAway, Message: "The engine ended.", LogTail: []string{}}
+
+	cases := []struct {
+		name  string
+		insts []apitypes.Instance
+		args  []string
+		want  []string // what the output holds
+		not   []string // what the output does not hold
+	}{
+		{name: "no loaded model", insts: []apitypes.Instance{left}, want: []string{"No model is loaded.", message + "\n"}},
+		{name: "a loaded model, the line after the table", insts: []apitypes.Instance{ready, left}, want: []string{message + "\n"}},
+		{name: "two left instances", insts: []apitypes.Instance{ready, left, other}, want: []string{message + "\n", second + "\n"}},
+		{name: "--all shows the state", insts: []apitypes.Instance{left}, args: []string{"--all"}, want: []string{"stopped (left_running)", message + "\n"}},
+		{name: "an ended instance prints no line", insts: []apitypes.Instance{ready, ended}, not: []string{"running"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeFleet{models: demoModels(), steps: []fleetStep{{insts: tc.insts}}}
+			got := runCmd(t, newPsCmd(fakeServeDeps(f)), tc.args...)
+			got.wantCode(t, ExitOK)
+			for _, want := range tc.want {
+				if !strings.Contains(got.stdout, want) {
+					t.Errorf("stdout = %q, want it to hold %q", got.stdout, want)
+				}
+			}
+			for _, not := range tc.not {
+				if strings.Contains(got.stdout, not) {
+					t.Errorf("stdout = %q, want no %q", got.stdout, not)
+				}
+			}
+		})
+	}
+
+	t.Run("--json has no line after the object", func(t *testing.T) {
+		f := &fakeFleet{models: demoModels(), steps: []fleetStep{{insts: []apitypes.Instance{ready, left}}}}
+		got := runCmd(t, newPsCmd(fakeServeDeps(f)), "--json")
+		got.wantCode(t, ExitOK)
+		var obj map[string]any
+		if err := json.Unmarshal([]byte(got.stdout), &obj); err != nil {
+			t.Errorf("--json output is not one object: %v\n%s", err, got.stdout)
+		}
+	})
+
+	t.Run("an escape sequence in the message stays out of the terminal", func(t *testing.T) {
+		escaped := leftInst("i-esc", "demo-brioche-27b", "Spork left the process 4244 (py\x1b[31mthon) running, because it has no proof.")
+		f := &fakeFleet{models: demoModels(), steps: []fleetStep{{insts: []apitypes.Instance{escaped}}}}
+		got := runCmd(t, newPsCmd(fakeServeDeps(f)))
+		got.wantCode(t, ExitOK)
+		assertNoEscape(t, got.stdout)
+	})
+}
+
 func TestPsEmpty(t *testing.T) {
 	f := &fakeFleet{models: demoModels(), steps: []fleetStep{{}}}
 	got := runCmd(t, newPsCmd(fakeServeDeps(f)))

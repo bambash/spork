@@ -101,8 +101,8 @@ type Instance struct {
 	// Failure says why the instance ended, when it did not end by a stop
 	// that somebody asked for. It is always set in the state failed. In the
 	// state stopped it is set only with one of the codes
-	// FailureDaemonRestarted, FailureEndedWhileAway and FailureStopFailed.
-	// It is null otherwise.
+	// FailureDaemonRestarted, FailureEndedWhileAway, FailureStopFailed and
+	// FailureLeftRunning. It is null otherwise.
 	Failure *InstanceFailure `json:"failure" tstype:"InstanceFailure | null,required"`
 	// Settings are the launch settings of the start whose value differs
 	// from the default of the engine, by option name. A value is a string,
@@ -269,6 +269,10 @@ const (
 	// ended. The process may still run, and no other model starts until a
 	// stop of this instance confirms the end. The state is stopped.
 	FailureStopFailed = "stop_failed"
+	// FailureLeftRunning: a new daemon found a process of the engine that it
+	// could not prove to be its own, or that runs another program, and left it
+	// running. The process can still hold memory. The state is stopped.
+	FailureLeftRunning = "left_running"
 	// FailureRepliesRunning: the loaded model still answered at the end of
 	// the wait of a queued load. Nothing was unloaded.
 	FailureRepliesRunning = "replies_running"

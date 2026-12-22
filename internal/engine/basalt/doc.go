@@ -5,10 +5,12 @@
 //
 // A copy of Basalt is an install root with the program bin/basalt on Linux
 // and bin\basalt.exe on Windows. The program is a launcher: "basalt serve"
-// starts a Python server, and the
-// server starts one engine process for each loaded model. The launcher holds
-// both in a job that ends them when it ends, so Spork owns the launcher and
-// never an engine child.
+// starts a Python server, and the server starts one engine process for each
+// loaded model. On Windows the launcher stays, and holds both in a job that
+// ends them when it ends. On Linux the launcher replaces itself with the
+// Python server, so the first process keeps its ID and its start time, and its
+// program name changes (FN-49). On both systems Spork owns the first process
+// and never an engine child.
 //
 // # What a build offers
 //

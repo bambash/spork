@@ -30,6 +30,8 @@ export const table = {
   "shell.skip": "Skip to the page content",
   "shell.home": "Spork: go to Home",
   "shell.documentTitle": "{page} · Spork",
+  "shell.documentTitle.tab": "{tab} · {page} · Spork",
+  "shell.titlePart": ": {tab}",
   "rail.label": "Main",
   "rail.open": "Navigation",
   "rail.group.service": { flavoured: "Service", literal: "Serving" },
@@ -762,6 +764,8 @@ export const table = {
   "settings.keys.revokeFailed": "The key was not revoked.",
 
   // The Models page.
+  "models.tabs.label": "Views of the Models page",
+  "models.tab.machine": "On this machine",
   "models.list.title": "Library",
   "models.list.caption": "Models that Spork found on this machine",
   "models.reading": "Reading the list of models",

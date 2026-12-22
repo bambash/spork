@@ -393,7 +393,10 @@ reads a good state file. See decision D110.
   the model is in `gateway.on_demand_engines` (default: Basalt alone), and the request
   waits. Streaming requests get keep-alive comments while they wait. The load unloads
   the model that runs, of any engine, unless it is pinned or answers a request: pin a
-  model that must stay.
+  model that must stay. Before the gateway waits for the replies of that model, the
+  fleet finds the engine copy and checks that it can load the new model (section 6.2).
+  A load that this check refuses waits for no reply, and the model that runs takes
+  requests all the time.
 - A request for a model of another engine that is not loaded starts, unloads, drains
   and waits for nothing, unless a load of that model runs already, such as one from the
   workbench: then it waits for it. Otherwise it gets 409 with the code
@@ -878,9 +881,13 @@ classified reason and the log tail.
   Linux the boot ID must match too, and the program may then differ, because a launcher
   can replace itself with another program (D91). Without a boot ID, as on Windows, the
   program name must match. With another boot ID, the process of the record ended with the earlier run of the system, so Spork asks and stops nothing and shows the instance as stopped (D91). The question to the port comes after the identity check. A
-  process whose identity does not match is left alone. When such a process still runs
-  under the saved identity, the instance says that it was left running. A proven engine
-  that fails a later check is stopped. Idle unload counts from
+  process whose identity does not match is left alone. When a process of the record still
+  runs and is not proven, the instance ends with the code `left_running`. Its message gives
+  the process ID, the program name and the way to end it. On Linux, a stop of a recorded
+  process needs a known and equal boot ID, and Spork signals no process on its ID and start
+  time alone. The fleet waits for the end of a left process and then removes the warning. A
+  left process does not keep the place. A take-over on Linux without a boot ID saves the one
+  of now. A proven engine that fails a later check is stopped. Idle unload counts from
   the take-over at the earliest.
 - **Engine groups** (D81): every engine starts in a group of its own, a job object on
   Windows and the process group of its first process on Linux. When the first process
@@ -891,7 +898,8 @@ classified reason and the log tail.
   ready, at a take-over, and when the daemon closes. When the first process ended while no
   daemon ran, the next daemon ends each recorded process that still runs. It signals a
   process only when the process ID and the creation time match. On Linux the boot ID must
-  also be known and equal. Every other process is left alone, and the log says so.
+  also be known and equal. Every other process is left alone, the instance ends with
+  `left_running`, and the log says so.
 - A failed start is classified (out of memory, missing library, bad setting, port in
   use, crash) and the user gets the next step, not only the log. The fleet stores an advice
   with the failure: the cause, the next step, one action, and the indexes of the log lines
@@ -1038,10 +1046,11 @@ and scripts are in the binary. It is the same in the native window and in a brow
 |---|---|
 | Home | The loaded model, the numbers of today, usage by day and by model, the gateway address, the inspection grade; the machine vitals and the memory plate one step away |
 | Models | The library: families, variants, details, load and unload, launch settings, effective command line, engine log, idle unload rules |
-| Discover | The catalog with the memory fit of each model, Hugging Face search, downloads |
+| Models: tab Discover | The catalog with the memory fit of each model, Hugging Face search, downloads |
+| Models: tab Engines | Installs, versions, updates, rollback |
+| Usage | The totals of a span, the request log, and the clear of both. Outside the rail: Home links to it |
 | Chat | Talk to a loaded model, with reasoning and images. A list opens the kept conversations |
 | Bench | Benchmarks, history, comparisons |
-| Engines | Installs, versions, updates, rollback |
 | Doctor | The health inspection |
 | Settings | Folders, network, updates, power policy, appearance |
 | About | The licence of Spork, the statement on names, the engines with their sources and licences, and the third-party components with their licence texts |
@@ -1220,3 +1229,6 @@ edit old rows; supersede them.
 | D109 | 2026-12-22 | Adds to D98. Undo gives only the rights that the file had before the setup and still has. A file that is owner only as Spork left it gets the first rights back. Undo gives owner-only rights to a file whose restored content has a value in the key field of the tool, or a gateway key anywhere, whatever the record says. A value that the person had in that field before the setup also keeps the file owner only. | A user or a tool can change the rights after the setup. Too closed is safe, too open is not. |
 | D110 | 2026-12-22 | The daemon refuses to start with `state_unreadable` when the state file of the fleet exists and cannot be read. It moves, removes and saves nothing. A damaged file is moved aside, and that start removes no instance folder. | A held file can name an engine that runs. An empty fleet would forget that engine, start a second one beside it, and overwrite the record. A closed fleet would need an unknown state in every service that asks what is loaded. |
 | D111 | 2026-12-22 | The gateway holds a request body once, as a list of chunks that one budget of 256 MiB charges for all requests together. The scan reads the `model` and `stream` fields from the chunks and copies no text longer than 4 KiB. A chunk goes back to the budget when the gateway has sent it to the engine, and the rest goes back when the request ends. A request that does not fit gets 503 with `gateway_busy` at once and does not wait. | A body that is read into one buffer and decoded again copies a prompt about three times. A limit for each request does not bound the memory of many requests. A wait for free budget holds connections, and requests can wait for each other. |
+| D112 | 2026-12-22 | The rail has seven pages. Discover and Engines are tabs of Models, at `/models/discover` and `/models/engines`. The old addresses redirect, with their query and fragment. Usage leaves the rail and stays at `/usage`. | A new owner must see at once which page to open first. Home shows the usage, but only the Usage page has the request log and the clear. |
+| D113 | 2026-12-22 | Adds to D91 and D95. A recorded process that Spork cannot prove is left alone, and its instance ends with the code `left_running`. On Linux, every stop of a recorded process needs a known and equal boot ID. A take-over without one saves the boot ID of now. | A record of an earlier build has no boot ID, and a process that goes on is a smaller fault than the end of a process of another program. |
+| D115 | 2026-12-22 | Adds to D101. A load on demand finds its engine copy and checks the architecture before the gateway waits for the replies of the loaded model. Only the copy that the start takes can refuse the load; the copy that the model list assumes cannot. The start checks again. | A drain holds new requests back from the loaded model for up to 30 seconds, and a refusal after it disturbs replies for nothing. A search for a copy can take seconds, so the gateway reads the place again after it. |

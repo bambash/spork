@@ -277,6 +277,58 @@ func TestCheckLoadOfAnUnsupportedModel(t *testing.T) {
 	})
 }
 
+// TestPrepareLoad checks the answer of PrepareLoad for each case. It starts
+// and stops no engine and reserves no place, so each case checks that.
+func TestPrepareLoad(t *testing.T) {
+	t.Run("no kept copy searches once and refuses", func(t *testing.T) {
+		calls := 0
+		h := newHarness(t, withArchitecture(t, map[string]string{demoModel: unknownArch},
+			&engine.ArchitectureTable{Files: []string{programFile(t)}, Anchors: []string{anchorArch}}), withInstalls(true, false, &calls))
+		seq, _ := h.reservation()
+		err := h.m.PrepareLoad(t.Context(), demoModel)
+		var loadErr *LoadError
+		if !errors.As(err, &loadErr) {
+			t.Fatalf("PrepareLoad = %v, want a *LoadError", err)
+		}
+		if loadErr.Class != unsupportedLoadClass || !loadErr.Marked || loadErr.Model != demoModel {
+			t.Errorf("load error = %+v, want the class %s, marked, for %s", loadErr, unsupportedLoadClass, demoModel)
+		}
+		if calls != 1 {
+			t.Errorf("the fleet read the copy %d times, want 1: the search of the start", calls)
+		}
+		if n := len(h.procs.stops()); n != 0 {
+			t.Errorf("%d stops, want none", n)
+		}
+		if n := len(h.procs.specs()); n != 0 {
+			t.Errorf("%d engine processes started, want none", n)
+		}
+		if after, reserved := h.reservation(); after != seq || reserved {
+			t.Errorf("start number %d to %d, reserved %v; want no reservation", seq, after, reserved)
+		}
+		h.wantNothingLeft()
+	})
+	t.Run("the copy knows the model", func(t *testing.T) {
+		h, _ := unsupportedHarness(t)
+		if err := h.m.PrepareLoad(t.Context(), otherModel); err != nil {
+			t.Errorf("PrepareLoad of a supported model = %v, want nil", err)
+		}
+	})
+	t.Run("the fleet cannot tell", func(t *testing.T) {
+		h := newHarness(t, withArchitecture(t, map[string]string{demoModel: unknownArch}, nil))
+		if err := h.m.PrepareLoad(t.Context(), demoModel); err != nil {
+			t.Errorf("PrepareLoad with no table = %v, want nil", err)
+		}
+	})
+	t.Run("a draft", func(t *testing.T) {
+		h, _ := unsupportedHarness(t)
+		wantCode(t, h.m.PrepareLoad(t.Context(), draftModel), apitypes.CodeModelIsDraft)
+	})
+	t.Run("an unknown model", func(t *testing.T) {
+		h, _ := unsupportedHarness(t)
+		wantCode(t, h.m.PrepareLoad(t.Context(), "no-such-model"), apitypes.CodeModelNotFound)
+	})
+}
+
 func TestModelsMarkUnsupported(t *testing.T) {
 	archs := map[string]string{demoModel: unknownArch, otherModel: knownArch, draftModel: unknownArch}
 	table := func(file string) *engine.ArchitectureTable {
