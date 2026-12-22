@@ -33,7 +33,7 @@ The commands, in the order that `spork --help` lists them:
 | `spork password clear` | Clear the workbench password. Sign-in from other devices is then off. |
 | `spork password set [--stdin]` | Set the workbench password for sign-in from other devices. It asks twice and shows nothing. |
 | `spork ps [--all] [--json]` | List the models that Spork runs: the state, the time since ready, and whether the model is pinned. `--all` adds the instances that ended. An instance whose unload Spork cannot confirm is listed without `--all`. |
-| `spork report [--run ID]... [--json]` | Print a device report of this laptop and its benchmark results, in Markdown. Spork must be running. Spork sends the report nowhere. |
+| `spork report [--run ID]... [--json]` | Print a device report of this machine and its benchmark results, in Markdown. A result from another machine is marked. Spork must be running. Spork sends the report nowhere. |
 | `spork restart [--wait DURATION \| --now]` | Stop Spork and start it again in the background. Loaded models keep running. |
 | `spork run MODEL [PROMPT...]` | Chat with a model from the terminal. The command loads the model first when it is not loaded. Without a prompt, in a terminal, it starts a session. |
 | `spork serve [--demo] [--control-port PORT] [--gateway-port PORT]` | Run Spork in the terminal, with its log on the screen. Ctrl+C stops it. |

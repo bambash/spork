@@ -22,6 +22,19 @@ const reportMarkdown = "## Spork device report\n\nInvented.\n"
 const reportHint = "Read the report before you post it. Spork sent nothing.\n" +
 	"Paste it into the form at " + reportFormURL + "\n"
 
+// TestReportHelpNamesNoLaptop checks that the help of spork report names the
+// machine, not a laptop: Spork runs on other machines too.
+func TestReportHelpNamesNoLaptop(t *testing.T) {
+	cmd := newReportCmd(nil)
+	for _, text := range []string{cmd.Short, cmd.Long} {
+		for _, word := range []string{"laptop", "Windows"} {
+			if strings.Contains(text, word) {
+				t.Errorf("the help of spork report names %q:\n%s", word, text)
+			}
+		}
+	}
+}
+
 // fakeReportAPI answers the routes that spork report calls, and keeps the
 // calls.
 type fakeReportAPI struct {

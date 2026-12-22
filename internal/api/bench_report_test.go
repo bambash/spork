@@ -166,7 +166,7 @@ func TestBenchReportWithoutTheBenchIsNotAvailable(t *testing.T) {
 }
 
 func TestBenchReportLeavesOutPartsThatFail(t *testing.T) {
-	// The run names no machine, so the laptop has no source but the profile.
+	// The run names no machine, so the device has no source but the profile.
 	run := doneRun()
 	run.Machine = apitypes.BenchMachine{DriverVersion: "618.03"}
 	h := reportHarness(t, func(o *Options) {
@@ -177,8 +177,8 @@ func TestBenchReportLeavesOutPartsThatFail(t *testing.T) {
 	rec := h.serve(postReport(h, reportBody("b-20260101-000000-0a0b0c0d")))
 	wantStatus(t, rec, http.StatusOK)
 	got := decode[apitypes.BenchReport](t, rec)
-	if !strings.Contains(got.Markdown, "| Laptop | Not read |") {
-		t.Errorf("Markdown lacks the missing laptop:\n%s", got.Markdown)
+	if !strings.Contains(got.Markdown, "| Device | Not read |") {
+		t.Errorf("Markdown lacks the missing device:\n%s", got.Markdown)
 	}
 	if !strings.Contains(got.Markdown, "Doctor did not run.") {
 		t.Errorf("Markdown lacks the line of the missing Doctor:\n%s", got.Markdown)

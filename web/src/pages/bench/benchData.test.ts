@@ -4,6 +4,9 @@ import type { BenchCaseResult, BenchListResponse, BenchMachine, BenchRun, BenchT
 import { translate, type Translate } from "../../strings";
 import { benchSummaryOf, fakeBenchRun } from "../../test/fakeDaemon";
 import { formatAmount, sizeText } from "../../ui/format";
+// The Go side reads the same file (internal/bench/machines_test.go), so the
+// page and the device report judge two machines the same way.
+import shared from "../../../../internal/bench/testdata/machine_comparison.json";
 import {
   archText,
   BENCH_POLL_MS,
@@ -25,6 +28,25 @@ import {
 
 const literal: Translate = (key, vars) => translate(key, true, vars);
 const GIB = 2 ** 30;
+
+interface SharedCase {
+  readonly name: string;
+  readonly first: BenchMachine;
+  readonly second: BenchMachine;
+  readonly kind: string;
+  readonly differs: readonly string[];
+}
+const sharedCases = shared as unknown as readonly SharedCase[];
+
+/** The label key of each name of a fact in the shared cases. */
+const FACT_KEYS: Readonly<Record<string, "bench.fact.device" | "bench.fact.gpu" | "bench.fact.system" | "bench.fact.gpuMemory" | "bench.fact.ram" | "bench.fact.memoryKind">> = {
+  device: "bench.fact.device",
+  gpu: "bench.fact.gpu",
+  system: "bench.fact.system",
+  gpu_memory: "bench.fact.gpuMemory",
+  ram: "bench.fact.ram",
+  memory_kind: "bench.fact.memoryKind",
+};
 
 /** A list with one run that measures, and none that is saved. */
 function listWith(running: BenchRun | null): BenchListResponse {
@@ -59,6 +81,26 @@ describe("speedText and secondsText", () => {
   test.each([null, undefined, Number.NaN, -1])("shows the words for a value that was not measured: %s", (value) => {
     expect(speedText(literal, value)).toBe("Not measured");
     expect(secondsText(literal, value)).toBe("Not measured");
+  });
+});
+
+describe("machineDifferences and the device report", () => {
+  test("the shared cases are read", () => {
+    expect(sharedCases.length).toBeGreaterThan(0);
+  });
+
+  test.each(sharedCases.map((c) => [c.name, c] as const))("judges %s as the device report does", (_name, c) => {
+    const got = machineDifferences(literal, c.first, c.second);
+    expect(got.kind).toBe(c.kind);
+    expect(got.differences.map((d) => d.label)).toEqual(
+      c.differs.map((name) => {
+        const key = FACT_KEYS[name];
+        if (key === undefined) {
+          throw new Error(`the shared cases name an unknown fact: ${name}`);
+        }
+        return literal(key);
+      }),
+    );
   });
 });
 
