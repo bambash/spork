@@ -148,6 +148,11 @@ type Deps struct {
 	// reads the machine itself. Nil, or a false result, means that no
 	// profile is kept, and the proposal gives no value.
 	MachineKept func() (machine.Profile, bool)
+	// Hold keeps new gateway requests away from an instance until release is
+	// called. A load that replaces the instance calls it before it counts the
+	// requests in flight. It is called with no lock of the Manager held. Nil
+	// means that there is no gateway.
+	Hold func(instanceID string) (release func())
 }
 
 // StartRequest names the model to start and its launch settings.
@@ -160,6 +165,13 @@ type StartRequest struct {
 	// IgnoreUnsupported skips the check that the engine copy knows the
 	// architecture of the model. A load on demand never sets it.
 	IgnoreUnsupported bool
+	// Replace is the ID of the loaded instance that this load replaces. With
+	// it the start waits for the replies of that instance, then unloads it.
+	// The answer is an instance in the state queued. Empty means a plain
+	// start.
+	Replace string
+	// ReplacePinned lets Replace unload a pinned model.
+	ReplacePinned bool
 }
 
 // Serving describes one instance in the state ready, for the gateway.
@@ -212,6 +224,9 @@ type Manager struct {
 	log         *slog.Logger
 	stopOnClose bool
 	inFlight    func(instanceID string) int
+	// hold keeps new gateway requests away from an instance. It returns the
+	// release. It is never nil: New sets a function with no effect.
+	hold func(instanceID string) (release func())
 	// readMachine reads the machine profile for the proposed launch
 	// settings. It is nil when the fleet proposes nothing.
 	readMachine func(ctx context.Context) (machine.Profile, error)
@@ -398,6 +413,10 @@ type instance struct {
 	comeback *comebackTarget
 	// seq is the number of the start among the starts that took the place.
 	seq uint64
+	// queued says that the instance waits to load and has no process. It is
+	// set before the instance is in the list and never changes. The start
+	// that follows the wait replaces the whole record: see replace.go.
+	queued bool
 
 	// wakeCtx ends when the watcher must stop its wait: the process has
 	// ended, somebody asked for the stop, or the Manager closes. wake ends
@@ -487,6 +506,10 @@ func New(deps Deps) (*Manager, error) {
 	m.bootless = err == nil && boot == ""
 	if m.inFlight == nil {
 		m.inFlight = func(string) int { return 0 }
+	}
+	m.hold = deps.Hold
+	if m.hold == nil {
+		m.hold = func(string) func() { return func() {} }
 	}
 	m.saved = openSavedSettings(filepath.Join(deps.Layout.StateDir(), savedSettingsFile), m.clock.Now, m.log)
 	m.facts = openSavedFacts(filepath.Join(deps.Layout.StateDir(), factsFile), m.clock.Now, m.log)
@@ -697,6 +720,10 @@ func (m *Manager) LogTail(id string, lines int) ([]string, error) {
 	if lines <= 0 {
 		return []string{}, nil
 	}
+	// A queued instance has no log: its process has not started.
+	if !in.restored && in.logFile == "" {
+		return []string{}, nil
+	}
 	if in.restored {
 		if len(kept) > lines {
 			kept = kept[len(kept)-lines:]
@@ -832,11 +859,24 @@ func (m *Manager) findLocked(id string) *instance {
 	return nil
 }
 
-// activeLocked returns the instance that has not ended, or nil. The caller
-// holds the mutex.
+// activeLocked returns the instance that has not ended, or nil. A queued
+// instance has no engine, so it is skipped: its callers ask for an engine. The
+// caller holds the mutex.
 func (m *Manager) activeLocked() *instance {
 	for _, in := range m.list {
-		if isActive(in.snap.State) {
+		if !in.queued && isActive(in.snap.State) {
+			return in
+		}
+	}
+	return nil
+}
+
+// queuedLoadLocked returns the queued instance whose load has not ended, or
+// nil. A queued load is canceled by a stop, so a stop that is under way still
+// counts. The caller holds the mutex.
+func (m *Manager) queuedLoadLocked() *instance {
+	for _, in := range m.list {
+		if in.queued && isActive(in.snap.State) {
 			return in
 		}
 	}
@@ -943,6 +983,7 @@ func cloneSnapshot(snap apitypes.Instance) apitypes.Instance {
 	snap.Settings = maps.Clone(snap.Settings)
 	snap.SettingSources = maps.Clone(snap.SettingSources)
 	snap.LeftOut = slices.Clone(snap.LeftOut)
+	snap.Replaces = clonePtr(snap.Replaces)
 	if snap.Failure != nil {
 		failure := *snap.Failure
 		failure.LogTail = append([]string{}, failure.LogTail...)

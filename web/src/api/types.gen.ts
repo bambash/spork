@@ -3640,9 +3640,8 @@ export const TopicFleetPolicy = "fleet.policy";
  */
 export type InstanceState = string;
 /**
- * InstanceQueued: the instance waits for its turn to load. This daemon
- * starts a load at once or refuses it, so it gives no instance this
- * state.
+ * InstanceQueued: the instance waits until the replies of the model that
+ * it replaces end. It has no process, port, or log yet.
  */
 export const InstanceQueued: InstanceState = "queued";
 /**
@@ -3726,7 +3725,8 @@ export interface Instance {
    */
   pid: number /* int */;
   /**
-   * StartedAt is when the engine process started.
+   * StartedAt is when the engine process started. For a queued instance it
+   * is when the load was asked for.
    */
   started_at: string /* RFC 3339 */;
   /**
@@ -3818,7 +3818,56 @@ export interface Instance {
    * count.
    */
   in_flight: number /* int */;
+  /**
+   * Replaces names the instance that this load replaces. It is left out
+   * for a load that replaces none.
+   */
+  replaces?: InstanceReplaces;
 }
+/**
+ * InstanceReplaces is the loaded model that a load replaces.
+ */
+export interface InstanceReplaces {
+  /**
+   * Instance is the ID of the replaced instance.
+   */
+  instance: string;
+  /**
+   * Model is the ID of the replaced model.
+   */
+  model: string;
+  /**
+   * ModelName is the name of the replaced model that people read.
+   */
+  model_name: string;
+  /**
+   * Unload is how far the unload of the replaced model is.
+   */
+  unload: ReplaceUnload;
+}
+/**
+ * ReplaceUnload is how far the unload of the replaced model is: one of the
+ * ReplaceUnload constants.
+ */
+export type ReplaceUnload = string;
+/**
+ * ReplaceUnloadNotStarted says that this load did not unload the model.
+ */
+export const ReplaceUnloadNotStarted: ReplaceUnload = "not_started";
+/**
+ * ReplaceUnloadStarted says that the unload runs, and a cancel does not
+ * undo it.
+ */
+export const ReplaceUnloadStarted: ReplaceUnload = "started";
+/**
+ * ReplaceUnloadDone says that Spork unloaded the model for this load.
+ */
+export const ReplaceUnloadDone: ReplaceUnload = "done";
+/**
+ * ReplaceWaitMaxSeconds is how long a queued load waits for the replies of
+ * the model that it replaces, in seconds.
+ */
+export const ReplaceWaitMaxSeconds = 1800;
 /**
  * InstanceFailure says why an instance ended.
  */
@@ -3957,6 +4006,11 @@ export const FailureEndedWhileAway = "ended_while_away";
  * stop of this instance confirms the end. The state is stopped.
  */
 export const FailureStopFailed = "stop_failed";
+/**
+ * FailureRepliesRunning: the loaded model still answered at the end of
+ * the wait of a queued load. Nothing was unloaded.
+ */
+export const FailureRepliesRunning = "replies_running";
 /**
  * StopReasonIdle: the instance answered no gateway request for the idle
  * time of the fleet policy.
@@ -4144,7 +4198,8 @@ export interface FleetResponse {
 }
 /**
  * StartInstanceRequest is the body of POST /api/v1/fleet/instances. The
- * answer is the Instance in the state starting, with the status 202.
+ * answer is the Instance in the state starting, with the status 202. With
+ * Replace the answer is the Instance in the state queued.
  */
 export interface StartInstanceRequest {
   /**
@@ -4170,6 +4225,19 @@ export interface StartInstanceRequest {
    * after the running model has stopped. The field can be left out.
    */
   ignore_unsupported?: boolean;
+  /**
+   * Replace is the ID of the loaded instance that this load replaces. The
+   * answer is then an Instance in the state queued: Spork waits until the
+   * replies of that instance end, unloads it, and loads this model. Another
+   * loaded instance than the named one gives the code CodeBusy. The field
+   * can be left out. With no loaded model it changes nothing.
+   */
+  replace?: string;
+  /**
+   * ReplacePinned lets Replace unload a pinned model. Without it such a
+   * request gets the code CodeModelPinned.
+   */
+  replace_pinned?: boolean;
 }
 /**
  * StartOptionsMax is the largest number of launch settings.
@@ -4753,10 +4821,18 @@ export const CodeOptionJSONKeyRefused = "option_json_key_refused";
 export const CodeOptionPathRefused = "option_path_refused";
 /**
  * CodeModelPinned: the loaded model is pinned, so Spork does not stop it
- * to load another model on demand. The detail names the instance as
- * "instance" and its model as "model". The status is 409.
+ * to load another model on demand, and a start with replace and without
+ * replace_pinned does not stop it either. The detail names the instance
+ * as "instance" and its model as "model". The status is 409.
  */
 export const CodeModelPinned = "model_pinned";
+/**
+ * CodeModelWontFit: the fit verdict of the model with these launch
+ * settings is will_not_fit, so Spork does not unload the loaded model for
+ * it. The detail holds "model", and "limit" when the verdict names one.
+ * The status is 409.
+ */
+export const CodeModelWontFit = "model_wont_fit";
 
 //////////
 // source: gateway.go

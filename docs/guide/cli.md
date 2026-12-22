@@ -26,7 +26,7 @@ The commands, in the order that `spork --help` lists them:
 | `spork keys list` | List the API keys: ID, name, scope, creation time, and last use. |
 | `spork keys revoke ID` | Revoke an API key. Requests with it are refused at once. |
 | `spork launch TOOL [--model MODEL] [-- ARGS...]` | Start a coding agent with the model that Spork serves. `TOOL` is `claude-code`, `codex`, `opencode`, `pi`, `openclaw`, or `hermes`. |
-| `spork load MODEL [--pin] [--no-wait] [--json]` | Load a model and wait until Spork serves it. `--pin` keeps the model loaded. `--no-wait` returns at once. |
+| `spork load MODEL [--pin] [--no-wait] [--json] [--replace] [--replace-pinned]` | Load a model and wait until Spork serves it. `--pin` keeps the model loaded. `--no-wait` returns at once. `--replace` unloads the loaded model first, after its replies end. `--replace-pinned` does the same for a pinned model. |
 | `spork logs MODEL [-n LINES] [-f] [--json]` | Print the last lines of the engine log of the newest instance of a model. `-f` keeps printing the new lines until the instance ends. |
 | `spork models rm MODEL [--yes]` | Delete a model of the main models folder, after a preview. Spork must be running. |
 | `spork open` | Open the workbench in the default browser, signed in. Starts Spork first when it is not running. |
@@ -63,7 +63,8 @@ spork unload --all
 - `MODEL` is a model ID, a served name, or a name. It can also be the start of an ID or a name when one model fits.
 - A draft model for speculative decoding fits `MODEL` only by its full ID, and shell completion leaves it out. `load` and `run` refuse a draft with `[model_is_draft]`, because a draft runs only beside another model.
 - `load` refuses a model whose architecture the engine does not know, with `[model_not_supported]`. Update the engine. To try the load, pass `--ignore-unsupported`.
-- `load` refuses while another model is loaded. Run `spork unload` first.
+- `load` refuses while another model is loaded. Run `spork unload` first, or pass `--replace`.
+- `--replace` and `--replace-pinned` apply to `spork load` only. `spork run` has no replace flag.
 - `unload` names only the model that you pass. A prefix of a loaded model stops nothing when the library holds the name exactly.
 - `logs` matches MODEL against the models that Spork knows, as `unload` does.
 - For a model that has no instance, `logs` prints one line on standard error and exits with 5. The line ends with `[no_instance]`, and standard output stays empty, also with `--json`.

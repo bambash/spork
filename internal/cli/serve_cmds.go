@@ -359,7 +359,9 @@ func findActive(fleet []apitypes.Instance, model string) (apitypes.Instance, boo
 		if in.State == apitypes.InstanceReady {
 			return in, true
 		}
-		if !ok && (in.State == apitypes.InstanceStarting || in.State == apitypes.InstanceLoading) {
+		// A queued load is a load that waits, so a second load of the model
+		// attaches to it.
+		if !ok && (in.State == apitypes.InstanceQueued || in.State == apitypes.InstanceStarting || in.State == apitypes.InstanceLoading) {
 			found, ok = in, true
 		}
 	}
@@ -409,8 +411,18 @@ func (p *progressWriter) clear() {
 	}
 }
 
-// progressLine is the line of progress for an instance that loads.
-func progressLine(in apitypes.Instance) string {
+// progressLine is the line of progress for an instance that loads. fleet is
+// the list that the look at the daemon gave, so the line can count the
+// replies of a model that a queued load waits for.
+func progressLine(in apitypes.Instance, fleet []apitypes.Instance) string {
+	if in.Replaces != nil {
+		switch {
+		case in.State == apitypes.InstanceQueued:
+			return queuedLine(in, fleet)
+		case in.Replaces.Unload == apitypes.ReplaceUnloadStarted:
+			return "Unloading " + plain(in.Replaces.ModelName)
+		}
+	}
 	var parts []string
 	if in.Progress != nil {
 		parts = append(parts, fmt.Sprintf("%d%%", int(math.Round(*in.Progress*100))))
@@ -423,6 +435,26 @@ func progressLine(in apitypes.Instance) string {
 		line += ": " + strings.Join(parts, " ")
 	}
 	return line
+}
+
+// queuedLine is the line of progress for a queued load. It counts the requests
+// that the replaced model still answers.
+func queuedLine(in apitypes.Instance, fleet []apitypes.Instance) string {
+	name := plain(in.Replaces.ModelName)
+	replies := 0
+	for _, other := range fleet {
+		if other.ID == in.Replaces.Instance {
+			replies = other.InFlight
+		}
+	}
+	switch replies {
+	case 0:
+		return "Waiting to unload " + name
+	case 1:
+		return "Waiting for 1 reply of " + name + " to end"
+	default:
+		return fmt.Sprintf("Waiting for %d replies of %s to end", replies, name)
+	}
 }
 
 // instanceByID finds the instance with the ID.
@@ -448,7 +480,7 @@ func newLoadCmd(deps *serveDeps) *cobra.Command {
 			"only one model fits. A draft model for speculative decoding fits only by its\n" +
 			"ID, and Spork refuses to load it alone. The command waits until the model is\n" +
 			"ready, and shows the progress on standard error. Spork loads one model at a\n" +
-			"time: unload the loaded model first with spork unload.\n\n" +
+			"time: pass --replace to unload the loaded model first, after its replies end.\n\n" +
 			"Ctrl+C ends the wait only. Spork goes on loading the model.",
 		Args:              usageArgs(1, 1),
 		ValidArgsFunction: completeModels(deps, libraryRefs),
@@ -460,6 +492,9 @@ func newLoadCmd(deps *serveDeps) *cobra.Command {
 	cmd.Flags().BoolVar(&o.noWait, "no-wait", false, "start the load and return at once")
 	cmd.Flags().BoolVar(&o.json, "json", false, "print the instance as JSON")
 	cmd.Flags().BoolVar(&o.ignoreUnsupported, "ignore-unsupported", false, "load the model also when the engine does not know its architecture")
+	cmd.Flags().BoolVar(&o.replace, "replace", false, "unload the loaded model first, after its replies end")
+	cmd.Flags().BoolVar(&o.replacePinned, "replace-pinned", false, "as --replace, also when the loaded model is pinned")
+	o.offerReplace = true
 	return cmd
 }
 
@@ -469,6 +504,12 @@ type loadOptions struct {
 	// ignoreUnsupported starts the model also when the engine copy does not
 	// know its architecture.
 	ignoreUnsupported bool
+	// replace asks for the replacement of the loaded model, and replacePinned
+	// also allows it for a pinned model.
+	replace, replacePinned bool
+	// offerReplace is set by newLoadCmd only. The refusals then name the flag
+	// --replace, which spork run does not have.
+	offerReplace bool
 }
 
 // newUnloadCmd builds spork unload.
@@ -645,9 +686,22 @@ func loadFailure(in apitypes.Instance) error {
 	name := displayName(in)
 	// The log is the place for the engine's own words, so the block points to it.
 	logLine := "\n  The engine log: spork logs " + plain(in.Model)
+	// A replacement that failed before its process started has no log to name.
+	if in.Replaces != nil && in.PID == 0 {
+		logLine = ""
+	}
+	replaced := ""
+	if r := in.Replaces; r != nil {
+		switch r.Unload {
+		case apitypes.ReplaceUnloadDone:
+			replaced = "\n  Spork unloaded " + plain(r.ModelName) + " for this load and did not load it again."
+		case apitypes.ReplaceUnloadNotStarted:
+			replaced = "\n  " + plain(r.ModelName) + " was not unloaded by this load."
+		}
+	}
 	f := in.Failure
 	if f == nil {
-		return serveError{exit: exitFailed, code: codeLoadStopped, message: name + " did not load.", detail: logLine}
+		return serveError{exit: exitFailed, code: codeLoadStopped, message: name + " did not load.", detail: logLine + replaced}
 	}
 	code := plain(f.Code)
 	if code == "" {
@@ -666,6 +720,7 @@ func loadFailure(in apitypes.Instance) error {
 		b.WriteString("\n  " + plain(f.Message))
 	}
 	b.WriteString(logLine)
+	b.WriteString(replaced)
 	return serveError{exit: exitFailed, code: code, message: name + " did not load.", detail: b.String()}
 }
 
@@ -713,7 +768,7 @@ func waitReady(ctx context.Context, deps *serveDeps, api fleetAPI, seed apitypes
 				show.clear()
 				return inst, loadFailure(inst)
 			}
-			line := progressLine(inst)
+			line := progressLine(inst, fleet)
 			if key := string(inst.State) + "|" + line; key != lastKey {
 				lastKey = key
 				changed = deps.now()
@@ -752,20 +807,65 @@ func interruptedLoad(last apitypes.Instance) error {
 		message: fmt.Sprintf("Stopped waiting. Spork goes on loading %s. Stop it with spork unload %s.", displayName(last), plain(last.Model))}
 }
 
+// replaceTarget returns the ID of the instance that a load with --replace
+// replaces: an instance that has not ended and has another model. A ready
+// instance is preferred. It returns "" when none is loaded, and then the
+// load is a plain start.
+func replaceTarget(fleet []apitypes.Instance, model string) string {
+	id := ""
+	for _, in := range fleet {
+		if isEnded(in) || in.Model == model {
+			continue
+		}
+		if id == "" || in.State == apitypes.InstanceReady {
+			id = in.ID
+		}
+		if in.State == apitypes.InstanceReady {
+			break
+		}
+	}
+	return id
+}
+
 // busyRefusal is the refusal of a start while another instance runs. It names
-// the model that is loaded, when the daemon gives its instance.
-func busyRefusal(ctx context.Context, api fleetAPI, ce *client.Error) error {
+// the model that is loaded, when the daemon gives its instance. A queued
+// instance is a load that waits. With offerReplace the refusal names the flag
+// that replaces the loaded model.
+func busyRefusal(ctx context.Context, api fleetAPI, ce *client.Error, offerReplace bool) error {
 	id, _ := ce.Detail["instance"].(string)
 	if id != "" {
 		if fleet, err := bounded(ctx, api.Fleet); err == nil {
 			if in, ok := instanceByID(fleet, id); ok {
+				if in.State == apitypes.InstanceQueued {
+					return serveError{exit: exitRefused, code: plain(ce.Code),
+						message: fmt.Sprintf("Spork waits to load %s. Cancel it with spork unload %s.", displayName(in), plain(in.Model))}
+				}
+				next := fmt.Sprintf("Unload it first with spork unload %s.", plain(in.Model))
+				if offerReplace {
+					next = fmt.Sprintf("Unload it first with spork unload %s, or pass --replace.", plain(in.Model))
+				}
 				return serveError{exit: exitRefused, code: plain(ce.Code),
-					message: fmt.Sprintf("Another model is loaded: %s. Unload it first with spork unload %s.", displayName(in), plain(in.Model))}
+					message: fmt.Sprintf("Another model is loaded: %s. %s", displayName(in), next)}
 			}
 		}
 	}
 	return serveError{exit: exitRefused, code: plain(ce.Code),
 		message: "Another model is loaded. Unload it first with spork unload --all."}
+}
+
+// pinnedRefusal is the refusal of a replacement of a pinned model that the
+// request did not confirm. It names the flag that confirms it.
+func pinnedRefusal(ctx context.Context, api fleetAPI, ce *client.Error) error {
+	name := "The loaded model"
+	if fleet, err := bounded(ctx, api.Fleet); err == nil {
+		if id, _ := ce.Detail["instance"].(string); id != "" {
+			if in, ok := instanceByID(fleet, id); ok {
+				name = displayName(in)
+			}
+		}
+	}
+	return serveError{exit: exitRefused, code: plain(ce.Code),
+		message: name + " is pinned. Pass --replace-pinned to unload it for this load."}
 }
 
 // runLoad matches arg against the library, then loads the model and waits for
@@ -807,13 +907,20 @@ func loadModel(ctx context.Context, deps *serveDeps, api fleetAPI, model modelRe
 	}
 	if !attached {
 		req := apitypes.StartInstanceRequest{Model: model.ID, IgnoreUnsupported: o.ignoreUnsupported}
+		if o.replace || o.replacePinned {
+			req.Replace = replaceTarget(fleet, model.ID)
+			req.ReplacePinned = o.replacePinned
+		}
 		started, err := bounded(ctx, func(c context.Context) (apitypes.Instance, error) {
 			return api.StartInstance(c, req)
 		})
 		if err != nil {
 			var ce *client.Error
 			if errors.As(err, &ce) && ce.Code == apitypes.CodeBusy {
-				return busyRefusal(ctx, api, ce)
+				return busyRefusal(ctx, api, ce, o.offerReplace)
+			}
+			if errors.As(err, &ce) && ce.Code == apitypes.CodeModelPinned {
+				return pinnedRefusal(ctx, api, ce)
 			}
 			return apiError(err)
 		}

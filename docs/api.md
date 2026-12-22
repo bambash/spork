@@ -138,7 +138,7 @@ Anthropic paths:
 | `upstream_unreachable` | 502 | Spork could not reach the engine. |
 | `no_model_running` | 503 | No model is loaded. |
 | `model_loading` | 503 | The model is still loading. |
-| `model_busy` | 503 | A swap of the model is about to happen, or the loaded model still answers another request. |
+| `model_busy` | 503 | A swap of the model is about to happen, another load has the place, or the loaded model still answers another request. |
 | `model_load_failed` | 503 | The load on demand failed, or a model conversion runs. The error adds `failure_class`, `failure_code`, and `failed_at`. The class `prep_running` means that a model conversion runs. The class `model_not_supported` means that the engine does not know the architecture of the model. |
 | `gateway_stopping` | 503 | Spork is stopping. |
 
@@ -203,6 +203,14 @@ where the table says otherwise. The wire types are in
 | Setup | `GET` and `PUT /api/v1/setup`, the choices of the first-run setup only |
 
 A route of a service that this daemon does not have answers 503 with the code `not_available`.
+
+`POST /api/v1/fleet/instances` takes `replace`, the ID of the loaded instance. Spork answers 202 with the state `queued`, waits until the replies end, unloads that model, and loads the new one. `DELETE` on the new ID cancels it.
+
+| Code | Status | Meaning |
+|---|---|---|
+| `busy` | 409 | Another instance has the place. A replacement is refused with it when the named instance is not the loaded one. The detail `instance` is the ID of the instance. |
+| `model_pinned` | 409 | The loaded model is pinned. A replacement needs `replace_pinned`. |
+| `model_wont_fit` | 409 | The model does not fit with these launch settings. The detail `limit` names the binding limit, when there is one. |
 
 ### Errors of the device report route
 

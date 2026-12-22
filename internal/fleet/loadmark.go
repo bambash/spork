@@ -194,6 +194,10 @@ func (m *Manager) CheckLoad(ctx context.Context, modelID string) error {
 	m.mu.Lock()
 	in := m.activeLocked()
 	running := in != nil && in.snap.Model == modelID && in.snap.State != apitypes.InstanceStopping
+	// A queued load for the model counts as running: the model is on its way.
+	if w := m.queuedLoadLocked(); w != nil && w.snap.Model == modelID {
+		running = true
+	}
 	_, prepBusy := m.prepRunningLocked()
 	m.mu.Unlock()
 	if running {

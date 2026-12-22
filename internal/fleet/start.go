@@ -57,6 +57,9 @@ var idEncoding = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadd
 // A step that fails undoes the steps before it. A failed Start leaves no
 // process, no key file and no instance.
 func (m *Manager) Start(ctx context.Context, req StartRequest) (apitypes.Instance, error) {
+	if req.Replace != "" {
+		return m.startReplacing(ctx, req)
+	}
 	snap, _, err := m.start(ctx, req, startNote{})
 	return snap, err
 }
@@ -84,7 +87,7 @@ func (m *Manager) start(ctx context.Context, req StartRequest, note startNote) (
 	}
 	model, adapter, installation, capabilities := found.model, found.adapter, found.installation, found.capabilities
 
-	seq, err := m.reserve(note.expectSeq, note.evict)
+	seq, err := m.reserve(note.expectSeq, note.evict, note.queued)
 	if err != nil {
 		return apitypes.Instance{}, 0, err
 	}
@@ -121,7 +124,9 @@ func (m *Manager) start(ctx context.Context, req StartRequest, note startNote) (
 	// The gateway may have admitted a request after the first check of the
 	// swap. The count is read here without m.mu, as that check reads it, and
 	// a request in flight refuses the swap with the same error.
-	if note.evict != "" {
+	// A queued load stops the instance later, in unloadReplaced, after its
+	// replies have ended.
+	if note.evict != "" && note.queued == nil {
 		if m.inFlight(note.evict) > 0 {
 			return apitypes.Instance{}, 0, errBusy(note.evict)
 		}
@@ -130,9 +135,16 @@ func (m *Manager) start(ctx context.Context, req StartRequest, note startNote) (
 		}
 	}
 
-	id, err := m.newID()
-	if err != nil {
-		return apitypes.Instance{}, seq, err
+	// A queued load keeps the ID that the request got: the instance is the
+	// same one from the request to its end.
+	id := ""
+	if note.queued != nil {
+		id = note.queued.id
+	} else {
+		id, err = m.newID()
+		if err != nil {
+			return apitypes.Instance{}, seq, err
+		}
 	}
 	port, err := m.pickPort()
 	if err != nil {
@@ -240,6 +252,19 @@ func (m *Manager) start(ctx context.Context, req StartRequest, note startNote) (
 		return apitypes.Instance{}, seq, maskedError{doing: "keep the engine key", err: err, key: key}
 	}
 
+	// The old model is unloaded here, after every check of the plan and
+	// before the new process starts. Its time is not part of the ready
+	// timeout, so it stands before started.
+	var replaces *apitypes.InstanceReplaces
+	if note.queued != nil {
+		if err := m.unloadReplaced(ctx, note.queued, note.evict); err != nil {
+			return apitypes.Instance{}, seq, err
+		}
+		m.mu.Lock()
+		replaces = clonePtr(note.queued.snap.Replaces)
+		m.mu.Unlock()
+	}
+
 	started := m.clock.Now()
 	in := &instance{
 		id:           id,
@@ -305,6 +330,7 @@ func (m *Manager) start(ctx context.Context, req StartRequest, note startNote) (
 		LeftOut:             resolved.LeftOut,
 		CommandLine:         shownCommand(plan, key),
 		StartReason:         note.reason,
+		Replaces:            replaces,
 	}
 
 	// The state file names the process before anything shows the instance.
@@ -342,9 +368,18 @@ func (m *Manager) start(ctx context.Context, req StartRequest, note startNote) (
 		m.mu.Unlock()
 		return apitypes.Instance{}, seq, ErrClosed
 	}
+	// A cancel after the unload ends the new process: nothing is loaded then.
+	if note.queued != nil && note.queued.stopAsked {
+		m.mu.Unlock()
+		return apitypes.Instance{}, seq, errLoadCanceled
+	}
 	committed = true
 	m.pending = nil
 	m.reserved = false
+	if note.queued != nil {
+		// The queued record gives its place to the instance that now loads.
+		m.list = slices.DeleteFunc(m.list, func(x *instance) bool { return x == note.queued })
+	}
 	m.list = append([]*instance{in}, m.list...)
 	m.trimLocked()
 	m.queueLocked(in, started, true)
@@ -369,7 +404,10 @@ func (m *Manager) start(ctx context.Context, req StartRequest, note startNote) (
 //
 // Lock order: reserve holds m.mu while it asks the prep check. The check takes
 // no lock that is held while the fleet is called, so no cycle forms.
-func (m *Manager) reserve(expectSeq uint64, evict string) (uint64, error) {
+//
+// queued is the queued instance that this start continues, or nil. While a
+// queued load waits, every other start is busy, and the answer names that load.
+func (m *Manager) reserve(expectSeq uint64, evict string, queued *instance) (uint64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	switch {
@@ -386,6 +424,9 @@ func (m *Manager) reserve(expectSeq uint64, evict string) (uint64, error) {
 	// engine starts while a prep job is reserved or runs.
 	if job, busy := m.prepRunningLocked(); busy {
 		return 0, errPrepRunning(job)
+	}
+	if w := m.queuedLoadLocked(); w != nil && w != queued {
+		return 0, errBusy(w.id)
 	}
 	if active := m.activeLocked(); active != nil && active.id != evict {
 		return 0, errBusy(active.id)

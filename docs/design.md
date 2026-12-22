@@ -811,7 +811,9 @@ removes the saved settings and the choice, as a clear does (decision D56).
 States: `queued → starting → loading → ready → stopping → stopped`, and `failed` with the
 classified reason and the log tail.
 
-- **One load at a time.** Other requests wait in a queue; they are not refused.
+- **One load at a time.** A second load gets 409 `busy`.
+- **Replacing the loaded model.** A start can name the loaded instance in `replace`. The fleet checks the model, the settings, the pin, and the fit first, and answers with an instance in the state `queued`. The gateway then sends the old model no new request and answers `model_busy`. When the replies in flight end, the fleet plans the new start, unloads the old model, and loads the new one.
+- A cancel before the unload unloads nothing. After 30 minutes of waiting the load fails with `replies_running`, and nothing is unloaded. A pinned model needs `replace_pinned`. A failed load brings nothing back, and `replaces.unload` says whether the old model was unloaded. A queued load is not in the state file (D104).
 - **Prep runs alone.** While a prep job is reserved or runs, or the converter of an ended job may still
   run, the fleet starts no engine. A start gets `prep_job_running` with the job as `job`. A load on
   demand gets a failed load of class `prep_running` at once, and nothing stops. A swap reserves its
@@ -1162,3 +1164,4 @@ edit old rows; supersede them.
 | D99 | 2026-12-21 | The settings of a conversation are stored with it. A save that leaves them out keeps them. | A page that was open during an update does not know them and would erase them. |
 | D100 | 2026-12-21 | Adds to D74, D91 and D96. The preparation record and the run file keep the boot ID of Linux. A record of another boot has ended. A run file of another boot reads as no daemon. | A start time on Linux counts from the start of the system. |
 | D101 | 2026-12-21 | Adds to D80. A start or a swap to a model whose architecture the engine copy does not know is refused with 409 `model_not_supported`, before the place is reserved. Spork reads the program files of the copy and runs nothing. It says that the copy cannot load the model only when a name that every release holds is found in the files, and the model's name is absent from all of them. Every other result is silent. `ignore_unsupported` skips the check at a start. A load on demand never skips it. | A table by version is wrong for a fork and for each release after the release of Spork. A wrong "cannot run" hides a model that works, so every doubt is silent. |
+| D104 | 2026-12-21 | A person replaces the loaded model through a queued instance on the start route. The fleet checks the request first, and then waits for the replies of the old model while the gateway holds it. The unload comes after the wait, and a cancel before it unloads nothing. Rejected: a swap route with its own object, and a wait without a hold. | The queued instance needs no new route, and the existing lists and events show it. A wait without a hold can last for ever, because new requests extend it. |

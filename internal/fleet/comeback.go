@@ -33,6 +33,10 @@ type startNote struct {
 	// ran with, so the start reads no saved settings, also when the options
 	// are empty.
 	exact bool
+	// queued is the queued instance that this start continues, or nil. The
+	// start takes its ID, and it stops the instance evict only when every
+	// step before the process is ready.
+	queued *instance
 }
 
 // comebackTarget is a model that a swap stopped, with the launch settings

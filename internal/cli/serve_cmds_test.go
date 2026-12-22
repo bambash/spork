@@ -513,7 +513,7 @@ func TestLoadBusyNamesTheLoadedModel(t *testing.T) {
 		steps: []fleetStep{{}, {insts: []apitypes.Instance{readyInst("i-7", "demo-brioche-27b")}}}}
 	got := runCmd(t, newLoadCmd(fakeServeDeps(f)), "demo-mirepoix-9b")
 	got.wantCode(t, exitRefused)
-	want := "Another model is loaded: Brioche 27B. Unload it first with spork unload demo-brioche-27b. [busy]"
+	want := "Another model is loaded: Brioche 27B. Unload it first with spork unload demo-brioche-27b, or pass --replace. [busy]"
 	if !strings.Contains(got.stderr, want) {
 		t.Errorf("stderr = %q, want %q", got.stderr, want)
 	}

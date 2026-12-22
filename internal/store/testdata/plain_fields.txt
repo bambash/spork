@@ -110,6 +110,7 @@ internal/api/apitypes.Instance.Port int
 internal/api/apitypes.Instance.Progress *float64
 internal/api/apitypes.Instance.ReadyAt *time.Time
 internal/api/apitypes.Instance.ReadyTimeoutSeconds float64
+internal/api/apitypes.Instance.Replaces *InstanceReplaces
 internal/api/apitypes.Instance.ServedName string
 internal/api/apitypes.Instance.SettingSources map[string]string
 internal/api/apitypes.Instance.Settings map[string]any
@@ -123,6 +124,10 @@ internal/api/apitypes.InstanceFailure.Class string
 internal/api/apitypes.InstanceFailure.Code string
 internal/api/apitypes.InstanceFailure.LogTail []string
 internal/api/apitypes.InstanceFailure.Message string
+internal/api/apitypes.InstanceReplaces.Instance string
+internal/api/apitypes.InstanceReplaces.Model string
+internal/api/apitypes.InstanceReplaces.ModelName string
+internal/api/apitypes.InstanceReplaces.Unload ReplaceUnload
 internal/api/apitypes.LaunchProblem.Code string
 internal/api/apitypes.LaunchProblem.Key string
 internal/api/apitypes.LaunchProblem.Message string
