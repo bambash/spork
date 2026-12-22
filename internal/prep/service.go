@@ -121,6 +121,14 @@ type Service struct {
 	// removal end with it.
 	life    context.Context
 	endLife context.CancelFunc
+	// settling ends when Close starts. A late settle of the state runs under it,
+	// so Close does not wait for the settle. stopSettling cancels it.
+	settling     context.Context
+	stopSettling context.CancelFunc
+	// after returns the channel of a wait. The read loop of a held state waits on it.
+	after func(time.Duration) <-chan time.Time
+	// readers counts the read loop of a held state.
+	readers sync.WaitGroup
 	// busy holds the ID of the job that a Start has reserved or that runs, or "".
 	// It is written under mu and read without it.
 	busy atomic.Pointer[string]
@@ -202,17 +210,21 @@ func New(opts Options) (*Service, error) {
 		boot = ""
 	}
 	life, endLife := context.WithCancel(context.Background())
+	settling, stopSettling := context.WithCancel(life)
 	return &Service{
 		opts: opts,
 		file: store.NewFile(filepath.Join(opts.Layout.StateDir(), "prep.json"), store.FileOptions{
 			Damaged: store.MoveDamagedAside,
 		}),
-		logsDir:   filepath.Join(opts.Layout.LogsDir(), "prep"),
-		life:      life,
-		endLife:   endLife,
-		foldNames: runtime.GOOS == "windows",
-		boot:      boot,
-		bootless:  bootErr == nil && boot == "",
+		logsDir:      filepath.Join(opts.Layout.LogsDir(), "prep"),
+		life:         life,
+		endLife:      endLife,
+		settling:     settling,
+		stopSettling: stopSettling,
+		after:        opts.Clock.After,
+		foldNames:    runtime.GOOS == "windows",
+		boot:         boot,
+		bootless:     bootErr == nil && boot == "",
 	}, nil
 }
 
@@ -334,17 +346,21 @@ func (s *Service) Recover(ctx context.Context) error {
 		return errors.New("prep: a job runs; recovery waits for its end")
 	}
 	var st stateFile
-	err := s.file.Read(decodeState(&st))
+	var raw []byte
+	err := s.file.Read(decodeStateKeeping(&st, &raw))
 	var damaged *store.DamagedError
 	switch {
 	case err == nil, errors.Is(err, fs.ErrNotExist):
 	case errors.As(err, &damaged):
 		s.opts.Logger.Warn("the prep state is damaged, so it was moved aside and starts empty", "file", s.file.Name(), "moved_to", damaged.MovedTo, "error", errors.Unwrap(err))
+		s.logLostConverters(raw)
 		st = stateFile{}
 	default:
 		// Nothing else is touched while the state is unknown: no process, work
 		// folder or link. A start is refused until a read settles the state.
 		s.opts.Logger.Warn("the prep state cannot be read, so Spork changes nothing in the file until it can", "file", s.file.Name(), "error", errors.Unwrap(err))
+		s.readers.Add(1)
+		go s.readUntilKnown()
 		return err
 	}
 	return s.settleAll(ctx, st)
@@ -354,17 +370,70 @@ func (s *Service) Recover(ctx context.Context) error {
 // readAgainLocked runs under the lock of the service.
 const lateSettle = 5 * time.Second
 
+// unreadRetry is the time between two tries to read a state that was not read.
+// A try is made without a request, so the fleet learns of a converter of an
+// earlier run.
+const unreadRetry = 2 * time.Second
+
+// readUntilKnown tries the state file again every unreadRetry, while it is not
+// read. It ends when the state is known, or when Close starts. Recover starts it
+// once, when the state is not read.
+func (s *Service) readUntilKnown() {
+	defer s.readers.Done()
+	for {
+		select {
+		case <-s.settling.Done():
+			return
+		case <-s.after(unreadRetry):
+		}
+		s.mu.Lock()
+		err := s.knownLocked()
+		s.mu.Unlock()
+		if err == nil {
+			return
+		}
+	}
+}
+
+// logLostConverters logs the converters that a damaged state names. It signals
+// no process: a damaged file proves nothing about the process ID that it holds.
+func (s *Service) logLostConverters(data []byte) {
+	found, readable := lostConverters(data)
+	for _, r := range found {
+		if s.fromEarlierBoot(r) || !s.opts.Procs.Alive(r.Process) {
+			continue
+		}
+		attrs := []any{"pid", r.Process.PID}
+		if jobFolder.MatchString(r.JobID) {
+			attrs = append(attrs, "job", r.JobID)
+		}
+		s.opts.Logger.Warn("the damaged prep state names a converter that may still run; Spork does not stop it; end it if it is the converter", attrs...)
+	}
+	if !readable {
+		s.opts.Logger.Warn("the damaged prep state cannot name a converter, so a converter of an earlier run may still run")
+	}
+}
+
+// knownLocked tries the state file again when it was not read. It returns nil
+// when the state is known, and the *store.NotReadError of the file when it is
+// not. The caller holds s.mu.
+func (s *Service) knownLocked() error {
+	s.readAgainLocked()
+	return s.file.Unread()
+}
+
 // readAgainLocked tries to read the state file again when it was not read. It
 // returns at once when the state is settled, when the service is closed and
 // when a job runs or is reserved. When the try settles the state, the entries
 // that the state names are settled under the lock, with a limit of lateSettle.
 // The caller holds s.mu.
 func (s *Service) readAgainLocked() {
-	if s.closed || s.cur != nil || s.starting != "" || s.file.Unread() == nil {
+	if s.closed || s.settling.Err() != nil || s.cur != nil || s.starting != "" || s.file.Unread() == nil {
 		return
 	}
 	var st stateFile
-	settled, err := s.file.Retry(decodeState(&st))
+	var raw []byte
+	settled, err := s.file.Retry(decodeStateKeeping(&st, &raw))
 	if !settled {
 		return
 	}
@@ -375,13 +444,14 @@ func (s *Service) readAgainLocked() {
 	case errors.Is(err, fs.ErrNotExist):
 		st = stateFile{}
 	case errors.As(err, &damaged):
-		s.opts.Logger.Warn("the prep state is damaged, so it was moved aside and starts empty", "file", s.file.Name(), "moved_to", damaged.MovedTo, "error", causeText(err))
+		s.opts.Logger.Warn("the prep state is damaged, so it was moved aside and starts empty", "file", s.file.Name(), "moved_to", damaged.MovedTo, "error", errors.Unwrap(err))
+		s.logLostConverters(raw)
 		st = stateFile{}
 	}
-	ctx, cancel := context.WithTimeout(s.life, lateSettle)
+	ctx, cancel := context.WithTimeout(s.settling, lateSettle)
 	defer cancel()
 	if err := s.settleAll(ctx, st); err != nil {
-		s.opts.Logger.Warn("save the prep state after it was read again", "file", s.file.Name(), "error", causeText(err))
+		s.opts.Logger.Warn("save the prep state after it was read again", "file", s.file.Name(), "error", err)
 	}
 }
 
@@ -579,7 +649,10 @@ func (s *Service) logUnnamed(dir string, names map[string]bool) {
 // Overview returns the state of prep that the workbench shows.
 func (s *Service) Overview(ctx context.Context) (apitypes.PrepOverview, error) {
 	s.mu.Lock()
-	s.readAgainLocked()
+	if err := s.knownLocked(); err != nil {
+		s.mu.Unlock()
+		return apitypes.PrepOverview{}, err
+	}
 	jobs := s.jobsLocked()
 	s.mu.Unlock()
 	eng := s.engine(ctx)
@@ -615,6 +688,10 @@ func (s *Service) Overview(ctx context.Context) (apitypes.PrepOverview, error) {
 // Plan returns what a start would do: its notices, its estimate and its blockers.
 func (s *Service) Plan(ctx context.Context, req apitypes.PrepRequest) (apitypes.PrepPlan, error) {
 	s.mu.Lock()
+	if err := s.knownLocked(); err != nil {
+		s.mu.Unlock()
+		return apitypes.PrepPlan{}, err
+	}
 	v := s.viewLocked()
 	s.mu.Unlock()
 	pf, err := s.preflight(ctx, req, v)
@@ -661,8 +738,7 @@ func (s *Service) reserve() (string, stateView, error) {
 	}
 	// A start of a job needs the state. A state that cannot be read refuses the
 	// start before the slot is taken.
-	s.readAgainLocked()
-	if err := s.file.Unread(); err != nil {
+	if err := s.knownLocked(); err != nil {
 		return "", stateView{}, err
 	}
 	// The view is taken before the slot is marked, so the checks of this start do
@@ -790,15 +866,22 @@ func (s *Service) checkLinks(dir string) error {
 func (s *Service) Jobs(context.Context) (apitypes.PrepJobList, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.readAgainLocked()
+	if err := s.knownLocked(); err != nil {
+		return apitypes.PrepJobList{}, err
+	}
 	return apitypes.PrepJobList{Jobs: s.jobsLocked()}, nil
 }
 
 // Cancel stops the running job, removes its partial pack, and returns the job as it
-// ended. It refuses a job that has ended and an ID that is unknown.
+// ended. It refuses a job that has ended and an ID that is unknown. While the state
+// is not read, it answers the error of the file for any other ID.
 func (s *Service) Cancel(ctx context.Context, id string) (apitypes.PrepJob, error) {
 	s.mu.Lock()
 	if s.cur == nil || s.cur.view.ID != id {
+		if err := s.knownLocked(); err != nil {
+			s.mu.Unlock()
+			return apitypes.PrepJob{}, err
+		}
 		ended := s.historyHas(id)
 		s.mu.Unlock()
 		if ended {
@@ -824,6 +907,9 @@ func (s *Service) Cancel(ctx context.Context, id string) (apitypes.PrepJob, erro
 // job end then too.
 func (s *Service) Close(ctx context.Context) error {
 	defer s.endLife()
+	// A late settle of the state holds the lock. It ends first, so Close does not
+	// wait for it. Its entries stay pending for the next start.
+	s.stopSettling()
 	s.mu.Lock()
 	s.closed = true
 	j := s.cur
@@ -1305,22 +1391,4 @@ func (s *Service) removeLinkProbes(dir string) {
 			s.opts.Logger.Warn("remove a leftover of the link probe", "error", err)
 		}
 	}
-}
-
-// causeText returns the cause of a failed write or read without a path, which
-// a log must not hold. A file error keeps its operation and its cause. Any other
-// error gives the text of its innermost cause.
-func causeText(err error) string {
-	var path *fs.PathError
-	var link *os.LinkError
-	switch {
-	case errors.As(err, &path):
-		return path.Op + ": " + path.Err.Error()
-	case errors.As(err, &link):
-		return link.Op + ": " + link.Err.Error()
-	}
-	for next := errors.Unwrap(err); next != nil; next = errors.Unwrap(err) {
-		err = next
-	}
-	return err.Error()
 }

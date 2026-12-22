@@ -92,6 +92,8 @@ terminal. Spork does not set this for you.
 
 The **Models** page shows why a load failed, and one next step. Select **See why** on the row of the model. In the panel, open **Details** to see the failure code, the class and the engine log.
 
+On Linux, some codes have other texts. See the second table in this section.
+
 | The page says | What to do | Field note | Code |
 |---|---|---|---|
 | A library of the engine is built for another processor. | Install the engine again, from a build for Windows on Arm. | | `library_wrong_processor` |
@@ -107,7 +109,7 @@ The **Models** page shows why a load failed, and one next step. Select **See why
 | Windows reached its commit limit. The RAM and the page file together are too small for this load. | Read the page file finding. Spork does not change the page file for you. | [FN-07](field-notes.md) | `commit_limit` |
 | Windows probably ran out of free RAM while the engine loaded the model. | Close programs that use much RAM, and load the model again. | | `windows_ram` |
 | The vLLM install probably lacks a Python module that this model needs. | Report it on GitHub with the vLLM version and the module that the log names. | [FN-62](field-notes.md) | `python_module_missing` |
-| Basalt cannot load its cuBLAS libraries. | On Windows on Arm, install Basalt again. The install puts the two libraries beside the program. On Linux, install the CUDA 13 cuBLAS package of your system, then load again. | [FN-32](field-notes.md), [FN-49](field-notes.md) | `cublas_missing` |
+| Basalt cannot load its cuBLAS libraries. | Install Basalt again. The install puts the two libraries beside the program. | [FN-32](field-notes.md) | `cublas_missing` |
 | The NVIDIA driver is too old for this engine. Windows on Arm needs driver branch R616 or newer. | Update the NVIDIA driver, then load again. | [FN-32](field-notes.md) | `driver_too_old` |
 | The NVIDIA driver is probably too old for this engine. Windows on Arm needs driver branch R616 or newer. | If Doctor also marks the driver, update the NVIDIA driver, then load again. | [FN-32](field-notes.md) | `driver_too_old` |
 | Basalt probably kept too much of the model in RAM. A large pack needs a cap on the RAM that Basalt keeps. | Set the RAM tier (`resident-budget-gib`) to the proposed value in the launch settings, and load again. | [FN-39](field-notes.md) | `basalt_ram_tier` |
@@ -120,6 +122,20 @@ The **Models** page shows why a load failed, and one next step. Select **See why
 | Every port of the engine port range is in use, so the engine has no port to listen on. | Unload a model, or close the program that holds the engine ports, then load again. | | `no_free_port` |
 | The engine stopped suddenly. | Load the model again. If it stops again, report it on GitHub. | | `crash` |
 | Spork does not know why the load failed. | Report it on GitHub, after you remove folder names from the log lines. | | `unknown` |
+
+On Linux, the page says this for these codes:
+
+| The page says | What to do | Field note | Code |
+|---|---|---|---|
+| A library of the engine is built for another processor. | Install the engine again, from a build for the processor of this machine. | | `library_wrong_processor` |
+| The model and its context probably did not fit in the GPU memory. | Load it again with a shorter context. | | `gpu_memory` |
+| The driver refused to lock the RAM that the engine asked for. Under WSL2, the driver limits the RAM that it locks. | Lower the RAM tier (`resident-budget-gib`) in the launch settings, and load again. | [FN-78](field-notes.md) | `locked_ram` |
+| The system reached its commit limit, so the engine did not get the memory that it asked for. | Close programs that use much memory, and read the memory finding in Doctor. Then load the model again. | [FN-78](field-notes.md) | `commit_limit` |
+| Linux probably ran out of free RAM while the engine loaded the model. | Close programs that use much RAM, and load the model again. | | `windows_ram` |
+| Basalt cannot load its cuBLAS libraries. | Install the CUDA 13 cuBLAS package of your system, then load the model again. The command `ldconfig -p` must list `libcublas.so.13` and `libcublasLt.so.13`. | [FN-49](field-notes.md) | `cublas_missing` |
+| The NVIDIA driver is too old for this engine. Linux needs driver branch R580 or newer. | Update the NVIDIA driver, restart the system, then load again. Under WSL2, update it on the host system. | [FN-49](field-notes.md) | `driver_too_old` |
+| The NVIDIA driver is probably too old for this engine. Linux needs driver branch R580 or newer. | If `nvidia-smi` shows a driver older than R580, update the NVIDIA driver, then load again. Under WSL2, update it on the host system. | [FN-49](field-notes.md) | `driver_too_old` |
+| The engine probably could not load a library that it needs. | Install the engine again. If the load fails again, install the library that the engine log names on your system. | | `library_missing` |
 
 The page names the setting in `{setting}` only when the log names a setting that the start sent.
 
@@ -134,8 +150,9 @@ In **Details**:
 Other facts for the rows above:
 
 - On Windows, the page file finding is `memory.pagefile` in Doctor. The steps to set the page file are under [Doctor reports a problem](#doctor-reports-a-problem).
+- On Linux, the memory finding is `memory.headroom` in Doctor. It shows the commit limit only when the system enforces it.
 - For `out_of_memory` and `gpu_memory`, you can also close programs that use much RAM, check `memory.pagefile` in Doctor on Windows, or choose a smaller variant of the model.
-- The driver check in Doctor is `driver.version`.
+- The driver check in Doctor is `driver.version`. It runs only on an RTX Spark, so on Linux run `nvidia-smi` instead.
 - For llama.cpp, the CUDA runtime libraries must sit beside `llama-server.exe` ([FN-50](field-notes.md)).
 - On Windows on Arm, the two Basalt libraries are `cublas64_13.dll` and `cublasLt64_13.dll`. For a copy that Spork did not install, copy the two files beside its program yourself.
 - On Linux, the two Basalt libraries are `libcublas.so.13` and `libcublasLt.so.13`. Spork does not download them. The command `ldconfig -p` must list both, because Spork does not pass `LD_LIBRARY_PATH` to Basalt.
@@ -320,6 +337,8 @@ A model does not load while Spork cannot read the saved launch settings of the m
 `state\model-settings.json`. The model stays as it is, and nothing stops.
 
 While `state\downloads.json` cannot be read, the downloads wait and a model cannot be deleted. Spork reads the file again every 2 seconds.
+
+While `state\prep.json` cannot be read, **Prep** on the **Models** page shows this error, and no conversion can start. Spork reads the file again every 2 seconds. Select **Try again** to see the list.
 
 1. Wait a minute, then do the action again. Spork reads the file again by itself.
 2. If the error comes back, close the program that holds the file, such as a backup or antivirus

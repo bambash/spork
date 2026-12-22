@@ -65,8 +65,8 @@
 }
 
 /* A narrow window: the popups span the width at the bottom, and only the
-   newest one shows. The stack lists the newest first, so the first item is
-   the newest; the others stay in the list and in the count of the bell. */
+   shown one stays. The newest is shown, or the one that has the focus. The
+   others stay in the list and in the count of the bell. */
 @media (max-width: 30rem) {
   .region {
     right: var(--space-2);
@@ -75,7 +75,7 @@
     width: auto;
   }
 
-  .stack > li:not(:first-child) {
+  .stack > li:not([data-shown]) {
     display: none;
   }
 }

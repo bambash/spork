@@ -113,7 +113,14 @@ type fakeProcs struct {
 	ignoreStop bool
 	// forceAlive makes Alive report a stopped process as alive.
 	forceAlive bool
-	started    chan struct{}
+	// holdStop makes Stop wait for its context and return the error of the
+	// context. It does not touch the process. The error goes to ended.
+	holdStop bool
+	// began receives a value at the start of each Stop, when it is set.
+	began chan struct{}
+	// ended receives the error that a held Stop returns, when it is set.
+	ended   chan error
+	started chan struct{}
 
 	// group is the group that Start gives a process. Empty gives a process without a
 	// group, as before.
@@ -205,6 +212,14 @@ func (f *fakeProcs) Stop(ctx context.Context, id proc.Identity, opts proc.StopOp
 	}
 	groupErr := f.groupErrFor(id)
 	f.mu.Unlock()
+	if f.began != nil {
+		f.began <- struct{}{}
+	}
+	if f.holdStop {
+		<-ctx.Done()
+		f.ended <- ctx.Err()
+		return ctx.Err()
+	}
 	if p == nil {
 		return groupErr
 	}
@@ -576,6 +591,9 @@ func newHarness(t *testing.T, run func(context.Context, proc.Spec) int, edit fun
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The read loop of a held state waits on this channel, which never fires. The
+	// fake clock would end every wait at once, and the loop would spin.
+	svc.after = func(time.Duration) <-chan time.Time { return make(chan time.Time) }
 	h.opts = opts
 	h.svc = svc
 	return h
