@@ -232,6 +232,7 @@ The notifications, the usage of each day and the last use of each model and key 
 rule. A held file is read again at the next use, without a wait. A usage day that is not read keeps
 its counts in memory until the file can be read. The Doctor check `stores-readable` reads these files,
 and the usage days too. It names up to 20 files that cannot be read, and it counts the rest.
+An error of a failed write names the file in the home folder and never its full path.
 
 A stop writes the last uses of the API keys that still wait in memory, after the gateway has stopped. It tries a held file for about one second. When the file still cannot be read, it stays as it is, and those uses are lost. A clear of the usage history also deletes a day that was not read, because the person asked for it. A day that another program holds can stay, and the clear then answers an error. See decision D1409.
 
