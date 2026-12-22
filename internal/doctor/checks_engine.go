@@ -133,7 +133,7 @@ func noCopyResult(ref EngineRef, primary, anyRuns bool, total int) Result {
 	if !primary || anyRuns {
 		return Result{Status: apitypes.DoctorOK, Summary: ref.Name + " is not installed.", Evidence: installed}
 	}
-	const explanation = "Spork needs an engine to serve a model. Open the Engines page and install %s."
+	const explanation = "Spork needs an engine to serve a model. Open the Engines tab of the Models page and install %s."
 	if total == 0 {
 		return Result{Status: apitypes.DoctorWarn, Summary: "No engine is installed.",
 			Explanation: fmt.Sprintf(explanation, ref.Name), Evidence: installed}
@@ -162,7 +162,7 @@ func copyResult(ctx context.Context, src *EngineSource, ref EngineRef, start eng
 	case !canRun(start.Health):
 		r = cannotRunResult(ref, start, name, evidence)
 	case start.Health == engine.HealthDegraded:
-		explanation := "Open the Engines page to see the problem."
+		explanation := "Open the Engines tab of the Models page to see the problem."
 		if detail := firstDetail(start.Problems); detail != "" {
 			explanation = detail
 		}
@@ -170,7 +170,7 @@ func copyResult(ctx context.Context, src *EngineSource, ref EngineRef, start eng
 			Explanation: explanation, Evidence: evidence}
 	case latest != "":
 		r = Result{Status: apitypes.DoctorInfo, Summary: name + " can run. Version " + latest + " is available.",
-			Explanation: "Open the Engines page to install it.", Evidence: evidence}
+			Explanation: "Open the Engines tab of the Models page to install it.", Evidence: evidence}
 	default:
 		r = Result{Status: apitypes.DoctorOK, Summary: name + " can run.", Evidence: evidence}
 	}
@@ -187,7 +187,7 @@ func copyResult(ctx context.Context, src *EngineSource, ref EngineRef, start eng
 
 // cannotRunResult gives the state of a copy that cannot run.
 func cannotRunResult(ref EngineRef, start enginemgr.Record, name string, evidence []apitypes.DoctorEvidence) Result {
-	explanation := "Open the Engines page and install " + ref.Name + " again."
+	explanation := "Open the Engines tab of the Models page and install " + ref.Name + " again."
 	r := Result{Status: apitypes.DoctorWarn, Evidence: evidence}
 	if libs := missingLibraries(start.Problems); len(libs) > 0 {
 		r.Summary = name + " cannot run: " + joinNames(libs) + " " + isAre(len(libs)) + " missing."

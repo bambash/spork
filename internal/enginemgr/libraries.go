@@ -44,7 +44,7 @@ type LibraryPin struct {
 	// name of the channel's Libraries, and the licence of the publisher.
 	Files []LibraryFile
 	// Licence is the https address of the publisher's licence of the
-	// libraries. The Engines page links it before an install starts.
+	// libraries. The Engines tab of the Models page links it before an install starts.
 	Licence string
 }
 

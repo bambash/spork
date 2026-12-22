@@ -401,7 +401,7 @@ describe("Home", () => {
     await renderSignedIn(newMachine());
     const steps = await screen.findByRole("region", { name: "Get started" });
     expect(within(steps).getByRole("group", { name: "Install an engine: Next" })).toBeInTheDocument();
-    expect(within(steps).getByRole("link", { name: "Open Engines" })).toHaveAttribute("href", "/engines");
+    expect(within(steps).getByRole("link", { name: "Open Engines" })).toHaveAttribute("href", "/models/engines");
     const headings = screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent);
     expect(headings.filter((heading) => heading !== "Set up Spork")[0]).toBe("Get started");
   });

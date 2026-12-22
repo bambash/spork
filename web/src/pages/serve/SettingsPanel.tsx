@@ -423,7 +423,7 @@ function SettingsForm({
         <Notice
           kind="caution"
           title={t("serve.summary.engineMissing", { engine: settings.engine_name })}
-          actions={<Link href="/engines">{t("action.openEngines")}</Link>}
+          actions={<Link href="/models/engines">{t("action.openEngines")}</Link>}
         />
       ) : null}
       {noOptions ? <Notice kind="info" title={t("serve.settings.noOptions")} /> : null}

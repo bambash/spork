@@ -40,7 +40,7 @@ import { RepoView } from "./RepoView";
 import styles from "./Discover.module.css";
 
 /**
- * The Discover page: the download list when it holds an item, the catalog of
+ * The Discover tab: the download list when it holds an item, the catalog of
  * the models that Spork knows to run, a search of the Hugging Face Hub, the
  * detail of a repo with its choices and its model card, and the download
  * list otherwise. It says at once when a download cannot start: no main

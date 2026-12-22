@@ -42,7 +42,7 @@ describe("FirstSteps", () => {
     const links = screen.getAllByRole("link");
     expect(links).toHaveLength(2);
     expect(links[0]).toHaveTextContent("Open Engines");
-    expect(links[0]).toHaveAttribute("href", "/engines");
+    expect(links[0]).toHaveAttribute("href", "/models/engines");
   });
 
   test("Get started links to Setup", () => {

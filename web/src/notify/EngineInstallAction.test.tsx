@@ -194,7 +194,7 @@ describe("the engine update notice", () => {
     const region = await popupRegion();
     expect(
       await within(region).findByText(
-        "Only a workbench on the machine that runs Spork can install an engine. View opens the Engines page.",
+        "Only a workbench on the machine that runs Spork can install an engine. View opens the Engines tab of the Models page.",
       ),
     ).toBeInTheDocument();
     expect(within(region).getByRole("link", { name: "View" })).toHaveAttribute(
@@ -218,7 +218,7 @@ describe("the engine update notice", () => {
     await waitFor(() =>
       expect(
         within(region).getByText(
-          "Only a workbench on the machine that runs Spork can install an engine. View opens the Engines page.",
+          "Only a workbench on the machine that runs Spork can install an engine. View opens the Engines tab of the Models page.",
         ),
       ).toBeInTheDocument(),
     );
@@ -373,7 +373,7 @@ describe("the engine update notice, continued", () => {
     const region = await popupRegion();
     expect(
       await within(region).findByText(
-        "Basalt 0.10.0 is installed, but Spork could not make it the default. Make it the default on the Engines page.",
+        "Basalt 0.10.0 is installed, but Spork could not make it the default. Make it the default on the Engines tab of the Models page.",
       ),
     ).toBeInTheDocument();
     expect(within(region).queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
@@ -551,7 +551,7 @@ describe("the update notice of an engine that needs a confirmation", () => {
     expect(daemon.installRequests).toEqual([]);
   });
 
-  test("shows no one-click button, and View leads to the Engines page", async () => {
+  test("shows no one-click button, and View leads to the Engines tab", async () => {
     const daemon = withNotifications();
     daemon.engineReleases.basalt = {
       ...daemon.engineReleases.basalt!,
@@ -562,7 +562,7 @@ describe("the update notice of an engine that needs a confirmation", () => {
     const region = await popupRegion();
     expect(
       await within(region).findByText(
-        "This install needs your confirmation. View opens the Engines page, which shows what it does and asks before it starts.",
+        "This install needs your confirmation. View opens the Engines tab of the Models page, which shows what it does and asks before it starts.",
       ),
     ).toBeInTheDocument();
     expect(within(region).queryByRole("button", { name: "Update Basalt to 0.10.0" })).not.toBeInTheDocument();

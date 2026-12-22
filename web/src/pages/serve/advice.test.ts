@@ -20,7 +20,7 @@ describe("advice", () => {
   test("actionHref maps every action", () => {
     const cases: [string, string | undefined, string | null][] = [
       ["doctor", undefined, "/doctor"],
-      ["engines", undefined, "/engines"],
+      ["engines", undefined, "/models/engines"],
       ["models", undefined, "/models"],
       ["report", NEW_ISSUE, NEW_ISSUE],
       ["report", "http://example.invalid/x", null],

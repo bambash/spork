@@ -133,7 +133,7 @@ func (s engineUpdateSource) savedAnswer(ctx context.Context, id string) (apitype
 // could not be read is an error, so the checker raises nothing. A release
 // counts when it has an archive for this platform and the files that hold
 // its checksums. A release of a repository that is not accepted counts too:
-// its notice opens the Engines page, which says why it cannot install yet.
+// its notice opens the Engines tab of the Models page, which says why it cannot install yet.
 func (s engineUpdateSource) Releases(ctx context.Context, id string) ([]notify.EngineRelease, error) {
 	res, saved := s.savedAnswer(ctx, id)
 	if !saved {

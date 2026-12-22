@@ -83,7 +83,7 @@ function routeGate(daemon: FakeDaemon) {
   };
 }
 
-/** Renders the Discover page signed in to a fake daemon. */
+/** Renders the Discover tab signed in to a fake daemon. */
 async function renderDiscover(daemon: FakeDaemon) {
   current = await signedInApi(daemon);
   const { hook } = memoryLocation({ path: "/discover" });
