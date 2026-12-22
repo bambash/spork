@@ -1061,7 +1061,6 @@ func TestConfigSetNetworkAddresses(t *testing.T) {
 	if got := loadConfigFile(t, home).Network.Addresses; !reflect.DeepEqual(got, []string{"192.168.1.20", "10.0.0.5"}) {
 		t.Errorf("addresses in the file = %q, want both", got)
 	}
-	before := readConfigFile(t, home)
 
 	// An empty value empties the list.
 	if code, _, errOut := run(t, "config", "set", "network.addresses", ""); code != ExitOK {
@@ -1073,7 +1072,7 @@ func TestConfigSetNetworkAddresses(t *testing.T) {
 	if code, _, errOut := run(t, "config", "set", "network.addresses", "192.168.1.20", "10.0.0.5"); code != ExitOK {
 		t.Fatalf("set again: exit code = %d\n%s", code, errOut)
 	}
-	before = readConfigFile(t, home)
+	before := readConfigFile(t, home)
 
 	for _, bad := range []string{"8.8.8.8", "pc.example"} {
 		if code, _, _ := run(t, "config", "set", "network.addresses", "192.168.1.20", bad); code == ExitOK {
