@@ -586,6 +586,8 @@ describe("Models", () => {
     expect(await screen.findByText("Plover 3B is still loaded.")).toBeInTheDocument();
     // The queued load is the newest instance: one DELETE for it, and none for the old model.
     expect(daemon.stops).toEqual([daemon.instances[0]?.id]);
+    // The DELETE is the stop limited to a queued load.
+    expect(daemon.cancels).toEqual([daemon.instances[0]?.id]);
     expect(daemon.instances.find((instance) => instance.id === "i-other")?.state).toBe("ready");
     expect(await rowOf("Plover 3B")).toHaveTextContent("Loaded");
   });
@@ -1257,6 +1259,107 @@ describe("Models", () => {
     daemon.fleet = "off";
     await renderModels(daemon);
     expect(await screen.findByText("Serving is not available")).toBeInTheDocument();
+  });
+});
+
+describe("a Cancel and an Unload that find the state of the load", () => {
+  /**
+   * A fetch that records the query of each DELETE of an instance, and runs
+   * change once, before the first DELETE reaches the daemon. The page keeps its
+   * old list until its own read, so the state that change sets is the one it finds.
+   */
+  function recordingDeletes(daemon: FakeDaemon, change: (id: string) => void): { fetch: FetchOf; deletes: string[] } {
+    const deletes: string[] = [];
+    let changed = false;
+    const fetch: FetchOf = async (input, init) => {
+      const url = new URL(input, "http://localhost");
+      if (init.method === "DELETE" && url.pathname.startsWith("/api/v1/fleet/instances/")) {
+        deletes.push(url.search);
+        if (!changed) {
+          changed = true;
+          change(decodeURIComponent(url.pathname.split("/").pop() ?? ""));
+        }
+      }
+      return daemon.fetch(input, init);
+    };
+    return { fetch, deletes };
+  }
+
+  /** Renders the page with Tern 9B queued behind Plover 3B, which is ready. */
+  async function queuedTern(daemon: FakeDaemon, fetch: FetchOf) {
+    daemon.instances = [fakeInstance({ id: "i-other", model: plover.id, model_name: plover.name, state: "ready", in_flight: 1 })];
+    const user = userEvent.setup();
+    await renderModels(daemon, fetch);
+    await user.click(within(await rowOf("Tern 9B")).getByRole("button", { name: "Load Tern 9B" }));
+    return user;
+  }
+
+  test("a Cancel that finds the model ready keeps it loaded, and says so", async () => {
+    const daemon = libraryDaemon();
+    const { fetch, deletes } = recordingDeletes(daemon, (id) => {
+      daemon.updateInstance("i-other", { state: "stopped" });
+      daemon.updateInstance(id, {
+        state: "ready",
+        ready_at: "2026-01-01T00:05:00Z",
+        replaces: { instance: "i-other", model: plover.id, model_name: plover.name, unload: "done" },
+      });
+    });
+    const user = await queuedTern(daemon, fetch);
+    await user.click(await screen.findByRole("button", { name: "Cancel the load of Tern 9B" }));
+    expect(await screen.findByText("Tern 9B is loaded. The load was not canceled.")).toBeInTheDocument();
+    expect(screen.queryByText("The load did not cancel.")).not.toBeInTheDocument();
+    const id = daemon.instances.find((instance) => instance.model === tern.id)?.id;
+    expect(daemon.instances.find((instance) => instance.model === tern.id)?.state).toBe("ready");
+    expect(within(await rowOf("Tern 9B")).getByRole("button", { name: "Unload Tern 9B" })).toBeInTheDocument();
+    // The query limits the stop to a queued load, so the ready model is kept.
+    expect(deletes).toEqual(["?while=queued"]);
+    expect(daemon.cancels).toEqual([id]);
+  });
+
+  test("a Cancel that finds the load started stops nothing, and Unload then stops it", async () => {
+    const daemon = libraryDaemon();
+    const { fetch, deletes } = recordingDeletes(daemon, (id) => {
+      daemon.updateInstance("i-other", { state: "stopped" });
+      daemon.updateInstance(id, { state: "loading" });
+    });
+    const user = await queuedTern(daemon, fetch);
+    await user.click(await screen.findByRole("button", { name: "Cancel the load of Tern 9B" }));
+    expect(
+      await screen.findByText("Tern 9B is loading. The load was not canceled. To stop it, select Unload."),
+    ).toBeInTheDocument();
+    const id = daemon.instances.find((instance) => instance.model === tern.id)?.id;
+    expect(daemon.cancels).toEqual([id]);
+    await user.click(await within(await rowOf("Tern 9B")).findByRole("button", { name: "Unload Tern 9B" }));
+    await waitFor(() => expect(daemon.stops).toHaveLength(2));
+    // Unload sends the plain stop, with no query. The cancel stays the only limited one.
+    expect(deletes).toEqual(["?while=queued", ""]);
+    expect(daemon.cancels).toEqual([id]);
+  });
+
+  test("a Cancel that finds the load gone shows no failure, and the row offers Load again", async () => {
+    const daemon = libraryDaemon();
+    const { fetch } = recordingDeletes(daemon, (id) => {
+      daemon.instances = daemon.instances.filter((instance) => instance.id !== id);
+    });
+    const user = await queuedTern(daemon, fetch);
+    await user.click(await screen.findByRole("button", { name: "Cancel the load of Tern 9B" }));
+    await waitFor(async () =>
+      expect(within(await rowOf("Tern 9B")).getByRole("button", { name: "Load Tern 9B" })).toBeInTheDocument(),
+    );
+    expect(screen.queryByText("The load did not cancel.")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test("an Unload of a ready model sends the plain stop, with no query and no cancel", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [fakeInstance({ id: "i-other", model: plover.id, model_name: plover.name, state: "ready", in_flight: 0 })];
+    const { fetch, deletes } = recordingDeletes(daemon, () => undefined);
+    const user = userEvent.setup();
+    await renderModels(daemon, fetch);
+    await user.click(await within(await rowOf("Plover 3B")).findByRole("button", { name: "Unload Plover 3B" }));
+    await waitFor(() => expect(daemon.stops).toEqual(["i-other"]));
+    expect(deletes).toEqual([""]);
+    expect(daemon.cancels).toEqual([]);
   });
 });
 

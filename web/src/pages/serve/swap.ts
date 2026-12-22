@@ -18,6 +18,7 @@ import {
   InstanceReady,
   InstanceStarting,
   InstanceStopping,
+  InstanceStopWhileParameter,
   ReplaceUnloadDone,
   ReplaceUnloadNotStarted,
   ReplaceUnloadStarted,
@@ -101,6 +102,29 @@ export function replacedNoteOf(t: Translate, replaces: InstanceReplaces, instanc
   return null;
 }
 
+// The states in which a cancel stopped nothing, because the load was past its wait.
+const PAST_WAIT: readonly string[] = [InstanceStarting, InstanceLoading, InstanceReady];
+
+/**
+ * The note on a cancel, from its answer and from the instance list as it is
+ * now, or null when no note is true. An answer past the wait means that the
+ * cancel stopped nothing. Any other answer leaves the note on the replaced model.
+ */
+export function cancelNoteOf(t: Translate, answer: Instance, instances: readonly Instance[]): string | null {
+  const live = instances.find((instance) => instance.id === answer.id);
+  if (PAST_WAIT.includes(answer.state)) {
+    if (live?.state === InstanceReady) {
+      return t("models.load.notCanceled.loaded", { model: live.model_name });
+    }
+    if (live?.state === InstanceStarting || live?.state === InstanceLoading) {
+      return t("models.load.notCanceled.loading", { model: live.model_name });
+    }
+    return null;
+  }
+  const replaces = live?.replaces ?? answer.replaces;
+  return replaces === undefined ? null : replacedNoteOf(t, replaces, instances);
+}
+
 /** The failure of the newest load that the person has not dismissed. */
 export interface LoadFailure {
   readonly model: string;
@@ -125,7 +149,10 @@ export interface ModelLoad {
   start(model: Model, options: StartOptions | undefined, instances: readonly Instance[], onStarted?: (instance: Instance) => void): void;
   /** Sends the load of the pinned model again, with the confirmation. It runs the same onStarted as the first press. */
   confirmPinned(): void;
-  /** Cancels a queued load. The daemon unloads nothing that a cancel stops. */
+  /**
+   * Cancels a load that is still queued. The daemon leaves a load that has started, and a model that is
+   * ready, as they are, and `cancelled` then holds the instance in that state.
+   */
   cancel(id: string): void;
   /** Ends the note of the newest refusal. A refusal that is ended does not come back, also after a remount. */
   dismiss(): void;
@@ -168,7 +195,11 @@ export function useModelLoad(): ModelLoad {
   });
   const cancelMutation = useMutation<Instance, unknown, string>({
     mutationKey: CANCEL_KEY,
-    mutationFn: (id) => client.request<Instance>("DELETE", `/fleet/instances/${encodeURIComponent(id)}`),
+    // The stop is limited to a queued load, so a cancel never stops a model that is ready.
+    mutationFn: (id) =>
+      client.request<Instance>("DELETE", `/fleet/instances/${encodeURIComponent(id)}`, {
+        query: { [InstanceStopWhileParameter]: InstanceQueued },
+      }),
     onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.fleet }),
   });
   const running = useMutationState({

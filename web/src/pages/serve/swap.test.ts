@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  InstanceLoading,
+  InstanceQueued,
   InstanceReady,
+  InstanceStarting,
   InstanceStopped,
   InstanceStopping,
   ReplaceUnloadDone,
@@ -13,7 +16,7 @@ import {
 } from "../../api/types.gen";
 import { translate, type Translate } from "../../strings";
 import { fakeInstance } from "../../test/fakeDaemon";
-import { replacedBy, replacedNoteOf, startBody, type LoadInput } from "./swap";
+import { cancelNoteOf, replacedBy, replacedNoteOf, startBody, type LoadInput } from "./swap";
 
 const t: Translate = (key, vars) => translate(key, false, vars);
 
@@ -103,5 +106,61 @@ describe("replacedNoteOf: the note follows the instance list", () => {
         instance("i-again", "prev-3b", InstanceReady),
       ]),
     ).toBeNull();
+  });
+});
+
+describe("cancelNoteOf: the note of a cancel", () => {
+  /** The answer of a cancel of the load of Next 9B. */
+  function answerOf(state: InstanceState, extra: Partial<Instance> = {}): Instance {
+    return { ...instance("i-new", "next-9b", state, "Next 9B"), ...extra };
+  }
+
+  it("says that the model is loaded when the answer is ready and the list is ready", () => {
+    expect(cancelNoteOf(t, answerOf(InstanceReady), [instance("i-new", "next-9b", InstanceReady, "Next 9B")])).toBe(
+      "Next 9B is loaded. The load was not canceled.",
+    );
+  });
+
+  it("says that the model is loading and names Unload when the answer is loading and the list is loading", () => {
+    expect(cancelNoteOf(t, answerOf(InstanceLoading), [instance("i-new", "next-9b", InstanceLoading, "Next 9B")])).toBe(
+      "Next 9B is loading. The load was not canceled. To stop it, select Unload.",
+    );
+  });
+
+  it("says that the model is loading when the list says starting", () => {
+    expect(cancelNoteOf(t, answerOf(InstanceLoading), [instance("i-new", "next-9b", InstanceStarting, "Next 9B")])).toBe(
+      "Next 9B is loading. The load was not canceled. To stop it, select Unload.",
+    );
+  });
+
+  it("says that the model is loaded when the answer is loading and the list is ready", () => {
+    expect(cancelNoteOf(t, answerOf(InstanceLoading), [instance("i-new", "next-9b", InstanceReady, "Next 9B")])).toBe(
+      "Next 9B is loaded. The load was not canceled.",
+    );
+  });
+
+  it("says nothing when the list no longer shows a ready or loading model", () => {
+    for (const listed of [InstanceQueued, InstanceStopping, InstanceStopped]) {
+      expect(cancelNoteOf(t, answerOf(InstanceReady), [instance("i-new", "next-9b", listed, "Next 9B")])).toBeNull();
+    }
+    expect(cancelNoteOf(t, answerOf(InstanceReady), [])).toBeNull();
+  });
+
+  it("says the old model is still loaded when a cancel that stopping answers leaves it ready", () => {
+    expect(
+      cancelNoteOf(t, answerOf(InstanceStopping, { replaces: replaces(ReplaceUnloadNotStarted) }), [
+        instance("i-old", "prev-3b", InstanceReady),
+      ]),
+    ).toBe("Prev 3B is still loaded.");
+  });
+
+  it("reads the replacement from the list before the answer", () => {
+    const listed = { ...instance("i-new", "next-9b", InstanceStopped, "Next 9B"), replaces: replaces(ReplaceUnloadDone) };
+    expect(
+      cancelNoteOf(t, answerOf(InstanceStopping, { replaces: replaces(ReplaceUnloadNotStarted) }), [
+        listed,
+        instance("i-old", "prev-3b", InstanceStopped),
+      ]),
+    ).toBe("Prev 3B was unloaded for this load, so no model is loaded.");
   });
 });
