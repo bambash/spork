@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useLocation, useRoute } from "wouter";
 
 import { useApiClient } from "../../api/provider";
-import type { Instance } from "../../api/types.gen";
 import { useHoldGenerating } from "../../app/generating";
 import { useT } from "../../strings";
 import { Button } from "../../ui/Button";
@@ -10,14 +10,17 @@ import { Link } from "../../ui/Link";
 import { Notice } from "../../ui/Notice";
 import { Spinner } from "../../ui/Spinner";
 import type { ClipboardWriter } from "../../ui/useCopy";
-import { isNotAvailable, loadingInstance, readyInstance, useFleet } from "../serve/fleet";
+import { readyInstance, useFleet } from "../serve/fleet";
 import { messageOf } from "../serve/Serve";
-import { chatRequest, streamChat, type ChatOutcome } from "./chatStream";
 import { useChatDraft } from "./chatDraft";
+import { ChatSession, type ChatTarget } from "./chatSession";
 import { ConversationView } from "./ConversationView";
-import { historyOf, type Exchange } from "./exchange";
+import { useChatHistory, type ChatHistory } from "./conversations";
+import type { Exchange } from "./exchange";
 import { pageScroller, type LogScroller } from "./followEnd";
+import { NoModel, NoModelLine } from "./NoModel";
 import { animationFrame, type FrameScheduler } from "./replyReader";
+import { SaveNotice } from "./SaveNotice";
 import styles from "./Chat.module.css";
 
 // The clock of the speed. performance.now() is the one that does not jump.
@@ -36,245 +39,233 @@ export interface ChatProps {
 }
 
 /**
- * The chat page. It talks to the first ready instance. Without one it says
- * why, and where to load a model.
+ * The chat page. It keeps its conversations in the daemon when the daemon
+ * keeps them. The address holds the ID of the open one. Without a ready model
+ * it says why, and where to load a model.
  */
-export function Chat({ now = defaultNow, frame = animationFrame, scroller = pageScroller, clipboard }: ChatProps) {
+export function Chat(props: ChatProps) {
   const t = useT();
+  const history = useChatHistory();
+  if (history.mode === "checking") {
+    return (
+      <div className={styles.chat}>
+        <p className={styles.quiet}>
+          <Spinner size={16} /> {t("chat.checking")}
+        </p>
+      </div>
+    );
+  }
+  return <ChatPage {...props} history={history} />;
+}
+
+/** Props of the page once the store is known. */
+interface ChatPageProps extends ChatProps {
+  readonly history: ChatHistory;
+}
+
+/** The session that the page shows, with the key that its view takes. */
+interface OpenChat {
+  /** Changes with each conversation, so the view starts afresh. */
+  readonly key: number;
+  /** The ID in the address that this session answers to, or null for a new conversation. */
+  readonly address: string | null;
+  readonly session: ChatSession;
+}
+
+// The page of a conversation. The session outlives the component, so a reply
+// that ends after the person leaves the page is still saved.
+function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScroller, clipboard, history }: ChatPageProps) {
+  const t = useT();
+  const client = useApiClient();
   const fleet = useFleet();
+  const [, navigate] = useLocation();
+  const [, params] = useRoute<{ id?: string }>("/chat/:id?");
   // The draft lives above the page, in memory, so a model swap, a load, a
-  // failed fleet read and a visit to another page keep it. Signing out empties
-  // it. It is not stored anywhere else.
+  // failed fleet read and a visit to another page keep it. It is not stored anywhere else.
   const { draft, setDraft } = useChatDraft();
+  const address = params?.id ?? null;
+  const mode = history.mode;
+
+  const make = (id: string | null): ChatSession =>
+    new ChatSession({ client, now, frame, id, untitled: t("chat.untitled") });
+  const [open, setOpen] = useState<OpenChat>(() => ({ key: 0, address, session: make(address) }));
+  if (open.address !== address) {
+    // The page changed the address itself when the daemon gave the ID. The session then stays.
+    setOpen(
+      address !== null && open.session.getState().id === address
+        ? { ...open, address }
+        : { key: open.key + 1, address, session: make(address) },
+    );
+  }
+  const [focusKey, setFocusKey] = useState(-1);
+  const { session } = open;
+  const state = useSyncExternalStore(session.subscribe, session.getState);
+  const leaving = useRef<Promise<void>>(Promise.resolve());
+
+  // Keeps the session's saves in step with the setting. It writes nothing while the setting is not on.
+  useEffect(() => {
+    session.setKeep(mode === "on");
+  }, [session, mode]);
+
+  // Leaving the page, or opening another conversation, ends a reply that runs and saves it.
+  useEffect(
+    () => () => {
+      leaving.current = session.close();
+    },
+    [session],
+  );
+
+  // A stored conversation loads once the one that was left has saved. A failed list still lets the page read one.
+  const loadKind = state.load.kind;
+  useEffect(() => {
+    if (loadKind !== "loading" || (mode !== "on" && mode !== "failed")) {
+      return;
+    }
+    let live = true;
+    void leaving.current.then(() => {
+      if (live) {
+        void session.load();
+      }
+    });
+    return () => {
+      live = false;
+    };
+  }, [session, loadKind, mode]);
+
+  // The daemon gave the ID of a new conversation: the address takes it, without a history entry.
+  useEffect(() => {
+    if (open.address === address && state.id !== null && state.id !== address) {
+      navigate(`/chat/${encodeURIComponent(state.id)}`, { replace: true });
+    }
+  }, [open.address, address, state.id, navigate]);
+
+  // The list names a newer revision of the open conversation: another window saved it.
+  const summary = state.id === null ? undefined : history.chats.find((chat) => chat.id === state.id);
+  const revision = summary?.revision;
+  useEffect(() => {
+    if (revision !== undefined) {
+      session.noticeRevision(revision);
+    }
+  }, [session, revision]);
+
+  // The pass shows that a model generates while the page reads a reply.
+  useHoldGenerating(state.streaming);
+
+  // A failed read keeps the last data, so the page must not keep the old model.
+  const ready = fleet.isError ? null : readyInstance(fleet.data?.instances ?? []);
+  const target: ChatTarget | null = ready;
+
+  const sendDraft = (): void => {
+    if (target === null || draft.trim() === "") {
+      return;
+    }
+    void session.send(draft, target);
+    setDraft("");
+  };
+  const sendAgain = useCallback(
+    (exchange: Exchange): void => {
+      if (target !== null) {
+        void session.send(exchange.prompt, target);
+      }
+    },
+    [session, target],
+  );
+  // Try again sends the message of the reply and drops that reply. The box keeps its text.
+  const tryAgain = useCallback(
+    (exchange: Exchange): void => {
+      if (target !== null) {
+        void session.send(exchange.prompt, target, exchange.id);
+      }
+    },
+    [session, target],
+  );
+
+  const startNew = (): void => {
+    setFocusKey(open.key + 1);
+    if (address !== null) {
+      navigate("/chat");
+    } else {
+      setOpen({ key: open.key + 1, address: null, session: make(null) });
+    }
+  };
+
+  // Without the store, a kept conversation cannot open: the page says so, and offers the way on.
+  const storeOff = mode === "off" || mode === "unavailable";
   let body: ReactNode;
-  if (fleet.isPending) {
-    body = (
+  if (state.load.kind === "loading") {
+    body = storeOff ? (
+      <EmptyState
+        title={t("chat.off.title")}
+        action={
+          <>
+            <Link href="/settings">{t("action.openSettings")}</Link> <Link href="/chat">{t("action.newConversation")}</Link>
+          </>
+        }
+      >
+        {t("chat.off.hint")}
+      </EmptyState>
+    ) : (
       <p className={styles.quiet}>
-        <Spinner size={16} /> {t("chat.checking")}
+        <Spinner size={16} /> {t("chat.opening")}
       </p>
     );
-  } else if (fleet.isError && isNotAvailable(fleet.error)) {
+  } else if (state.load.kind === "notFound") {
     body = (
-      <Notice kind="info" title={t("serve.notAvailable.title")}>
-        {t("serve.notAvailable.body")}
-      </Notice>
+      <EmptyState title={t("chat.notFound.title")} action={<Link href="/chat">{t("action.newConversation")}</Link>}>
+        {t("chat.notFound.hint")}
+      </EmptyState>
     );
-  } else if (fleet.isError) {
+  } else if (state.load.kind === "failed") {
     body = (
       <Notice
         kind="failure"
-        title={t("chat.fleetFailed")}
+        title={t("chat.openFailed")}
         actions={
-          <Button size="small" onClick={() => void fleet.refetch()}>
+          <Button size="small" onClick={() => void session.load()}>
             {t("action.tryAgain")}
           </Button>
         }
       >
-        {messageOf(t, fleet.error)}
+        {messageOf(t, state.load.error)}
       </Notice>
     );
+  } else if (ready === null && state.exchanges.length === 0) {
+    body = <NoModel fleet={fleet} />;
   } else {
-    const instances = fleet.data?.instances ?? [];
-    const ready = readyInstance(instances);
-    if (ready) {
-      body = (
-        <Conversation
-          key={ready.id}
-          instance={ready}
-          now={now}
-          frame={frame}
-          draft={draft}
-          onDraftChange={setDraft}
-          scroller={scroller}
-          clipboard={clipboard}
-        />
-      );
-    } else if (loadingInstance(instances)) {
-      body = (
-        <EmptyState title={t("chat.loading.title")} action={<Link href="/serve">{t("action.openServe")}</Link>}>
-          {t("chat.loading.hint")}
-        </EmptyState>
-      );
-    } else {
-      body = (
-        <EmptyState title={t("chat.none.title")} action={<Link href="/serve">{t("action.openServe")}</Link>}>
-          {t("chat.none.hint")}
-        </EmptyState>
-      );
-    }
+    const note = (
+      <>
+        {state.trouble === null ? null : (
+          <SaveNotice
+            trouble={state.trouble}
+            streaming={state.streaming}
+            onLoadAgain={() => void session.load()}
+            onSaveAgain={() => session.saveAgain()}
+            onKeepAsNew={() => session.keepAsNew()}
+          />
+        )}
+        {ready === null ? <NoModelLine fleet={fleet} /> : null}
+      </>
+    );
+    body = (
+      <ConversationView
+        key={open.key}
+        modelName={ready?.model_name ?? null}
+        canSend={ready !== null}
+        exchanges={state.exchanges}
+        streaming={state.streaming}
+        draft={draft}
+        onDraftChange={setDraft}
+        onSend={sendDraft}
+        onStop={() => session.stop()}
+        onSendAgain={sendAgain}
+        onTryAgain={tryAgain}
+        onNewConversation={startNew}
+        note={note}
+        takeFocus={open.key === focusKey}
+        scroller={scroller}
+        clipboard={clipboard}
+      />
+    );
   }
   return <div className={styles.chat}>{body}</div>;
-}
-
-/** The text that a reply received and that has not yet reached the page. */
-interface Buffered {
-  readonly id: number;
-  text: string;
-  thinking: string;
-}
-
-/** Props of a conversation with one ready instance. */
-interface ConversationProps {
-  readonly instance: Instance;
-  readonly now: () => number;
-  readonly frame: FrameScheduler;
-  /** The text of the box. It belongs to the page, not to the conversation. */
-  readonly draft: string;
-  readonly onDraftChange: (draft: string) => void;
-  readonly scroller: LogScroller;
-  readonly clipboard: ClipboardWriter | undefined;
-}
-
-/** Options of one send. */
-interface SendOptions {
-  /** The message comes from the box, which is then cleared. */
-  readonly fromBox?: boolean;
-  /** The id of the exchange that the new one replaces. */
-  readonly replaces?: number;
-}
-
-/**
- * The conversation with one instance. Prompts and replies live in this
- * component's state only: they are not stored, put in the URL or cached.
- */
-function Conversation({ instance, now, frame, draft, onDraftChange, scroller, clipboard }: ConversationProps) {
-  const client = useApiClient();
-  const [exchanges, setExchanges] = useState<readonly Exchange[]>([]);
-  const [streaming, setStreaming] = useState(false);
-  const controller = useRef<AbortController | null>(null);
-  const nextId = useRef(0);
-
-  // The pass shows that a model generates while this page reads a reply.
-  useHoldGenerating(streaming);
-
-  // The text that arrived since the last frame. It joins the reply on the next
-  // frame, or at once when the reply ends. One reply streams at a time.
-  const buffered = useRef<Buffered | null>(null);
-  const cancelFrame = useRef<(() => void) | null>(null);
-
-  const update = (id: number, change: (exchange: Exchange) => Exchange): void =>
-    setExchanges((all) => all.map((exchange) => (exchange.id === id ? change(exchange) : exchange)));
-
-  // Moves the buffered text into its reply, and cancels the frame that was to do it.
-  const flush = (): void => {
-    const next = buffered.current;
-    buffered.current = null;
-    cancelFrame.current?.();
-    cancelFrame.current = null;
-    if (next !== null) {
-      update(next.id, (exchange) => ({
-        ...exchange,
-        text: exchange.text + next.text,
-        thinking: exchange.thinking + next.thinking,
-      }));
-    }
-  };
-
-  const receive = (id: number, kind: "text" | "thinking", piece: string): void => {
-    const pending = buffered.current ?? { id, text: "", thinking: "" };
-    buffered.current = pending;
-    pending[kind] += piece;
-    cancelFrame.current ??= frame(() => {
-      cancelFrame.current = null;
-      flush();
-    });
-  };
-
-  // Leaving the page stops a reply that runs, and drops the frame that was to update it.
-  useEffect(
-    () => () => {
-      controller.current?.abort();
-      flush();
-    },
-    // The flush reads refs and a state setter only, so the mount's copy serves every render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [],
-  );
-
-  // Sends a message. From the box, the box is cleared; a message sent again
-  // leaves the box as it is. A message that replaces an exchange takes its place
-  // in the list, so the reply it had is gone.
-  const send = async (message: string, { fromBox = false, replaces }: SendOptions = {}): Promise<void> => {
-    const text = message.trim();
-    if (text === "" || streaming) {
-      return;
-    }
-    const kept = exchanges.filter((exchange) => exchange.id !== replaces);
-    const messages = historyOf(kept, text);
-    const id = nextId.current;
-    nextId.current += 1;
-    setExchanges([
-      ...kept,
-      { id, prompt: text, modelName: instance.model_name, thinking: "", text: "", outcome: "streaming" },
-    ]);
-    if (fromBox) {
-      onDraftChange("");
-    }
-    setStreaming(true);
-
-    const abort = new AbortController();
-    controller.current = abort;
-    const outcome: ChatOutcome = await streamChat({
-      client,
-      request: chatRequest(instance.served_name, messages),
-      signal: abort.signal,
-      now,
-      onText: (piece) => receive(id, "text", piece),
-      onThinking: (piece) => receive(id, "thinking", piece),
-    });
-    // Every outcome shows the whole text, so no frame is needed for the last of it.
-    flush();
-    if (controller.current !== abort) {
-      return;
-    }
-    update(id, (exchange) => ({ ...exchange, outcome }));
-    setStreaming(false);
-    controller.current = null;
-  };
-
-  const stop = (): void => {
-    controller.current?.abort();
-  };
-
-  // The list is emptied. A reply that runs blocks it: the button is off while one streams.
-  const newConversation = (): void => {
-    if (streaming) {
-      return;
-    }
-    setExchanges([]);
-  };
-
-  // The latest send, for the stable callbacks below. It is set after each render.
-  const sendRef = useRef(send);
-  useLayoutEffect(() => {
-    sendRef.current = send;
-  });
-
-  // A message without an answer is sent again at once. The box keeps its text.
-  // The callback is stable, so an exchange that did not change is not drawn again.
-  const sendAgain = useCallback((exchange: Exchange): void => {
-    void sendRef.current(exchange.prompt);
-  }, []);
-
-  // Try again sends the message of the last reply and drops that reply. The box keeps its text.
-  const tryAgain = useCallback((exchange: Exchange): void => {
-    void sendRef.current(exchange.prompt, { replaces: exchange.id });
-  }, []);
-
-  return (
-    <ConversationView
-      modelName={instance.model_name}
-      exchanges={exchanges}
-      streaming={streaming}
-      draft={draft}
-      onDraftChange={onDraftChange}
-      onSend={() => void send(draft, { fromBox: true })}
-      onStop={stop}
-      onSendAgain={sendAgain}
-      onTryAgain={tryAgain}
-      onNewConversation={newConversation}
-      scroller={scroller}
-      clipboard={clipboard}
-    />
-  );
 }
