@@ -927,7 +927,7 @@ classified reason and the log tail.
   ready on its port. The process ID and the creation time must match the state file. On
   Linux the boot ID must match too, and the program may then differ, because a launcher
   can replace itself with another program (D91). Without a boot ID, as on Windows, the
-  program name must match. With another boot ID, the process of the record ended with the earlier run of the system, so Spork asks and stops nothing and shows the instance as stopped (D91). The question to the port comes after the identity check. A
+  program name must match. Then the server on the port must also refuse a request without the key of the instance and take the same request with it (D1381). When the process table cannot be read, a proven identity and this answer take the place of the program name. With another boot ID, the process of the record ended with the earlier run of the system, so Spork asks and stops nothing and shows the instance as stopped (D91). The question to the port comes after the identity check. A
   process whose identity does not match is left alone. When a process of the record still
   runs and is not proven, the instance ends with the code `left_running`. Its message gives
   the process ID, the program name and the way to end it. On Linux, a stop of a recorded

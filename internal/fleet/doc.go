@@ -38,7 +38,7 @@
 // when the record of the state file is of a ready instance, the process with
 // the saved process ID and creation time runs the saved program, the adapter
 // exists, the key file reads, and the engine answers as ready on the saved
-// port. The question to the port comes after the identity check, so the
+// port. Where the record alone does not prove the process, the engine must also ask for the key of the instance. The question to the port comes after the identity check, so the
 // fleet sends nothing to a port that it has not proven to be held by its
 // engine. Without a proof, the fleet leaves the process running and marks the
 // instance with the code left_running. A proven engine that fails a later

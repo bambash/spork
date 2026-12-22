@@ -87,6 +87,14 @@ func (a *Adapter) Ready(ctx context.Context, ep engine.Endpoint) (engine.Readine
 	}
 }
 
+var _ engine.KeyChecker = (*Adapter)(nil)
+
+// ChecksKey asks Basalt for its metrics, the route that refuses a request
+// without the key. See engine.AsksForKey.
+func (a *Adapter) ChecksKey(ctx context.Context, ep engine.Endpoint) (bool, error) {
+	return engine.AsksForKey(ctx, a.http, ep, "/metrics?format=prometheus", maxMetricsBytes)
+}
+
 // progress returns the part of the load that is done, from 0 to 1. The body
 // of a loading server holds it twice: "progress" from 0 to 1 and "percent"
 // from 0 to 100. Either may be null while the engine has not announced its

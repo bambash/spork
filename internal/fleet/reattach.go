@@ -141,16 +141,29 @@ func (m *Manager) sameBoot(in *instance) bool { return in.boot != "" && in.boot 
 // takeOver changed no field of in, and the caller waits: see awaitKey.
 //
 // The fleet takes over only an engine that it proves to be its own and that
-// serves: the record is ready, the process with the saved process ID and
-// creation time runs in the same run of the system as the record, or else
-// runs the saved program, the adapter exists, the key file reads, and the
-// engine answers as ready on the saved port with that key. The question to
-// the port comes last, so the fleet sends nothing to a port before it has
-// proven that its own engine holds it.
+// serves. The record must be ready. These are verified:
 //
-// A process whose identity is not proven is left alone. An engine whose
-// identity is proven and that fails a later check is stopped. A key file that
-// exists and cannot be read is not a failed check: see takeHeld. takeOver runs
+//   - With a proof (stampProves): the process ID and the creation stamp name
+//     the process.
+//   - Without one: the process ID and the stamp run now, the program name
+//     matches, and the server on the saved port refuses a request without the
+//     key and takes the one with it. The key was made for this one start, so
+//     its engine started in this run of the system, and so did the record. The
+//     process ID and the stamp then name one process.
+//   - When the process table cannot be read, a proven identity and that key
+//     question take the place of the program name.
+//
+// The check does not read which process holds the port. The questions to the
+// port come last, after the adapter, the key file and the port range are
+// checked, so the fleet sends nothing to a port before it has proven that its
+// own engine holds it. A later failure leaves an engine whose program was not
+// read running.
+//
+// A process whose identity is not proven is left alone, unless the key
+// question answers for it. An engine whose identity is proven and that fails
+// a later check is stopped, except an engine whose program was not read: that
+// one is left running. A key file that exists and cannot be read is not a
+// failed check: see takeHeld. takeOver runs
 // in New, or in awaitKey on a private record.
 func (m *Manager) takeOver(in *instance) takeResult {
 	log := m.log.With("instance", in.id, "pid", in.identity.PID)
@@ -171,15 +184,22 @@ func (m *Manager) takeOver(in *instance) takeResult {
 		return takeEnded
 	}
 	name, err := m.programOf(in.identity)
+	// unchecked means that the process table does not name the program. Such
+	// an engine is never stopped here: every later failure leaves it running.
+	unchecked := err != nil || name == ""
 	switch {
-	case err != nil || name == "":
+	case unchecked && m.stampProves(in):
 		attrs := []any{}
 		if err != nil {
 			attrs = append(attrs, "error", err.Error())
 		}
-		log.Warn("the fleet cannot check the program of an engine of the daemon before this one; it leaves the process alone", attrs...)
-		m.leaveRestored(in, leftUnchecked)
-		return takeEnded
+		log.Warn("the fleet cannot check the program of an engine of the daemon before this one; its identity proves it, and the fleet asks for its key", attrs...)
+	case unchecked:
+		attrs := []any{}
+		if err != nil {
+			attrs = append(attrs, "error", err.Error())
+		}
+		log.Warn("the fleet cannot check the program of an engine of the daemon before this one, and its identity is not proven; the fleet asks for its key", attrs...)
 	case !sameProgram(in.program, name) && !m.sameBoot(in):
 		log.Warn("the process with the saved identity runs another program; the fleet leaves it alone", "program", name)
 		m.leaveRestored(in, leftOtherProgram)
@@ -190,9 +210,16 @@ func (m *Manager) takeOver(in *instance) takeResult {
 		// prove the process.
 		log.Info("the first process of an engine replaced its program; its identity proves it", "program", name)
 	}
+	end := func(why string) {
+		if unchecked {
+			m.leaveRestored(in, leftUnchecked)
+			return
+		}
+		m.endRestored(in, why)
+	}
 	adapter, err := m.engines.Get(in.engineID)
 	if err != nil {
-		m.endRestored(in, "this Spork does not know its engine")
+		end("this Spork does not know its engine")
 		return takeEnded
 	}
 	key, err := m.readFleetKey(in.id, in.dir)
@@ -204,7 +231,7 @@ func (m *Manager) takeOver(in *instance) takeResult {
 		return takeHeld
 	case err != nil:
 		log.Warn("the fleet cannot read the key of an engine of the daemon before this one", "error", err.Error())
-		m.endRestored(in, "its key file cannot be read")
+		end("its key file cannot be read")
 		return takeEnded
 	}
 	// The port of the record must be one that this Spork hands out. A port
@@ -213,13 +240,43 @@ func (m *Manager) takeOver(in *instance) takeResult {
 	if in.snap.Port < m.ports.PortMin || in.snap.Port > m.ports.PortMax {
 		log.Warn("an engine of the daemon before this one has a port outside the range of the engine ports; the fleet stops it",
 			"port", in.snap.Port, "range_min", m.ports.PortMin, "range_max", m.ports.PortMax)
-		m.endRestored(in, "its port is outside the range of the engine ports")
+		end("its port is outside the range of the engine ports")
 		return takeEnded
 	}
 	endpoint := engine.NewEndpoint(engineHost, in.snap.Port, key)
+	// One limit covers the key question and the question of Ready, so a
+	// start waits no longer than it did before the key question existed.
 	ctx, cancel := context.WithTimeout(m.ctx, probeLimit)
+	defer cancel()
+	if !m.stampProves(in) || unchecked {
+		// Without a proof, the server on the port must refuse a request
+		// without the key and take the same request with it. Only then is
+		// the process the engine of the record. The key goes out only after
+		// the refusal (D1381).
+		checks := false
+		var checkErr error
+		if checker, ok := adapter.(engine.KeyChecker); ok {
+			checks, checkErr = checker.ChecksKey(ctx, endpoint)
+		}
+		// The Manager closes during the question. See the question of Ready.
+		if m.ctx.Err() != nil {
+			return takeHeld
+		}
+		if checkErr != nil || !checks {
+			attrs := []any{}
+			if checkErr != nil {
+				attrs = append(attrs, "error", maskText(key, checkErr.Error()))
+			}
+			log.Warn("the server on the port of an engine of the daemon before this one does not take its key; the fleet leaves the process running", attrs...)
+			why := leftNoKey
+			if unchecked {
+				why = leftUnchecked
+			}
+			m.leaveRestored(in, why)
+			return takeEnded
+		}
+	}
 	readiness, err := adapter.Ready(ctx, endpoint)
-	cancel()
 	// The Manager closes during the question. A canceled question says
 	// nothing about the engine, so the engine is left running.
 	if m.ctx.Err() != nil {
@@ -230,8 +287,8 @@ func (m *Manager) takeOver(in *instance) takeResult {
 		if err != nil {
 			attrs = append(attrs, "error", maskText(key, err.Error()))
 		}
-		log.Warn("an engine of the daemon before this one does not answer as ready; the fleet stops it", attrs...)
-		m.endRestored(in, fmt.Sprintf("it did not answer as ready within %s", probeLimit))
+		log.Warn("an engine of the daemon before this one does not answer as ready", attrs...)
+		end(fmt.Sprintf("it did not answer as ready within %s", probeLimit))
 		return takeEnded
 	}
 
@@ -266,6 +323,9 @@ const (
 	leftUnproven     = "it has no proof that this is the engine that it started"
 	leftUnchecked    = "it could not check which program runs there"
 	leftOtherProgram = "another program than the engine that it started runs there"
+	// leftNoKey is the reason when the server on the port does not take the
+	// key of the engine (D1381).
+	leftNoKey = "the server on its port did not prove that it has the key of the engine"
 	// leftEndedMessage replaces the message once every left process has ended.
 	leftEndedMessage = "The process that Spork left running has ended."
 	// maxLeftNamed is the largest number of processes that a message names.
