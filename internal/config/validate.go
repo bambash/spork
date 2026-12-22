@@ -121,11 +121,13 @@ func (c Config) validate(goos string) []Problem {
 			// The host must be an IP address, so that "is it loopback" has
 			// one answer that needs no name lookup. A name such as localhost
 			// resolves to whatever the machine's hosts file says.
-			// A loopback address that the gateway does not hold is refused
-			// here, so that the file cannot hold it. The rule must match the
-			// bind in gateway.Listen.
+			// A loopback address that the gateway does not hold, and an address
+			// with a zone, are refused here, so that the file cannot hold them.
+			// The rule must match the bind in gateway.Listen.
 			if addr, err := netip.ParseAddr(c.Gateway.Host); err != nil {
 				add(CodeInvalidHost, d.Key, "gateway.host is %s, which is not an IP address. Use 127.0.0.1 to serve this machine only.", quote(c.Gateway.Host))
+			} else if addr.Zone() != "" {
+				add(CodeInvalidHost, d.Key, "gateway.host is %s, which has a zone. The gateway holds no address with a zone. Use 127.0.0.1 to serve this machine only, or 0.0.0.0 to serve every IPv4 address of this machine.", quote(c.Gateway.Host))
 			} else if addr.IsLoopback() && !heldLoopback(addr) {
 				add(CodeInvalidHost, d.Key, "gateway.host is %s, a loopback address that the gateway does not hold. Use 127.0.0.1 to serve this machine only.", c.Gateway.Host)
 			} else if !addr.IsLoopback() && !c.Gateway.LAN {

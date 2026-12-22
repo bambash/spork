@@ -301,6 +301,7 @@ func TestConfigSetBadValueChangesNothing(t *testing.T) {
 		{"a host without the LAN switch", []string{"gateway.host", "0.0.0.0"}, []string{"not changed", "gateway.lan", "[lan_required_for_host]"}},
 		{"a host that is not an address", []string{"gateway.host", "localhost"}, []string{"[invalid_host]"}},
 		{"a loopback address that the gateway does not hold", []string{"gateway.host", "127.0.0.2"}, []string{"not changed", "gateway.host is 127.0.0.2", "Use 127.0.0.1 to serve this machine only.", "[invalid_host]"}},
+		{"a gateway host with a zone", []string{"gateway.host", "fe80::1%eth0"}, []string{"not changed", "has a zone", "[invalid_host]"}},
 		{"a control host without its switch", []string{"control.host", "0.0.0.0"}, []string{"not changed", "control.lan", "[lan_required_for_host]"}},
 		{"a control host of the network", []string{"control.host", "192.168.7.20"}, []string{"[invalid_host]"}},
 		{"a choice that does not exist", []string{"ui.theme", "dark"}, []string{"system, linen, cast-iron", "[invalid_choice]"}},
