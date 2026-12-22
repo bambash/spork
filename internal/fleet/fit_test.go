@@ -264,6 +264,43 @@ func TestFitOnLinuxShowsNoPageFileStep(t *testing.T) {
 	}
 }
 
+// TestFitCommitLimitBindsOnLinux checks the step of an enforced commit limit that
+// binds. The load keeps its weights in RAM, so the commit sum is over. Windows
+// shows the larger page file. Linux shows the free RAM step, because the page
+// file is a Windows setting.
+func TestFitCommitLimitBindsOnLinux(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		sys  apitypes.MemorySystem
+		want apitypes.FitNextStep
+	}{
+		{"Windows", "", apitypes.FitNextStepLargerPageFile},
+		{"Linux", apitypes.MemorySystemLinux, apitypes.FitNextStepFreeRAM},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			entry := fitEntry(engine.LlamaCpp, fitModelName)
+			entry.SizeBytes = 8 * fitGiBTest
+			entry.Fit.SizeBytes = 8 * fitGiBTest
+			h, samples := fitHarness(t, []engine.ID{engine.LlamaCpp}, []ModelEntry{entry}, keptCopy(t, engine.LlamaCpp))
+			s := fitSample(h.clock.Now(), 16*fitGiBTest)
+			s.Memory.System = tc.sys
+			s.Memory.CommitLimitBytes = ptrInt(8000 << 20)
+			s.Memory.CommitChargeBytes = ptrInt(5000 << 20)
+			*samples = append(*samples, s)
+			answer, err := h.m.Fit(t.Context(), fitModelName, map[string]any{"load-mode": "none", "n-gpu-layers": 0})
+			if err != nil {
+				t.Fatalf("Fit: %v", err)
+			}
+			if answer.Shown == nil || answer.Shown.NextStep == nil {
+				t.Fatalf("no step shown: %+v", answer.Shown)
+			}
+			if got := *answer.Shown.NextStep; got != tc.want {
+				t.Errorf("step %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 // listOf returns the list of the fit route, and fails the test on an error.
 func listOf(t *testing.T, h *harness) apitypes.FitListResponse {
 	t.Helper()

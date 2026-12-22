@@ -198,9 +198,10 @@ func TestLinuxBasaltWithoutACapIsTight(t *testing.T) {
 }
 
 func TestLinuxBasaltIsNeverWillNotFitFromTheLockRatio(t *testing.T) {
-	// Basalt on Linux is at most tight, with a cap of any size and with no cap,
-	// because the Windows lock ratio does not apply.
-	for _, budget := range []*int64{nil, ptr(int64(8 * 1024 * mib)), ptr(int64(40 * 1024 * mib)), ptr(int64(60 * 1024 * mib))} {
+	// Basalt on Linux is at most tight with no cap and with a cap at or below the
+	// total RAM, because the Windows lock ratio does not apply. A cap above the
+	// total RAM is over: no system locks more than its RAM.
+	for _, budget := range []*int64{nil, ptr(int64(8 * 1024 * mib)), ptr(int64(32000 * mib))} {
 		in := Input{
 			Engine:   EngineBasalt,
 			Model:    fp8Pack(),
@@ -209,6 +210,17 @@ func TestLinuxBasaltIsNeverWillNotFitFromTheLockRatio(t *testing.T) {
 		}
 		if got := evalLinux(t, in).Label; got == LabelWillNotFit || got == LabelFits {
 			t.Errorf("budget %v: label %q, want at most tight", budget, got)
+		}
+	}
+	for _, budget := range []*int64{ptr(int64(40 * 1024 * mib)), ptr(int64(60 * 1024 * mib))} {
+		in := Input{
+			Engine:   EngineBasalt,
+			Model:    fp8Pack(),
+			Settings: Settings{ResidentBudgetBytes: budget},
+			Machine:  linuxCard(),
+		}
+		if got := evalLinux(t, in).Label; got != LabelWillNotFit {
+			t.Errorf("budget %d: label %q, want %q", *budget, got, LabelWillNotFit)
 		}
 	}
 }
@@ -240,18 +252,106 @@ func TestLinuxLowRAM(t *testing.T) {
 }
 
 func TestLinuxCardIsNotSystemMemory(t *testing.T) {
-	small := evalLinux(t, llamaInput(linuxCard()))
+	// Two Linux machines that differ only in the card.
+	smallCard := linuxCard()
 	bigCard := linuxCard()
 	bigCard.GPUShareBytes = 24576 * mib
+	small := evalLinux(t, llamaInput(smallCard))
 	big := evalLinux(t, llamaInput(bigCard))
 
+	// The same limits apply to both, in the same order.
+	if a, b := codes(small), codes(big); !reflect.DeepEqual(a, b) {
+		t.Fatalf("limits differ with the card: %v and %v", a, b)
+	}
+	// Every limit other than gpu_memory is identical.
 	for _, code := range []LimitCode{LimitWindowsRAM, LimitDisk} {
 		a, b := limitOf(t, small, code), limitOf(t, big, code)
 		if !reflect.DeepEqual(a, b) {
 			t.Errorf("%s differs with the card: %+v and %+v", code, a, b)
 		}
 	}
-	if a, b := limitOf(t, small, LimitGPUMemory), limitOf(t, big, LimitGPUMemory); a.CapacityBytes == b.CapacityBytes {
+	// gpu_memory follows the card.
+	a, b := limitOf(t, small, LimitGPUMemory), limitOf(t, big, LimitGPUMemory)
+	if a.CapacityBytes == b.CapacityBytes {
 		t.Errorf("gpu_memory capacity does not follow the card: %d", a.CapacityBytes)
+	}
+	// The label can differ only through gpu_memory: when the labels differ, the
+	// gpu_memory status differs too.
+	if small.Label != big.Label && a.Status == b.Status {
+		t.Errorf("label %q and %q differ, but gpu_memory is %q in both", small.Label, big.Label, a.Status)
+	}
+}
+
+// TestLinuxCommitReadingIsNotMissing checks the reason of an enforced commit
+// limit. Every value of the reading is present, so no reading is missing. A nil
+// charge is the only case that gives the reason.
+func TestLinuxCommitReadingIsNotMissing(t *testing.T) {
+	t.Run("large limit, every value read", func(t *testing.T) {
+		m := linuxCard()
+		m.CommitLimitBytes = ptr(int64(40000 * mib))
+		m.CommitChargeBytes = ptr(int64(5000 * mib))
+		v := evalLinux(t, llamaInput(m))
+		if got := limitOf(t, v, LimitCommit).Status; got != StatusUnknown {
+			t.Errorf("commit status %q, want %q", got, StatusUnknown)
+		}
+		if v.Label != LabelTight {
+			t.Errorf("label %q, want %q", v.Label, LabelTight)
+		}
+		if hasReasonOf(v, ReasonReadingMissing) {
+			t.Errorf("reasons %v hold %q, but every value was read", v.Reasons, ReasonReadingMissing)
+		}
+	})
+
+	t.Run("nil charge gives the reason", func(t *testing.T) {
+		m := linuxCard()
+		m.CommitLimitBytes = ptr(int64(40000 * mib))
+		v := evalLinux(t, llamaInput(m))
+		if !hasReasonOf(v, ReasonReadingMissing) {
+			t.Errorf("reasons %v lack %q for a nil charge", v.Reasons, ReasonReadingMissing)
+		}
+	})
+}
+
+// TestLinuxLockedRAMAboveTotalIsOver checks the locked-RAM limit against the
+// total RAM. No system locks more than its physical RAM, so a locked sum above
+// the total is over. At or below the total it stays unknown.
+func TestLinuxLockedRAMAboveTotalIsOver(t *testing.T) {
+	cases := []struct {
+		name   string
+		capMiB int64
+		status Status
+		label  Label
+	}{
+		{"above the total", 60 * 1024, StatusOver, LabelWillNotFit},
+		{"equal to the total", 32000, StatusUnknown, LabelTight},
+		{"below the total", 24000, StatusUnknown, LabelTight},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			in := Input{
+				Engine:   EngineBasalt,
+				Model:    fp4Pack(),
+				Settings: Settings{ResidentBudgetBytes: ptr(tc.capMiB * mib)},
+				Machine:  linuxCard(),
+			}
+			v := evalLinux(t, in)
+			locked := limitOf(t, v, LimitLockedRAM)
+			if locked.Status != tc.status {
+				t.Errorf("locked status %q, want %q", locked.Status, tc.status)
+			}
+			if v.Label != tc.label {
+				t.Errorf("label %q, want %q", v.Label, tc.label)
+			}
+			if tc.status == StatusOver {
+				if v.Binding != LimitLockedRAM {
+					t.Errorf("binding %q, want %q", v.Binding, LimitLockedRAM)
+				}
+				if !locked.CapacityKnown || locked.CapacityBytes != 32000*mib {
+					t.Errorf("capacity %d known %v, want the total RAM", locked.CapacityBytes, locked.CapacityKnown)
+				}
+			} else if !hasReasonOf(v, ReasonSplitUntested) {
+				t.Errorf("reasons %v lack %q", v.Reasons, ReasonSplitUntested)
+			}
+		})
 	}
 }
