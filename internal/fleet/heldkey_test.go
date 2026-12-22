@@ -299,6 +299,12 @@ func TestTheLogSaysHowAStopOfAHeldEngineEnded(t *testing.T) {
 				p.stopErrOf = map[proc.Identity]error{firstEngine: errors.New("the process would not end")}
 			})
 		}, wantWarn: true, wantErr: true},
+		{name: "ended, and the stop fails", setup: func(h *harness) {
+			h.procs.exit(firstEngine, 0)
+			h.procs.set(func(p *fakeProcs) {
+				p.stopErrOf = map[proc.Identity]error{firstEngine: errors.New("the group would not end")}
+			})
+		}, wantWarn: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

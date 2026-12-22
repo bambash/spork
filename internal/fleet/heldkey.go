@@ -121,6 +121,7 @@ func (m *Manager) retakeHeld(held *instance) (left bool) {
 func (m *Manager) endHeld(held *instance) {
 	log := m.log.With("instance", held.id, "pid", held.identity.PID)
 	ran := m.procs.Alive(held.identity)
+	stopFailed := false
 	if m.stampProves(held) {
 		err := m.stopEngine(held)
 		switch {
@@ -131,6 +132,7 @@ func (m *Manager) endHeld(held *instance) {
 				log.Info("stopped an engine that waited for its key file")
 			}
 		default:
+			stopFailed = true
 			log.Warn("the fleet could not stop an engine that waits for its key file; the process may still run",
 				"error", err.Error())
 		}
@@ -141,7 +143,9 @@ func (m *Manager) endHeld(held *instance) {
 	next := m.restored(*held.record)
 	next.stopRule.Grace = 0
 	m.endRestored(next, heldStopWhy)
-	if !ran && !isLeft(next) {
+	// A failed stop is warned above or in endRestored. The end line is written
+	// only when no stop of this engine reported an error.
+	if !ran && !stopFailed && next.stopErr == nil && !isLeft(next) {
 		log.Info("an engine that waited for its key file had ended before its stop")
 	}
 	m.settleHeld(held, next)

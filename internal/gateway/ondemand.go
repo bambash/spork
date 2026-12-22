@@ -643,7 +643,13 @@ func (d *Demand) run(l *load) {
 	d.log.Info("the gateway loads a model on demand", "model", l.model)
 	err := d.swap(l.model)
 	if err != nil {
-		d.log.Warn("a load on demand failed", "model", l.model, "error", err.Error())
+		var failed *LoadFailure
+		if errors.As(err, &failed) && failed.Class == pinnedClass {
+			// No load ran and nothing was unloaded, so this is no failure.
+			d.log.Info("a load on demand was refused: the loaded model is pinned", "model", l.model, "error", err.Error())
+		} else {
+			d.log.Warn("a load on demand failed", "model", l.model, "error", err.Error())
+		}
 	}
 	d.mu.Lock()
 	l.err = err

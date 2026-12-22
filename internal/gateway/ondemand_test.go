@@ -1219,10 +1219,90 @@ func TestThePinRefusalIsTheSameBeforeAndAfterTheDrain(t *testing.T) {
 				t.Errorf("stream: the body does not hold the refusal: %s", body)
 			}
 
+			anth := r.open(context.Background(), http.MethodPost, "/v1/messages", messagesBody("beta-3b", true, 4))
+			anthBody, err := io.ReadAll(anth.Body)
+			anth.Body.Close()
+			if err != nil {
+				t.Fatalf("read the Anthropic stream: %v", err)
+			}
+			for _, want := range []string{
+				"event: error\ndata: {\"type\":\"error\"",
+				pinnedMessage,
+				`"code":"model_load_failed"`,
+				`"failure_class":"model_pinned"`,
+				`"failure_code":"model_pinned"`,
+			} {
+				if !strings.Contains(string(anthBody), want) {
+					t.Errorf("Anthropic stream: the body lacks %q: %s", want, anthBody)
+				}
+			}
+			if strings.Contains(string(anthBody), `"failed_at"`) {
+				t.Errorf("Anthropic stream: the refusal has a failed_at: %s", anthBody)
+			}
+
 			if resp, _ := r.send(http.MethodPost, "/v1/chat/completions", chatBody("alpha-7b", false, 4)); resp.StatusCode != http.StatusOK {
 				t.Errorf("the running model: status %d, want 200", resp.StatusCode)
 			}
 		})
+	}
+}
+
+// TestUnpinningThenTheSameRequestLoads: a refusal for a pin remembers nothing.
+// Once the pin is gone, the same request loads the model.
+func TestUnpinningThenTheSameRequestLoads(t *testing.T) {
+	cases := []struct {
+		name   string
+		refuse func(f *fakeFleet)
+		unpin  func(f *fakeFleet)
+	}{
+		{"the preparation", func(f *fakeFleet) { f.prepareErr = errPinRefused }, func(f *fakeFleet) { f.prepareErr = nil }},
+		{"the swap", func(f *fakeFleet) { f.swapErr = errPinRefused }, func(f *fakeFleet) { f.swapErr = nil }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeFleet(t, modelAlpha, modelBeta)
+			f.engines[modelAlpha.ID].Clock.Free()
+			f.engines[modelBeta.ID].Clock.Free()
+			f.run(modelAlpha.ID, "inst-alpha")
+			f.change(tc.refuse)
+			r, _ := demandRig(t, f)
+
+			if resp, body := r.send(http.MethodPost, "/v1/chat/completions", chatBody("beta-3b", false, 4)); resp.StatusCode != http.StatusServiceUnavailable {
+				t.Fatalf("refused: status %d, want 503: %s", resp.StatusCode, body)
+			}
+			f.change(tc.unpin)
+
+			if resp, body := r.send(http.MethodPost, "/v1/chat/completions", chatBody("beta-3b", false, 4)); resp.StatusCode != http.StatusOK {
+				t.Fatalf("after the unpin: status %d, want 200: %s", resp.StatusCode, body)
+			}
+			if n := len(f.engines[modelBeta.ID].Requests()); n != 1 {
+				t.Errorf("beta engine saw %d requests, want 1: the load ran", n)
+			}
+		})
+	}
+}
+
+// TestARefusedPinIsLoggedAsARefusal: a refusal for a pin logs its own line at
+// the level info, and no line that a load failed.
+func TestARefusedPinIsLoggedAsARefusal(t *testing.T) {
+	f := newFakeFleet(t, modelAlpha, modelBeta)
+	f.engines[modelAlpha.ID].Clock.Free()
+	f.run(modelAlpha.ID, "inst-alpha")
+	f.change(func(f *fakeFleet) { f.prepareErr = errPinRefused })
+	var logs logBuffer
+	r, _ := demandRig(t, f, func(o *gateway.DemandOptions) {
+		o.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+	})
+
+	if resp, body := r.send(http.MethodPost, "/v1/chat/completions", chatBody("beta-3b", false, 4)); resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("status %d, want 503: %s", resp.StatusCode, body)
+	}
+	got := logs.String()
+	if !strings.Contains(got, "a load on demand was refused: the loaded model is pinned") {
+		t.Errorf("the log lacks the line of the refusal: %s", got)
+	}
+	if strings.Contains(got, "a load on demand failed") {
+		t.Errorf("the log says that a load failed: %s", got)
 	}
 }
 

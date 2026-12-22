@@ -431,6 +431,7 @@ reads a good state file. See decision D110.
   log line. While the fleet remembers the failed load of a model (section 6.2), a request
   for that model gets this answer at once, without `Retry-After`, also when it asks for
   a stream, and nothing is loaded or unloaded.
+  A refusal for a pin has the class `model_pinned`, no `failed_at` and no `Retry-After` (D126).
 - `/v1/models` lists the loaded model, of any engine, and every model that the gateway
   loads on demand, each with its real context length. A key of the scope `inference`
   cannot list the models.
@@ -952,7 +953,6 @@ classified reason and the log tail.
   A start from the workbench or the command line always tries; a start that becomes ready
   clears the mark; a restart of the daemon clears all marks. The fleet keeps 256 marks at
   most, and the oldest leaves first.
-  A refusal for a pin has the class `model_pinned`, no `failed_at` and no `Retry-After` (D126).
 
 ### 6.3 Gateway
 
