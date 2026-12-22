@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { Router } from "wouter";
@@ -22,14 +22,23 @@ afterEach(() => {
 const GB = 2 ** 30;
 const MB = 2 ** 20;
 
-/** Renders one download row, signed in to a fake daemon. Its cancel callback is a mock. Invented values. */
-async function renderRow(overrides: Parameters<typeof fakeDownload>[0] = {}) {
+/**
+ * Renders one download row, signed in to a fake daemon. Its cancel callback is a mock. Invented values.
+ * With a gate, a request to pause, resume, retry or cancel waits until the gate opens.
+ */
+async function renderRow(overrides: Parameters<typeof fakeDownload>[0] = {}, gate: Promise<void> | null = null) {
   const job = fakeDownload({ id: "d-00000001", ...overrides });
   const daemon = new FakeDaemon();
   daemon.meta = { ...fakeMeta, features: [...fakeMeta.features, "hub", "downloads"] };
   daemon.hubDownloads = [job];
   window.localStorage.setItem(SESSION_KEY, daemon.newSession());
-  current = testApi(daemon);
+  const fetch: FakeDaemon["fetch"] = async (input, init) => {
+    if (gate !== null && /\/hub\/downloads\/[^/]+\/(pause|resume|retry|cancel)$/.test(String(input))) {
+      await gate;
+    }
+    return daemon.fetch(input, init);
+  };
+  current = testApi(daemon, { fetch });
   current.api.start();
   await settleUntil(() => current?.api.session.getState().kind === "signedIn" && current.api.stream.status() === "open");
   const { hook } = memoryLocation({ path: "/models" });
@@ -66,7 +75,7 @@ describe("a download row", () => {
     await renderRow({ state: "running", total_bytes: 4 * GB, done_bytes: GB, bytes_per_second: 10 * MB });
     const row = rowOf();
     expect(within(row).getByText("Downloading")).toBeInTheDocument();
-    expect(within(row).getByRole("progressbar")).toHaveAttribute("aria-valuenow", "25");
+    expect(within(row).getByRole("progressbar", { name: "Download of " + ROW_NAME })).toHaveAttribute("aria-valuenow", "25");
     expect(within(row).getByRole("button", { name: "Pause " + ROW_NAME })).toBeInTheDocument();
     expect(within(row).queryByRole("button", { name: /^Load/ })).not.toBeInTheDocument();
   });
@@ -76,6 +85,31 @@ describe("a download row", () => {
     const row = rowOf();
     expect(within(row).getByText("The Hub stopped.")).toBeInTheDocument();
     expect(within(row).getByRole("button", { name: "Retry " + ROW_NAME })).toBeInTheDocument();
+  });
+
+  test("a download with no known size shows its state only: no share, no of-part, no size", async () => {
+    await renderRow({ state: "queued", total_bytes: 0, done_bytes: 0 });
+    const row = rowOf();
+    expect(within(row).getByText("Waiting")).toBeInTheDocument();
+    expect(row.textContent).not.toMatch(/ of |%|0 MB/);
+  });
+
+  test("a press on Pause keeps the focus on the button while the request runs, and after the answer", async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await renderRow({ state: "running" }, gate);
+    const user = userEvent.setup();
+    const pause = screen.getByRole("button", { name: "Pause " + ROW_NAME });
+    await user.click(pause);
+    expect(pause).toHaveFocus();
+    expect(pause).toHaveAttribute("aria-busy", "true");
+    // A second press while the request runs does nothing.
+    await user.click(pause);
+    release();
+    await waitFor(() => expect(rowOf().querySelector("td:last-child button")).toHaveFocus());
+    expect(rowOf().querySelector("td:last-child button")).toBe(pause);
   });
 
   test("a queued download with no size has no bar, and no Resume", async () => {

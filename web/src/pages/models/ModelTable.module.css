@@ -31,8 +31,11 @@
   min-width: 0;
 }
 
+/* A long name, a model or a download, breaks anywhere, so it takes its own lines and no other column's width. */
 .nameText {
   font-weight: var(--weight-medium);
+  overflow-wrap: anywhere;
+  min-width: 0;
 }
 
 /* The star of a favorite. The icon has no fill of its own: a pressed star is filled here. */
@@ -99,9 +102,11 @@
   align-items: center;
 }
 
+/* At table width the buttons of a row stay on one line: a wrap grows the row, and the table with it.
+   The card below 46rem wraps them. */
 .actionRow {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: var(--space-2);
   align-items: center;
 }
@@ -130,6 +135,11 @@
 /* Below 46rem, each row is a card. The engine is still read by a screen
    reader, and the eye does not see it. The row is a grid of two columns. */
 @container (max-width: 46rem) {
+  /* In a card the buttons wrap under the name, so a narrow phone keeps every button in view. */
+  .table .row > .actions .actionRow {
+    flex-wrap: wrap;
+  }
+
   /* The Table stacks below 36rem by itself. Between 36rem and 46rem these rules repeat its block layout. */
   .table table,
   .table tbody {

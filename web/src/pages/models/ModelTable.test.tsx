@@ -136,6 +136,13 @@ describe("the layout of the table", () => {
     expect(css).not.toMatch(/\.row > \.size[,\s]/);
   });
 
+  test("the buttons of a row stay on one line at table width, and wrap in a card", () => {
+    const card = css.indexOf("@container");
+    expect(card).toBeGreaterThan(0);
+    expect(css.slice(0, card)).toMatch(/\.actionRow \{\s*display: flex;\s*flex-wrap: nowrap;/);
+    expect(css.slice(card)).toMatch(/\.actions \.actionRow \{\s*flex-wrap: wrap;/);
+  });
+
   test("the loaded row is painted once, on the row, with clear space at the first cell", () => {
     expect(css).toMatch(/\.loaded \{\s*background: var\(--basil-wash\);\s*box-shadow: inset 3px 0 0 var\(--basil\);/);
     expect(css).not.toMatch(/\.loaded > (th|td)/);

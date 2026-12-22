@@ -1607,6 +1607,7 @@ export const table = {
   "models.disk.usedFree": "{size} of models. {free} free.",
   "models.download.from": "Download from Hugging Face",
   "models.download.actions": "More actions for {name}",
+  "models.download.progress": "Download of {name}",
 
   // The catalog on the Discover page.
   "catalog.title": "Verified models",

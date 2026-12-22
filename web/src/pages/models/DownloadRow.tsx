@@ -31,7 +31,14 @@ export function DownloadRow({ job, onCancel }: DownloadRowProps) {
   const actions = actionsOf(job.state);
   const main = actions.find((item) => item !== "cancel") ?? null;
   const busy = action.isPending && action.variables?.id === job.id;
-  const fraction = job.total_bytes > 0 ? job.done_bytes / job.total_bytes : null;
+  // A size that is not above 0 is unknown: no share, no "of" part and no size. Only the bytes that arrived show.
+  const known = job.total_bytes > 0;
+  const fraction = known ? job.done_bytes / job.total_bytes : null;
+  const progress = known
+    ? progressText(t, job)
+    : job.done_bytes > 0
+      ? (sizeText(t, job.done_bytes) ?? "")
+      : "";
   const items: MenuItem[] = actions.includes("cancel")
     ? [{ id: "cancel", label: t("action.cancelDownload"), onSelect: () => onCancel(job) }]
     : [];
@@ -51,13 +58,11 @@ export function DownloadRow({ job, onCancel }: DownloadRowProps) {
         <span className={styles.stateRow}>
           <Status tone={stateTone(job.state)}>{t(stateKey(job.state))}</Status>
         </span>
-        <span className={cx(styles.note, styles.progressText)}>{progressText(t, job)}</span>
-        {fraction !== null ? <RowProgress label={t("ticket.progress")} value={fraction} /> : null}
+        {progress === "" ? null : <span className={cx(styles.note, styles.progressText)}>{progress}</span>}
+        {fraction !== null ? <RowProgress label={t("models.download.progress", { name })} value={fraction} /> : null}
       </TD>
       <TD className={styles.fit} />
-      <TD numeric>
-        {sizeText(t, job.total_bytes) ?? t("reading.none")}
-      </TD>
+      <TD numeric>{known ? (sizeText(t, job.total_bytes) ?? t("reading.none")) : t("reading.none")}</TD>
       <TD className={styles.engine} />
       <TD className={styles.actions}>
         <div className={styles.actionRow}>
@@ -65,7 +70,6 @@ export function DownloadRow({ job, onCancel }: DownloadRowProps) {
             <Button
               size="small"
               busy={busy}
-              disabled={action.isPending}
               aria-label={t(actionNamedKey(main), { name })}
               onClick={() => action.mutate({ id: job.id, action: main })}
             >
