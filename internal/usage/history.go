@@ -157,11 +157,16 @@ func (r *Recorder) dayLocked(name string) *day {
 	}
 	d := &day{
 		rows: map[rowKey]*apitypes.UsageHour{},
-		file: store.NewFile(r.path(name), store.FileOptions{Damaged: store.ReplaceDamaged, Now: r.now, ReadFile: r.readFile}),
+		file: r.dayFile(name),
 	}
 	r.days[name] = d
 	r.settleDayLocked(d, true)
 	return d
+}
+
+// dayFile returns the file of a day, read through the read seam of the recorder.
+func (r *Recorder) dayFile(name string) *store.File {
+	return store.NewFile(r.path(name), store.FileOptions{Damaged: store.ReplaceDamaged, Now: r.now, ReadFile: r.readFile})
 }
 
 // settleDayLocked tries to read the file of a day that was not read, without a
@@ -273,17 +278,24 @@ func (r *Recorder) dayNames() ([]string, error) {
 	return names, nil
 }
 
-// readDay reads the rows of a history file that is not in memory.
-func readDay(path string) ([]apitypes.UsageHour, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("read the usage history: %w", err)
+// readDay reads the rows of a history file that is not in memory, with one try
+// and no wait. A file that is gone has no rows. A file that cannot be read is a
+// *store.NotReadError. A damaged file is an error, and it stays as it is.
+func (r *Recorder) readDay(name string) ([]apitypes.UsageHour, error) {
+	var rows []apitypes.UsageHour
+	_, err := r.dayFile(name).Retry(func(data []byte) (err error) {
+		rows, err = parseDay(data)
+		return err
+	})
+	switch {
+	case err == nil:
+		return rows, nil
+	case unreadErr(err):
+		return nil, err
+	case errors.Is(err, fs.ErrNotExist):
+		return nil, nil
 	}
-	rows, err := parseDay(data)
-	if err != nil {
-		return nil, fmt.Errorf("read the usage history %s: %w", filepath.Base(path), err)
-	}
-	return rows, nil
+	return nil, fmt.Errorf("read the usage history: %w", err)
 }
 
 // parseDay decodes the lines of a history file. It holds no name of the file.
@@ -355,7 +367,7 @@ func (r *Recorder) History(from, to time.Time) (apitypes.UsageHistoryResponse, e
 				return out, err
 			}
 			rows = d.sorted()
-		} else if rows, err = readDay(r.path(name)); err != nil {
+		} else if rows, err = r.readDay(name); err != nil {
 			return out, err
 		}
 		for _, row := range rows {
@@ -368,8 +380,10 @@ func (r *Recorder) History(from, to time.Time) (apitypes.UsageHistoryResponse, e
 	return out, nil
 }
 
-// Clear empties the request log and removes every history file. It works
-// with the history off too, for files that an earlier start left.
+// Clear empties the request log and removes every history file, also a day that
+// was not read: the person asked to delete the history. A file that the system
+// does not let go stays, and Clear returns an error. It works with the history
+// off too, for files that an earlier start left.
 func (r *Recorder) Clear() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
