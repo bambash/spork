@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"maps"
 	"os"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -204,23 +205,23 @@ func (s *savedFacts) get(modelID string) OwnerFacts {
 	return s.models[modelID].Facts.clone()
 }
 
-// aliasOwner returns the ID of the model whose short name is name, or an
-// empty text. Two models with one short name, which a file can hold after
-// a model arrives, give the smaller ID, so the answer does not depend on
-// the order of the map.
-func (s *savedFacts) aliasOwner(name string) string {
+// aliasOwners returns the IDs of every model whose facts hold the short name
+// name, in order. The facts of a model that the model source no longer lists
+// stay in the file, so the caller checks which of them are listed.
+func (s *savedFacts) aliasOwners(name string) []string {
 	if name == "" {
-		return ""
+		return nil
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	owner := ""
+	var owners []string
 	for id, entry := range s.models {
-		if entry.Facts.Alias == name && (owner == "" || id < owner) {
-			owner = id
+		if entry.Facts.Alias == name {
+			owners = append(owners, id)
 		}
 	}
-	return owner
+	slices.Sort(owners)
+	return owners
 }
 
 // set replaces the facts of the model and writes the file. Facts with

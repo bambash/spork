@@ -23,11 +23,11 @@ func (d demandFleet) Loading(modelID string) string {
 	return ""
 }
 
-// AliasOwner returns the ID of the model whose short name is name, or an
-// empty text, from the facts of the fleet. It reads memory only.
-func (d demandFleet) AliasOwner(name string) (string, error) {
-	owner, err := d.fleet.AliasOwner(name)
-	return owner, loadFailureOf(err)
+// AliasOwners returns the IDs of the models whose facts hold the short name,
+// from the facts of the fleet. It reads memory only.
+func (d demandFleet) AliasOwners(name string) ([]string, error) {
+	owners, err := d.fleet.AliasOwners(name)
+	return owners, loadFailureOf(err)
 }
 
 // onDemandFor returns the engines whose models the gateway loads on demand:

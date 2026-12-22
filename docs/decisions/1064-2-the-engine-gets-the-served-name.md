@@ -18,7 +18,7 @@ engine wrote it, so its `model` field is normally the served name.
 - A request that names the served name or the ID goes on unchanged. So the requests that
   work today reach the engine with the same bytes.
 - A reply that passes through unchanged is never rewritten in a stream. The gateway
-  streams replies without reading them.
+  passes each byte of a reply on unchanged.
 
 ## Rejected
 

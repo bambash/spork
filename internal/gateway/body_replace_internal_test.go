@@ -45,9 +45,15 @@ func TestReplaceKeepsTheBudget(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			h, b := heldOf(t, "AAAA", "BBBB", "CCCC")
+			charged := b.used
 			h.replace(tt.from, tt.to, []byte(tt.text))
 			if h.size != int64(len(tt.want)) {
 				t.Errorf("size = %d, want %d", h.size, len(tt.want))
+			}
+			// The change charges at most the text more than the body held before.
+			if used := b.used; used > charged+int64(len(tt.text)) {
+				t.Errorf("budget used = %d after the change, want at most %d (the charge %d plus the text)",
+					used, charged+int64(len(tt.text)), charged)
 			}
 			if used := b.used; used != capOf(h.chunks) {
 				t.Errorf("budget used = %d after the change, want the capacity %d", used, capOf(h.chunks))

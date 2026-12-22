@@ -41,13 +41,13 @@ func (m *Manager) checkAlias(ctx context.Context, entry ModelEntry, alias string
 		"Another model has this name: "+entries[i].Ref.ID+". Choose another short name.")
 }
 
-// AliasOwner returns the ID of the model whose short name is name, or an
-// empty text. It reads memory only. The error is a *store.NotReadError while
-// the facts cannot be read. The model can be gone from the model source: the
-// gateway checks that.
-func (m *Manager) AliasOwner(name string) (string, error) {
+// AliasOwners returns the IDs of every model whose facts hold the short name
+// name, in order. It reads memory only. The error is a *store.NotReadError
+// while the facts cannot be read. A model can be gone from the model source,
+// so the gateway checks which of the IDs are listed.
+func (m *Manager) AliasOwners(name string) ([]string, error) {
 	if err := m.facts.known(); err != nil {
-		return "", err
+		return nil, err
 	}
-	return m.facts.aliasOwner(name), nil
+	return m.facts.aliasOwners(name), nil
 }

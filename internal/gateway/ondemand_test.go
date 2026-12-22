@@ -48,9 +48,12 @@ type fakeFleet struct {
 	// checkErr is the answer of CheckLoad, and readyErr the answer of Ready
 	// for the instance that loads.
 	checkErr, readyErr error
-	// aliasErr is the answer of AliasOwner when it is set: the short names
+	// aliasErr is the answer of AliasOwners when it is set: the short names
 	// cannot be read.
 	aliasErr error
+	// kept holds the short names of the models that the list no longer has,
+	// by model ID: their facts stay in the file.
+	kept map[string]string
 	// prepareErr is the answer of PrepareLoad. onPrepare, when set, runs in
 	// each PrepareLoad call with the mutex released, so it can block.
 	prepareErr error
@@ -102,21 +105,31 @@ func (f *fakeFleet) CheckLoad(context.Context, string) error {
 	return f.checkErr
 }
 
-// AliasOwner returns the ID of the model whose short name is name, the
-// smaller ID when two have it. It returns aliasErr when that is set.
-func (f *fakeFleet) AliasOwner(name string) (string, error) {
+// AliasOwners returns the IDs of every model whose short name is name: the
+// listed models, and the removed ones whose facts still hold it (kept). It
+// returns aliasErr when that is set.
+func (f *fakeFleet) AliasOwners(name string) ([]string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.aliasErr != nil {
-		return "", f.aliasErr
+		return nil, f.aliasErr
 	}
-	owner := ""
+	var owners []string
+	if name == "" {
+		return nil, nil
+	}
 	for _, m := range f.models {
-		if name != "" && m.Alias == name && (owner == "" || m.ID < owner) {
-			owner = m.ID
+		if m.Alias == name {
+			owners = append(owners, m.ID)
 		}
 	}
-	return owner, nil
+	for id, alias := range f.kept {
+		if alias == name {
+			owners = append(owners, id)
+		}
+	}
+	slices.Sort(owners)
+	return owners, nil
 }
 
 // PrepareLoad counts the call, runs onPrepare and returns prepareErr.

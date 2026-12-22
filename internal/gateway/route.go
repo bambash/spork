@@ -386,7 +386,9 @@ func (g *Gateway) serveProxy(w http.ResponseWriter, r *http.Request, c *call, ro
 		return
 	}
 	m, found, lp := g.demand.lookup(r.Context(), name, c.scope)
-	if lp != nil {
+	// While a swap drains the loaded twin, the name answers as it does on
+	// main: 503 model_busy, which a retry gets past.
+	if lp != nil && !retiring {
 		refuse(w, r, c, *lp)
 		return
 	}

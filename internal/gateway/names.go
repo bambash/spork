@@ -57,32 +57,39 @@ func (d *Demand) lookup(ctx context.Context, name string, scope Scope) (m Model,
 	}
 	// A short name can be in a file that was not read. Then a name that
 	// fits nothing may still belong to a model.
-	if _, err := d.fleet.AliasOwner(name); name != "" && isNotRead(err) {
+	if _, err := d.fleet.AliasOwners(name); name != "" && isNotRead(err) {
 		return Model{}, false, &unreadName
 	}
 	return Model{}, false, nil
 }
 
 // aliasConflict returns the refusal for a served name of the loaded target t
-// when another listed model has that name as its short name, or nil. The
-// name then fits two models, and the rule refuses it. A short name that the
-// fleet cannot read, or that no listed model has, does not refuse.
+// when a listed model other than t has that name as its short name, or nil.
+// The name then fits two models, and the rule refuses it. The facts of a model
+// that the model source no longer lists do not count. A short name that the
+// fleet cannot read does not refuse either.
 func (d *Demand) aliasConflict(ctx context.Context, name string, t Target, scope Scope) *problem {
 	if name == t.ModelID {
 		return nil
 	}
-	owner, err := d.fleet.AliasOwner(name)
-	if err != nil || owner == "" || owner == t.ModelID {
+	owners, err := d.fleet.AliasOwners(name)
+	if err != nil || len(owners) == 0 {
 		return nil
 	}
 	models, err := d.fleet.Models(ctx)
 	if err != nil {
 		return nil
 	}
-	if !slices.ContainsFunc(models, func(m Model) bool { return m.ID == owner }) {
+	ids := []string{t.ModelID}
+	for _, owner := range owners {
+		if owner != t.ModelID && slices.ContainsFunc(models, func(m Model) bool { return m.ID == owner }) {
+			ids = append(ids, owner)
+		}
+	}
+	if len(ids) == 1 {
 		return nil
 	}
-	refusal := ambiguousName([]string{t.ModelID, owner}, scope)
+	refusal := ambiguousName(ids, scope)
 	return &refusal
 }
 

@@ -142,11 +142,12 @@ type Fleet interface {
 	// another error when the load cannot start or a pin refuses it, and nil
 	// when the fleet cannot tell. Swap checks again.
 	PrepareLoad(ctx context.Context, modelID string) error
-	// AliasOwner returns the ID of the model whose short name is name, or an
-	// empty text. It must be cheap: the gateway asks it for each request that
-	// names a model. The error is a *store.NotReadError while the aliases are
-	// unknown.
-	AliasOwner(name string) (string, error)
+	// AliasOwners returns the IDs of every model whose facts hold the short name
+	// name. The facts of a removed model can be among them, so the gateway
+	// checks which are listed. It must be cheap: the gateway asks it for each
+	// request that names a model. The error is a *store.NotReadError while the
+	// aliases are unknown.
+	AliasOwners(name string) ([]string, error)
 }
 
 // DemandOptions is what NewDemand needs.

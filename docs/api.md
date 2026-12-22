@@ -61,12 +61,14 @@ The gateway removes your key before it passes a request on, and adds the key of 
 
 The `model` field at the top level of the body picks the model:
 
-- A loaded model answers to its served name and to its model ID.
+- A loaded model answers to its served name and to its model ID, except while a swap stops it.
 - The served name comes from the name of the model file or folder: lower case letters, digits, and
 dots, with single dashes, at most 64 characters.
 - You can give a model a short name. The gateway accepts it beside the served name and the model ID.
 - A name that fits more than one model gets `model_ambiguous`. Send the model ID. A loaded model still
-  answers to its served name, unless that name is the short name of another model.
+  answers to its served name, unless another listed model has that name as its short name.
+- While a swap stops the loaded model, its served name gets 503 `model_busy` with `Retry-After`. Send
+  the request again.
 - The `model` field of a reply comes from the engine. It is normally the served name, also when you send
   a short name.
 - A request without a `model` field goes to the one loaded model. With more than one loaded model,
@@ -79,7 +81,7 @@ dots, with single dashes, at most 64 characters.
 
 The `id` of an entry is:
 
-- The short name, when the owner set one.
+- The short name, when the owner set one and no other model has it.
 - Else the served name, when no other model has it.
 - Else the model ID.
 

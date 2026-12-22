@@ -110,12 +110,13 @@ func (b *heldBody) Read(p []byte) (int, error) {
 }
 
 // replace puts text in the place of the bytes from..to of a body that nobody
-// has read yet. The budget follows the change: it counts the capacity of the
-// chunks, as Read and Close give it back, so the difference of the capacity
-// before and after is charged or given. The change is never refused, since
-// the text is at most a few bytes longer than the name it replaces. size
-// follows the change, so the content length of the forwarded request is
-// right.
+// has read yet. The budget follows the change: Read and Close give back the
+// capacity of each chunk, so the budget is set to the capacity of the new
+// chunks. The parts that are kept are cut with a full slice expression, so
+// each one has the capacity of its own bytes, and the spare capacity of a
+// split chunk is not charged twice. The budget therefore grows by at most
+// len(text), and the change is never refused. size follows the change, so the
+// content length of the forwarded request is right.
 func (b *heldBody) replace(from, to int64, text []byte) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -134,14 +135,15 @@ func (b *heldBody) replace(from, to int64, text []byte) {
 }
 
 // appendRange appends the bytes lo..hi of the chunks to out, as slices of the
-// chunks. An empty part is not appended.
+// chunks. A slice has the capacity of its own bytes, so a part of a chunk
+// does not count the rest of the chunk again. An empty part is not appended.
 func appendRange(out [][]byte, chunks [][]byte, lo, hi int64) [][]byte {
 	var start int64
 	for _, c := range chunks {
 		end := start + int64(len(c))
 		a, z := max(lo, start), min(hi, end)
 		if a < z {
-			out = append(out, c[a-start:z-start])
+			out = append(out, c[a-start:z-start:z-start])
 		}
 		start = end
 	}

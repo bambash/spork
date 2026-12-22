@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"testing"
 
@@ -28,11 +29,11 @@ func TestTheOwnerSetsAnAlias(t *testing.T) {
 	if got := h.facts(demoModel); got.RequestName != "coder" {
 		t.Errorf("Facts: request name %q, want coder", got.RequestName)
 	}
-	if owner, err := h.m.AliasOwner("coder"); err != nil || owner != demoModel {
-		t.Errorf("AliasOwner(coder) = %q, %v; want %q", owner, err, demoModel)
+	if owners, err := h.m.AliasOwners("coder"); err != nil || !slices.Equal(owners, []string{demoModel}) {
+		t.Errorf("AliasOwners(coder) = %q, %v; want %q", owners, err, demoModel)
 	}
-	if owner, err := h.m.AliasOwner("nobody"); err != nil || owner != "" {
-		t.Errorf("AliasOwner(nobody) = %q, %v; want none", owner, err)
+	if owners, err := h.m.AliasOwners("nobody"); err != nil || len(owners) != 0 {
+		t.Errorf("AliasOwners(nobody) = %q, %v; want none", owners, err)
 	}
 	if adv := h.advertisedFacts()[demoModel]; adv.Owner.Alias != "coder" {
 		t.Errorf("the gateway reads alias %q, want coder", adv.Owner.Alias)
@@ -114,13 +115,35 @@ func TestAliasOwnerWhileTheFactsAreUnread(t *testing.T) {
 	file := store.NewFile(path, store.FileOptions{Damaged: store.MoveDamagedAside, MaxBytes: factsMaxBytes, Now: tickingNow(), ReadFile: heldReader(&held)})
 	h.m.facts = openSavedFactsWith(file, tickingNow(), discardLog())
 
-	_, err := h.m.AliasOwner("coder")
+	_, err := h.m.AliasOwners("coder")
 	var unread *store.NotReadError
 	if !errors.As(err, &unread) {
 		t.Fatalf("AliasOwner while unread: error %v, want a *store.NotReadError", err)
 	}
 	held.Store(false)
-	if owner, err := h.m.AliasOwner("coder"); err != nil || owner != demoModel {
-		t.Errorf("AliasOwner once read = %q, %v; want %q", owner, err, demoModel)
+	if owners, err := h.m.AliasOwners("coder"); err != nil || !slices.Equal(owners, []string{demoModel}) {
+		t.Errorf("AliasOwners once read = %q, %v; want %q", owners, err, demoModel)
+	}
+}
+
+// TestAliasOwnersListsEveryOwner checks that the owner lookup returns every
+// model whose facts hold the short name, in order. A removed model keeps its
+// facts in the file, so the gateway must see it too.
+func TestAliasOwnersListsEveryOwner(t *testing.T) {
+	dir := t.TempDir()
+	writeFactsJSON(t, dir, map[string]any{
+		"version": factsVersion,
+		"models": map[string]any{
+			"lib/b": map[string]any{"facts": map[string]any{"alias": "coder"}, "changed": "2031-03-04T05:06:07Z"},
+			"lib/a": map[string]any{"facts": map[string]any{"alias": "coder"}, "changed": "2031-03-04T05:06:07Z"},
+			"lib/z": map[string]any{"facts": map[string]any{"alias": "other"}, "changed": "2031-03-04T05:06:07Z"},
+		},
+	})
+	s, _ := openFactsIn(t, dir)
+	if got := s.aliasOwners("coder"); !slices.Equal(got, []string{"lib/a", "lib/b"}) {
+		t.Errorf("aliasOwners(coder) = %v, want every owner in order", got)
+	}
+	if got := s.aliasOwners(""); len(got) != 0 {
+		t.Errorf("aliasOwners(empty) = %v, want none", got)
 	}
 }

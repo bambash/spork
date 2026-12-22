@@ -1,6 +1,7 @@
 package gateway_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/bambash/spork/internal/gateway"
 	"github.com/bambash/spork/internal/gateway/gatewaytest"
@@ -113,6 +115,21 @@ func TestAServedNameAndAnIDPassUnchanged(t *testing.T) {
 	}
 	if swaps, _ := f.counts(); swaps != 0 {
 		t.Errorf("%d swaps, want none", swaps)
+	}
+
+	// A model that is not loaded, called by its ID: the load on demand takes
+	// the body as it was sent, so the engine gets the ID unchanged.
+	idle := newFakeFleet(t, modelBeta)
+	idle.freeAll()
+	ri, _ := demandRig(t, idle)
+	for _, stream := range []bool{false, true} {
+		body := chatBody(modelBeta.ID, stream, 4)
+		if resp, text := ri.send(http.MethodPost, "/v1/chat/completions", body); resp.StatusCode != http.StatusOK {
+			t.Fatalf("the ID of a model that is not loaded: status %d, want 200: %s", resp.StatusCode, text)
+		}
+		if got := lastRequest(t, idle, modelBeta.ID).Body; string(got) != body {
+			t.Errorf("the ID of a model that is not loaded: the engine got %s, want the body as it was sent", got)
+		}
 	}
 }
 
@@ -312,5 +329,82 @@ func TestTheListShowsTheAlias(t *testing.T) {
 	}
 	if !slices.Contains(ids, "coder") || slices.Contains(ids, "tern-9b") || !slices.Contains(ids, "alpha-7b") {
 		t.Errorf("the list ids = %v, want coder and alpha-7b, and no tern-9b", ids)
+	}
+}
+
+// TestASharedNameWhileTheLoadedTwinDrains checks the answer to a shared
+// served name while a swap drains the loaded twin. The name still goes to the
+// twin, so the answer is the retry answer of the swap, not a refusal.
+func TestASharedNameWhileTheLoadedTwinDrains(t *testing.T) {
+	f := newFakeFleet(t, modelTwinA, modelTwinB, modelBeta)
+	f.engines[modelBeta.ID].Clock.Free()
+	f.run(modelTwinA.ID, "inst-twin-a")
+	r, d := demandRig(t, f, func(o *gateway.DemandOptions) { o.DrainWait = time.Minute })
+
+	// The twin answers a stream that stays open, so the drain waits for it.
+	twinDone := make(chan int, 1)
+	go func() {
+		status, _, _, _ := postJSON(context.Background(), r.base+"/v1/chat/completions", chatBody(modelTwinA.ID, true, 4))
+		twinDone <- status
+	}()
+	gatewaytest.Eventually(t, "the twin request is in flight", func() bool { return d.InFlight("inst-twin-a") == 1 })
+
+	betaDone := make(chan int, 1)
+	go func() {
+		status, _, _, _ := postJSON(context.Background(), r.base+"/v1/chat/completions", chatBody("beta-3b", false, 4))
+		betaDone <- status
+	}()
+	gatewaytest.Eventually(t, "the swap drains the twin", func() bool { return gateway.Retiring(d, "inst-twin-a") })
+
+	resp, body := r.send(http.MethodPost, "/v1/chat/completions", chatBody("same", false, 4))
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("the shared name while the twin drains: status %d, want 503: %s", resp.StatusCode, body)
+	}
+	if _, _, code := openAIError(t, body); code != "model_busy" {
+		t.Errorf("code = %q, want model_busy", code)
+	}
+	if ra := resp.Header.Get("Retry-After"); ra != "10" {
+		t.Errorf("Retry-After = %q, want 10", ra)
+	}
+
+	f.engines[modelTwinA.ID].Clock.Free()
+	if status := <-twinDone; status != http.StatusOK {
+		t.Errorf("twin stream: status %d, want 200", status)
+	}
+	if status := <-betaDone; status != http.StatusOK {
+		t.Errorf("beta request: status %d, want 200", status)
+	}
+}
+
+// TestAKeptAliasOfARemovedModelStillConflicts checks that the short name of a
+// model that the list no longer holds still conflicts with a listed model that
+// has the name too. The loaded model has the served name, so the request must
+// not go to it silently.
+func TestAKeptAliasOfARemovedModelStillConflicts(t *testing.T) {
+	listedOwner := gateway.Model{ID: "lib/b", Name: "beta-b", Alias: "coder", Engine: "fake", Format: "gguf"}
+	loaded := gateway.Model{ID: "lib/c", Name: "coder", Engine: "fake", Format: "gguf"}
+	f := newFakeFleet(t, listedOwner, loaded)
+	f.change(func(f *fakeFleet) { f.kept = map[string]string{"lib/a": "coder"} })
+	f.freeAll()
+	f.run(loaded.ID, "inst-c")
+	r, _ := demandRig(t, f)
+
+	resp, body := r.send(http.MethodPost, "/v1/chat/completions", chatBody("coder", false, 4))
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("status %d, want 409 while a listed model has the short name: %s", resp.StatusCode, body)
+	}
+	message, _, code := openAIError(t, body)
+	if code != "model_ambiguous" {
+		t.Errorf("code %q, want model_ambiguous", code)
+	}
+	wantIDs(t, message, loaded.ID, listedOwner.ID)
+	if strings.Contains(message, "lib/a") {
+		t.Errorf("the message names the removed model: %q", message)
+	}
+	if n := len(f.engines[loaded.ID].Requests()); n != 0 {
+		t.Errorf("the loaded model saw %d requests, want none", n)
+	}
+	if swaps, _ := f.counts(); swaps != 0 {
+		t.Errorf("%d swaps, want none", swaps)
 	}
 }
