@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -453,6 +454,71 @@ func TestARestartOfTheSystemLeavesTheRecordedProcessesAlone(t *testing.T) {
 	}
 	if !h.procs.Alive(c1) || !h.procs.Alive(c2) {
 		t.Error("a recorded process was ended after a restart of the system")
+	}
+
+	// The restart above never reaches endTree, so the proof is asked here
+	// directly: a record of boot-a on a fleet of boot-b.
+	in := &instance{id: "i-direct", identity: childID(51001), boot: "boot-a", tree: []proc.Identity{c1, c2}}
+	end := h.m.endTree(context.Background(), in)
+	if end.ended || end.err != nil {
+		t.Errorf("endTree = %+v, want nothing ended and no error", end)
+	}
+	if n := len(h.procs.stops()); n != 0 {
+		t.Errorf("endTree made %d stops, want none across two different boot IDs", n)
+	}
+	if !h.procs.Alive(c1) || !h.procs.Alive(c2) {
+		t.Error("endTree ended a recorded process across two different boot IDs")
+	}
+	if !strings.Contains(h.logs.String(), "without an equal boot ID") {
+		t.Errorf("the log = %q, want the warning about the proof", h.logs.String())
+	}
+}
+
+// TestARecordedProcessWithoutAProperIdentityIsDropped checks that a record
+// never names the system's first process or an identity without a creation
+// stamp. The load drops such an entry, and a read of the tree never records one.
+func TestARecordedProcessWithoutAProperIdentityIsDropped(t *testing.T) {
+	layout := newLayout(t)
+	proper := childID(31003)
+	improper := []proc.Identity{
+		{PID: 0, Created: 5000},
+		{PID: 1, Created: 5001},
+		{PID: -5, Created: 5002},
+		{PID: 31004, Created: 0},
+	}
+	record := recordWithTree(t, layout, apitypes.InstanceReady, append(improper, proper)...)
+	writeState(t, layout, record)
+
+	h := newHarnessIn(t, layout, adoptIDs(proper))
+	id := record.Instance.ID
+	h.m.mu.Lock()
+	in := h.m.findLocked(id)
+	var tree []proc.Identity
+	if in != nil {
+		tree = slices.Clone(in.tree)
+	}
+	h.m.mu.Unlock()
+	if !slices.Equal(tree, []proc.Identity{proper}) {
+		t.Errorf("the loaded tree = %+v, want only the proper identity %+v", tree, proper)
+	}
+	for _, call := range h.procs.stops() {
+		if call.id != proper {
+			t.Errorf("stop of %+v, want stops of the proper identity only", call.id)
+		}
+	}
+
+	// A ready engine whose tree holds improper identities records the proper
+	// one alone.
+	h2 := newHarness(t)
+	started := h2.start(nil)
+	engineID := identityOf(h2, started.ID)
+	for _, bad := range improper {
+		h2.procs.addChild(engineID, bad)
+	}
+	h2.procs.addChild(engineID, proper)
+	h2.untilState(started.ID, apitypes.InstanceReady)
+	if got := savedReady(h2, started.ID).Tree; !slices.Equal(got, []proc.Identity{proper}) {
+		t.Errorf("the recorded tree = %+v, want only the proper identity %+v", got, proper)
 	}
 }
 

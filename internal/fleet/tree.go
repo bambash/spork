@@ -76,7 +76,7 @@ func (m *Manager) recordTree(in *instance) bool {
 	m.mu.Unlock()
 	next := make([]proc.Identity, 0, len(tree))
 	for _, id := range tree {
-		if id.Same(in.identity) {
+		if id.Same(in.identity) || !properIdentity(id) {
 			continue
 		}
 		id.Group = ""
@@ -178,12 +178,27 @@ func withEndNotes(message string, ended, unchecked bool) string {
 	return message
 }
 
+// properIdentity reports whether id can name a process that a stop may end.
+// A process ID of 1 or less is the system or a stop helper, and a zero
+// creation stamp names no process that runs.
+func properIdentity(id proc.Identity) bool {
+	return id.PID > 1 && id.Created != 0
+}
+
 // restoredTree bounds the processes of a record. A recorded process has no
-// group of its own, so a group in the file is dropped.
+// group of its own, so a group in the file is dropped. An identity that
+// is not proper is dropped first, so it takes no place of the bound.
 func restoredTree(saved []proc.Identity) []proc.Identity {
-	tree := slices.Clone(saved[:min(len(saved), maxTree)])
-	for i := range tree {
-		tree[i].Group = ""
+	tree := make([]proc.Identity, 0, min(len(saved), maxTree))
+	for _, id := range saved {
+		if len(tree) == maxTree {
+			break
+		}
+		if !properIdentity(id) {
+			continue
+		}
+		id.Group = ""
+		tree = append(tree, id)
 	}
 	return tree
 }
