@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import type { FitAnswer, Instance, Model } from "../../api/types.gen";
-import { useT } from "../../strings";
+import { useT, type Translate } from "../../strings";
 import { Button } from "../../ui/Button";
 import { FailureAdvice } from "../serve/FailureAdvice";
 import { FitPanel } from "../serve/FitPanel";
@@ -13,9 +13,27 @@ import { LaunchSettings } from "../serve/SettingsPanel";
 import { fieldErrors, type StartOptions } from "../serve/settings";
 import { adviceOf } from "../serve/advice";
 import { EngineLog } from "./EngineLog";
-import type { ModelLoad } from "../serve/swap";
+import type { LoadFailure, ModelLoad } from "../serve/swap";
 import type { PanelView } from "./ModelTable";
 import styles from "./ModelPanel.module.css";
+
+/**
+ * The view that a panel of a model shows. The failure view shows only while the model has a failed
+ * instance to explain; otherwise the settings show. The page uses the same rule, so the reason of a
+ * failed load is shown in one place only.
+ */
+export function shownView(view: PanelView, failed: Instance | null): PanelView {
+  return view === "failure" && failed !== null ? "failure" : "settings";
+}
+
+/** The title and the text of a failed load: the reason of the daemon, and the note when the loaded model was unloaded for it. */
+export function failureText(t: Translate, failed: LoadFailure): { readonly title: string; readonly body: string } {
+  const busy = isBusy(failed.error);
+  const reason = busy ? t("serve.oneAtATime") : refusalText(t, failed.error);
+  const title = t(busy ? "serve.busy.title" : failed.sentOptions ? "serve.settings.loadFailed" : "serve.failed.load");
+  const body = failed.unloaded === null ? reason : `${reason} ${t("models.load.unloadedFirst", { model: failed.unloaded })}`;
+  return { title, body };
+}
 
 /** Props of the panel of one model. */
 export interface ModelPanelProps {
@@ -74,16 +92,9 @@ export function ModelPanel({
   const settings = useModelSettings(canLoad(model) ? model.id : null);
   const loading = load.pending?.model === model.id;
   const failedHere = load.failed !== null && load.failed.model === model.id;
-  const loadText = failedHere ? refusalText(t, load.failed?.error) : null;
-  const loadTitle = failedHere
-    ? t(
-        isBusy(load.failed?.error)
-          ? "serve.busy.title"
-          : load.failed?.sentOptions
-            ? "serve.settings.loadFailed"
-            : "serve.failed.load",
-      )
-    : undefined;
+  const failure = failedHere && load.failed !== null ? failureText(t, load.failed) : null;
+  const loadText = failure?.body ?? null;
+  const loadTitle = failure?.title;
 
   // The heading takes the focus when the panel opens, and scrolls into view.
   useEffect(() => {
@@ -134,7 +145,7 @@ export function ModelPanel({
   let body: ReactNode;
   if (!canLoad(model)) {
     body = files;
-  } else if (view === "failure" && failed !== null) {
+  } else if (failed !== null && shownView(view, failed) === "failure") {
     body = (
       <>
         {files}

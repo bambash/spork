@@ -71,9 +71,13 @@ describe("ModelTable", () => {
     expect(names).toEqual(["Load Tern 9B", "Load settings of Tern 9B", "Actions for Tern 9B"]);
   });
 
-  test("a model that will not fit keeps its Load, enabled", () => {
+  test("a model that will not fit keeps its Load, enabled, and it is not the primary button", () => {
     setup({ fitOf: (entry) => (entry.id === tern.id ? "will_not_fit" : null) });
-    expect(screen.getByRole("button", { name: "Load Tern 9B" })).toBeEnabled();
+    const fits = screen.getByRole("button", { name: "Load Plover 3B" });
+    expect(fits.className).toMatch(/primary/);
+    const wont = screen.getByRole("button", { name: "Load Tern 9B" });
+    expect(wont).toBeEnabled();
+    expect(wont.className).not.toMatch(/primary/);
   });
 
   test("Load of other rows is off while another model loads, and the row of the loading model has Unload", () => {
@@ -113,6 +117,10 @@ describe("the layout of the table", () => {
     expect(css).toMatch(/\.row > \.name,[\s\S]*?\{\s*white-space: normal;/);
     expect(css).toMatch(/\.row > \.engine[\s\S]*?\{\s*white-space: normal;/);
     expect(css).not.toMatch(/(^|\n)\s*\.name \{/);
+  });
+
+  test("the state text wraps: its status, one level under the state cell, takes normal white space", () => {
+    expect(css).toMatch(/\.row \.stateRow > span \{\s*white-space: normal;/);
   });
 
   test("the card block shows the table and its body as blocks, and its cells wrap", () => {

@@ -6,7 +6,6 @@ import {
   InstanceFailed,
   InstanceLoading,
   InstanceQueued,
-  InstanceStopped,
   InstanceReady,
   InstanceStarting,
   PrepJobFailed,
@@ -31,12 +30,11 @@ import { useEngines } from "../engines/engineData";
 import { FIT_DEBOUNCE_MS, labelsOf, optionsKeyOf, useDebounced, useEngineChecks, useFitList, useModelFit } from "../serve/fit";
 import { canLoad, isActive, isNotAvailable, useFleet, useModelSettings, useModels, useUnloadInstance, withoutDrafts } from "../serve/fleet";
 import { messageOf } from "../serve/Serve";
-import { refusalText, isBusy } from "../serve/refusal";
 import type { StartOptions } from "../serve/settings";
 import { replacedBy, useModelLoad } from "../serve/swap";
 import { DeleteDialog, RemainingPaths } from "./DeleteModel";
 import { Folders } from "./Folders";
-import { ModelPanel } from "./ModelPanel";
+import { ModelPanel, failureText, shownView } from "./ModelPanel";
 import { ModelTable, type PanelView } from "./ModelTable";
 import { UnloadDialog } from "./UnloadDialog";
 import { usePrep, usePrepTopics } from "./prep/prepData";
@@ -98,10 +96,15 @@ function scrollToFolders(): void {
   section.scrollIntoView({ block: "start", behavior: reduce ? "auto" : "smooth" });
 }
 
+/** The panel of a model, when it is on the page. */
+function panelElement(id: string): HTMLElement | null {
+  const panels = Array.from(document.querySelectorAll<HTMLElement>("[data-model-panel]"));
+  return panels.find((element) => element.dataset["modelPanel"] === id) ?? null;
+}
+
 /** Moves the focus to the heading of the panel of a model. */
 function focusPanel(id: string): void {
-  const panels = Array.from(document.querySelectorAll<HTMLElement>("[data-model-panel]"));
-  panels.find((element) => element.dataset["modelPanel"] === id)?.querySelector<HTMLElement>("h2")?.focus();
+  panelElement(id)?.querySelector<HTMLElement>("h2")?.focus();
 }
 
 /** The button of the actions of a row: its main button, else its settings button. Focus goes there. */
@@ -307,26 +310,37 @@ export function Models() {
     setStarted(null);
     setEngineNotice(null);
     // The panel of the model closes once the daemon has accepted the load: a refusal keeps the edits.
-    const panelOpen = openId === model.id;
+    // Another model's panel that is open by then stays, with its edits; the focus moves only out of this one.
     load.start(model, options, instances, (instance) => {
       setStarted({ name: model.name, id: instance.id });
-      if (panelOpen) {
+      const element = panelElement(model.id);
+      const hadFocus = element !== null && element.contains(document.activeElement);
+      if (hadFocus) {
         focusRow(model.id);
-        setPanel(null);
       }
+      setPanel((current) => (current !== null && current.id === model.id ? null : current));
+      setForm((current) => (current !== null && current.id === model.id ? null : current));
     });
   };
 
   /** The Load of a row. With the panel of the model open and changed, it sends the same options as the panel. */
   const onRowLoad = (model: Model): void => {
-    const changes = form !== null && form.id === model.id && openId === model.id ? form : null;
+    // The edits count only while the settings of this model are on screen.
+    const onScreen = shownPanel !== null && shownPanel.id === model.id && shownView(shownPanel.view, failedOf(model)) === "settings";
+    const changes = form !== null && form.id === model.id && onScreen ? form : null;
     if (changes === null || !changes.changed) {
       startLoad(model, undefined);
       return;
     }
     if (changes.options === null) {
-      // A field holds text that is no number: nothing is sent, and the focus goes to the panel.
-      focusPanel(model.id);
+      // A field holds text that is no number: the panel submits its own form, so the field shows its error,
+      // and nothing is sent. A press of the panel's Load does the same.
+      const form = panelElement(model.id)?.querySelector("form");
+      if (form) {
+        form.requestSubmit();
+      } else {
+        focusPanel(model.id);
+      }
       return;
     }
     startLoad(model, changes.options);
@@ -350,6 +364,7 @@ export function Models() {
   };
 
   const onPanel = (model: Model, view: PanelView): void => {
+    setForm(null);
     if (openId === model.id && shownPanel?.view === view) {
       setPanel(null);
       return;
@@ -448,11 +463,18 @@ export function Models() {
       announcement = t("models.loadStarted", { model: started.name });
     } else if (startedInstance.state === InstanceReady) {
       announcement = t("models.load.done", { model: started.name });
-    } else if (startedInstance.state === InstanceFailed || startedInstance.state === InstanceStopped) {
+    } else if (startedInstance.state === InstanceFailed && startedInstance.ready_at === null) {
+      // Only a load that never became ready failed. An unload after a load says nothing here.
       announcement = t("serve.failed.load");
     }
   }
-  const failureHere = load.failed !== null && openId === load.failed.model;
+  // One place shows the reason of a failed load: the settings of its model in the panel, else this notice.
+  const failureInPanel =
+    load.failed !== null &&
+    shownPanel !== null &&
+    shownPanel.id === load.failed.model &&
+    openModel !== undefined &&
+    shownView(shownPanel.view, failedOf(openModel)) === "settings";
 
   let body: ReactNode;
   if (off) {
@@ -508,26 +530,9 @@ export function Models() {
     );
   } else {
     const failedNotice =
-      load.failed !== null && !failureHere ? (
-        <Notice
-          kind="failure"
-          live
-          onDismiss={() => load.dismiss()}
-          title={t(
-            isBusy(load.failed.error)
-              ? "serve.busy.title"
-              : load.failed.sentOptions
-                ? "serve.settings.loadFailed"
-                : "serve.failed.load",
-          )}
-        >
-          {isBusy(load.failed.error) ? t("serve.oneAtATime") : refusalText(t, load.failed.error)}
-          {load.failed.unloaded !== null ? (
-            <>
-              {" "}
-              {t("models.load.unloadedFirst", { model: load.failed.unloaded })}
-            </>
-          ) : null}
+      load.failed !== null && !failureInPanel ? (
+        <Notice kind="failure" live onDismiss={() => load.dismiss()} title={failureText(t, load.failed).title}>
+          {failureText(t, load.failed).body}
         </Notice>
       ) : null;
     body = (
@@ -601,8 +606,14 @@ export function Models() {
             key={openModel.id}
             model={openModel}
             view={shownPanel.view}
-            onView={(view) => setPanel({ id: openModel.id, view })}
-            onClose={() => setPanel(null)}
+            onView={(view) => {
+              setForm(null);
+              setPanel({ id: openModel.id, view });
+            }}
+            onClose={() => {
+              setForm(null);
+              setPanel(null);
+            }}
             failed={failedOf(openModel)}
             load={load}
             locked={lockedOf(openModel)}
