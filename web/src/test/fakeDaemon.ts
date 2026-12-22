@@ -855,6 +855,13 @@ export class FakeDaemon {
   refuseUnload: { status: number; code: string; message: string } | null = null;
   /** The state that an unload leaves the instance in: "stopping" while the engine ends, "stopped" when it has ended. */
   unloadTo: "stopping" | "stopped" = "stopping";
+  /** The state that a cancel of a queued load leaves the instance in: the real route answers "stopping" while the engine ends. */
+  cancelTo: "stopping" | "stopped" = "stopped";
+  /**
+   * When set, a queued replacement answers "not started", and the unload starts at once after the answer: the
+   * list then says "started", as a daemon does when the unload has begun before the page reads the list.
+   */
+  unloadBeginsAtOnce = false;
   /** "off" answers the gateway settings route with 503 not_available. */
   gatewaySettingsService: "on" | "off" = "on";
   /** The answer of GET /api/v1/gateway/keys. Null answers 404, as a daemon without the route. */
@@ -2302,6 +2309,15 @@ export class FakeDaemon {
       replaces: { instance: old.id, model: old.model, model_name: old.model_name, unload: "not_started" },
       settings: typeof parsed["options"] === "object" && parsed["options"] !== null ? (parsed["options"] as Instance["settings"]) : {},
     });
+    if (this.unloadBeginsAtOnce) {
+      // The unload has begun before the page reads the list: the answer says "not started", the list says "started".
+      this.instances.unshift({
+        ...instance,
+        replaces: { instance: old.id, model: old.model, model_name: old.model_name, unload: "started" },
+      });
+      this.updateInstance(old.id, { state: "stopping" });
+      return json(202, instance);
+    }
     this.instances.unshift(instance);
     this.publish(TopicFleetInstance, instance);
     return json(202, instance);
@@ -2331,7 +2347,7 @@ export class FakeDaemon {
       }
       // A cancel of a queued load: the load ends, and the replaced model is not unloaded.
       if (instance.state === "queued") {
-        return json(202, this.updateInstance(id, { state: "stopped", stopped_at: "2026-01-01T00:10:00Z" }));
+        return json(202, this.updateInstance(id, { state: this.cancelTo, stopped_at: "2026-01-01T00:10:00Z" }));
       }
       if (["starting", "loading", "ready"].includes(instance.state)) {
         if (this.endStops) {

@@ -47,7 +47,8 @@ describe("waitView", () => {
 
   it("waits for an instance that the list has not shown yet, and ends when it is gone after it was seen", () => {
     expect(waitView(waitOf({ seen: false }), [], nothingPending)).toMatchObject({ kind: "waiting" });
-    expect(waitView(waitOf({ seen: true }), [], nothingPending)).toEqual({ kind: "stopped", instance: loading });
+    // Gone after it was seen: the list ended the load, so the wait says so.
+    expect(waitView(waitOf({ seen: true }), [], nothingPending)).toEqual({ kind: "gone" });
   });
 
   it("waits for the replies of the loaded model, and names their count", () => {
@@ -103,7 +104,15 @@ describe("waitView", () => {
 
   it("ends the wait at once when the person stopped it before the answer, while the answer is still out", () => {
     const pending = { pending: { model: model.id, name: model.name, replaces: null, replacePinned: false }, failed: null };
-    expect(waitView(waitOf({ instance: null, seen: false, stopped: true }), [], pending)).toEqual({ kind: "stopped", instance: null });
+    expect(waitView(waitOf({ instance: null, seen: false, stopped: true }), [], pending)).toEqual({ kind: "stopping" });
+  });
+
+  it("ends as stopped when a stopped start is refused, and never shows stopping for ever", () => {
+    const refused = { pending: null, failed: refusalOf(model.id) };
+    expect(waitView(waitOf({ instance: null, seen: false, stopped: true }), [], refused)).toEqual({
+      kind: "stopped",
+      instance: null,
+    });
   });
 });
 

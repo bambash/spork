@@ -30,8 +30,8 @@ The place of the reply shows the current step. Your message stays in the message
 
 | If you do this during the load | Result |
 |---|---|
-| Select **Stop** while the load waits behind the loaded model | Spork cancels the load and does not send your message. The page says which model is loaded. |
-| Select **Stop** after the load has started | The load goes on, and Spork does not send your message. To stop the load, select **Unload** on the **Models** page. |
+| Select **Stop** while a load that you started from this page waits behind the loaded model | Spork cancels the load and does not send your message. The page says which model is loaded. |
+| Select **Stop** after the load has started, or for a load that another window started | The load goes on, and Spork does not send your message. The line above the message box says that the model keeps loading, and where to stop it: select **Unload** on the **Models** page. |
 | Open another page or another conversation | The load goes on, and Spork does not send your message. |
 | Reload the page | The load goes on. The message box is empty. |
 

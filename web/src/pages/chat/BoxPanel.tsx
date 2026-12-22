@@ -39,7 +39,8 @@ export function BoxPanel({ id, label, role, side, trigger, onClose, children }: 
       return;
     }
     const checked = node.querySelector<HTMLElement>('[aria-checked="true"]');
-    const first = checked ?? node.querySelector<HTMLElement>('[role="menuitemradio"], [role="menuitem"]');
+    // A link is no row: with no row yet, the panel keeps the focus, and the picker moves it to the first row.
+    const first = checked ?? node.querySelector<HTMLElement>('[role="menuitemradio"]');
     (first ?? node).focus({ preventScroll: true });
   }, [role]);
 

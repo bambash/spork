@@ -8,6 +8,7 @@ import { ApiProvider } from "../../api/provider";
 import { PrefsProvider } from "../../app/prefs";
 import { signedInApi, type TestApi } from "../../test/api";
 import { FakeDaemon, fakeInstance, fakeModel } from "../../test/fakeDaemon";
+import { FailureStopFailed } from "../../api/types.gen";
 import { translate, type Translate } from "../../strings";
 import { ModelPicker, pickerRows, type PickerInput } from "./ModelPicker";
 
@@ -19,7 +20,16 @@ const alpha = fakeInstance({ id: "i-alpha", state: "ready", model: "alpha", serv
 
 /** The input of the rows, with nothing loaded, nothing read and no label. A test changes what it needs. */
 function input(extra: Partial<PickerInput> = {}): PickerInput {
-  return { models: [modelA, modelB], instances: [], pending: null, chosenId: null, labels: new Map(), engines: undefined, ...extra };
+  return {
+    models: [modelA, modelB],
+    instances: [],
+    pending: null,
+    chosenId: null,
+    labels: new Map(),
+    engines: undefined,
+    converting: new Set(),
+    ...extra,
+  };
 }
 
 describe("pickerRows", () => {
@@ -92,6 +102,25 @@ describe("pickerRows", () => {
     expect(view.rows[0]).toMatchObject({ blocked: null, locked: false, chosen: true, load: null });
     expect(view.rows[1]).toMatchObject({ blocked: "Another model is loading or unloading. Wait until it ends.", locked: true });
     expect(view.line).toBe("Another model is loading or unloading. Wait until it ends.");
+  });
+
+  test("a model being converted is off with its reason", () => {
+    const view = pickerRows(t, input({ converting: new Set(["bravo"]) }));
+    expect(view.rows[1]?.blocked).toBe("This model is being converted. It can be chosen when the conversion ends.");
+    expect(view.rows[0]?.blocked).toBeNull();
+  });
+
+  test("a model whose unload is not confirmed cannot be chosen, and says so", () => {
+    const stuck = fakeInstance({
+      id: "i-stuck",
+      state: "stopped",
+      model: "bravo",
+      served_name: "bravo",
+      model_name: "Bravo 3B",
+      failure: { class: "stop", code: FailureStopFailed, message: "Invented.", log_tail: [], advice: null },
+    });
+    const view = pickerRows(t, input({ instances: [stuck] }));
+    expect(view.rows.find((row) => row.id === "bravo")).toMatchObject({ load: null, blocked: "Unload not confirmed" });
   });
 
   test("an instance whose model the list lacks is still a row, with its own name", () => {

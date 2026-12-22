@@ -1,8 +1,19 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useLocation, useRoute } from "wouter";
 
+import { useQueryClient } from "@tanstack/react-query";
+
 import { useApiClient } from "../../api/provider";
-import { InstanceStopping, type ConversationSummary, type Instance } from "../../api/types.gen";
+import { queryKeys } from "../../api/queries";
+import {
+  InstanceLoading,
+  InstanceQueued,
+  InstanceStarting,
+  InstanceStopping,
+  type ConversationSummary,
+  type FleetResponse,
+  type Instance,
+} from "../../api/types.gen";
 import { useHoldGenerating } from "../../app/generating";
 import { useT, type Translate } from "../../strings";
 import { Button } from "../../ui/Button";
@@ -17,7 +28,7 @@ import { PageActions } from "../../shell/Page";
 import { readyInstance, loadingInstance, useFleet, useModels, withoutDrafts } from "../serve/fleet";
 import { useModelLoad } from "../serve/swap";
 import { messageOf } from "../serve/Serve";
-import { rowStateOf } from "../models/rows";
+import { activeDownloads, rowStateOf, withoutDownloading } from "../models/rows";
 import { PinnedDialog } from "../models/PinnedDialog";
 import { useChatDraft } from "./chatDraft";
 import { ChatSession, type SaveTrouble } from "./chatSession";
@@ -28,7 +39,7 @@ import { DeleteConversation } from "./DeleteConversation";
 import { hasReplyText, type Exchange } from "./exchange";
 import { pageScroller, type LogScroller } from "./followEnd";
 import { chooseTarget, choiceName, type ChatChoice, type ChosenModel, type ModelRow } from "./ModelChoice";
-import { ModelPicker } from "./ModelPicker";
+import { ModelPicker, offReasonOf, useDefaultReads } from "./ModelPicker";
 import { LoadReply, saidOf } from "./LoadReply";
 import { WaitStore, waitView, type LoadWait, type Outgoing } from "./loadWait";
 import { NoModel, NoModelLine } from "./NoModel";
@@ -140,6 +151,7 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
   const client = useApiClient();
   const fleet = useFleet();
   const load = useModelLoad();
+  const queryClient = useQueryClient();
   const [, navigate] = useLocation();
   const [, params] = useRoute<{ id?: string }>("/chat/:id?");
   // The draft lives above the page, in memory, so a model swap, a load, a
@@ -183,6 +195,8 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
   const [waits] = useState(() => new WaitStore());
   const rawWait = useSyncExternalStore(waits.subscribe, waits.get);
   const wait = rawWait !== null && rawWait.key === open.key ? rawWait : null;
+  // A Stop that left a load running: the line above the box says that it goes on. The record ends with the next send or choice.
+  const [left, setLeft] = useState<{ readonly key: number; readonly model: string; readonly name: string } | null>(null);
   // The text of the filter and the conversation that is being renamed. The page keeps them; they are not stored.
   const [filter, setFilter] = useState("");
   const [renaming, setRenaming] = useState<ConversationSummary | null>(null);
@@ -265,7 +279,22 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
   const idle = fleet.isSuccess && readyInstance(instances) === null && loadingInstance(instances) === null;
   const models = useModels(idle);
   const loadable = models.data === undefined ? undefined : withoutDrafts(models.data.models);
-  const choice = chooseTarget(instances, open.chosen, state.model, loadable);
+  // With nothing loaded, the default of a send must be a model that the list does not show as off. The
+  // reads for that rule run only then, and while they are out or failed there is no default.
+  const defaults = useDefaultReads(loadable, idle);
+  const defaultable =
+    defaults.ready && loadable !== undefined
+      ? withoutDownloading(loadable, activeDownloads(defaults.jobs)).filter(
+          (model) =>
+            offReasonOf(t, {
+              unsupported: model.unsupported,
+              label: defaults.labels.get(model.id) ?? null,
+              engine: defaults.engines?.get(model.engine),
+              converting: defaults.converting.has(model.id),
+            }) === null,
+        )
+      : undefined;
+  const choice = chooseTarget(instances, open.chosen, state.model, defaultable);
   // The box names the model that gets the next message. Its switch shows for a ready model only.
   const boxName = { name: choiceName(choice), loading: choice.kind === "loading" };
   const thinkingOn = choice.kind === "ready" && choice.instance.thinking_switch;
@@ -351,12 +380,31 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
       return;
     }
     waits.set({ ...current, instance });
-    if (current.stopped) {
-      const cancel = cancelableOf([instance], model);
-      if (cancel !== null) {
-        load.cancel(cancel.id);
-      }
+    if (!current.stopped) {
+      return;
     }
+    // The cancel rule reads the list as it is now, not the snapshot of the answer. The unload may have started
+    // since the answer. A cancel then would unload the old model and never load the new one.
+    const key = current.key;
+    const name = current.model.name;
+    void queryClient
+      .fetchQuery({
+        queryKey: queryKeys.fleet,
+        staleTime: 0,
+        queryFn: ({ signal }) => client.request<FleetResponse>("GET", "/fleet", { signal }),
+      })
+      .then(
+        (list) => {
+          const live = list.instances.find((entry) => entry.id === instance.id);
+          const cancel = live === undefined ? null : cancelableOf([live], model);
+          if (cancel !== null) {
+            load.cancel(cancel.id);
+          } else {
+            setLeft({ key, model, name });
+          }
+        },
+        () => setLeft({ key, model, name }),
+      );
   };
 
   // The one way that a message goes out. A ready model gets it at once, as before. A model that loads
@@ -366,8 +414,11 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
     if (!canSend || state.streaming) {
       return;
     }
+    setLeft(null);
     if (choice.kind === "ready") {
       void session.send(message.text, choice.instance, message.replaces);
+      // The model that took the message counts as chosen and loaded: a later unload does not load it again.
+      setOpen({ ...open, chosen: { id: choice.instance.model, load: null } });
       waits.set(null);
       if (message.from === "draft") {
         setDraft("");
@@ -466,6 +517,8 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
   const stopAll = (): void => {
     if (wait !== null && busy) {
       if (!wait.started) {
+        // A load of another window goes on: Stop ends only the wait, and the line says where to stop the load.
+        setLeft({ key: wait.key, model: wait.model.id, name: wait.model.name });
         waits.set(null);
         keepEdit(wait);
         if (wait.message.from === "edit") {
@@ -484,6 +537,9 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
       }
       if (target !== null) {
         load.cancel(target.id);
+      } else if (wait.instance !== null) {
+        // Stop cancels nothing here: the load goes on, and the line says where to stop it.
+        setLeft({ key: wait.key, model: wait.model.id, name: wait.model.name });
       }
       return;
     }
@@ -501,6 +557,20 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
       }
     }
   };
+
+  // A stopped load never asks: its pinned refusal is ended here, and the wait stays stopped. Nothing else is sent.
+  useEffect(() => {
+    if (load.pinned !== null && wait !== null && wait.stopped) {
+      load.dismiss();
+    }
+  });
+
+  // The instance of this page's load is seen once the list holds it. Only then can its disappearance be told apart from a load not yet listed.
+  useEffect(() => {
+    if (wait !== null && wait.instance !== null && !wait.seen && instances.some((entry) => entry.id === wait.instance?.id)) {
+      waits.set({ ...wait, seen: true });
+    }
+  });
 
   const beginEdit = useCallback(
     (exchange: Exchange): void => setStarted({ key: open.key, id: exchange.id, text: exchange.prompt, asking: false }),
@@ -540,6 +610,11 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
 
   // The model that the person picks in the list. A load waits for the send, so a pick sends nothing.
   const onChooseModel = (row: ModelRow): void => {
+    // A start whose answer is out still owes its cancel to the wait. A choice must not end that wait.
+    if (load.pending !== null) {
+      return;
+    }
+    setLeft(null);
     waits.set(null);
     setOpen({ ...open, chosen: { id: row.id, load: row.load } });
   };
@@ -547,10 +622,24 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
   // The last item of the log while the message waits, and the line above the box that says what a send does.
   const loadingItem =
     wait !== null && view !== null ? (
-      <LoadReply wait={wait} view={view} instances={instances} cancelError={load.cancelFailed} />
+      <LoadReply wait={wait} view={view} instances={instances} cancelError={load.cancelFailed} cancelled={load.cancelled} />
     ) : null;
   const readyLoaded = readyInstance(instances);
-  const line = busy && wait !== null ? t("chat.load.waits", { model: wait.model.name }) : lineOf(t, choice, readyLoaded, lockedNow);
+  // After a Stop that left a load running, the line says that it goes on, while the list still shows it loading.
+  const goingOn =
+    left !== null &&
+    left.key === open.key &&
+    instances.some(
+      (entry) =>
+        entry.model === left.model &&
+        (entry.state === InstanceQueued || entry.state === InstanceStarting || entry.state === InstanceLoading),
+    );
+  const line =
+    busy && wait !== null
+      ? t("chat.load.waits", { model: wait.model.name })
+      : goingOn && left !== null
+        ? t("chat.load.goesOn", { model: left.name })
+        : lineOf(t, choice, readyLoaded, lockedNow);
   const said = view === null ? "" : saidOf(t, view);
 
   // Without the store, a kept conversation cannot open: the page says so, and offers the way on.
@@ -712,7 +801,7 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
         onClose={() => setStarted((value) => (value === null ? null : { ...value, asking: false }))}
         onReplace={sendEdit}
       />
-      {load.pinned !== null && wait !== null ? (
+      {load.pinned !== null && wait !== null && wait.started && !wait.stopped ? (
         <PinnedDialog name={load.pinned.replaces?.name ?? ""} onReplace={() => load.confirmPinned()} onClose={keepPinned} />
       ) : null}
     </div>

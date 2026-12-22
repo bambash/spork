@@ -3,7 +3,10 @@
 
 import { useEffect, useMemo, useRef } from "react";
 
-import { useMeta } from "../../api/provider";
+import { useQuery } from "@tanstack/react-query";
+
+import { useApiClient, useMeta, useSessionState } from "../../api/provider";
+import { queryKeys } from "../../api/queries";
 import {
   EngineStateWorking,
   FitLabelWillNotFit,
@@ -12,8 +15,12 @@ import {
   InstanceStarting,
   InstanceLoading,
   InstanceStopping,
+  PrepJobRunning,
+  type EnginesResponse,
+  type HubDownload,
   type Instance,
   type Model,
+  type PrepOverview,
 } from "../../api/types.gen";
 import { useT, type Translate } from "../../strings";
 import { Link } from "../../ui/Link";
@@ -23,6 +30,7 @@ import { useEngines } from "../engines/engineData";
 import { useEngineChecks, useFitList, labelsOf, labelWord } from "../serve/fit";
 import { isActive, useModels, withoutDrafts } from "../serve/fleet";
 import type { LoadInput } from "../serve/swap";
+import { PREP_KEY, usePrep } from "../models/prep/prepData";
 import { activeDownloads, rowStateOf, stateText, withoutDownloading, type RowKind } from "../models/rows";
 import { ModelList, type ModelRow } from "./ModelChoice";
 import styles from "./ModelChoice.module.css";
@@ -56,6 +64,103 @@ export interface PickerInput {
   readonly labels: ReadonlyMap<string, string>;
   /** The state and the name of each engine, by engine ID. Undefined while the engines are not read: then no row is blocked by an engine. */
   readonly engines: ReadonlyMap<string, { readonly state: string; readonly name: string }> | undefined;
+  /** The IDs of the models that a conversion works on now. Their rows are off. */
+  readonly converting: ReadonlySet<string>;
+}
+
+/** What decides whether a model can be chosen, as the list shows it. */
+export interface OffFacts {
+  readonly unsupported: { readonly message: string } | undefined;
+  readonly label: string | null;
+  readonly engine: { readonly state: string; readonly name: string } | undefined;
+  readonly converting: boolean;
+}
+
+/**
+ * The reason that a model cannot be chosen, or null when it can. The list and
+ * the default of a send both use this rule, so a model that the list shows as
+ * off is never the target either.
+ */
+export function offReasonOf(t: Translate, facts: OffFacts): string | null {
+  if (facts.unsupported !== undefined) {
+    return facts.unsupported.message;
+  }
+  if (facts.label === FitLabelWillNotFit) {
+    return t("chat.model.willNotFit");
+  }
+  if (facts.engine !== undefined && facts.engine.state !== EngineStateWorking) {
+    return t("chat.model.engineMissing", { engine: facts.engine.name });
+  }
+  if (facts.converting) {
+    return t("chat.model.converting");
+  }
+  return null;
+}
+
+/**
+ * The reads that the default of a send needs while nothing is loaded: the fit,
+ * the engines, the downloads and the conversions. A read that is out or failed
+ * gives no default at all, so the box asks for a choice.
+ */
+export interface DefaultReads {
+  /** True once every read that is needed has answered. */
+  readonly ready: boolean;
+  readonly labels: ReadonlyMap<string, string>;
+  readonly engines: ReadonlyMap<string, { readonly state: string; readonly name: string }> | undefined;
+  readonly jobs: readonly HubDownload[];
+  readonly converting: ReadonlySet<string>;
+}
+
+/**
+ * Reads the fit, the engines, the downloads and the conversions for the default,
+ * only while `enabled` holds. The models are those of the list.
+ */
+export function useDefaultReads(models: readonly Model[] | undefined, enabled: boolean): DefaultReads {
+  const client = useApiClient();
+  const state = useSessionState();
+  const ids = useMemo(() => (enabled && models !== undefined ? models.map((model) => model.id) : undefined), [enabled, models]);
+  const fit = useFitList(ids, false);
+  useEngineChecks(enabled ? models : undefined, fit.data);
+  const engines = useQuery({
+    queryKey: queryKeys.engines,
+    queryFn: ({ signal }) => client.request<EnginesResponse>("GET", "/engines", { signal }),
+    enabled: state.kind === "signedIn" && enabled,
+  });
+  const meta = useMeta();
+  const downloadsOn = meta.data?.features.includes(DOWNLOADS_FEATURE) ?? false;
+  const hub = useHubDownloads(enabled && downloadsOn);
+  const prep = useQuery({
+    queryKey: PREP_KEY,
+    queryFn: ({ signal }) => client.request<PrepOverview>("GET", "/prep", { signal }),
+    enabled: state.kind === "signedIn" && enabled,
+  });
+  const jobs = useMemo(() => activeDownloads(hub.data?.downloads ?? []), [hub.data]);
+  const labels = useMemo(() => labelsOf(fit.data), [fit.data]);
+  const engineStates = useMemo(
+    () =>
+      engines.data === undefined
+        ? undefined
+        : new Map(engines.data.engines.map((entry) => [entry.id, { state: entry.state, name: entry.name }])),
+    [engines.data],
+  );
+  const converting = useMemo(
+    () => new Set((prep.data?.jobs ?? []).filter((job) => job.state === PrepJobRunning).map((job) => job.model_id)),
+    [prep.data],
+  );
+  return {
+    ready:
+      enabled &&
+      models !== undefined &&
+      (models.length === 0 || fit.isSuccess) &&
+      engines.isSuccess &&
+      (!downloadsOn || hub.isSuccess),
+    // A failed conversion read counts as no conversion: a daemon without the route runs none. The fit and
+    // the engines have no such fallback, so their failure gives no default.
+    labels,
+    engines: engineStates,
+    jobs,
+    converting,
+  };
 }
 
 /** The rows and the line of the list. */
@@ -127,13 +232,12 @@ function rowOf(t: Translate, candidate: Candidate, input: PickerInput, busy: boo
       ? t("models.load.locked")
       : loaded
         ? null
-        : candidate.model?.unsupported
-          ? candidate.model.unsupported.message
-          : label === FitLabelWillNotFit
-            ? t("chat.model.willNotFit")
-            : engine !== undefined && engine.state !== EngineStateWorking
-              ? t("chat.model.engineMissing", { engine: engine.name })
-              : null;
+        : (offReasonOf(t, {
+            unsupported: candidate.model?.unsupported,
+            label,
+            engine,
+            converting: input.converting.has(candidate.id),
+          }) ?? (state.kind === "notConfirmed" ? t("models.state.notConfirmed") : null));
   const facts = [
     active || state.kind === "failed" || state.kind === "notConfirmed" ? stateText(t, state) : null,
     sizeText(t, candidate.size),
@@ -185,9 +289,14 @@ export function ModelPicker({ instances, pending, chosenId, onChoose }: ModelPic
         : new Map(engines.data.engines.map((entry) => [entry.id, { state: entry.state, name: entry.name }])),
     [engines.data],
   );
+  const prep = usePrep();
+  const converting = useMemo(
+    () => new Set((prep.data?.jobs ?? []).filter((job) => job.state === PrepJobRunning).map((job) => job.model_id)),
+    [prep.data],
+  );
   const view = useMemo(
-    () => pickerRows(t, { models: shown, instances, pending, chosenId, labels, engines: engineStates }),
-    [t, shown, instances, pending, chosenId, labels, engineStates],
+    () => pickerRows(t, { models: shown, instances, pending, chosenId, labels, engines: engineStates, converting }),
+    [t, shown, instances, pending, chosenId, labels, engineStates, converting],
   );
 
   // The focus goes to the checked row, else the first one, when the rows arrive while the menu has the focus.
