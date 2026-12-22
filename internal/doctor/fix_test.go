@@ -526,6 +526,8 @@ type recordFix struct {
 	applyHook func()
 	// keepUndo makes Apply fail with an error whose old state is not back.
 	keepUndo bool
+	// restoreFail makes Restore fail, and leaves the value as it is.
+	restoreFail bool
 }
 
 func (r *recordFix) fix() *Fix {
@@ -547,6 +549,9 @@ func (r *recordFix) fix() *Fix {
 		Restore: func(_ context.Context, _, record string) error {
 			r.mu.Lock()
 			defer r.mu.Unlock()
+			if r.restoreFail {
+				return errors.New("restore failed")
+			}
 			r.restored = append(r.restored, record)
 			r.value = strings.TrimPrefix(record, "record-of-")
 			return nil
@@ -696,5 +701,131 @@ func TestFixesWithoutARecordKeepTheirJournalForm(t *testing.T) {
 	}
 	if strings.Contains(string(raw), `"record"`) {
 		t.Errorf("the journal of a fix without a record holds a record key: %s", raw)
+	}
+}
+
+// markedEntry returns the journal entry of the example fix, or nil.
+func markedEntry(t *testing.T, home string) *journalEntry {
+	t.Helper()
+	for _, e := range journalOnDisk(t, home) {
+		if e.Fix == "example-fix" {
+			e := e
+			return &e
+		}
+	}
+	return nil
+}
+
+// applyRecordFix runs the preview and the apply of the example fix.
+func applyRecordFix(t *testing.T, d *Doctor) error {
+	t.Helper()
+	ctx := context.Background()
+	p, err := d.Preview(ctx, "example-fix")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = d.Apply(ctx, "example-fix", p.Token)
+	return err
+}
+
+// An apply that fails with the old state not back keeps its record, marked,
+// through two failed undos. The record goes only when a restore succeeds.
+func TestFailedApplyKeepsAMarkedEntryUntilARestoreSucceeds(t *testing.T) {
+	deps := testDeps(t)
+	r := &recordFix{memoryFix: memoryFix{value: "off"}, keepUndo: true, restoreFail: true}
+	d := newRecordDoctor(t, deps, r)
+	ctx := context.Background()
+	if err := applyRecordFix(t, d); err == nil {
+		t.Fatal("Apply: no error")
+	}
+	if e := markedEntry(t, deps.Layout.Home); e == nil || !e.NotRestored || e.Record != "record-of-off" {
+		t.Fatalf("journal after the failed apply = %+v, want the record marked", e)
+	}
+	for attempt := 1; attempt <= 2; attempt++ {
+		if _, err := d.Undo(ctx, "example-fix"); err == nil {
+			t.Fatalf("undo %d with the restore failing: no error", attempt)
+		}
+		if e := markedEntry(t, deps.Layout.Home); e == nil || e.Record != "record-of-off" {
+			t.Fatalf("undo %d: the record is gone while the restore fails: %+v", attempt, e)
+		}
+	}
+	r.restoreFail = false
+	if _, err := d.Undo(ctx, "example-fix"); err != nil {
+		t.Fatalf("undo with the restore working: %v", err)
+	}
+	if len(r.restored) != 1 || r.restored[0] != "record-of-off" {
+		t.Errorf("Restore got %v, want the record once", r.restored)
+	}
+	if e := markedEntry(t, deps.Layout.Home); e != nil {
+		t.Errorf("journal after a successful restore = %+v, want the entry gone", e)
+	}
+}
+
+// An undo whose restore fails keeps its record, marked. The next undo restores
+// from the same record.
+func TestUndoWhoseRestoreFailsCanBeRetried(t *testing.T) {
+	deps := testDeps(t)
+	r := &recordFix{memoryFix: memoryFix{value: "off"}}
+	d := newRecordDoctor(t, deps, r)
+	if err := applyRecordFix(t, d); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	r.restoreFail = true
+	if _, err := d.Undo(context.Background(), "example-fix"); err == nil {
+		t.Fatal("undo with the restore failing: no error")
+	}
+	if e := markedEntry(t, deps.Layout.Home); e == nil || !e.NotRestored || e.Record != "record-of-off" {
+		t.Fatalf("journal after the failed undo = %+v, want the record marked", e)
+	}
+	r.restoreFail = false
+	if _, err := d.Undo(context.Background(), "example-fix"); err != nil {
+		t.Fatalf("second undo: %v", err)
+	}
+	if r.get() != "off" || len(r.restored) != 1 || r.restored[0] != "record-of-off" {
+		t.Errorf("value %q, restored %v, want off from the record", r.get(), r.restored)
+	}
+	if e := markedEntry(t, deps.Layout.Home); e != nil {
+		t.Errorf("journal after the second undo = %+v, want the entry gone", e)
+	}
+}
+
+// An account that may change nothing: the change and the restore both fail.
+// The next undo must not blame something else, and must not delete the entry.
+func TestAccountThatMayChangeNothingKeepsItsEntry(t *testing.T) {
+	deps := testDeps(t)
+	r := &recordFix{memoryFix: memoryFix{value: "off"}, keepUndo: true, restoreFail: true}
+	d := newRecordDoctor(t, deps, r)
+	if err := applyRecordFix(t, d); err == nil {
+		t.Fatal("Apply: no error")
+	}
+	_, err := d.Undo(context.Background(), "example-fix")
+	if err == nil {
+		t.Fatal("undo with the restore failing: no error")
+	}
+	var fixErr *Error
+	if errors.As(err, &fixErr) && fixErr.Code == apitypes.CodeFixRefused {
+		t.Errorf("the undo refused as a changed value: %s", err)
+	}
+	if strings.Contains(err.Error(), "something else") {
+		t.Errorf("the undo blames something else: %s", err)
+	}
+	if e := markedEntry(t, deps.Layout.Home); e == nil || e.Record != "record-of-off" {
+		t.Errorf("journal after the undo = %+v, want the entry kept", e)
+	}
+}
+
+// An apply over a marked entry is refused, and the record is not replaced.
+func TestApplyOverAMarkedEntryIsRefused(t *testing.T) {
+	deps := testDeps(t)
+	r := &recordFix{memoryFix: memoryFix{value: "off"}, keepUndo: true, restoreFail: true}
+	d := newRecordDoctor(t, deps, r)
+	if err := applyRecordFix(t, d); err == nil {
+		t.Fatal("first Apply: no error")
+	}
+	r.keepUndo = false
+	err := applyRecordFix(t, d)
+	wantCode(t, err, apitypes.CodeFixRefused)
+	if e := markedEntry(t, deps.Layout.Home); e == nil || e.Record != "record-of-off" || !e.NotRestored {
+		t.Errorf("journal after the refused apply = %+v, want the record kept and marked", e)
 	}
 }

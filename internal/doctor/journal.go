@@ -46,6 +46,13 @@ type journalEntry struct {
 	// Record function, and it holds the access rights of a folder, which
 	// hold SIDs. No answer, log or error shows it.
 	Record string `json:"record,omitempty"`
+	// NotRestored is true when the old state is not known to be back: an
+	// apply or an undo failed after it changed something. The undo then
+	// restores from Record and skips the test of the current value, because
+	// the value is not the one that the fix set. An apply does not replace a
+	// marked entry. The mark goes only with the entry, when a restore
+	// succeeds.
+	NotRestored bool `json:"not_restored,omitempty"`
 	// AppliedAt is the time of the apply.
 	AppliedAt time.Time `json:"applied_at"`
 }

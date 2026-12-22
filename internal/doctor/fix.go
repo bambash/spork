@@ -111,6 +111,12 @@ func (d *Doctor) Apply(ctx context.Context, id, token string) (apitypes.DoctorFi
 		return apitypes.DoctorFixResult{}, &Error{Code: apitypes.CodeFixRefused, Message: fmt.Sprintf(
 			"Spork applied the fix %s before to another target, such as another power plan. Undo it first, then apply it again.", id)}
 	}
+	// A marked entry holds the only record of the old rights. An apply must
+	// not replace it, so the undo runs first.
+	if had && old.NotRestored {
+		return apitypes.DoctorFixResult{}, &Error{Code: apitypes.CodeFixRefused, Message: fmt.Sprintf(
+			"The undo of the fix %s did not finish, so Spork keeps its undo record and applies nothing. Run spork doctor --undo %s first, then apply the fix again.", id, id)}
+	}
 	if previous == f.Proposed {
 		return apitypes.DoctorFixResult{Fix: f.wire(had), Previous: previous, Value: f.Proposed}, nil
 	}
@@ -133,8 +139,9 @@ func (d *Doctor) Apply(ctx context.Context, id, token string) (apitypes.DoctorFi
 	if err := f.Apply(ctx, target); err != nil {
 		var fixErr *Error
 		if errors.As(err, &fixErr) && fixErr.keepUndo {
-			// The old rights are not back, so the entry stays: its undo
-			// is the only way back.
+			// The old rights are not back, so the entry stays, marked: its
+			// undo is the only way back.
+			d.markNotRestored(id, entry)
 			d.forgetLast()
 			return apitypes.DoctorFixResult{}, fmt.Errorf("apply the fix %s: %w", id, err)
 		}
@@ -145,11 +152,16 @@ func (d *Doctor) Apply(ctx context.Context, id, token string) (apitypes.DoctorFi
 		// The change is made. The entry is written again, so the journal
 		// holds it after the change. When that fails, the old rights go back.
 		if err := d.journal.put(entry); err != nil {
-			werr := fmt.Errorf("record the fix %s in the undo journal: %w", id, err)
 			if rerr := f.Restore(context.WithoutCancel(ctx), target, entry.Record); rerr != nil {
+				// The change is made and the old rights are not back. The
+				// first write of the entry is still in the journal, so the
+				// entry is marked and its undo restores from the record.
+				d.markNotRestored(id, entry)
 				d.forgetLast()
-				return apitypes.DoctorFixResult{}, errors.Join(werr, fmt.Errorf("the old state of the fix %s is not back: %w", id, rerr))
+				return apitypes.DoctorFixResult{}, &Error{Code: apitypes.CodeFixRefused, keepUndo: true, Message: fmt.Sprintf(
+					"Spork applied the fix %s, but could not write the undo journal after the change, and could not put the old access rights back. Run spork doctor --undo %s to put them back.", id, id)}
 			}
+			werr := fmt.Errorf("record the fix %s in the undo journal: %w", id, err)
 			d.rollBack(id, old, had)
 			d.forgetLast()
 			return apitypes.DoctorFixResult{}, werr
@@ -157,6 +169,16 @@ func (d *Doctor) Apply(ctx context.Context, id, token string) (apitypes.DoctorFi
 	}
 	d.forgetLast()
 	return apitypes.DoctorFixResult{Fix: f.wire(true), Previous: previous, Value: f.Proposed}, nil
+}
+
+// markNotRestored writes the entry of a fix with the mark that its old rights
+// are not known to be back. A failure to write is logged: the caller already
+// has the error that it returns, and the entry stays as it was.
+func (d *Doctor) markNotRestored(id string, entry journalEntry) {
+	entry.NotRestored = true
+	if err := d.journal.put(entry); err != nil {
+		d.log.Warn("the doctor cannot mark the undo journal after a failed change", "fix", id, "error", err)
+	}
 }
 
 // rollBack puts the journal entry of a fix back as it was before a call that
@@ -218,7 +240,10 @@ func (d *Doctor) Undo(ctx context.Context, id string) (apitypes.DoctorFixResult,
 	if err != nil {
 		return apitypes.DoctorFixResult{}, fmt.Errorf("read the value of the fix %s: %w", id, err)
 	}
-	if current != entry.Value {
+	// A marked entry was left by a change or a restore that did not finish, so
+	// the value is not the one that the fix set. Its record is still the way
+	// back, and the test of the value does not apply.
+	if !entry.NotRestored && current != entry.Value {
 		if err := d.journal.remove(id); err != nil {
 			d.log.Warn("the doctor cannot remove a fix from the undo journal", "fix", id, "error", err)
 		}
@@ -242,6 +267,10 @@ func (d *Doctor) Undo(ctx context.Context, id string) (apitypes.DoctorFixResult,
 		restoreTo = entry.Record
 	}
 	if err := f.Restore(ctx, entry.Target, restoreTo); err != nil {
+		// The restore did not finish: the entry stays, marked, so the next
+		// undo restores from the same record.
+		d.markNotRestored(id, entry)
+		d.forgetLast()
 		return apitypes.DoctorFixResult{}, fmt.Errorf("undo the fix %s: %w", id, err)
 	}
 	if err := d.journal.remove(id); err != nil {
