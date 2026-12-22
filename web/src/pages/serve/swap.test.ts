@@ -6,6 +6,7 @@ import {
   LoadAfterUnload,
   LoadCancelled,
   fleetIsBusy,
+  pause,
   phaseOf,
   replacedBy,
   runLoad,
@@ -22,8 +23,11 @@ function fleet(...instances: Instance[]): FleetResponse {
   return { instances } as unknown as FleetResponse;
 }
 
-// The steps of a load, with the reads in order. The last read repeats.
-function fakeSteps(reads: FleetResponse[], options: { stop?: () => Promise<unknown>; start?: () => Promise<Instance>; onWait?: () => void } = {}) {
+// The steps of a load, with the reads in order. The last read repeats. A read that is an Error fails.
+function fakeSteps(
+  reads: Array<FleetResponse | Error>,
+  options: { stop?: () => Promise<unknown>; start?: () => Promise<Instance>; onWait?: () => void; onRead?: () => void } = {},
+) {
   const calls: string[] = [];
   let next = 0;
   const steps: LoadSteps = {
@@ -31,6 +35,10 @@ function fakeSteps(reads: FleetResponse[], options: { stop?: () => Promise<unkno
       calls.push("read");
       const answer = reads[Math.min(next, reads.length - 1)];
       next += 1;
+      options.onRead?.();
+      if (answer instanceof Error) {
+        throw answer;
+      }
       return answer as FleetResponse;
     },
     stop: async (id) => {
@@ -41,12 +49,11 @@ function fakeSteps(reads: FleetResponse[], options: { stop?: () => Promise<unkno
       calls.push(`start ${body.model}`);
       return options.start === undefined ? instance("new", body.model, "queued") : options.start();
     },
+    // The same rule as the real wait: a signal that is aborted rejects at once.
     wait: async (_ms, signal) => {
       calls.push("wait");
       options.onWait?.();
-      if (signal.aborted) {
-        throw new Error("aborted");
-      }
+      await pause(0, signal);
     },
   };
   return { steps, calls };
@@ -133,6 +140,62 @@ describe("runLoad", () => {
     });
     await runLoad(input({ id: "old", name: "Prev" }), steps);
     expect(calls).toEqual(["read", "stop old", "read", "start next"]);
+  });
+
+  it("a cancel that comes during a read stops the run before any stop, while replies run", async () => {
+    const cancel = new AbortController();
+    const { steps, calls } = fakeSteps([fleet(instance("old", "prev", "ready", 1))], {
+      onRead: () => cancel.abort(),
+    });
+    await expect(runLoad(input({ id: "old", name: "Prev" }, cancel), steps)).rejects.toBeInstanceOf(LoadCancelled);
+    expect(calls).toEqual(["read"]);
+  });
+
+  it("a cancel that comes during a read is kept when the loaded model has ended", async () => {
+    const cancel = new AbortController();
+    const { steps, calls } = fakeSteps([fleet()], { onRead: () => cancel.abort() });
+    await expect(runLoad(input({ id: "old", name: "Prev" }, cancel), steps)).rejects.toBeInstanceOf(LoadCancelled);
+    expect(calls).toEqual(["read"]);
+  });
+
+  it("a read that fails before the stop fails the load, and sends nothing", async () => {
+    const { steps, calls } = fakeSteps([new Error("offline")]);
+    await expect(runLoad(input({ id: "old", name: "Prev" }), steps)).rejects.toThrow("offline");
+    expect(calls).toEqual(["read"]);
+  });
+
+  it("a read that fails after the stop is read again, and then the start goes out", async () => {
+    const { steps, calls } = fakeSteps([
+      fleet(instance("old", "prev", "ready", 0)),
+      new Error("offline"),
+      new Error("offline"),
+      fleet(instance("old", "prev", "stopped")),
+    ]);
+    await runLoad(input({ id: "old", name: "Prev" }), steps);
+    expect(calls.filter((call) => call.startsWith("start"))).toEqual(["start next"]);
+    expect(calls.filter((call) => call.startsWith("stop"))).toEqual(["stop old"]);
+  });
+
+  it("a read that keeps failing after the stop still sends the start", async () => {
+    const offline = new Error("offline");
+    const { steps, calls } = fakeSteps([fleet(instance("old", "prev", "ready", 0)), offline, offline, offline, offline]);
+    await runLoad(input({ id: "old", name: "Prev" }), steps);
+    expect(calls[calls.length - 1]).toBe("start next");
+  });
+
+  it("a stop that ends as stop_failed sends no start and gives the message of the daemon", async () => {
+    const stuck = { ...instance("old", "prev", "stopped"), failure: { code: "stop_failed", message: "The engine did not stop." } };
+    const { steps, calls } = fakeSteps([fleet(instance("old", "prev", "ready", 0)), fleet(stuck as Instance)]);
+    const failure = await runLoad(input({ id: "old", name: "Prev" }), steps).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(ApiError);
+    expect((failure as ApiError).message).toBe("The engine did not stop.");
+    expect(calls.some((call) => call.startsWith("start"))).toBe(false);
+  });
+
+  it("a cancel that is already aborted fails the wait at once", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    await expect(pause(10_000, controller.signal)).rejects.toBeInstanceOf(LoadCancelled);
   });
 });
 

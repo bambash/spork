@@ -574,7 +574,57 @@ describe("Models", () => {
     await renderModels(daemon);
     await user.click(within(await rowOf("Tern 9B")).getByRole("button", { name: "Load Tern 9B" }));
     const alert = await screen.findByRole("alert");
+    // The daemon's own reason is shown, not the wrapper of the swap.
+    expect(alert).toHaveTextContent("The engine refused a launch setting.");
     expect(alert).toHaveTextContent("Plover 3B was unloaded for this load.");
+  });
+
+  test("with the engines unread, a swap unloads nothing and says why", async () => {
+    const daemon = libraryDaemon();
+    daemon.endStops = true;
+    daemon.instances = [fakeInstance({ id: "i-other", model: plover.id, model_name: plover.name, state: "ready" })];
+    const hold = holding(daemon, (input, init) => new URL(input, "http://localhost").pathname === "/api/v1/engines" && (init.method ?? "GET") === "GET");
+    const user = userEvent.setup();
+    await renderModels(daemon, hold.fetch);
+    await user.click(within(await rowOf("Tern 9B")).getByRole("button", { name: "Load Tern 9B" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Spork cannot tell whether the engine of Tern 9B works. Nothing was unloaded.");
+    expect(daemon.stops).toEqual([]);
+    expect(daemon.starts).toEqual([]);
+  });
+
+  test("with the engines read failed, a swap unloads nothing", async () => {
+    const daemon = libraryDaemon();
+    daemon.endStops = true;
+    daemon.instances = [fakeInstance({ id: "i-other", model: plover.id, model_name: plover.name, state: "ready" })];
+    const fail: FetchOf = async (input, init) => {
+      if (new URL(input, "http://localhost").pathname === "/api/v1/engines" && (init.method ?? "GET") === "GET") {
+        return new Response(JSON.stringify({ error: { code: "internal", message: "The engines could not be read.", detail: {} } }), { status: 500, headers: { "Content-Type": "application/json" } });
+      }
+      return daemon.fetch(input, init);
+    };
+    const user = userEvent.setup();
+    await renderModels(daemon, fail);
+    await user.click(within(await rowOf("Tern 9B")).getByRole("button", { name: "Load Tern 9B" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Nothing was unloaded.");
+    expect(daemon.stops).toEqual([]);
+    expect(daemon.starts).toEqual([]);
+  });
+
+  test("a model that a pending load is about to load cannot be deleted", async () => {
+    const daemon = libraryDaemon();
+    daemon.endStops = true;
+    daemon.instances = [fakeInstance({ id: "i-other", model: plover.id, model_name: plover.name, state: "ready", in_flight: 1 })];
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    await user.click(within(await rowOf("Tern 9B")).getByRole("button", { name: "Load Tern 9B" }));
+    await user.click(within(await rowOf("Tern 9B")).getByRole("button", { name: "Actions for Tern 9B" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Delete Tern 9B?" });
+    expect(dialog).toHaveTextContent("This model is loading. Wait until the load ends.");
+    expect(within(dialog).queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Keep" }));
+    await user.click(screen.getByRole("button", { name: "Cancel the load of Tern 9B" }));
+    expect(daemon.deletes).toEqual([]);
   });
 
   test("the panel closes when its model leaves the list", async () => {

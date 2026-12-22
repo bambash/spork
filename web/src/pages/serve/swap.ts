@@ -14,6 +14,7 @@ import { useApiClient } from "../../api/provider";
 import { queryKeys } from "../../api/queries";
 import {
   CodeInstanceNotFound,
+  FailureStopFailed,
   InstanceLoading,
   InstanceQueued,
   InstanceReady,
@@ -72,10 +73,13 @@ export interface LoadSteps {
 // The states in which an instance holds the engine.
 const HOLDS: readonly string[] = [InstanceQueued, InstanceStarting, InstanceLoading, InstanceReady, InstanceStopping];
 
+/** The reads of the fleet that a run makes again after a failed read, once the stop was sent. */
+export const SWAP_READ_RETRIES = 3;
+
 /**
  * Runs one load. It waits until the replaced model has no reply in flight,
  * stops it once, then starts the new model. A cancel before the stop sends
- * nothing. After the stop the start still goes out.
+ * nothing. After the stop the start still goes out, even when a read fails.
  */
 export async function runLoad(input: LoadInput, steps: LoadSteps): Promise<Instance> {
   const body = input.options === undefined ? { model: input.model } : { model: input.model, options: input.options };
@@ -86,16 +90,40 @@ export async function runLoad(input: LoadInput, steps: LoadSteps): Promise<Insta
   // After the stop the cancel no longer counts: the load goes on once the unload has ended.
   const afterStop = new AbortController().signal;
   let stopped = false;
+  let failedReads = 0;
   for (;;) {
-    const fleet = await steps.readFleet();
+    let fleet: FleetResponse;
+    try {
+      fleet = await steps.readFleet();
+    } catch (error) {
+      if (!stopped) {
+        if (input.cancel.signal.aborted) {
+          throw new LoadCancelled();
+        }
+        throw error;
+      }
+      // The unload was sent: a read that fails is read again, and then the start goes on.
+      failedReads += 1;
+      if (failedReads > SWAP_READ_RETRIES) {
+        break;
+      }
+      await steps.wait(SWAP_POLL_MS, afterStop);
+      continue;
+    }
+    failedReads = 0;
+    // A cancel that came during the read counts too, before the instance is looked at.
+    if (!stopped && input.cancel.signal.aborted) {
+      throw new LoadCancelled();
+    }
     const current = fleet.instances.find((instance) => instance.id === replaced.id);
     if (current === undefined || !HOLDS.includes(current.state)) {
+      if (current !== undefined && stopped && current.failure?.code === FailureStopFailed) {
+        // The engine did not stop: the daemon refuses a start, and nothing was unloaded.
+        throw new ApiError(409, FailureStopFailed, current.failure.message, {});
+      }
       break;
     }
     if (!stopped && current.state === InstanceReady && current.in_flight === 0) {
-      if (input.cancel.signal.aborted) {
-        throw new LoadCancelled();
-      }
       stopped = true;
       try {
         await steps.stop(current.id);
@@ -181,19 +209,30 @@ function stepsOf(client: ReturnType<typeof useApiClient>, queryClient: QueryClie
       }),
     stop: (id) => client.request<Instance>("DELETE", `/fleet/instances/${encodeURIComponent(id)}`),
     start: (body) => client.request<Instance>("POST", "/fleet/instances", { body }),
-    wait: (ms, signal) =>
-      new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(() => {
-          signal.removeEventListener("abort", onAbort);
-          resolve();
-        }, ms);
-        const onAbort = (): void => {
-          clearTimeout(timer);
-          reject(new LoadCancelled());
-        };
-        signal.addEventListener("abort", onAbort, { once: true });
-      }),
+    wait: pause,
   };
+}
+
+/**
+ * Waits for the time, or rejects at once with LoadCancelled when the signal
+ * is aborted, also when it was aborted before the call.
+ */
+export function pause(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new LoadCancelled());
+      return;
+    }
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      reject(new LoadCancelled());
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 /** The load of a row: one mutation, shared by every row, that outlives the page that started it. */
@@ -225,7 +264,8 @@ export function useModelLoad(): ModelLoad {
     last !== undefined && last.status === "error" && last.submittedAt !== dismissedAt && !(last.error instanceof LoadCancelled)
       ? {
           model: last.variables.model,
-          error: last.error,
+          // The cause is the answer of the daemon: its message and its advice are what the page shows.
+          error: last.error instanceof LoadAfterUnload ? last.error.cause : last.error,
           unloaded: last.error instanceof LoadAfterUnload ? last.error.unloaded : null,
           sentOptions: last.variables.options !== undefined,
         }

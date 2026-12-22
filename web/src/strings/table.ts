@@ -1569,6 +1569,8 @@ export const table = {
   "models.load.locked": "Another model is loading or unloading. Wait until it ends.",
   "models.load.keepOpen": "Keep this window open until the load starts.",
   "models.load.engineDown": "The engine of {model} does not work. Nothing was unloaded.",
+  "models.load.engineUnknown": "Spork cannot tell whether the engine of {model} works. Nothing was unloaded.",
+  "models.delete.loading": "This model is loading. Wait until the load ends.",
   "models.load.unloadedFirst": "{model} was unloaded for this load.",
   "models.unload.title": "Unload {model}?",
   "models.unload.body.one": "It answers 1 request now. An unload cuts the reply.",

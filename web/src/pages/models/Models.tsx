@@ -145,7 +145,7 @@ export function Models() {
   /** The model that a load of this page started: its notice says that it loads. */
   const [started, setStarted] = useState<string | null>(null);
   /** The model whose load stopped because its engine does not work while another model is loaded, or null. */
-  const [engineDown, setEngineDown] = useState<string | null>(null);
+  const [engineNotice, setEngineNotice] = useState<{ readonly key: "models.load.engineDown" | "models.load.engineUnknown"; readonly model: string } | null>(null);
   /** The model whose delete dialog is open. */
   const [deleting, setDeleting] = useState<Model | null>(null);
   // The page runs the delete, not the dialog: a dialog that closes while the
@@ -264,18 +264,26 @@ export function Models() {
     if (load.pending !== null) {
       return;
     }
-    // A swap needs an engine that works for the new model. Otherwise nothing is unloaded: the panel shows why.
-    const workingEngine = (engines.data?.engines ?? []).some(
-      (entry) => entry.id === model.engine && entry.state === EngineStateWorking,
-    );
-    if (engines.data !== undefined && !workingEngine && replacedBy(instances, model.id) !== null) {
-      setEngineDown(model.name);
-      setPanel({ id: model.id, view: "settings" });
-      return;
+    // A swap unloads the loaded model, so it needs an engine that is known to work for the new model.
+    // While the engines are unread, or their read failed, nothing is unloaded.
+    if (replacedBy(instances, model.id) !== null) {
+      const working = (engines.data?.engines ?? []).some(
+        (entry) => entry.id === model.engine && entry.state === EngineStateWorking,
+      );
+      if (engines.data === undefined) {
+        setEngineNotice({ key: "models.load.engineUnknown", model: model.name });
+        setPanel({ id: model.id, view: "settings" });
+        return;
+      }
+      if (!working) {
+        setEngineNotice({ key: "models.load.engineDown", model: model.name });
+        setPanel({ id: model.id, view: "settings" });
+        return;
+      }
     }
     unload.reset();
     setStarted(null);
-    setEngineDown(null);
+    setEngineNotice(null);
     // A load that starts from the panel closes it. The focus goes to the row of the model first.
     if (openId === model.id) {
       focusRow(model.id);
@@ -347,6 +355,10 @@ export function Models() {
 
   /** Why a model cannot be deleted now, for its dialog: loaded, or outside the main folder. Null when it can. */
   const blockedOf = (model: Model): string | null => {
+    // A model that a load is about to load has no instance yet: deleting it would make the load fail.
+    if (load.pending?.model === model.id) {
+      return t("models.delete.loading");
+    }
     if (isLoaded(instances, model.id)) {
       return t("models.delete.unloadFirst");
     }
@@ -491,13 +503,13 @@ export function Models() {
         {started !== null ? (
           <Notice kind="success" live title={t("models.loadStarted", { model: started })} onDismiss={() => setStarted(null)} />
         ) : null}
-        {engineDown !== null ? (
+        {engineNotice !== null ? (
           <Notice
             kind="caution"
             live
-            title={t("models.load.engineDown", { model: engineDown })}
+            title={t(engineNotice.key, { model: engineNotice.model })}
             actions={<Link href="/engines">{t("action.openEngines")}</Link>}
-            onDismiss={() => setEngineDown(null)}
+            onDismiss={() => setEngineNotice(null)}
           />
         ) : null}
         {failedNotice}
