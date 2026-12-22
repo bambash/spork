@@ -54,11 +54,16 @@ func systemRights() accessRights {
 				return false, err
 			}
 			defer f.Close()
-			mode, _, err := fdMode{f: f}.stat()
+			info, err := f.Stat()
 			if err != nil {
 				return false, err
 			}
-			return mode == 0o600, nil
+			st, ok := info.Sys().(*syscall.Stat_t)
+			if !ok {
+				// Without the owner the rights cannot be proven.
+				return false, nil
+			}
+			return info.Mode().Perm() == 0o600 && int(st.Uid) == os.Geteuid(), nil
 		},
 		common: func(a, b string) (string, bool) {
 			ra, err := parseModeRecord(a)
@@ -75,6 +80,9 @@ func systemRights() accessRights {
 			}
 			return both.text(), true
 		},
+		// No flag of a volume says whether it keeps modes. Apply reads the
+		// mode of a new file back before it creates the key.
+		volume: func(string) (volumeRights, error) { return rightsUnproven, nil },
 	}
 }
 

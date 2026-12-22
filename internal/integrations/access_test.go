@@ -37,8 +37,13 @@ type fakeRights struct {
 	recordErr  error
 	ownerErr   error
 	restoreErr error
-	restores   []string
-	contents   [][]byte
+	// volumeErr makes the fact of the volume unknown.
+	volumeErr error
+	// looseCopies makes a new copy of the settings file not owner only, so
+	// the proof of Apply fails.
+	looseCopies bool
+	restores    []string
+	contents    [][]byte
 }
 
 // fakePrefix marks the records of fakeRights.
@@ -97,9 +102,26 @@ func (f *fakeRights) rights() accessRights {
 			}
 			return fakePrefix + w, nil
 		},
+		volume: func(path string) (volumeRights, error) {
+			switch {
+			case f.volumeErr != nil:
+				return rightsUnproven, f.volumeErr
+			case f.noRights:
+				return rightsAbsent, nil
+			}
+			return rightsKept, nil
+		},
 		ownerOnly: func(path string) (bool, error) {
 			if f.ownerErr != nil {
 				return false, f.ownerErr
+			}
+			if f.noRights {
+				return false, nil
+			}
+			// Spork writes each copy owner only, so the fake gives a copy the
+			// rights of a write, unless the test makes copies loose.
+			if strings.Contains(filepath.Base(path), ".spork-backup-") {
+				return !f.looseCopies, nil
 			}
 			return f.observe(path) == fakeOwner, nil
 		},
@@ -493,8 +515,9 @@ func TestUndoGivesNoMoreThanTheFileHas(t *testing.T) {
 		{name: "rights that cannot be read", now: fakeOwner, unreadable: true, note: rightsNotKnown},
 		{name: "the volume keeps no rights", now: "other", noRights: true, note: rightsNotKnown},
 		// The rights of the file cannot be compared, so a missing check of the
-		// error would give the first record and fail this row.
-		{name: "owner only cannot be checked", now: "other", ownerErr: true, note: rightsClosed},
+		// error would give the first record and fail this row. Nothing proves
+		// the claim of owner only here.
+		{name: "owner only cannot be checked", now: "other", ownerErr: true, note: rightsNotKnown},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -598,6 +621,9 @@ func TestLostAccessRightsGiveANote(t *testing.T) {
 			t.Fatal(err)
 		}
 		writeFile(t, path, piSample)
+		// The fake sees the write of Apply as a change: the file is owner
+		// only after it, so the note can be proven.
+		f.set(path, "open")
 		f.recordErr = errors.New("the rights cannot be read")
 		p, err := e.svc.Preview(ctx, "pi")
 		if err != nil {
