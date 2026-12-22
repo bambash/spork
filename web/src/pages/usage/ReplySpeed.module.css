@@ -1,0 +1,9 @@
+/* A reply speed is two boxes: the number and the unit. Each keeps its own
+   words on one line, so a line may break only at the space between them. */
+.amount {
+  white-space: nowrap;
+}
+
+.unit {
+  white-space: nowrap;
+}
