@@ -6,6 +6,7 @@ import { queryKeys } from "../api/queries";
 import {
   NotifyChangeDismissed,
   NotifyChangeRaised,
+  NotifyChangeReloaded,
   NotifyChangeResolved,
   NotifyKindSporkUpdate,
   TopicNotification,
@@ -125,9 +126,11 @@ export function NotificationsProvider({ children }: { readonly children: ReactNo
       return;
     }
     // The meta names the newer release of Spork, so a notice of one that comes, or any notice that leaves, reads it again.
+    // A reload can bring in such a notice too, so it reads the meta again.
     if (
       (change.change === NotifyChangeRaised && change.entry?.kind === NotifyKindSporkUpdate) ||
-      change.change === NotifyChangeResolved
+      change.change === NotifyChangeResolved ||
+      change.change === NotifyChangeReloaded
     ) {
       void queryClient.invalidateQueries({ queryKey: queryKeys.meta });
     }
