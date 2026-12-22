@@ -3,9 +3,11 @@
   position: relative;
 }
 
-/* The field wrapper takes the width of the window, not of the longest name in the row. */
+/* The field wrapper takes the width of the window, not of the longest name in the row. Its label is
+   hidden, and the gap of the label row would put the box 6 px below the panel's space. */
 .field {
   grid-template-columns: minmax(0, 1fr);
+  gap: 0;
 }
 
 /* The settings button keeps the left edge. Its auto margin takes the free
@@ -14,6 +16,12 @@
   position: relative;
   flex: none;
   margin-right: auto;
+}
+
+/* The pressed look of a quiet button, for the open panel. The class repeats the selector so that the
+   hover tint of the button does not win over it. */
+.settings.settings[aria-expanded="true"] {
+  background: var(--press);
 }
 
 /* Under 40rem the button shows its icon only. The name stays for a screen reader. */

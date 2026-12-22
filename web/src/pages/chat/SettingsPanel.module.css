@@ -8,9 +8,11 @@
   padding: var(--space-3);
 }
 
+/* Each field keeps its own height. An error under one field then moves nothing beside it. */
 .pair {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
   gap: var(--space-3);
 }
 
