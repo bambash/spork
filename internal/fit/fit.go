@@ -37,6 +37,9 @@ type Model struct {
 	// ContextTokens is the context length that the model states. 0 is unknown.
 	ContextTokens int64
 	Geometry      Geometry
+	// GPUOnlyBytes is the least size of the weights that the engine always
+	// keeps in the GPU memory. 0 is unknown.
+	GPUOnlyBytes int64
 }
 
 // Geometry holds the cache shape of a model. A field that is 0 is unknown.
@@ -106,6 +109,9 @@ type Settings struct {
 	// not count. A non-empty list adds ReasonSettingNotModeled, and a label of
 	// fits or streams_from_disk becomes tight. No sum changes.
 	Unmodeled []string
+	// DrafterChanged says that a setting turns Basalt's drafter off or picks
+	// another one, so Model.GPUOnlyBytes does not apply.
+	DrafterChanged bool
 }
 
 // System names the system whose memory rules a machine follows.
@@ -135,6 +141,9 @@ type Machine struct {
 	// System says which memory rules apply. On Linux a nil commit limit means
 	// that the system enforces none.
 	System System
+	// DedicatedGPU says that the GPU has memory of its own. False also means
+	// not known.
+	DedicatedGPU bool
 }
 
 // EnginePlan is the memory plan that an engine gives for a load. It is used
@@ -277,6 +286,9 @@ const (
 	// ReasonSettingNotModeled: a launch setting holds memory that the fit model
 	// does not count, so the label is at most tight.
 	ReasonSettingNotModeled Reason = "setting_not_modeled"
+	// ReasonWeightsGPUOnly: the weights that Basalt keeps in the GPU memory are
+	// larger than the whole GPU memory, so the load fails at any context (D1459).
+	ReasonWeightsGPUOnly Reason = "weights_gpu_only"
 )
 
 // PlanUse says whether the engine's plan changed the verdict.

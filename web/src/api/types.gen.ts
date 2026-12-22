@@ -752,6 +752,12 @@ export interface CatalogMemory {
    */
   latent_dim: number /* int64 */;
   /**
+   * GPUOnlyBytes is the least size of the weights that the engine always
+   * keeps in the GPU memory, with its default settings. It is 0 when it is
+   * not known. The fit check then assumes that a part can stay in RAM.
+   */
+  gpu_only_bytes: number /* int64 */;
+  /**
    * Provenance is the source of the facts.
    */
   provenance: CatalogProvenance;
@@ -3479,6 +3485,11 @@ export const FitReasonPageFileBelowShare: FitReason = "page_file_below_share";
  */
 export const FitReasonSettingNotModeled: FitReason = "setting_not_modeled";
 /**
+ * FitReasonWeightsGPUOnly: the weights that the engine keeps in the GPU
+ * memory are larger than it.
+ */
+export const FitReasonWeightsGPUOnly: FitReason = "weights_gpu_only";
+/**
  * FitPlanUse says whether the engine's own plan changed a verdict.
  */
 export type FitPlanUse = string;
@@ -3730,6 +3741,10 @@ export const FitNextStepOpenDoctor: FitNextStep = "open_doctor";
  * The codes of FitNextStep.
  */
 export const FitNextStepExpectSlower: FitNextStep = "expect_slower";
+/**
+ * The codes of FitNextStep.
+ */
+export const FitNextStepChooseModel: FitNextStep = "choose_model";
 
 //////////
 // source: fleet.go

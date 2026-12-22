@@ -79,6 +79,10 @@ func (st *evalState) placeBasalt() placement {
 	default:
 		w = st.fitIn(TermWeightsGPU, st.size, st.sizeKnown, st.gpuCap, st.gpuCapOK, []Term{kv, oh})
 	}
+	if need, ok := st.gpuOnlyWeights(); ok {
+		st.reasons.add(ReasonWeightsGPUOnly)
+		w = known(TermWeightsGPU, need, SourceEngine, "")
+	}
 
 	tier, placed := st.basaltTier(w)
 	ramLocked := []Term{tier}
@@ -114,6 +118,21 @@ func (st *evalState) placeBasalt() placement {
 		p.streamed = nonNegBytes(rest)
 	}
 	return p
+}
+
+// gpuOnlyWeights returns the weights that Basalt must keep in the GPU memory,
+// when they are larger than the whole GPU memory. The load then fails at any
+// context. It returns false when the machine shares its memory, when a fact is
+// not known, with a plan, and when a setting changes the drafter (D1459).
+func (st *evalState) gpuOnlyWeights() (int64, bool) {
+	need := st.in.Model.GPUOnlyBytes
+	switch {
+	case !st.m.DedicatedGPU, st.plan != nil, st.s.DrafterChanged:
+		return 0, false
+	case need <= 0, !st.sizeKnown || need > st.size, !st.gpuCapOK || need <= st.gpuCap:
+		return 0, false
+	}
+	return need, true
 }
 
 // basaltHostWeightsMiB is the part of the weights that Basalt placed in RAM

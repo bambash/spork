@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "version": 3,
+  "version": 4,
   "families": [
     {
       "id": "qwen4-35b-a3b",
@@ -102,7 +102,8 @@
           "memory": {
             "context_tokens": 1048576, "layers": 52, "kv_layers": 52, "kv_heads": 2,
             "key_dim": 128, "value_dim": 128, "latent_dim": 0,
-            "provenance": { "field_note": "", "source": "Metadata of the pack at the pinned revision" }
+            "gpu_only_bytes": 17541002328,
+            "provenance": { "field_note": "", "source": "Metadata and tensor table of the pack at the pinned revision; Basalt v0.10.0 model list" }
           },
           "measurements": [],
           "note": "",

@@ -78,6 +78,17 @@ func shownOf(v fit.Verdict, ctxs []fit.ContextFit, eng fit.Engine, launch fitLau
 		out.NextStep = &step
 		return out
 	}
+	if hasFitReason(v.Reasons, fit.ReasonWeightsGPUOnly) {
+		// The weights alone do not fit the GPU memory, at any context. No other
+		// limit or step applies, so the page names the one that helps.
+		limit := apitypes.FitLimitCode(fit.LimitGPUMemory)
+		reason := apitypes.FitReason(fit.ReasonWeightsGPUOnly)
+		step := apitypes.FitNextStepChooseModel
+		out.Limit = &limit
+		out.Reason = &reason
+		out.NextStep = &step
+		return out
+	}
 	if l, ok := bindingLimit(v); ok {
 		code := apitypes.FitLimitCode(l.Code)
 		out.Limit = &code
