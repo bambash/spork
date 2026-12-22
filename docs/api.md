@@ -148,7 +148,7 @@ Anthropic paths:
 | `no_model_running` | 503 | No model is loaded. |
 | `model_loading` | 503 | The model is still loading. |
 | `model_busy` | 503 | A swap of the model is about to happen, another load has the place, or the loaded model still answers another request. |
-| `model_load_failed` | 503 | The load on demand failed, a model conversion runs, or the loaded model is pinned. The error adds `failure_class`, `failure_code`, and `failed_at` when Spork can name the failure. A refusal for a pin adds none of them. The class `prep_running` means that a model conversion runs. The class `model_not_supported` means that the engine does not know the architecture of the model. |
+| `model_load_failed` | 503 | The load on demand failed, a model conversion runs, or the loaded model is pinned. The error adds `failure_class`, `failure_code`, and `failed_at` when Spork can name the failure. The class `model_pinned` means that the loaded model is pinned; it has no `failed_at`. The class `prep_running` means that a model conversion runs. The class `model_not_supported` means that the engine does not know the architecture of the model. |
 | `gateway_stopping` | 503 | Spork is stopping. |
 | `gateway_busy` | 503 | The request bodies in flight leave no room within 256 MiB. A body larger than 1 MiB can use only 224 MiB of it. Send the request again after the time in `Retry-After`. |
 
@@ -161,6 +161,9 @@ a conversion ends, and a conversion can run for an hour.
 
 `model_load_failed` with the class `model_not_supported` carries no `Retry-After`. The engine does
 not know the architecture of the model, so the same answer comes until the engine is updated.
+
+`model_load_failed` with the class `model_pinned` carries no `Retry-After`. The same answer comes until
+a person unpins or unloads the loaded model.
 
 ## The control API
 
