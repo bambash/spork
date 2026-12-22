@@ -20,7 +20,8 @@ import (
 // storeStateNames are the files of the state folder that the stores of Spork
 // read and write whole. The packages that own them are above this one in the
 // dependency rules, so this package keeps a copy of each name. The comment on
-// each name is the constant that holds it in its package.
+// each name is the constant that holds it in its package. A test compares the
+// names with the source of the packages.
 var storeStateNames = []string{
 	"prep.json",                 // internal/prep
 	"engines.json",              // internal/enginemgr, FileName

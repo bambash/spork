@@ -231,7 +231,9 @@ last-use files, which are replaced.
 The notifications, the usage of each day and the last use of each model and key follow the same
 rule. A held file is read again at the next use, without a wait. A usage day that is not read keeps
 its counts in memory until the file can be read. The Doctor check `stores-readable` reads these files,
-and the usage days too, and names each one that cannot be read.
+and the usage days too. It names up to 20 files that cannot be read, and it counts the rest.
+
+A stop writes the last uses of the API keys that still wait in memory, after the gateway has stopped. It tries a held file for about one second. When the file still cannot be read, it stays as it is, and those uses are lost. A clear of the usage history also deletes a day that was not read, because the person asked for it. A day that another program holds can stay, and the clear then answers an error.
 
 The download list is read again every 2 seconds while it cannot be read. Until then each download route and the delete of a model answer `state_unreadable`.
 
@@ -409,7 +411,7 @@ reads a good state file. When the file cannot be moved, the daemon does not star
   `lagged` with the number of events it missed.
 - The notifications of the workbench are under `/api/v1/notifications`: the list, read and
   dismiss, for one or all. Every change of the list sends the topic `notification`. A new
-  notification carries itself, so an open page shows it at once. A session of the network
+  notification carries itself, so an open page shows it at once. After a time when the file could not be read, the change `reloaded` tells a page to read the list again. A session of the network
   may read and dismiss notifications.
 - The conversations that a client saves are under `/api/v1/chats`. A client saves them through
   these routes. The daemon never reads the chat stream to do it. A PUT carries the revision that it read, and

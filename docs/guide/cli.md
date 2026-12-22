@@ -23,7 +23,7 @@ The commands, in the order that `spork --help` lists them:
 | `spork help [command]` | Print the help of a command. |
 | `spork keys` | List, create, and revoke the API keys of the gateway. The `keys` commands work whether Spork runs or not. |
 | `spork keys create NAME [--scope SCOPE]` | Create an API key and print its value once. |
-| `spork keys list` | List the API keys: ID, name, scope, creation time, and last use. |
+| `spork keys list` | List the API keys: ID, name, scope, creation time, and last use. If Spork cannot read `state\keys-used.json`, it prints a warning, and the last use shows `never`. |
 | `spork keys revoke ID` | Revoke an API key. Requests with it are refused at once. |
 | `spork launch TOOL [--model MODEL] [-- ARGS...]` | Start a coding agent with the model that Spork serves. `TOOL` is `claude-code`, `codex`, `opencode`, `pi`, `openclaw`, or `hermes`. |
 | `spork load MODEL [--pin] [--no-wait] [--json] [--replace] [--replace-pinned]` | Load a model and wait until Spork serves it. `--pin` keeps the model loaded. `--no-wait` returns at once. `--replace` unloads the loaded model first, after its replies end. `--replace-pinned` does the same for a pinned model. |

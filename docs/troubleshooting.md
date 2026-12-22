@@ -327,6 +327,8 @@ While `state\downloads.json` cannot be read, the downloads wait and a model cann
 3. Check that your account can read the file.
 4. Run `spork doctor --check stores-readable`. The finding names up to 20 files that cannot be read, and it counts the rest. The check also reads `run\admin.token` and `run\password.json`, and it shows no content of either.
 
+While Spork cannot read a day of the usage history, a view that includes the day shows this error. **Clear usage** deletes that day too. If another program holds the file, the day can stay, and the page says that the history was not cleared.
+
 While `run\password.json` cannot be read, a workbench on another device, a sign-in with the
 password, and a login code from another device get this code. No session ends. The workbench on
 the machine that runs Spork still works.
