@@ -18,6 +18,11 @@
   gap: var(--space-6);
 }
 
+/* The list in the drawer keeps the inset of the drawer's title, so no row touches the edge. */
+.drawerList {
+  padding-inline: var(--space-5) var(--space-4);
+}
+
 /* The list scrolls in its own box. The negative margin is the one of the
    conversation: without it the list makes an empty page higher than the window. */
 .side {

@@ -366,7 +366,8 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
             </Button>
           </PageActions>
           <Dialog open={drawerOpen} onClose={() => setDrawerOpen(false)} title={t("chat.list.label")} variant="drawer">
-            {panel}
+            {/* The drawer body has no side inset, so the list takes the inset of the drawer's title. */}
+            <div className={styles.drawerList}>{panel}</div>
           </Dialog>
         </>
       ) : null}
