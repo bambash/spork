@@ -157,12 +157,15 @@ so it did not stop it. The process can still hold GPU memory.
 
 **What to do.**
 
-1. Find the process ID and the program name in the message. The **Models** page shows the
-   message, and so does `spork ps`.
-2. Check that the process is the engine. For Basalt on Linux, the program name is `python`.
+1. Find the process ID and the program name in the message. `spork ps` shows the message. The
+   **Models** page shows it while no other model is loaded.
+2. Check that the process is the engine:
+   - On Linux, run `ps -o args= -p PID`, where `PID` is the process ID. For Basalt on Linux,
+     the output contains `serve.server`.
+   - On Windows, open the **Details** tab of Task Manager, and read the **Command line**
+     column for the process ID.
 3. End the process:
-   - On Windows, open the **Details** tab of Task Manager, select the process ID, and select
-     **End task**.
+   - On Windows, select the process ID in the **Details** tab, and select **End task**.
    - On Linux, run `kill PID`, where `PID` is the process ID.
 
 The message goes away when the process ends. You can load another model before that, when

@@ -128,8 +128,8 @@ func (m *Manager) takeOver(in *instance) bool {
 		m.endRestored(in, "its model was not ready when the daemon before this one stopped")
 		return false
 	case in.program == "":
-		// An earlier version of Spork did not save the program. The process
-		// ID and the creation time prove the process, as they did then.
+		// An earlier version of Spork did not save the program. endRestored
+		// stops the process only when the record proves it (stampProves).
 		m.endRestored(in, "an earlier version of Spork started it")
 		return false
 	}
@@ -276,7 +276,7 @@ func printable(name string) string {
 	}, name)
 }
 
-// leftMessage returns the message of a failed instance whose engine processes
+// leftMessage returns the message of a stopped instance whose engine processes
 // the fleet left running. goos is the system of the daemon, and why says why
 // the fleet does not take them over. It names at most maxLeftNamed processes,
 // and the command ends the process IDs of those only.
@@ -326,9 +326,16 @@ func isLeft(in *instance) bool {
 }
 
 // leaveRestored marks a record of the state file as stopped and leaves its
-// processes alone: nothing proves that they are the engine of the record. The
-// code is left_running and the message names the processes that still run,
-// when there are any. The files of the record go, because they can hold a key.
+// processes alone. Usually nothing proves that they are the engine of the
+// record. One case does prove them: the process table cannot be read
+// (leftUnchecked), and the saved boot ID equals the one of now. The record then
+// keeps that boot ID, and the fleet still signals nothing, because the isLeft
+// case comes first in restore. A left record never gets a signal, also when
+// its boot ID is equal.
+//
+// The code is left_running and the message names the processes that still
+// run, when there are any. The files of the record go, because they can hold a
+// key.
 //
 // The failure of an earlier stop keeps its log lines, and its code goes to the
 // log. A process that Spork leaves running is never named as the record's

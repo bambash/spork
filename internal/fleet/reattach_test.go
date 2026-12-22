@@ -876,6 +876,28 @@ func TestALeftRecordIsReadAgain(t *testing.T) {
 	}
 }
 
+// A left record with an equal boot ID and a live process gets no stop, also
+// when the record carries an unconfirmed stop. Such a record would reach
+// confirmRestored, and its boot ID would prove the process there, if the case
+// of a left record did not come first in restore.
+func TestALeftRecordWithAnUnconfirmedStopIsNeverStopped(t *testing.T) {
+	layout := newLayout(t)
+	record := leftRecord(t, layout, "boot-a")
+	record.StopUnconfirmed = true
+	writeState(t, layout, record)
+	h := newHarnessIn(t, layout, onBoot("boot-a"), adoptIDs(firstEngine))
+	wantFailure(t, h.get(record.Instance.ID), apitypes.FailureLeftRunning, engine.ExitUnknown)
+	if n := len(h.procs.stops()); n != 0 {
+		t.Errorf("%d stops, want none", n)
+	}
+	if !h.procs.Alive(firstEngine) {
+		t.Error("the left process ended")
+	}
+	if h.savedState().Instances[0].StopUnconfirmed {
+		t.Error("the state file keeps the unconfirmed stop of a left record")
+	}
+}
+
 // A take-over without a boot ID saves the boot ID of now at once, so that the
 // next daemon has the proof. With no recorded child, the file changes too.
 func TestATakeOverWithoutABootIDSavesTheOneOfNow(t *testing.T) {

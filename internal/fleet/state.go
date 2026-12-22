@@ -218,9 +218,15 @@ func (m *Manager) restore() error {
 		seen[saved.Instance.ID] = true
 		in := m.restored(saved)
 		switch {
+		// This case must stay the first. A left record never gets a signal,
+		// also when its boot ID is equal to the one of now and so proves its
+		// processes. The cases below can stop a record that they find active.
 		case isLeft(in):
+			// A flag of an unconfirmed stop is cleared here, and the file must
+			// lose it too.
+			flagged := in.stopErr != nil
 			m.recheckLeft(in)
-			changed = changed || !isLeft(in)
+			changed = changed || !isLeft(in) || flagged
 		case (isActive(in.snap.State) || in.stopErr != nil) && m.fromEarlierBoot(in):
 			m.endedBeforeBoot(in)
 			changed = true
