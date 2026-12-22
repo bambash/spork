@@ -43,10 +43,12 @@ const (
 // the port. The key travels in a file that only the user can read, and the
 // server reads its first line.
 //
-// The stop rule asks the launcher to end with a break event to its process
-// group, waits the grace time for the server and the engine to unload, and
-// then ends the tree. The launcher holds its children in a job that ends them
-// when it ends, so no process other than the launcher needs a stop.
+// The stop rule asks the first process to end, waits the grace time for the
+// server and the engine to unload, and then ends the tree. On Windows the
+// request is a break event to its process group, and the launcher holds its
+// children in a job that ends them when it ends. On Linux no such job exists,
+// and the request is a terminate signal to the process group of the first
+// process. The stop then ends the tree that still runs.
 //
 // Basalt keeps the log of each engine process in a folder of the user's
 // cache, named by a hash of the pack. The plan has no place for that folder.

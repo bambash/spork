@@ -393,6 +393,7 @@ func TestOnlyAFailureThatRepeatsMarksTheModel(t *testing.T) {
 		{apitypes.FailureStopFailed, engine.ExitUnknown, false},
 		{apitypes.FailureDaemonRestarted, engine.ExitUnknown, false},
 		{apitypes.FailureEndedWhileAway, engine.ExitUnknown, false},
+		{apitypes.FailureLeftRunning, engine.ExitUnknown, false},
 	}
 	for _, tt := range tests {
 		if got := marksLoad(&apitypes.InstanceFailure{Code: tt.code, Class: string(tt.class)}); got != tt.want {

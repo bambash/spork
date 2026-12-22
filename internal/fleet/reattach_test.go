@@ -5,11 +5,13 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/config"
 	"github.com/bambash/spork/internal/engine"
 	"github.com/bambash/spork/internal/proc"
 )
@@ -186,8 +188,8 @@ func TestARestartLeavesAloneAProcessItCannotProve(t *testing.T) {
 			asked := first.procs.questions()
 
 			second := first.restart(onBoot(tc.boot))
-			failure := wantFailure(t, second.get(ready.ID), apitypes.FailureEndedWhileAway, engine.ExitUnknown)
-			for _, want := range []string{"left", "GPU memory"} {
+			failure := wantFailure(t, second.get(ready.ID), apitypes.FailureLeftRunning, engine.ExitUnknown)
+			for _, want := range []string{"left the process", "40001", "GPU memory"} {
 				if !strings.Contains(failure.Message, want) {
 					t.Errorf("message = %q, want it to say that Spork left the process running, with %q", failure.Message, want)
 				}
@@ -257,8 +259,8 @@ func TestAnotherProgramIsLeftAloneWithoutABootProof(t *testing.T) {
 			asked := first.procs.questions()
 
 			second := first.restart(onBoot(tc.now))
-			failure := wantFailure(t, second.get(ready.ID), apitypes.FailureEndedWhileAway, engine.ExitUnknown)
-			for _, want := range []string{"left it running", "GPU memory"} {
+			failure := wantFailure(t, second.get(ready.ID), apitypes.FailureLeftRunning, engine.ExitUnknown)
+			for _, want := range []string{"left the process", "GPU memory"} {
 				if !strings.Contains(failure.Message, want) {
 					t.Errorf("message = %q, want it to say that Spork left the process running, with %q", failure.Message, want)
 				}
@@ -539,5 +541,607 @@ func TestThePromptProgressFlagSurvivesARestart(t *testing.T) {
 	second := first.restart()
 	if got := second.get(ready.ID); got.State != apitypes.InstanceReady || !got.ReportsPromptProgress {
 		t.Errorf("after the restart: state %s, reports the prompt %v; want ready and true", got.State, got.ReportsPromptProgress)
+	}
+}
+
+// runsAs makes the process id of the table of a new fleet, under the program
+// name name.
+func runsAs(id proc.Identity, name string) func(*Deps) {
+	return func(d *Deps) {
+		p := d.Procs.(*fakeProcs)
+		p.adopt(id)
+		p.rename(id, name)
+	}
+}
+
+// leftLoading returns the record of an engine that was loading when an
+// earlier daemon stopped. Without a saved boot ID, a daemon with a boot ID
+// cannot prove it, so the fleet leaves it running.
+func leftLoading(t *testing.T, layout config.Layout) savedInstance {
+	t.Helper()
+	record := savedRecord(t, layout, "i-aaaaaaaa", apitypes.InstanceLoading, firstEngine.PID)
+	record.Process = firstEngine
+	record.Program = "fake-engine"
+	return record
+}
+
+// leftRecord returns the record of a process that an earlier daemon had left
+// running: a stopped instance with the code left_running. boot is the boot ID
+// that the record saved.
+func leftRecord(t *testing.T, layout config.Layout, boot string) savedInstance {
+	t.Helper()
+	record := savedRecord(t, layout, "i-aaaaaaaa", apitypes.InstanceStopped, firstEngine.PID)
+	record.Process = firstEngine
+	record.Boot = boot
+	ended := testStart().Add(-time.Minute)
+	record.Instance.StoppedAt = &ended
+	record.Instance.Failure = &apitypes.InstanceFailure{
+		Class: string(engine.ExitUnknown), Code: apitypes.FailureLeftRunning,
+		Message: "an earlier message", LogTail: []string{},
+	}
+	return record
+}
+
+// finishRecord gives a stopped or failed record its end. With unconfirmed, the
+// record also holds a stop that the earlier daemon could not confirm.
+func finishRecord(record *savedInstance, unconfirmed bool) {
+	if s := record.Instance.State; s == apitypes.InstanceStopped || s == apitypes.InstanceFailed {
+		ended := testStart().Add(-time.Minute)
+		record.Instance.StoppedAt = &ended
+	}
+	if !unconfirmed {
+		return
+	}
+	record.StopUnconfirmed = true
+	code := apitypes.FailureStopFailed
+	if record.Instance.State == apitypes.InstanceFailed {
+		code = apitypes.FailureEngineExited
+	}
+	record.Instance.Failure = &apitypes.InstanceFailure{
+		Class: string(engine.ExitUnknown), Code: code,
+		Message: "the pretend stop failed. End the process yourself if it still runs.", LogTail: []string{"the last line of the engine"},
+	}
+}
+
+// unprovenCases are the records that an earlier daemon left as running, and
+// that the fleet takes over only with a proof. The programs and the ports of
+// the records are those of a record that the fleet could take over.
+var unprovenCases = []unprovenCase{
+	{name: "starting", state: apitypes.InstanceStarting},
+	{name: "loading", state: apitypes.InstanceLoading},
+	{name: "stopping", state: apitypes.InstanceStopping},
+	{name: "ready with no saved program", state: apitypes.InstanceReady},
+	{name: "ready with no key file", state: apitypes.InstanceReady, program: true, dropKey: true},
+	{name: "ready with a port outside the range", state: apitypes.InstanceReady, program: true, badPort: true},
+	{name: "stopped with an unconfirmed stop", state: apitypes.InstanceStopped, program: true, unconfirmed: true},
+	{name: "failed with an unconfirmed stop", state: apitypes.InstanceFailed, program: true, unconfirmed: true},
+}
+
+// unprovenCase is one record of unprovenCases.
+type unprovenCase struct {
+	name        string
+	state       apitypes.InstanceState
+	program     bool // the record names the program of the engine
+	dropKey     bool // the key file is gone
+	badPort     bool // the port is outside the range
+	unconfirmed bool // the stop was not confirmed
+}
+
+// unprovenRecord returns the record of a case of unprovenCases.
+func unprovenRecord(t *testing.T, layout config.Layout, tc unprovenCase, boot string) savedInstance {
+	t.Helper()
+	record := savedRecord(t, layout, "i-aaaaaaaa", tc.state, firstEngine.PID)
+	record.Process = firstEngine
+	record.Boot = boot
+	if tc.program {
+		record.Program = "fake-engine"
+	}
+	if tc.badPort {
+		record.Instance.Port = testPortMax + 1
+	}
+	if tc.dropKey {
+		if err := os.Remove(record.Files[0]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	finishRecord(&record, tc.unconfirmed)
+	return record
+}
+
+// Acceptance: a record that does not prove its process gets no signal. The
+// process stays, the instance says so, and no stop of any kind runs.
+func TestAnUnprovenRecordIsLeftRunning(t *testing.T) {
+	boots := []struct {
+		name  string
+		saved string
+		now   func(*Deps)
+	}{
+		{"no saved boot ID, now a boot ID", "", onBoot("boot-a")},
+		{"a saved boot ID, now none", "boot-a", noBootID},
+		{"no boot ID", "", noBootID},
+	}
+	for _, tc := range unprovenCases {
+		for _, b := range boots {
+			t.Run(tc.name+", "+b.name, func(t *testing.T) {
+				layout := newLayout(t)
+				record := unprovenRecord(t, layout, tc, b.saved)
+				writeState(t, layout, record)
+				h := newHarnessIn(t, layout, b.now, runsAs(firstEngine, "fake-engine"))
+
+				id := record.Instance.ID
+				wantFailure(t, h.get(id), apitypes.FailureLeftRunning, engine.ExitUnknown)
+				if got := h.get(id); got.State != apitypes.InstanceStopped {
+					t.Errorf("state = %s, want stopped", got.State)
+				}
+				if n := len(h.procs.stops()); n != 0 {
+					t.Errorf("%d stops, want none", n)
+				}
+				if !h.procs.Alive(firstEngine) {
+					t.Error("the fleet ended a process that it could not prove")
+				}
+				if h.savedState().Instances[0].StopUnconfirmed {
+					t.Error("the state file says that a stop is not confirmed")
+				}
+				if use := h.m.InUse(); len(use) != 0 {
+					t.Errorf("InUse = %+v, want none", use)
+				}
+				if n := h.events.count(); n != 0 {
+					t.Errorf("%d events, want none for a record that the fleet did not change", n)
+				}
+				if _, err := h.m.RequestStop(id); err != nil {
+					t.Errorf("RequestStop = %v, want no error", err)
+				}
+				if n := len(h.procs.stops()); n != 0 {
+					t.Errorf("RequestStop made %d stops, want none", n)
+				}
+				started := h.start(nil)
+				h.untilState(started.ID, apitypes.InstanceReady)
+			})
+		}
+	}
+}
+
+// A failed record whose stop was not confirmed keeps its first code in the
+// log, and its log lines and its time of end stay.
+func TestAFailedRecordThatIsLeftKeepsItsFirstCodeInTheLog(t *testing.T) {
+	layout := newLayout(t)
+	record := unprovenRecord(t, layout, unprovenCases[7], "")
+	writeState(t, layout, record)
+	h := newHarnessIn(t, layout, onBoot("boot-a"), runsAs(firstEngine, "fake-engine"))
+
+	got := h.get(record.Instance.ID)
+	failure := wantFailure(t, got, apitypes.FailureLeftRunning, engine.ExitUnknown)
+	if !strings.Contains(h.logs.String(), "earlier_code=engine_exited") {
+		t.Errorf("the log does not keep the first code:\n%s", h.logs.String())
+	}
+	if !slices.Equal(failure.LogTail, []string{"the last line of the engine"}) {
+		t.Errorf("the log tail = %q, want the one of the record", failure.LogTail)
+	}
+	if want := testStart().Add(-time.Minute); got.StoppedAt == nil || !got.StoppedAt.Equal(want) {
+		t.Errorf("stopped at %v, want the time of the record %v", got.StoppedAt, want)
+	}
+}
+
+// With a proof, a record is stopped as before: one stop of the saved identity
+// as a root from Start, with the grace time of its stop rule.
+func TestAProvenRecordIsStillStopped(t *testing.T) {
+	boots := []struct {
+		name  string
+		saved string
+		now   func(*Deps)
+	}{
+		{"equal boot IDs", "boot-a", onBoot("boot-a")},
+		{"no boot ID needed", "", func(*Deps) {}},
+	}
+	for _, tc := range unprovenCases {
+		for _, b := range boots {
+			t.Run(tc.name+", "+b.name, func(t *testing.T) {
+				layout := newLayout(t)
+				record := unprovenRecord(t, layout, tc, b.saved)
+				writeState(t, layout, record)
+				h := newHarnessIn(t, layout, b.now, runsAs(firstEngine, "fake-engine"))
+
+				stops := h.procs.stops()
+				wantOpts := proc.StopOptions{Grace: 7 * time.Second, Helper: []string{h.self, stopHelperCommand}, FromStart: true}
+				if len(stops) != 1 || stops[0].id != firstEngine || !reflect.DeepEqual(stops[0].opts, wantOpts) {
+					t.Errorf("stops = %+v, want one stop of the saved identity with %+v", stops, wantOpts)
+				}
+				if h.procs.Alive(firstEngine) {
+					t.Error("the engine still runs")
+				}
+				if tc.state == apitypes.InstanceStarting || tc.state == apitypes.InstanceLoading || tc.state == apitypes.InstanceStopping || tc.state == apitypes.InstanceReady {
+					wantFailure(t, h.get(record.Instance.ID), apitypes.FailureDaemonRestarted, engine.ExitUnknown)
+				}
+			})
+		}
+	}
+}
+
+// A record whose processes have all ended, with no proof, ends as before: no
+// stop, the code ended_while_away, and the note about the group only when the
+// group of the engine cannot be checked.
+func TestAnUnprovenRecordWhoseProcessEndedEndsAsBefore(t *testing.T) {
+	for _, grouped := range []bool{false, true} {
+		name := "without a group"
+		if grouped {
+			name = "with a group"
+		}
+		t.Run(name, func(t *testing.T) {
+			layout := newLayout(t)
+			record := savedRecord(t, layout, "i-aaaaaaaa", apitypes.InstanceReady, firstEngine.PID)
+			record.Process = firstEngine
+			record.Program = "fake-engine"
+			if grouped {
+				record.Process.Group = "pretend-group"
+			}
+			writeState(t, layout, record)
+			var changes []func(*Deps)
+			if grouped {
+				changes = append(changes, withGroups(&groupProcs{}))
+			}
+			h := newHarnessIn(t, layout, append(changes, onBoot("boot-a"))...)
+
+			got := wantFailure(t, h.get(record.Instance.ID), apitypes.FailureEndedWhileAway, engine.ExitUnknown)
+			if n := len(h.procs.stops()); n != 0 {
+				t.Errorf("%d stops, want none", n)
+			}
+			if has := strings.Contains(got.Message, groupUncheckedNote); has != grouped {
+				t.Errorf("message = %q, want the note about the group %v", got.Message, grouped)
+			}
+		})
+	}
+}
+
+// A left process that ends clears the warning: after the last one, the code is
+// ended_while_away, with one event and no stop. After the first of two, the
+// warning stays.
+func TestALeftProcessThatEndsClearsTheWarning(t *testing.T) {
+	layout := newLayout(t)
+	child := childID(31001)
+	record := leftLoading(t, layout)
+	record.Tree = []proc.Identity{child}
+	writeState(t, layout, record)
+	h := newHarnessIn(t, layout, onBoot("boot-a"), runsAs(firstEngine, "fake-engine"), adoptIDs(child))
+	id := record.Instance.ID
+	if got := h.get(id); got.Failure == nil || got.Failure.Code != apitypes.FailureLeftRunning {
+		t.Fatalf("the instance = %+v, want the code left_running", got)
+	}
+
+	h.procs.exit(child, 0)
+	if got := h.get(id); got.Failure.Code != apitypes.FailureLeftRunning {
+		t.Errorf("after the first of two ends, the code = %s, want left_running", got.Failure.Code)
+	}
+	h.procs.exit(firstEngine, 0)
+	h.until("the end of the left processes", func() bool { return h.get(id).Failure.Code == apitypes.FailureEndedWhileAway })
+	if got := h.get(id); got.Failure.Message != leftEndedMessage {
+		t.Errorf("message = %q, want %q", got.Failure.Message, leftEndedMessage)
+	}
+	if code := h.savedState().Instances[0].Instance.Failure.Code; code != apitypes.FailureEndedWhileAway {
+		t.Errorf("the state file has the code %q, want %q", code, apitypes.FailureEndedWhileAway)
+	}
+	if n := len(h.procs.stops()); n != 0 {
+		t.Errorf("%d stops, want none", n)
+	}
+	if n := h.events.count(); n != 1 {
+		t.Errorf("%d events, want one for the end", n)
+	}
+}
+
+// A left process that the system cannot wait for is looked at every few
+// seconds, and the warning goes when it has ended.
+func TestALeftProcessThatCannotBeWaitedForIsLookedAt(t *testing.T) {
+	layout := newLayout(t)
+	record := leftLoading(t, layout)
+	writeState(t, layout, record)
+	h := newHarnessIn(t, layout, onBoot("boot-a"), runsAs(firstEngine, "fake-engine"), func(d *Deps) {
+		d.Procs.(*fakeProcs).set(func(p *fakeProcs) { p.waitErr = errors.New("the pretend system cannot wait for a process") })
+	})
+	id := record.Instance.ID
+	h.procs.exit(firstEngine, 0)
+	h.elapse(maxPause)
+	h.until("the end of the left process", func() bool { return h.get(id).Failure.Code == apitypes.FailureEndedWhileAway })
+}
+
+// A second daemon reads a left record again. A process that runs stays left,
+// and a process that has ended, or a record of another boot, ends the warning.
+// No case stops a process, also with a proof.
+func TestALeftRecordIsReadAgain(t *testing.T) {
+	cases := []struct {
+		name      string
+		savedBoot string
+		now       string
+		alive     bool
+		want      string
+	}{
+		{"alive, no proof", "", "boot-a", true, apitypes.FailureLeftRunning},
+		{"gone, no proof", "", "boot-a", false, apitypes.FailureEndedWhileAway},
+		{"alive, another boot", "boot-a", "boot-b", true, apitypes.FailureEndedWhileAway},
+		{"alive, equal boot IDs", "boot-a", "boot-a", true, apitypes.FailureLeftRunning},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			layout := newLayout(t)
+			record := leftRecord(t, layout, tc.savedBoot)
+			writeState(t, layout, record)
+			changes := []func(*Deps){onBoot(tc.now)}
+			if tc.alive {
+				changes = append(changes, adoptIDs(firstEngine))
+			}
+			h := newHarnessIn(t, layout, changes...)
+			wantFailure(t, h.get(record.Instance.ID), tc.want, engine.ExitUnknown)
+			if n := len(h.procs.stops()); n != 0 {
+				t.Errorf("%d stops, want none", n)
+			}
+		})
+	}
+}
+
+// A left record with an equal boot ID and a live process gets no stop, also
+// when the record carries an unconfirmed stop. Such a record would reach
+// confirmRestored, and its boot ID would prove the process there, if the case
+// of a left record did not come first in restore.
+func TestALeftRecordWithAnUnconfirmedStopIsNeverStopped(t *testing.T) {
+	layout := newLayout(t)
+	record := leftRecord(t, layout, "boot-a")
+	record.StopUnconfirmed = true
+	writeState(t, layout, record)
+	h := newHarnessIn(t, layout, onBoot("boot-a"), adoptIDs(firstEngine))
+	wantFailure(t, h.get(record.Instance.ID), apitypes.FailureLeftRunning, engine.ExitUnknown)
+	if n := len(h.procs.stops()); n != 0 {
+		t.Errorf("%d stops, want none", n)
+	}
+	if !h.procs.Alive(firstEngine) {
+		t.Error("the left process ended")
+	}
+	if h.savedState().Instances[0].StopUnconfirmed {
+		t.Error("the state file keeps the unconfirmed stop of a left record")
+	}
+}
+
+// A take-over without a boot ID saves the boot ID of now at once, so that the
+// next daemon has the proof. With no recorded child, the file changes too.
+func TestATakeOverWithoutABootIDSavesTheOneOfNow(t *testing.T) {
+	t.Run("no children", func(t *testing.T) {
+		first := newHarness(t)
+		ready, _ := readyThenClosed(first)
+		second := first.restart(onBoot("boot-a"))
+		if got := second.get(ready.ID); got.State != apitypes.InstanceReady {
+			t.Fatalf("the state after the take-over = %s, want ready", got.State)
+		}
+		if boot := second.savedState().Instances[0].Boot; boot != "boot-a" {
+			t.Fatalf("the saved boot ID = %q, want %q at once", boot, "boot-a")
+		}
+		second.procs.rename(firstEngine, "python")
+		third := second.restart(onBoot("boot-a"))
+		if got := third.get(ready.ID); got.State != apitypes.InstanceReady || got.Failure != nil {
+			t.Errorf("the instance after the second restart = %+v, want it ready", got)
+		}
+	})
+	t.Run("a recorded process that is no child", func(t *testing.T) {
+		first := newHarness(t)
+		ready, _ := readyThenClosed(first)
+		stray := childID(31001)
+		state := first.savedState()
+		state.Instances[0].Tree = []proc.Identity{stray}
+		writeState(t, first.layout, state.Instances...)
+		second := first.restart(onBoot("boot-a"), adoptIDs(stray))
+		if got := second.get(ready.ID); got.State != apitypes.InstanceReady {
+			t.Fatalf("the state after the take-over = %s, want ready", got.State)
+		}
+		for _, id := range second.savedState().Instances[0].Tree {
+			if id.PID == stray.PID {
+				t.Errorf("the saved tree still names the process %d", stray.PID)
+			}
+		}
+		if !second.procs.Alive(stray) {
+			t.Error("the fleet ended the recorded process that is no child")
+		}
+		if n := len(second.procs.stops()); n != 0 {
+			t.Errorf("%d stops, want none", n)
+		}
+	})
+}
+
+// A left process keeps its port: the next load takes the next free port.
+func TestALeftProcessKeepsItsPort(t *testing.T) {
+	layout := newLayout(t)
+	record := leftLoading(t, layout)
+	// A new engine of this daemon takes the identities after firstEngine, so the
+	// left process gets another one.
+	record.Process = childID(31001)
+	writeState(t, layout, record)
+	h := newHarnessIn(t, layout, onBoot("boot-a"), adoptIDs(record.Process))
+	h.busyPorts[testPortMin] = true
+	started := h.start(nil)
+	if got := h.untilState(started.ID, apitypes.InstanceReady); got.Port != testPortMin+1 {
+		t.Errorf("port = %d, want %d: the left process holds %d", got.Port, testPortMin+1, testPortMin)
+	}
+}
+
+// A load that replaces a model can stop only an active instance, and never a
+// left process.
+func TestAReplacementBesideALeftProcess(t *testing.T) {
+	const leftID = "i-aaaaaaaa"
+	// The left process has an identity that no start of the fleet takes.
+	leftProc := childID(31001)
+	fleetWithLeft := func(t *testing.T) *harness {
+		layout := newLayout(t)
+		record := leftLoading(t, layout)
+		record.Process = leftProc
+		writeState(t, layout, record)
+		return newHarnessIn(t, layout, onBoot("boot-a"), adoptIDs(leftProc))
+	}
+	t.Run("a load replaces a model of this daemon", func(t *testing.T) {
+		h := fleetWithLeft(t)
+		a := h.untilState(h.start(nil).ID, apitypes.InstanceReady)
+		next, err := h.replaceWith(otherModel, a.ID)
+		if err != nil {
+			t.Fatalf("replace: %v", err)
+		}
+		h.untilState(next.ID, apitypes.InstanceReady)
+		if stops := h.procs.stops(); len(stops) != 1 || stops[0].id == leftProc {
+			t.Errorf("stops = %+v, want one stop of the model that was replaced", stops)
+		}
+		if !h.procs.Alive(leftProc) {
+			t.Error("the left process ended")
+		}
+	})
+	t.Run("a replacement names the left instance and nothing runs", func(t *testing.T) {
+		h := fleetWithLeft(t)
+		next, err := h.replaceWith(demoModel, leftID)
+		if err != nil {
+			t.Fatalf("replace: %v", err)
+		}
+		h.untilState(next.ID, apitypes.InstanceReady)
+		if n := len(h.procs.stops()); n != 0 {
+			t.Errorf("%d stops, want none", n)
+		}
+		if !h.procs.Alive(leftProc) {
+			t.Error("the left process ended")
+		}
+	})
+	t.Run("a replacement names the left instance while another model runs", func(t *testing.T) {
+		h := fleetWithLeft(t)
+		h.untilState(h.start(nil).ID, apitypes.InstanceReady)
+		_, err := h.replaceWith(otherModel, leftID)
+		wantCode(t, err, apitypes.CodeBusy)
+		if !h.procs.Alive(leftProc) {
+			t.Error("the left process ended")
+		}
+	})
+}
+
+// Two processes of an earlier replacement that a daemon ended in the middle:
+// both are left running, and no stop runs.
+func TestAReplacementThatACrashCutLeavesBothProcesses(t *testing.T) {
+	layout := newLayout(t)
+	old := savedRecord(t, layout, "i-old00001", apitypes.InstanceStopping, firstEngine.PID)
+	old.Process = firstEngine
+	newer := savedRecord(t, layout, "i-new00001", apitypes.InstanceStarting, 40002)
+	newer.Process = childID(40002)
+	newer.Instance.Replaces = &apitypes.InstanceReplaces{Instance: old.Instance.ID, Model: demoModel, ModelName: "Mirepoix 9B"}
+	writeState(t, layout, newer, old)
+	h := newHarnessIn(t, layout, onBoot("boot-a"), adoptIDs(firstEngine, newer.Process))
+
+	for _, id := range []string{old.Instance.ID, newer.Instance.ID} {
+		wantFailure(t, h.get(id), apitypes.FailureLeftRunning, engine.ExitUnknown)
+	}
+	if n := len(h.procs.stops()); n != 0 {
+		t.Errorf("%d stops, want none", n)
+	}
+	if !h.procs.Alive(firstEngine) || !h.procs.Alive(newer.Process) {
+		t.Error("a left process ended")
+	}
+	if got := h.get(newer.Instance.ID); got.Replaces == nil || got.Replaces.Instance != old.Instance.ID {
+		t.Errorf("replaces = %+v, want the replaced instance %s", got.Replaces, old.Instance.ID)
+	}
+}
+
+// A replacement of an engine that a take-over proved stops it once, with the
+// identity that the state file saved.
+func TestAReplacementOfATakenOverEngineStopsItOnce(t *testing.T) {
+	first := newHarness(t, onBoot("boot-a"))
+	ready, _ := readyThenClosed(first)
+	second := first.restart(onBoot("boot-a"))
+	if got := second.get(ready.ID); got.State != apitypes.InstanceReady {
+		t.Fatalf("the state after the take-over = %s, want ready", got.State)
+	}
+	next, err := second.replaceWith(otherModel, ready.ID)
+	if err != nil {
+		t.Fatalf("replace: %v", err)
+	}
+	second.untilState(next.ID, apitypes.InstanceReady)
+	if stops := second.procs.stops(); len(stops) != 1 || stops[0].id != firstEngine {
+		t.Errorf("stops = %+v, want one stop of the saved identity", stops)
+	}
+}
+
+// TestLeftMessage pins the texts of the message of a left process.
+func TestLeftMessage(t *testing.T) {
+	id := func(pid int) proc.Identity { return proc.Identity{PID: pid, Created: int64(pid) + 5000} }
+	named := func(pids ...int) []leftProcess {
+		var out []leftProcess
+		for _, pid := range pids {
+			out = append(out, leftProcess{id: id(pid), name: "python"})
+		}
+		return out
+	}
+	nine := named(4241, 4242, 4243, 4244, 4245, 4246, 4247, 4248, 4249)
+	cases := []struct {
+		name, goos string
+		left       []leftProcess
+		why, want  string
+	}{
+		{
+			name: "one, Linux", goos: "linux", left: named(4242), why: leftUnproven,
+			want: "Spork left the process 4242 (python) running, because it has no proof that this is the engine that it started. It can still hold GPU memory. If it is the engine, end it with this command: kill 4242",
+		},
+		{
+			name: "one, Windows", goos: "windows", left: named(4242), why: leftUnproven,
+			want: "Spork left the process 4242 (python) running, because it has no proof that this is the engine that it started. It can still hold GPU memory. If it is the engine, end the process 4242 in Task Manager.",
+		},
+		{
+			name: "several, Linux", goos: "linux", left: named(4242, 4243), why: leftUnchecked,
+			want: "Spork left the processes 4242 (python), 4243 (python) running, because it could not check which program runs there. They can still hold GPU memory. If they belong to the engine, end them with this command: kill 4242 4243",
+		},
+		{
+			name: "several, Windows", goos: "windows", left: named(4242, 4243), why: leftUnchecked,
+			want: "Spork left the processes 4242 (python), 4243 (python) running, because it could not check which program runs there. They can still hold GPU memory. If they belong to the engine, end them in Task Manager.",
+		},
+		{
+			name: "nine, Linux, the first eight named", goos: "linux", left: nine, why: leftOtherProgram,
+			want: "Spork left the processes 4241 (python), 4242 (python), 4243 (python), 4244 (python), 4245 (python), 4246 (python), 4247 (python), 4248 (python), and 1 more running, because another program than the engine that it started runs there. They can still hold GPU memory. If they belong to the engine, end them with this command: kill 4241 4242 4243 4244 4245 4246 4247 4248",
+		},
+		{
+			name: "no name, Linux", goos: "linux", left: []leftProcess{{id: id(4242)}}, why: leftUnproven,
+			want: "Spork left the process 4242 running, because it has no proof that this is the engine that it started. It can still hold GPU memory. If it is the engine, end it with this command: kill 4242",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := leftMessage(tc.goos, tc.why, tc.left); got != tc.want {
+				t.Errorf("leftMessage =\n%q\nwant\n%q", got, tc.want)
+			}
+		})
+	}
+}
+
+// A control character in a program name becomes a question mark, so that the
+// name cannot move the cursor of a terminal.
+func TestLeftOfCleansTheNames(t *testing.T) {
+	h := newHarness(t, runsAs(firstEngine, "py\x07thon\n"))
+	left := h.m.leftOf(&instance{id: "i-aaaaaaaa", identity: firstEngine})
+	if len(left) != 1 || left[0].name != "py?thon?" {
+		t.Errorf("leftOf = %+v, want one process named %q", left, "py?thon?")
+	}
+}
+
+// The stop of a recorded process needs its proof, and an identity without one
+// gets no signal. The error says so.
+func TestStopRecordedNeedsAProof(t *testing.T) {
+	cases := []struct {
+		name string
+		boot string
+		now  func(*Deps)
+	}{
+		{"another boot ID", "boot-a", onBoot("boot-b")},
+		{"no boot ID now", "boot-a", noBootID},
+		{"no boot ID saved", "", noBootID},
+		{"no boot ID needed, a boot ID saved", "boot-a", func(*Deps) {}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, tc.now, adoptIDs(firstEngine))
+			in := &instance{id: "i-direct", identity: firstEngine, boot: tc.boot, restored: true}
+			if err := h.m.stopRecorded(t.Context(), in); !errors.Is(err, errNotProven) {
+				t.Errorf("stopRecorded = %v, want %v", err, errNotProven)
+			}
+			if n := len(h.procs.stops()); n != 0 {
+				t.Errorf("%d stops, want none", n)
+			}
+			if !h.procs.Alive(firstEngine) {
+				t.Error("the process ended without a proof")
+			}
+		})
 	}
 }
