@@ -38,6 +38,9 @@ type ChatRequest struct {
 	// MaxTokens is the longest reply in tokens. It is left out when the
 	// model chooses it.
 	MaxTokens *int `json:"max_tokens,omitempty"`
+	// ReasoningEffort is ReasoningLevelNone to turn thinking off. It is left
+	// out when the model decides, and for an instance without ThinkingSwitch.
+	ReasoningEffort string `json:"reasoning_effort,omitempty"`
 }
 
 // ChatDelta is the new part of the reply in one ChatChunk.

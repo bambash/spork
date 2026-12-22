@@ -48,7 +48,11 @@ func (a *Adapter) Ready(ctx context.Context, ep engine.Endpoint) (engine.Readine
 		reply.Error.Type == "unavailable_error":
 		return engine.Readiness{State: engine.StateLoading, Detail: "the server is loading the model"}, nil
 	case status == http.StatusOK && reply.Status == "ok":
-		return engine.Readiness{State: engine.StateReady, ContextLength: a.contextLength(ctx, ep)}, nil
+		return engine.Readiness{
+			State:         engine.StateReady,
+			ContextLength: a.contextLength(ctx, ep),
+			ThinkingOff:   engine.TakesThinkingOff(ctx, a.http, ep),
+		}, nil
 	default:
 		return engine.Readiness{}, engine.NewError(engine.CodeEngineReply, "", notThisServer)
 	}

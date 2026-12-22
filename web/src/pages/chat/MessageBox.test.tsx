@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createRef } from "react";
 import { describe, expect, test, vi } from "vitest";
@@ -24,6 +24,8 @@ function props(models: readonly ModelRow[]): MessageBoxProps {
     onChooseModel: vi.fn(),
     settings: NO_SETTINGS,
     onSettings: vi.fn(),
+    editing: false,
+    onCancelEdit: vi.fn(),
   };
 }
 
@@ -70,7 +72,7 @@ describe("MessageBox settings", () => {
     expect(screen.getByText("Use a number from 0 to 2.")).toBeInTheDocument();
 
     await user.keyboard("{Escape}");
-    expect(p.onSettings).toHaveBeenCalledWith({ instructions: "", temperature: null, max_tokens: null });
+    expect(p.onSettings).toHaveBeenCalledWith({ instructions: "", temperature: null, max_tokens: null, thinking_off: false });
     expect(screen.getByRole("button", { name: "Settings: a value is not used" })).toBeInTheDocument();
 
     // The text stays for the next opening, and the mark stays until a good value applies.
@@ -88,7 +90,7 @@ describe("MessageBox settings", () => {
     expect(p.onSettings).not.toHaveBeenCalled();
 
     await user.click(settingsButton());
-    expect(p.onSettings).toHaveBeenCalledWith({ instructions: "", temperature: 0, max_tokens: 12 });
+    expect(p.onSettings).toHaveBeenCalledWith({ instructions: "", temperature: 0, max_tokens: 12, thinking_off: false });
     expect(screen.queryByRole("dialog", { name: "Settings of this conversation" })).not.toBeInTheDocument();
   });
 
@@ -122,7 +124,7 @@ describe("MessageBox settings", () => {
     await user.type(temperature(), "0,4");
 
     await user.click(screen.getByRole("button", { name: "Model: Alpha 1B" }));
-    expect(p.onSettings).toHaveBeenCalledWith({ instructions: "", temperature: 0.4, max_tokens: null });
+    expect(p.onSettings).toHaveBeenCalledWith({ instructions: "", temperature: 0.4, max_tokens: null, thinking_off: false });
     expect(screen.queryByRole("dialog", { name: "Settings of this conversation" })).not.toBeInTheDocument();
     expect(screen.getByRole("menu", { name: "Model" })).toBeInTheDocument();
   });
@@ -137,12 +139,77 @@ describe("MessageBox settings", () => {
     await user.click(screen.getByRole("button", { name: /^Settings/ }));
 
     // Another window saves new instructions, and the page loads them.
-    rerender(<MessageBox {...p} settings={{ instructions: "Loaded text.", temperature: null, max_tokens: null }} />);
+    rerender(<MessageBox {...p} settings={{ instructions: "Loaded text.", temperature: null, max_tokens: null, thinking_off: false }} />);
     await user.click(screen.getByRole("button", { name: /^Settings/ }));
     expect(screen.getByRole("textbox", { name: "Instructions for this conversation" })).toHaveValue("Loaded text.");
     expect(temperature()).toHaveValue("9");
 
     await user.click(screen.getByRole("button", { name: /^Settings/ }));
-    expect(p.onSettings).toHaveBeenLastCalledWith({ instructions: "Loaded text.", temperature: null, max_tokens: null });
+    expect(p.onSettings).toHaveBeenLastCalledWith({ instructions: "Loaded text.", temperature: null, max_tokens: null, thinking_off: false });
+  });
+});
+
+describe("MessageBox edit", () => {
+  // The box of the edit, with its callbacks as mocks.
+  function editing(overrides: Partial<MessageBoxProps> = {}): MessageBoxProps {
+    return { ...props([alpha]), draft: "Changed text", editing: true, ...overrides };
+  }
+
+  test("during an edit the box has its own name and hint, and Cancel ends the edit", async () => {
+    const user = userEvent.setup();
+    const p = editing();
+    render(<MessageBox {...p} />);
+
+    expect(screen.getByRole("textbox", { name: "Edit your last message" })).toHaveValue("Changed text");
+    expect(screen.queryByRole("textbox", { name: "Message" })).not.toBeInTheDocument();
+    expect(screen.getByText("Enter sends the message again. Shift+Enter starts a new line. Escape cancels the edit.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(p.onCancelEdit).toHaveBeenCalledTimes(1);
+  });
+
+  test("Escape cancels the edit from the text and from Send, with one key press", async () => {
+    const user = userEvent.setup();
+    const p = editing();
+    render(<MessageBox {...p} />);
+
+    await user.click(screen.getByRole("textbox", { name: "Edit your last message" }));
+    await user.keyboard("{Escape}");
+    expect(p.onCancelEdit).toHaveBeenCalledTimes(1);
+
+    screen.getByRole("button", { name: "Send" }).focus();
+    await user.keyboard("{Escape}");
+    expect(p.onCancelEdit).toHaveBeenCalledTimes(2);
+    expect(p.onStop).not.toHaveBeenCalled();
+  });
+
+  test("Escape in an open settings panel closes the panel and keeps the edit", async () => {
+    const user = userEvent.setup();
+    const p = editing();
+    render(<MessageBox {...p} />);
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    expect(screen.getByRole("dialog", { name: "Settings of this conversation" })).toBeInTheDocument();
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Settings of this conversation" })).not.toBeInTheDocument();
+    expect(p.onCancelEdit).not.toHaveBeenCalled();
+  });
+
+  test("an Escape that ends a composition keeps the edit", () => {
+    const p = editing();
+    render(<MessageBox {...p} />);
+    const box = screen.getByRole("textbox", { name: "Edit your last message" });
+
+    fireEvent.keyDown(box, { key: "Escape", isComposing: true });
+    expect(p.onCancelEdit).not.toHaveBeenCalled();
+  });
+
+  test("during a reply Escape stops the reply", async () => {
+    const user = userEvent.setup();
+    const p = props([alpha]);
+    render(<MessageBox {...p} streaming />);
+
+    await user.click(screen.getByRole("textbox", { name: "Message" }));
+    await user.keyboard("{Escape}");
+    expect(p.onStop).toHaveBeenCalledTimes(1);
   });
 });

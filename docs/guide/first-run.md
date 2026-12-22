@@ -95,11 +95,25 @@ step shows its state as **Done**, **Next**, or **Later**. Only the next step has
 1. **Install an engine.** Open **Engines**, then install Basalt, the recommended engine.
 2. **Choose a folder for models.** Open **Models**, then set **Main folder**.
 3. **Download a model.** Open **Discover**, then select **Download** on a model.
-4. **Load a model.** Open **Serve**, then select **Load**.
+4. **Load a model.** Open **Models**, then select **Load**.
 5. **Connect a client.** Open **Integrations**, then set up a tool.
 
 The list leaves **Home** when an engine works and a model is on the machine. After that, load a
-model on **Serve**, and set up a client on **Integrations**.
+model on **Models**, and set up a client on **Integrations**.
+
+## Read the home page
+
+| Part | What it shows |
+|---|---|
+| **Now serving** | The loaded model, its engine, its context length, the time since the load, and the GPU memory in use on the machine. |
+| **Today** | The requests, the output tokens, and the cache hits since midnight in the time zone of your browser. |
+| **Usage** | The output tokens for each day and the usage by model, for 7, 30, or 90 days. |
+| **Connect a tool** | The address of the gateway. |
+| **Doctor** | The grade of the last run and the number of findings that need a look. |
+| **Machine readings** | The memory, the GPU, the CPU, the disks, and the power source. Select it to open it. |
+
+- Token counts come from the engine. A streamed reply without token counts adds a request and no tokens.
+- To see each request, select **Open the request log**.
 
 ## Run Doctor
 

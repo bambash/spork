@@ -97,6 +97,10 @@ type Config struct {
 	ContextLength int
 	// Vision makes the engine accept images.
 	Vision bool
+	// Thinking makes the engine think before a chat reply, and take the
+	// effort that turns it off. The route that renders a prompt then shows
+	// the difference too.
+	Thinking bool
 	// Key is the key that a request must carry, on every route but /health.
 	// The engine does not run with no key and with a masked key.
 	Key engine.Secret
@@ -305,9 +309,10 @@ func (s *Server) phaseAt(now time.Time) (phase, float64) {
 
 // The routes of the fake engine besides the APIs of the data plane.
 const (
-	pathHealth  = "/health"
-	pathModels  = "/v1/models"
-	pathMetrics = "/metrics"
+	pathHealth   = "/health"
+	pathModels   = "/v1/models"
+	pathMetrics  = "/metrics"
+	pathTemplate = "/apply-template"
 )
 
 // ServeHTTP answers one request.
@@ -351,6 +356,8 @@ func (s *Server) route(path string) (method string, handler http.HandlerFunc) {
 		return http.MethodGet, s.serveModels
 	case pathMetrics:
 		return http.MethodGet, s.serveMetrics
+	case pathTemplate:
+		return http.MethodPost, s.serveTemplate
 	case engine.APIOpenAIChat.Path():
 		return http.MethodPost, s.serveChat
 	case engine.APIOpenAICompletions.Path():

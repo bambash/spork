@@ -133,7 +133,7 @@ func (st *evalState) cleanGeometry(g Geometry) Geometry {
 // positive is not read.
 func (st *evalState) cleanMachine() {
 	m := st.in.Machine
-	out := Machine{}
+	out := Machine{System: m.System}
 	if m.GPUShareBytes > 0 {
 		out.GPUShareBytes = m.GPUShareBytes
 	}

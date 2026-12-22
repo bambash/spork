@@ -242,7 +242,7 @@ func (m *Manager) fitCheck(entry ModelEntry, fe fit.Engine, resolved engine.Opti
 		m.fitStageAt(model, "wire")
 		out.verdict = verdict.Wire(ctxs)
 		m.fitStageAt(model, "shown")
-		out.shown = shownOf(verdict, ctxs, fe, launch)
+		out.shown = shownOf(verdict, ctxs, fe, launch, mach.System)
 	})
 	return out, err == nil
 }

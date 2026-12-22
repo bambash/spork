@@ -2,10 +2,12 @@ package basalt
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/bambash/spork/internal/engine"
@@ -98,30 +100,117 @@ func TestReadyServerThatDoesNotAnswerYet(t *testing.T) {
 	}
 }
 
-// The route needs no key. Ready sends none, so a program that is not Basalt
-// and holds the port never gets the key of the engine.
-func TestReadySendsNoKey(t *testing.T) {
-	var mu sync.Mutex
-	var headers []http.Header
+// The health route gets no key, so a program that is not Basalt and holds the
+// port never gets the key of the engine. The key goes only to the template
+// check of a loaded model, and only when the health answer names Basalt.
+func TestReadySendsTheKeyOnlyAfterTheServiceIsKnown(t *testing.T) {
+	type request struct{ path, auth string }
+	tests := []struct {
+		name     string
+		health   string
+		requests int // the requests after the health request, all to the template
+	}{
+		// The check asks plain and none, and stops there when they render alike.
+		{"the service is Basalt", healthBody(true, false, "null", ""), 2},
+		{"another service holds the port", `{"status":"ok","service":"other","loaded":true,"loading":false}`, 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var mu sync.Mutex
+			var seen []request
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				seen = append(seen, request{r.URL.Path, r.Header.Get("Authorization")})
+				mu.Unlock()
+				if r.URL.Path == "/health" {
+					_, _ = w.Write([]byte(tc.health))
+					return
+				}
+				_, _ = w.Write([]byte(`{"prompt":"same"}`))
+			}))
+			defer srv.Close()
+			_, _ = New(Options{}).Ready(context.Background(), engine.Endpoint{BaseURL: srv.URL, Key: engine.NewSecret(testKey)})
+
+			mu.Lock()
+			defer mu.Unlock()
+			if len(seen) != 1+tc.requests {
+				t.Fatalf("%d requests, want %d", len(seen), 1+tc.requests)
+			}
+			if seen[0].path != "/health" || seen[0].auth != "" {
+				t.Errorf("the health request = %+v, want /health with no credentials", seen[0])
+			}
+			for _, got := range seen[1:] {
+				if got.path != "/apply-template" || got.auth != "Bearer "+testKey {
+					t.Errorf("a template request = %+v, want /apply-template with the key", got)
+				}
+			}
+		})
+	}
+}
+
+// switchEngine is a Basalt server with a loaded model. Its template renders
+// the prompt for each effort. An effort with no prompt gets a 404.
+func switchEngine(prompts map[string]string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/apply-template" {
+			_, _ = w.Write([]byte(healthBody(true, false, "null", "")))
+			return
+		}
+		var req struct {
+			ReasoningEffort string `json:"reasoning_effort"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		text, ok := prompts[req.ReasoningEffort]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(`{"prompt":"` + text + `"}`))
+	})
+}
+
+// The thinking switch is part of the readiness, and no answer of the check
+// changes the state: a loaded model stays ready.
+func TestReadyReportsTheThinkingSwitch(t *testing.T) {
+	tests := []struct {
+		name    string
+		prompts map[string]string
+		want    bool
+	}{
+		{"the field acts", map[string]string{"": "think", "none": "off", "low": "think"}, true},
+		{"the field does not act", map[string]string{"": "same", "none": "same", "low": "same"}, false},
+		{"the route is missing", map[string]string{}, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(switchEngine(tc.prompts))
+			defer srv.Close()
+			got, err := New(Options{}).Ready(context.Background(), engine.Endpoint{BaseURL: srv.URL, Key: engine.NewSecret(testKey)})
+			if err != nil || got.State != engine.StateReady || got.ThinkingOff != tc.want {
+				t.Errorf("readiness = %+v, error = %v; want ready with ThinkingOff %v", got, err, tc.want)
+			}
+		})
+	}
+}
+
+// A loading model is not checked. The switch is only known in the answer that
+// says ready.
+func TestReadyDoesNotCheckAModelThatLoads(t *testing.T) {
+	var templates atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		headers = append(headers, r.Header.Clone())
-		mu.Unlock()
-		_, _ = w.Write([]byte(healthBody(true, false, "null", "")))
+		if r.URL.Path == "/apply-template" {
+			templates.Add(1)
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(healthBody(false, true, "40", "")))
 	}))
 	defer srv.Close()
-	if _, err := New(Options{}).Ready(context.Background(), engine.Endpoint{BaseURL: srv.URL, Key: engine.NewSecret(testKey)}); err != nil {
-		t.Fatal(err)
+	got, err := New(Options{}).Ready(context.Background(), engine.Endpoint{BaseURL: srv.URL, Key: engine.NewSecret(testKey)})
+	if err != nil || got.State != engine.StateLoading || got.ThinkingOff {
+		t.Errorf("readiness = %+v, error = %v; want loading with no switch", got, err)
 	}
-	mu.Lock()
-	defer mu.Unlock()
-	if len(headers) != 1 {
-		t.Fatalf("%d requests", len(headers))
-	}
-	for name, values := range headers[0] {
-		if strings.Contains(strings.Join(values, ""), testKey) {
-			t.Errorf("the header %s carries the key", name)
-		}
+	if n := templates.Load(); n != 0 {
+		t.Errorf("the check sent %d requests to the template route while the model loads, want none", n)
 	}
 }
 

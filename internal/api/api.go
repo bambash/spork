@@ -40,7 +40,7 @@
 // No answer carries a CORS header. Every answer carries the security
 // headers. An answer of the API carries a content security policy that
 // lets nothing load or run. Every other answer carries the policy of the
-// workbench, unless the static handler sets its own.
+// workbench. The static handler sets none of these headers.
 //
 // The package starts no listener. The daemon serves Server.Handler on
 // 127.0.0.1, or on every IPv4 address when Options.ControlHost says so. The

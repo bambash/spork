@@ -87,7 +87,7 @@ describe("chatRequest", () => {
     const none = chatRequest("demo-chat", [], NO_SETTINGS);
     expect(none).not.toHaveProperty("temperature");
     expect(none).not.toHaveProperty("max_tokens");
-    expect(chatRequest("demo-chat", [], { instructions: "", temperature: 0, max_tokens: 64 })).toMatchObject({
+    expect(chatRequest("demo-chat", [], { instructions: "", temperature: 0, max_tokens: 64, thinking_off: false })).toMatchObject({
       temperature: 0,
       max_tokens: 64,
     });

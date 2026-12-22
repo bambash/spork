@@ -22,11 +22,12 @@ import { ConversationPanel } from "./ConversationPanel";
 import { ConversationView } from "./ConversationView";
 import { useChatHistory, useRenameConversation, type ChatHistory } from "./conversations";
 import { DeleteConversation } from "./DeleteConversation";
-import type { Exchange } from "./exchange";
+import { hasReplyText, type Exchange } from "./exchange";
 import { pageScroller, type LogScroller } from "./followEnd";
 import { chooseTarget, modelRows } from "./ModelChoice";
 import { NoModel, NoModelLine } from "./NoModel";
 import { RenameConversation } from "./RenameConversation";
+import { ReplaceReply } from "./ReplaceReply";
 import { animationFrame, type FrameScheduler } from "./replyReader";
 import { SaveNotice } from "./SaveNotice";
 import { modelOf } from "./stored";
@@ -86,6 +87,17 @@ interface OpenChat {
   readonly stored: boolean;
 }
 
+/** The change of the last message, before it is sent. */
+interface MessageEdit {
+  /** The key of the conversation, as in OpenChat. */
+  readonly key: number;
+  /** The ID of the exchange that the message replaces. */
+  readonly id: number;
+  readonly text: string;
+  /** True while the page asks before a reply is replaced. */
+  readonly asking: boolean;
+}
+
 // The page of a conversation. The session outlives the component, so a reply
 // that ends after the person leaves the page is still saved.
 function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScroller, clipboard, history }: ChatPageProps) {
@@ -120,6 +132,11 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
   const [focusKey, setFocusKey] = useState(-1);
   const { session } = open;
   const state = useSyncExternalStore(session.subscribe, session.getState);
+  // The edit has its own text, so the draft stays as it was. It counts only while its exchange is the
+  // last one of the open conversation. Another conversation or a reload of this one ends it.
+  const [started, setStarted] = useState<MessageEdit | null>(null);
+  const last = state.exchanges.at(-1);
+  const edit = started !== null && started.key === open.key && started.id === last?.id ? started : null;
   const leaving = useRef<Promise<void>>(Promise.resolve());
   // The text of the filter and the conversation that is being renamed. The page keeps them; they are not stored.
   const [filter, setFilter] = useState("");
@@ -233,13 +250,37 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
       />
     ) : null;
 
+  const canSend = ready !== null && !state.reloading;
+  const sendEdit = (): void => {
+    if (edit === null || target === null || !canSend) {
+      return;
+    }
+    void session.send(edit.text, target, edit.id);
+    setStarted(null);
+  };
   const sendDraft = (): void => {
+    if (edit !== null) {
+      if (!canSend || edit.text.trim() === "") {
+        return;
+      }
+      // The question comes before a reply with text is replaced. Its answer is the only way to send.
+      if (last !== undefined && hasReplyText(last)) {
+        setStarted({ ...edit, asking: true });
+      } else {
+        sendEdit();
+      }
+      return;
+    }
     if (target === null || draft.trim() === "") {
       return;
     }
     void session.send(draft, target);
     setDraft("");
   };
+  const beginEdit = useCallback(
+    (exchange: Exchange): void => setStarted({ key: open.key, id: exchange.id, text: exchange.prompt, asking: false }),
+    [open.key],
+  );
   const sendAgain = useCallback(
     (exchange: Exchange): void => {
       if (target !== null) {
@@ -336,13 +377,16 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
     body = (
       <ConversationView
         key={open.key}
-        canSend={ready !== null && !state.reloading}
+        canSend={canSend}
         exchanges={state.exchanges}
         streaming={state.streaming}
-        draft={draft}
-        onDraftChange={setDraft}
+        draft={edit?.text ?? draft}
+        onDraftChange={edit === null ? setDraft : (text) => setStarted({ ...edit, text })}
         onSend={sendDraft}
         onStop={() => session.stop()}
+        editing={edit !== null}
+        onEdit={beginEdit}
+        onCancelEdit={() => setStarted(null)}
         onSendAgain={sendAgain}
         onTryAgain={tryAgain}
         models={models}
@@ -421,6 +465,12 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
       ) : null}
       <RenameConversation asking={renaming} onClose={() => setRenaming(null)} onRename={renameChat} />
       <DeleteConversation asking={asking} onClose={() => setAsking(null)} onDeleted={onDeleted} />
+      <ReplaceReply
+        open={edit !== null && edit.asking}
+        canSend={canSend}
+        onClose={() => setStarted((value) => (value === null ? null : { ...value, asking: false }))}
+        onReplace={sendEdit}
+      />
     </div>
   );
 }

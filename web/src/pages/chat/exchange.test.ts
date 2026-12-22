@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import { historyOf, type Exchange } from "./exchange";
+import { hasReplyText, historyOf, type Exchange } from "./exchange";
 
 function exchange(overrides: Partial<Exchange> & Pick<Exchange, "id" | "prompt">): Exchange {
   return {
@@ -70,5 +70,14 @@ describe("historyOf", () => {
       { role: "assistant", content: "Reply alone." },
       { role: "user", content: "Next" },
     ]);
+  });
+});
+
+describe("hasReplyText", () => {
+  test("is true for a reply with text, and false for an empty reply, spaces, or a think block alone", () => {
+    expect(hasReplyText(exchange({ id: 1, prompt: "Hi", text: "Hello." }))).toBe(true);
+    expect(hasReplyText(exchange({ id: 2, prompt: "Hi", text: "" }))).toBe(false);
+    expect(hasReplyText(exchange({ id: 3, prompt: "Hi", text: "   \n" }))).toBe(false);
+    expect(hasReplyText(exchange({ id: 4, prompt: "Hi", text: "<think>Only thinking.</think>" }))).toBe(false);
   });
 });

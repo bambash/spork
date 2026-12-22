@@ -880,3 +880,34 @@ func TestAStopThatFailsHasNoAdvice(t *testing.T) {
 		t.Errorf("advice = %+v, want none for a stop that failed", failure.Advice)
 	}
 }
+
+// The switch comes with the answer that says ready. An answer that says
+// loading does not set it, and the ready event carries it.
+func TestAReadyInstanceCarriesTheThinkingSwitch(t *testing.T) {
+	script := &scriptedEngine{ready: answers(
+		engine.Readiness{State: engine.StateLoading, ThinkingOff: true},
+		engine.Readiness{State: engine.StateReady, ContextLength: 4096, ThinkingOff: true},
+	)}
+	h := newHarness(t, scripted(t, script))
+	started := h.start(nil)
+	ready := h.untilState(started.ID, apitypes.InstanceReady)
+	if !ready.ThinkingSwitch {
+		t.Error("the ready instance has no switch")
+	}
+	loadingSeen := false
+	for _, snap := range h.events.all(started.ID) {
+		if snap.State == apitypes.InstanceLoading {
+			loadingSeen = true
+			if snap.ThinkingSwitch {
+				t.Error("a loading instance carries the switch")
+			}
+		}
+	}
+	if !loadingSeen {
+		t.Error("no event of the loading state, so the test does not show the guard")
+	}
+	h.until("the ready event carries the switch", func() bool {
+		events := h.events.all(started.ID)
+		return len(events) > 0 && events[len(events)-1].State == apitypes.InstanceReady && events[len(events)-1].ThinkingSwitch
+	})
+}

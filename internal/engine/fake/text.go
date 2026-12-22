@@ -91,6 +91,21 @@ func NewReply(prompt string, limit int) Reply {
 	return Reply{Tokens: tokens, Truncated: truncated}
 }
 
+// ThinkingTokens returns the thinking that the fake engine writes before a
+// reply. The text is fixed, and the tokens are cut the way NewReply cuts a
+// reply: every token but the first starts with a blank.
+func ThinkingTokens() []string {
+	words := strings.Fields("Check the steps in order before you write.")
+	tokens := make([]string, len(words))
+	for i, word := range words {
+		if i > 0 {
+			word = " " + word
+		}
+		tokens[i] = word
+	}
+	return tokens
+}
+
 // prompt is what the fake engine keeps of the input of a request: its
 // tokens, and the text that selects the reply. It keeps no text of a
 // message besides that.
@@ -103,6 +118,8 @@ type prompt struct {
 	seed string
 	// images is the number of images in the prompt.
 	images int
+	// think is true when the reply starts with thinking.
+	think bool
 }
 
 func hashToken(text string) uint64 {

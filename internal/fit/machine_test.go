@@ -6,6 +6,27 @@ import (
 	"github.com/bambash/spork/internal/api/apitypes"
 )
 
+// TestMachineFromCarriesTheSystem checks that the memory system of the vitals
+// sample reaches the machine, and that a sample without one is Windows.
+func TestMachineFromCarriesTheSystem(t *testing.T) {
+	profile := apitypes.MachineProfile{}
+	for _, tc := range []struct {
+		name string
+		sys  apitypes.MemorySystem
+		want System
+	}{
+		{"absent", "", SystemWindows},
+		{"linux", apitypes.MemorySystemLinux, SystemLinux},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := &apitypes.Vitals{Memory: apitypes.VitalsMemory{System: tc.sys}}
+			if m := MachineFrom(profile, v, apitypes.MachineFolderModels); m.System != tc.want {
+				t.Errorf("system %q, want %q", m.System, tc.want)
+			}
+		})
+	}
+}
+
 func TestMachineFrom(t *testing.T) {
 	profile := apitypes.MachineProfile{
 		GPU:    &apitypes.MachineGPU{MemoryShareBytes: 98304 * mib},

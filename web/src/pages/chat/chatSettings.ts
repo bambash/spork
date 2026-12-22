@@ -10,7 +10,7 @@ import {
 } from "../../api/types.gen";
 
 /** The settings of a conversation that has none. Every field leaves the choice to the model. */
-export const NO_SETTINGS: ConversationSettings = { instructions: "", temperature: null, max_tokens: null };
+export const NO_SETTINGS: ConversationSettings = { instructions: "", temperature: null, max_tokens: null, thinking_off: false };
 
 /** The text of the three fields of the settings panel. An empty text means no value. */
 export interface SettingsDraft {
@@ -90,7 +90,9 @@ export function readDraft(
   }
 
   return {
-    settings: { instructions: keptInstructions, temperature, max_tokens: maxTokens },
+    // The panel does not edit thinking_off. It passes the stored value on, so a save
+    // from the panel keeps it.
+    settings: { instructions: keptInstructions, temperature, max_tokens: maxTokens, thinking_off: inForce.thinking_off },
     problems,
   };
 }

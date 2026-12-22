@@ -4,24 +4,24 @@ import type { ConversationSettings } from "../../api/types.gen";
 import { NO_SETTINGS, draftOf, readDraft, sameSettings, type SettingsDraft } from "./chatSettings";
 
 const empty: SettingsDraft = { instructions: "", temperature: "", maxTokens: "" };
-const inForce: ConversationSettings = { instructions: "Old.", temperature: 1.5, max_tokens: 40 };
+const inForce: ConversationSettings = { instructions: "Old.", temperature: 1.5, max_tokens: 40, thinking_off: false };
 
 describe("readDraft", () => {
   test.each<[string, Partial<SettingsDraft>, ConversationSettings, Partial<Record<keyof SettingsDraft, true>>]>([
-    ["empty fields send no value", {}, { instructions: "", temperature: null, max_tokens: null }, {}],
-    ["spaces are no value", { instructions: "  \n ", temperature: " ", maxTokens: "\t" }, { instructions: "", temperature: null, max_tokens: null }, {}],
-    ["a temperature of 0 is a value", { temperature: "0" }, { instructions: "", temperature: 0, max_tokens: null }, {}],
-    ["a comma counts as a point", { temperature: "0,7" }, { instructions: "", temperature: 0.7, max_tokens: null }, {}],
-    ["the top of the range is a value", { temperature: "2" }, { instructions: "", temperature: 2, max_tokens: null }, {}],
-    ["one over the top is refused", { temperature: "2.1" }, { instructions: "", temperature: 1.5, max_tokens: null }, { temperature: true }],
-    ["letters are refused", { temperature: "abc" }, { instructions: "", temperature: 1.5, max_tokens: null }, { temperature: true }],
-    ["a sign is refused", { temperature: "-1" }, { instructions: "", temperature: 1.5, max_tokens: null }, { temperature: true }],
-    ["a decimal longest reply is refused", { maxTokens: "1.5" }, { instructions: "", temperature: null, max_tokens: 40 }, { maxTokens: true }],
-    ["a longest reply of 0 is refused", { maxTokens: "0" }, { instructions: "", temperature: null, max_tokens: 40 }, { maxTokens: true }],
-    ["the longest reply of 1 is a value", { maxTokens: "1" }, { instructions: "", temperature: null, max_tokens: 1 }, {}],
-    ["one over the longest reply is refused", { maxTokens: "4194305" }, { instructions: "", temperature: null, max_tokens: 40 }, { maxTokens: true }],
-    ["the longest reply of the limit is a value", { maxTokens: "4194304" }, { instructions: "", temperature: null, max_tokens: 4194304 }, {}],
-    ["instructions are trimmed", { instructions: "  Two sentences.  " }, { instructions: "Two sentences.", temperature: null, max_tokens: null }, {}],
+    ["empty fields send no value", {}, { instructions: "", temperature: null, max_tokens: null, thinking_off: false }, {}],
+    ["spaces are no value", { instructions: "  \n ", temperature: " ", maxTokens: "\t" }, { instructions: "", temperature: null, max_tokens: null, thinking_off: false }, {}],
+    ["a temperature of 0 is a value", { temperature: "0" }, { instructions: "", temperature: 0, max_tokens: null, thinking_off: false }, {}],
+    ["a comma counts as a point", { temperature: "0,7" }, { instructions: "", temperature: 0.7, max_tokens: null, thinking_off: false }, {}],
+    ["the top of the range is a value", { temperature: "2" }, { instructions: "", temperature: 2, max_tokens: null, thinking_off: false }, {}],
+    ["one over the top is refused", { temperature: "2.1" }, { instructions: "", temperature: 1.5, max_tokens: null, thinking_off: false }, { temperature: true }],
+    ["letters are refused", { temperature: "abc" }, { instructions: "", temperature: 1.5, max_tokens: null, thinking_off: false }, { temperature: true }],
+    ["a sign is refused", { temperature: "-1" }, { instructions: "", temperature: 1.5, max_tokens: null, thinking_off: false }, { temperature: true }],
+    ["a decimal longest reply is refused", { maxTokens: "1.5" }, { instructions: "", temperature: null, max_tokens: 40, thinking_off: false }, { maxTokens: true }],
+    ["a longest reply of 0 is refused", { maxTokens: "0" }, { instructions: "", temperature: null, max_tokens: 40, thinking_off: false }, { maxTokens: true }],
+    ["the longest reply of 1 is a value", { maxTokens: "1" }, { instructions: "", temperature: null, max_tokens: 1, thinking_off: false }, {}],
+    ["one over the longest reply is refused", { maxTokens: "4194305" }, { instructions: "", temperature: null, max_tokens: 40, thinking_off: false }, { maxTokens: true }],
+    ["the longest reply of the limit is a value", { maxTokens: "4194304" }, { instructions: "", temperature: null, max_tokens: 4194304, thinking_off: false }, {}],
+    ["instructions are trimmed", { instructions: "  Two sentences.  " }, { instructions: "Two sentences.", temperature: null, max_tokens: null, thinking_off: false }, {}],
   ])("%s", (_name, change, settings, problems) => {
     const result = readDraft({ ...empty, ...change }, inForce);
     // A refused field keeps its value in force, so the case names the value it keeps.
@@ -51,14 +51,20 @@ describe("readDraft", () => {
 
   test("a bad field keeps its value in force while the others apply", () => {
     const result = readDraft({ instructions: "Short.", temperature: "9", maxTokens: "12" }, inForce);
-    expect(result.settings).toEqual({ instructions: "Short.", temperature: 1.5, max_tokens: 12 });
+    expect(result.settings).toEqual({ instructions: "Short.", temperature: 1.5, max_tokens: 12, thinking_off: false });
     expect(result.problems).toEqual({ temperature: true });
+  });
+
+  test("the panel keeps the thinking switch in force, so a save does not clear it", () => {
+    const off: ConversationSettings = { ...inForce, thinking_off: true };
+    const result = readDraft({ instructions: "Short.", temperature: "0.5", maxTokens: "" }, off);
+    expect(result.settings.thinking_off).toBe(true);
   });
 });
 
 describe("draftOf", () => {
   test("the text of each field round-trips through readDraft", () => {
-    const settings: ConversationSettings = { instructions: "Be brief.", temperature: 0.7, max_tokens: 64 };
+    const settings: ConversationSettings = { instructions: "Be brief.", temperature: 0.7, max_tokens: 64, thinking_off: false };
     expect(draftOf(settings)).toEqual({ instructions: "Be brief.", temperature: "0.7", maxTokens: "64" });
     expect(readDraft(draftOf(settings), NO_SETTINGS).settings).toEqual(settings);
   });
@@ -82,7 +88,7 @@ describe("draftOf", () => {
 
 describe("sameSettings", () => {
   test("compares every value, and a zero is not no value", () => {
-    expect(sameSettings(NO_SETTINGS, { instructions: "", temperature: null, max_tokens: null })).toBe(true);
+    expect(sameSettings(NO_SETTINGS, { instructions: "", temperature: null, max_tokens: null, thinking_off: false })).toBe(true);
     expect(sameSettings({ ...NO_SETTINGS, temperature: 0 }, NO_SETTINGS)).toBe(false);
     expect(sameSettings({ ...NO_SETTINGS, max_tokens: 3 }, { ...NO_SETTINGS, max_tokens: 3 })).toBe(true);
   });

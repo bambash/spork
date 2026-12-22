@@ -22,6 +22,8 @@ import {
   TopicFleetPolicy,
   TopicNotification,
   TopicVitals,
+  UsageFromParameter,
+  UsageToParameter,
   type BenchReport,
   type BenchRun,
   type BenchSample,
@@ -34,6 +36,7 @@ import {
   type FitListResponse,
   type FleetPolicy,
   type EngineFolders,
+  type GatewaySettings,
   type HubCard,
   type HubDownload,
   type HubRepo,
@@ -130,6 +133,15 @@ export function fakeIntegrationList(): IntegrationList {
     ],
     gateway_url: "http://127.0.0.1:7775",
     read_only: false,
+  };
+}
+
+/** The gateway settings of the fake daemon: it listens on the loopback address. Invented values. */
+export function fakeGatewaySettings(overrides: Partial<GatewaySettings> = {}): GatewaySettings {
+  return {
+    host: "127.0.0.1", port: 7777, lan: false, bound_addr: "127.0.0.1:7777",
+    client_urls: ["http://127.0.0.1:7777/v1"], on_demand_engines: [], on_demand_choices: [],
+    ...overrides,
   };
 }
 
@@ -288,6 +300,7 @@ export function fakeInstance(overrides: Partial<Instance> = {}): Instance {
     model_name: "Demo Chat 1B", served_name: "demo-chat", state: "starting", progress: null,
     detail: "", port: 41001, pid: 4242, started_at: "2026-01-01T00:00:00Z", ready_at: null,
     stopped_at: null, load_seconds: null, ready_timeout_seconds: 300, context_length: 8192,
+    thinking_switch: false,
     failure: null, settings: {}, setting_sources: {}, left_out: [], command_line: "", last_used_at: null,
     stop_reason: "", start_reason: "", in_flight: 0, ...overrides,
   };
@@ -802,6 +815,22 @@ export class FakeDaemon {
   readonly usageHistoryQueries: URLSearchParams[] = [];
   /** The number of clears. */
   usageClears = 0;
+  /**
+   * When true, the history route answers only the hours from the span's
+   * start (cut to the hour) up to its end, as the daemon does. Home reads
+   * two spans, so its tests need it. The default answers every hour.
+   */
+  usageHoursInSpan = false;
+  /** When set, every read of the usage history waits for it, so a test can hold an answer. */
+  usageHold: Promise<void> | null = null;
+  /** The answer of GET /api/v1/settings/gateway. */
+  gatewaySettings: GatewaySettings = fakeGatewaySettings();
+  /** The answer of DELETE /api/v1/fleet/instances/{id} when it is set: an error of that shape. */
+  refuseUnload: { status: number; code: string; message: string } | null = null;
+  /** The state that an unload leaves the instance in: "stopping" while the engine ends, "stopped" when it has ended. */
+  unloadTo: "stopping" | "stopped" = "stopping";
+  /** "off" answers the gateway settings route with 503 not_available. */
+  gatewaySettingsService: "on" | "off" = "on";
   /** "off" answers every Hub route with 503 not_available. */
   hubService: "on" | "off" = "on";
   /** "off" answers the notification routes with 503 not_available. */
@@ -1184,10 +1213,16 @@ export class FakeDaemon {
       case "GET /api/v1/usage/requests":
         return this.#usage(() => json(200, { requests: this.usageRequests, capacity: 500 }));
       case "GET /api/v1/usage/history":
+        if (this.usageHold !== null) {
+          await this.usageHold;
+        }
         return this.#usage(() => {
           this.usageHistoryQueries.push(url.searchParams);
-          return json(200, { enabled: this.usageHistoryEnabled, retention_days: 400, hours: this.usageHours });
+          const hours = this.usageHoursInSpan ? this.#hoursInSpan(url.searchParams) : this.usageHours;
+          return json(200, { enabled: this.usageHistoryEnabled, retention_days: 400, hours });
         });
+      case "GET /api/v1/settings/gateway":
+        return this.#service(this.gatewaySettingsService, "gateway", () => json(200, this.gatewaySettings));
       case "POST /api/v1/usage/clear":
         return this.#usage(() => {
           this.usageClears += 1;
@@ -1551,6 +1586,17 @@ export class FakeDaemon {
       });
     }
     return answer();
+  }
+
+  // The hours from the span's start, cut to the hour, up to its end, as the daemon answers them.
+  #hoursInSpan(params: URLSearchParams): UsageHour[] {
+    const hourMs = 3_600_000;
+    const from = Date.parse(params.get(UsageFromParameter) ?? "");
+    const to = Date.parse(params.get(UsageToParameter) ?? "");
+    return this.usageHours.filter((hour) => {
+      const at = Date.parse(hour.hour);
+      return (Number.isNaN(from) || at >= Math.floor(from / hourMs) * hourMs) && (Number.isNaN(to) || at < to);
+    });
   }
 
   // A route of the usage answers 503 when this daemon has no usage recorder.
@@ -2123,11 +2169,15 @@ export class FakeDaemon {
     }
     if (method === "DELETE") {
       this.stops.push(id);
+      if (this.refuseUnload) {
+        const { status, code, message } = this.refuseUnload;
+        return error(status, code, message);
+      }
       if (["starting", "loading", "ready"].includes(instance.state)) {
         if (this.endStops) {
           return json(202, this.updateInstance(id, { state: "stopped", stopped_at: "2026-01-01T00:10:00Z", stop_reason: "swap" }));
         }
-        return json(202, this.updateInstance(id, { state: "stopping" }));
+        return json(202, this.updateInstance(id, { state: this.unloadTo }));
       }
       return json(200, instance);
     }

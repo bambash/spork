@@ -14,16 +14,24 @@ import {
   fakeEngine,
   fakeInstance,
   fakeModel,
+  fakeUsageHour,
   fakeVitals,
+  fakeWarnFinding,
 } from "../test/fakeDaemon";
 import { settle, settleUntil } from "../test/sessionEnv";
 import { formatDate } from "../ui/format";
+import { dayStarts } from "./usage/usageDays";
 import { Home } from "./Home";
 
 /** Opens About this Spork, as a person does. The section starts closed. */
 async function openAbout(): Promise<HTMLElement> {
   await userEvent.setup().click(screen.getByRole("button", { name: "About this Spork" }));
   return screen.getByRole("group", { name: "About this Spork" });
+}
+
+/** Opens Machine readings, as a person does. The part starts closed. */
+async function openMachine(): Promise<void> {
+  await userEvent.setup().click(screen.getByRole("button", { name: "Machine readings" }));
 }
 
 let current: TestApi | null = null;
@@ -79,33 +87,44 @@ async function renderSignedIn(daemon = new FakeDaemon()) {
   );
 }
 
+/** A new machine: no working engine and no model. Invented values. */
+function newMachine(): FakeDaemon {
+  const daemon = new FakeDaemon();
+  daemon.meta = { ...daemon.meta, demo: false };
+  daemon.engines = [{ ...fakeEngine, state: "not_found" }];
+  daemon.models = [];
+  daemon.modelFolders = { dir: "", extra_dirs: [] };
+  daemon.instances = [];
+  return daemon;
+}
+
+/** The start of today, as the usage of Home counts it: local midnight, cut to its hour. */
+function todayStart(): string {
+  return new Date(dayStarts(new Date(), 1)[0] ?? 0).toISOString();
+}
+
 describe("Home", () => {
   test("holds its sections, each with an empty state", () => {
     renderHome();
     const serving = screen.getByRole("region", { name: "Now serving" });
-    expect(within(serving).getByText("Nothing is loaded.")).toBeInTheDocument();
-    expect(within(serving).getByRole("link", { name: "Open Models" })).toHaveAttribute("href", "/models");
+    expect(within(serving).getByText("Reading the running model")).toBeInTheDocument();
 
-    const plate = screen.getByRole("region", { name: "The plate" });
-    expect(within(plate).getByRole("group", { name: "GPU memory share" })).toHaveTextContent("No reading yet");
-    expect(within(plate).getByRole("group", { name: "Windows RAM" })).toHaveTextContent("No reading yet");
-
-    const attention = screen.getByRole("region", { name: "Needs attention" });
-    expect(within(attention).getByText("Nothing to show yet.")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Today" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Usage" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Connect a tool" })).toBeInTheDocument();
 
     const grade = screen.getByRole("group", { name: "Health inspection" });
     expect(within(grade).getByText("Not inspected yet")).toBeInTheDocument();
     expect(within(grade).getByRole("link", { name: "Open Doctor" })).toHaveAttribute("href", "/doctor");
 
-    const vitals = screen.getByRole("region", { name: "Vitals" });
-    expect(within(vitals).getByText("No readings yet.")).toBeInTheDocument();
+    const machine = screen.getByRole("button", { name: "Machine readings" });
+    expect(machine).toHaveAttribute("aria-expanded", "false");
   });
 
   test("invents no number", () => {
     const { container } = renderHome();
-    // The only figure is the zero at the start of each empty ruler.
-    const figures = container.textContent?.match(/\d+/g) ?? [];
-    expect(figures).toEqual(["0", "0"]);
+    // The only figures are the numbers of the ranges of the usage.
+    expect(container.textContent?.match(/\d+/g)).toEqual(["7", "30", "90"]);
     expect(screen.queryByRole("meter")).not.toBeInTheDocument();
     expect(screen.queryByRole("article")).not.toBeInTheDocument();
   });
@@ -120,24 +139,39 @@ describe("Home", () => {
     renderHome();
     expect(screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent)).toEqual([
       "Now serving",
-      "The plate",
-      "Needs attention",
+      "Today",
+      "Usage",
+      "Connect a tool",
       "Health inspection",
-      "Vitals",
       "About this Spork",
     ]);
-    // No heading sits under another one: the page has no part inside a part.
+    // Only the name of a model is a heading of the third level, and no model is loaded here.
     expect(screen.queryByRole("heading", { level: 3 })).not.toBeInTheDocument();
+  });
+
+  test("shows the model name as the one heading of the third level", async () => {
+    const daemon = new FakeDaemon();
+    daemon.instances = [fakeInstance({ state: "ready", ready_at: new Date().toISOString() })];
+    await renderSignedIn(daemon);
+    const serving = screen.getByRole("region", { name: "Now serving" });
+    await waitFor(() => expect(within(serving).getByRole("heading", { level: 3 })).toHaveTextContent("Demo Chat 1B"));
+    expect(screen.getAllByRole("heading", { level: 3 })).toHaveLength(1);
   });
 
   test("speaks plainly with plain speech", () => {
     window.localStorage.setItem(PLAIN_SPEECH_KEY, "1");
     renderHome();
     expect(screen.getByRole("region", { name: "Loaded models" })).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "Memory" })).toBeInTheDocument();
     expect(screen.getByRole("group", { name: "Doctor" })).toHaveTextContent("Doctor has not run yet");
     expect(screen.queryByText("Now serving")).not.toBeInTheDocument();
-    expect(screen.queryByText("The plate")).not.toBeInTheDocument();
+  });
+
+  test("names the memory plate Memory in plain speech, inside Machine readings", async () => {
+    window.localStorage.setItem(PLAIN_SPEECH_KEY, "1");
+    renderHome();
+    await openMachine();
+    expect(screen.getByRole("region", { name: "Memory" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "The plate" })).not.toBeInTheDocument();
   });
 
   test("says what this Spork is, from its meta route and the event stream", async () => {
@@ -193,16 +227,16 @@ describe("Home", () => {
     await waitFor(() => expect(within(about).getByText("Reconnecting")).toBeInTheDocument());
   });
 
-  test("shows the instance that the fleet serves, with links to Serve and Chat", async () => {
+  test("shows the instance that the fleet serves, with Open Chat and Load another model", async () => {
     const daemon = new FakeDaemon();
-    daemon.instances = [fakeInstance({ state: "ready" })];
+    daemon.instances = [fakeInstance({ state: "ready", ready_at: new Date().toISOString() })];
     await renderSignedIn(daemon);
     const serving = screen.getByRole("region", { name: "Now serving" });
     await waitFor(() => expect(within(serving).getByText("Demo Chat 1B")).toBeInTheDocument());
     expect(within(serving).getByText("Ready")).toBeInTheDocument();
-    expect(within(serving).getByRole("link", { name: "Open Serve" })).toHaveAttribute("href", "/serve");
-    expect(within(serving).getByRole("link", { name: "Open Chat" })).toHaveAttribute("href", "/chat");
-    expect(within(serving).queryByText("Nothing is loaded.")).not.toBeInTheDocument();
+    expect(within(serving).getByRole("button", { name: "Open Chat" })).toBeInTheDocument();
+    expect(within(serving).getByRole("link", { name: "Load another model" })).toHaveAttribute("href", "/models");
+    expect(within(serving).queryByText("Reading the running model")).not.toBeInTheDocument();
   });
 
   test("shows the empty state when the fleet has no instance", async () => {
@@ -211,13 +245,14 @@ describe("Home", () => {
     await renderSignedIn(daemon);
     await waitFor(() => expect(daemon.historyReads).toBe(1));
     const serving = screen.getByRole("region", { name: "Now serving" });
-    expect(within(serving).getByText("Nothing is loaded.")).toBeInTheDocument();
+    expect(await within(serving).findByText("Nothing is loaded.")).toBeInTheDocument();
   });
 
   test("draws the plate from the last sample", async () => {
     const daemon = new FakeDaemon();
     daemon.vitals = [fakeVitals()];
     await renderSignedIn(daemon);
+    await openMachine();
     const plate = screen.getByRole("region", { name: "The plate" });
     await waitFor(() =>
       expect(within(plate).getByRole("group", { name: "GPU memory share" })).toHaveTextContent("12 GB of 64 GB used"),
@@ -231,6 +266,7 @@ describe("Home", () => {
     const daemon = new FakeDaemon();
     daemon.vitals = [fakeVitals({ gpu: { ...fakeVitals().gpu, memory_used_bytes: null } })];
     await renderSignedIn(daemon);
+    await openMachine();
     const plate = screen.getByRole("region", { name: "The plate" });
     await waitFor(() =>
       expect(within(plate).getByRole("group", { name: "Windows RAM" })).toHaveTextContent("12 GB of 32 GB used"),
@@ -244,6 +280,7 @@ describe("Home", () => {
     const daemon = new FakeDaemon();
     daemon.vitals = [fakeVitals()];
     await renderSignedIn(daemon);
+    await openMachine();
     await waitFor(() => expect(vitalsValue("CPU use")).toBe("22%"));
     daemon.addVitals(fakeVitals({ at: "2026-01-01T00:10:02Z", cpu_use_percent: 64 }));
     await waitFor(() => expect(vitalsValue("CPU use")).toBe("64%"));
@@ -254,6 +291,7 @@ describe("Home", () => {
     const daemon = new FakeDaemon();
     daemon.vitals = [fakeVitals()];
     await renderSignedIn(daemon);
+    await openMachine();
     await waitFor(() => expect(vitalsValue("CPU use")).toBe("22%"));
 
     const reads = daemon.historyReads;
@@ -277,28 +315,26 @@ describe("Home", () => {
     expect(within(grade).getByRole("link", { name: "Open Doctor" })).toHaveAttribute("href", "/doctor");
   });
 
-  test("lists the findings that need attention, each with its status and a link to Doctor", async () => {
-    await renderSignedIn();
-    const attention = screen.getByRole("region", { name: "Needs attention" });
-    const link = await within(attention).findByRole("link", { name: "The sample switch is off." });
-    expect(link).toHaveAttribute("href", "/doctor");
-    expect(within(attention).getByText("Warning")).toBeInTheDocument();
-    expect(within(attention).queryByText("The sample folder can be written.")).not.toBeInTheDocument();
-    expect(within(attention).queryByText("Nothing to show yet.")).not.toBeInTheDocument();
-  });
-
-  test("keeps the empty state of Needs attention when no finding needs it", async () => {
+  test.each([
+    { name: "none", report: fakeCleanReport(), text: "No finding needs a look." },
+    { name: "one", report: fakeDoctorReport(), text: "1 finding needs a look." },
+    {
+      name: "more",
+      report: fakeDoctorReport({
+        groups: [{ id: "system", title: "This machine", findings: [fakeWarnFinding, fakeWarnFinding] }],
+      }),
+      text: "2 findings need a look.",
+    },
+  ])("counts the findings that need a look, with a link to Doctor: $name", async ({ report, text }) => {
     const daemon = new FakeDaemon();
-    daemon.doctorReport = fakeCleanReport();
+    daemon.doctorReport = report;
     await renderSignedIn(daemon);
     const grade = screen.getByRole("group", { name: "Health inspection" });
-    await waitFor(() => expect(within(grade).getByText("Grade A")).toBeInTheDocument());
-    const attention = screen.getByRole("region", { name: "Needs attention" });
-    expect(within(attention).getByText("Nothing to show yet.")).toBeInTheDocument();
-    expect(within(attention).queryByRole("link")).not.toBeInTheDocument();
+    expect(await within(grade).findByText(text)).toBeInTheDocument();
+    expect(within(grade).getByRole("link", { name: "Open Doctor" })).toHaveAttribute("href", "/doctor");
   });
 
-  test("keeps the grade card and Needs attention empty when the doctor is not available", async () => {
+  test("keeps the grade card empty when the doctor is not available", async () => {
     const daemon = new FakeDaemon();
     daemon.doctor = "off";
     await renderSignedIn(daemon);
@@ -306,18 +342,21 @@ describe("Home", () => {
     await act(() => settle());
     const grade = screen.getByRole("group", { name: "Health inspection" });
     expect(within(grade).getByText("Not inspected yet")).toBeInTheDocument();
-    const attention = screen.getByRole("region", { name: "Needs attention" });
-    expect(within(attention).getByText("Nothing to show yet.")).toBeInTheDocument();
+    expect(within(grade).queryByText(/need a look/)).not.toBeInTheDocument();
+  });
+
+  test("shows the numbers of today from the usage history", async () => {
+    const daemon = new FakeDaemon();
+    daemon.usageHoursInSpan = true;
+    daemon.usageHours = [fakeUsageHour({ hour: todayStart(), requests: 3, output_tokens: 77 })];
+    await renderSignedIn(daemon);
+    const today = screen.getByRole("region", { name: "Today" });
+    await waitFor(() => expect(within(today).getByText("77")).toBeInTheDocument());
+    expect(within(today).getByText("3")).toBeInTheDocument();
   });
 
   test("shows Get started first on a new machine, with Install an engine next", async () => {
-    const daemon = new FakeDaemon();
-    daemon.meta = { ...daemon.meta, demo: false };
-    daemon.engines = [{ ...fakeEngine, state: "not_found" }];
-    daemon.models = [];
-    daemon.modelFolders = { dir: "", extra_dirs: [] };
-    daemon.instances = [];
-    await renderSignedIn(daemon);
+    await renderSignedIn(newMachine());
     const steps = await screen.findByRole("region", { name: "Get started" });
     expect(within(steps).getByRole("group", { name: "Install an engine: Next" })).toBeInTheDocument();
     expect(within(steps).getByRole("link", { name: "Open Engines" })).toHaveAttribute("href", "/engines");
@@ -334,17 +373,8 @@ describe("Home", () => {
     daemon.instances = [];
     await renderSignedIn(daemon);
     const serving = screen.getByRole("region", { name: "Now serving" });
-    await waitFor(() => expect(within(serving).getByRole("link", { name: "Open Serve" })).toBeInTheDocument());
+    expect(await within(serving).findByRole("button", { name: "Open Models" })).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Get started" })).not.toBeInTheDocument();
-  });
-
-  test("offers Connect a client under a loaded model", async () => {
-    const daemon = new FakeDaemon();
-    daemon.instances = [fakeInstance({ state: "ready" })];
-    await renderSignedIn(daemon);
-    const serving = screen.getByRole("region", { name: "Now serving" });
-    await waitFor(() => expect(within(serving).getByText("Demo Chat 1B")).toBeInTheDocument());
-    expect(within(serving).getByRole("link", { name: "Connect a client" })).toHaveAttribute("href", "/integrations");
   });
 
   test("shows no checklist before the reads answer, so no step flashes", () => {
@@ -354,18 +384,13 @@ describe("Home", () => {
   });
 
   test("gives the Now serving part no link while the checklist shows", async () => {
-    const daemon = new FakeDaemon();
-    daemon.meta = { ...daemon.meta, demo: false };
-    daemon.engines = [{ ...fakeEngine, state: "not_found" }];
-    daemon.models = [];
-    daemon.modelFolders = { dir: "", extra_dirs: [] };
-    daemon.instances = [];
-    await renderSignedIn(daemon);
+    await renderSignedIn(newMachine());
     const steps = await screen.findByRole("region", { name: "Get started" });
     expect(steps).toBeInTheDocument();
     const serving = screen.getByRole("region", { name: "Now serving" });
     expect(within(serving).getByText("Nothing is loaded.")).toBeInTheDocument();
     expect(within(serving).queryByRole("link")).not.toBeInTheDocument();
+    expect(within(serving).queryByRole("button")).not.toBeInTheDocument();
   });
 
   test("keeps the checklist gone when the integrations fail on a set-up machine", async () => {
@@ -378,19 +403,14 @@ describe("Home", () => {
     daemon.integrationService = "off";
     await renderSignedIn(daemon);
     const serving = screen.getByRole("region", { name: "Now serving" });
-    await waitFor(() => expect(within(serving).getByRole("link", { name: "Open Serve" })).toBeInTheDocument());
+    await waitFor(() => expect(within(serving).getByText("Nothing is loaded.")).toBeInTheDocument());
     await act(() => settle());
     expect(screen.queryByRole("region", { name: "Get started" })).not.toBeInTheDocument();
     expect(screen.queryByText("Spork could not read the state of this machine. Reload to try again.")).not.toBeInTheDocument();
   });
 
   test("still shows step 1 as next when the integrations fail on a new machine", async () => {
-    const daemon = new FakeDaemon();
-    daemon.meta = { ...daemon.meta, demo: false };
-    daemon.engines = [{ ...fakeEngine, state: "not_found" }];
-    daemon.models = [];
-    daemon.modelFolders = { dir: "", extra_dirs: [] };
-    daemon.instances = [];
+    const daemon = newMachine();
     daemon.integrationService = "off";
     await renderSignedIn(daemon);
     const steps = await screen.findByRole("region", { name: "Get started" });
@@ -405,16 +425,14 @@ describe("Home", () => {
     expect(screen.queryByRole("region", { name: "Get started" })).not.toBeInTheDocument();
   });
 
-  /** A new machine: no working engine and no model. Invented values. */
-  function newMachine(): FakeDaemon {
-    const daemon = new FakeDaemon();
-    daemon.meta = { ...daemon.meta, demo: false };
-    daemon.engines = [{ ...fakeEngine, state: "not_found" }];
-    daemon.models = [];
-    daemon.modelFolders = { dir: "", extra_dirs: [] };
-    daemon.instances = [];
-    return daemon;
-  }
+  test("a new machine shows no numbers, no usage and no address", async () => {
+    await renderSignedIn(newMachine());
+    await screen.findByRole("region", { name: "Get started" });
+    expect(screen.queryByRole("region", { name: "Today" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Usage" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Connect a tool" })).not.toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Health inspection" })).toBeInTheDocument();
+  });
 
   test("a first run shows the invite above Get started, with the one primary button of Home", async () => {
     await renderSignedIn(newMachine());
@@ -427,6 +445,20 @@ describe("Home", () => {
     expect(document.querySelectorAll('[data-variant="primary"]')).toHaveLength(1);
   });
 
+  test("a set-up machine with no loaded model has one primary button, Open Models", async () => {
+    const daemon = new FakeDaemon();
+    daemon.meta = { ...daemon.meta, demo: false };
+    daemon.setupState = { ...daemon.setupState, finished: true };
+    daemon.engines = [fakeEngine];
+    daemon.models = [fakeModel];
+    daemon.modelFolders = { dir: "/models/main", extra_dirs: [] };
+    daemon.instances = [];
+    await renderSignedIn(daemon);
+    const serving = screen.getByRole("region", { name: "Now serving" });
+    expect(await within(serving).findByRole("button", { name: "Open Models" })).toHaveAttribute("data-variant", "primary");
+    expect(document.querySelectorAll('[data-variant="primary"]')).toHaveLength(1);
+  });
+
   test("a set-up machine shows no invite", async () => {
     const daemon = new FakeDaemon();
     daemon.meta = { ...daemon.meta, demo: false };
@@ -436,7 +468,7 @@ describe("Home", () => {
     daemon.instances = [];
     await renderSignedIn(daemon);
     const serving = screen.getByRole("region", { name: "Now serving" });
-    await waitFor(() => expect(within(serving).getByRole("link", { name: "Open Serve" })).toBeInTheDocument());
+    await waitFor(() => expect(within(serving).getByRole("button", { name: "Open Models" })).toBeInTheDocument());
     await act(() => settle());
     expect(screen.queryByRole("region", { name: "Set up Spork" })).not.toBeInTheDocument();
   });

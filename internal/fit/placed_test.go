@@ -252,6 +252,11 @@ func TestUncappedTierHoldsOnlyWhereItWasMeasured(t *testing.T) {
 			in.Settings.KVResidentTokens = 524288
 			return in
 		}},
+		{"a Linux system, where the Windows driver does not apply", func() Input {
+			in := base()
+			in.Machine.System = SystemLinux
+			return in
+		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
