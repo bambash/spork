@@ -67,8 +67,9 @@ export interface MessageBoxProps {
 export const STOP_DOUBLE_CLICK_MS = 500;
 
 /**
- * The time in milliseconds after a send in which a press on Stop does nothing. It is the time of a double click
- * on Send, the same value as the Cancel of the Models page.
+ * The time in milliseconds after a send in which the second press of a fast pair does nothing on Stop: the second
+ * click of a double click, or a second Enter or Space on the button. A single pointer press still stops. It is the
+ * time of a double click on Send, the same value as the Cancel of the Models page.
  */
 export const STOP_AFTER_SEND_MS = 500;
 
@@ -356,11 +357,12 @@ export function MessageBox({
                     onClick={(event) => {
                       // The button turns into Send while the state changes, and a default action would submit the form.
                       event.preventDefault();
-                      // The second click of a double click on Send lands here. It does nothing, as the second press of
+                      // The second press of a fast pair on Send lands here. It does nothing, as the second press of
                       // a Cancel on the Models page does. Escape is not a press of this button, so it still stops at once.
-                      // The browser counts the presses of a double click: the second one has detail 2. A single press
-                      // after a send is a press of its own, so it still stops.
-                      if (event.detail > 1 && sentAt.current !== null && Date.now() - sentAt.current < STOP_AFTER_SEND_MS) {
+                      // The browser counts the presses of a pointer: the second click of a double click has detail 2, and
+                      // a press of Enter or Space has detail 0, also when the key repeats. Only a single pointer press
+                      // (detail 1) is a press of its own, so only that one stops within the time.
+                      if (event.detail !== 1 && sentAt.current !== null && Date.now() - sentAt.current < STOP_AFTER_SEND_MS) {
                         return;
                       }
                       stoppedAt.current = Date.now();

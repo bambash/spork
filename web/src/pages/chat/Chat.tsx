@@ -683,19 +683,15 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
         entry.model === goesOnFrom.model &&
         (entry.state === InstanceQueued || entry.state === InstanceStarting || entry.state === InstanceLoading),
     );
-  // A cancel that stopped the load is answered "stopping": the locked line of the Models page says why nothing is sent.
-  const cancelLocked = load.cancelled?.state === InstanceStopping && wait !== null && wait.stopped;
   const line = cancelling
     ? t("chat.load.stopping")
     : pinAsking
       ? lineOf(t, choice, readyLoaded, lockedNow)
       : busy && wait !== null
         ? t("chat.load.waits", { model: wait.model.name })
-        : cancelLocked
-          ? t("models.load.locked")
-          : goingOn && goesOnFrom !== null
-            ? t("chat.load.goesOn", { model: goesOnFrom.name })
-            : lineOf(t, choice, readyLoaded, lockedNow);
+        : goingOn && goesOnFrom !== null
+          ? t("chat.load.goesOn", { model: goesOnFrom.name })
+          : lineOf(t, choice, readyLoaded, lockedNow);
   const said = view === null || pinAsking ? "" : saidOf(t, view);
 
   // Without the store, a kept conversation cannot open: the page says so, and offers the way on.

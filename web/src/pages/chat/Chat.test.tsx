@@ -1248,7 +1248,8 @@ describe("a message during a load", () => {
     await user.type(await message(), "Hello{Enter}");
     await screen.findByText(LOADING_LINE);
     // A click on Stop must not submit the form: the button is Send for the moment the state changes.
-    expect(fireEvent.click(screen.getByRole("button", { name: "Stop" }))).toBe(false);
+    // One press of a pointer: detail 1. A press of a key right after the send does nothing.
+    expect(fireEvent.click(screen.getByRole("button", { name: "Stop" }), { detail: 1 })).toBe(false);
     await waitFor(() => expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument());
     expect(screen.queryByText("The load was stopped.")).not.toBeInTheDocument();
     expect(await message()).toHaveValue("Hello");
@@ -1313,7 +1314,8 @@ describe("a message during a load", () => {
     await user.type(await message(), "First{Enter}");
     await waitFor(() => expect(daemon.chats).toHaveLength(1));
     await user.type(await message(), "Second");
-    expect(fireEvent.click(screen.getByRole("button", { name: "Stop" }))).toBe(false);
+    // One press of a pointer: detail 1. A press of a key right after the send does nothing.
+    expect(fireEvent.click(screen.getByRole("button", { name: "Stop" }), { detail: 1 })).toBe(false);
     await waitFor(() => expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument());
     expect(daemon.chats).toHaveLength(1);
     expect(await message()).toHaveValue("Second");
@@ -2231,8 +2233,18 @@ describe("the review of the first pull request", () => {
     await waitFor(() => expect(within(log).getByText("The load was stopped.")).toBeInTheDocument());
     expect(within(log).getByText("Demo Chat 1B is still loaded.")).toBeInTheDocument();
     expect(within(log).queryByText(/keeps loading/)).not.toBeInTheDocument();
-    // The locked line of the Models page: the old model is unloading, so nothing is sent now.
+    // While the list shows the canceled load as stopping, the line is the locked line of the Models page.
     await waitFor(() => expect(lineText("Another model is loading or unloading. Wait until it ends.")).toBeDefined());
+
+    // The canceled load ends. The answer of the cancel is old now: the line follows the list, and says what a send does.
+    act(() => {
+      daemon.updateInstance(queued.id, { state: "stopped", stop_reason: "user" });
+    });
+    await waitFor(() =>
+      expect(lineText("Your message loads Other Chat 3B. Spork unloads Demo Chat 1B first.")).toBeDefined(),
+    );
+    expect(lineText("Another model is loading or unloading. Wait until it ends.")).toBeUndefined();
+    expect(within(log).getByText("The load was stopped.")).toBeInTheDocument();
   });
 
   test("a stop before the answer whose start is refused ends as the load was stopped, not as stopping", async () => {
@@ -2475,6 +2487,58 @@ describe("the second review of the first pull request", () => {
     await waitFor(() => expect(daemon.chats).toHaveLength(2));
     expect(daemon.chats[1]).toMatchObject({ model: "other-model" });
     expect(daemon.starts).toHaveLength(1);
+  });
+
+  test("a second Enter on the Send button starts one load, and the wait goes on", async () => {
+    const daemon = notLoadedDaemon();
+    daemon.chatHandler = () => quickReply("Hi.");
+    const user = userEvent.setup({ delay: null });
+    await conversationWithOneExchange(daemon, user);
+    await user.type(await message(), "Second");
+
+    // Enter on the focused button sends. The button stays the same element and turns into Stop, with the focus,
+    // so a second Enter 100 ms later is a press of Stop. A press of a key has detail 0.
+    const send = screen.getByRole("button", { name: "Send" });
+    send.focus();
+    await user.keyboard("{Enter}");
+    vi.setSystemTime(Date.now() + 100);
+    const stop = screen.getByRole("button", { name: "Stop" });
+    expect(stop).toHaveFocus();
+    fireEvent.click(stop, { detail: 0 });
+
+    await waitFor(() => expect(daemon.starts).toHaveLength(1));
+    expect(await message()).toHaveAttribute("readonly");
+    expect(daemon.stops).toHaveLength(0);
+    expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
+  });
+
+  test("a press of a key on Stop 600 ms after the send stops the load", async () => {
+    const daemon = notLoadedDaemon();
+    daemon.chatHandler = () => quickReply("Hi.");
+    const user = userEvent.setup({ delay: null });
+    await conversationWithOneExchange(daemon, user);
+    await user.type(await message(), "Second");
+
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    vi.setSystemTime(Date.now() + 600);
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }), { detail: 0 });
+
+    await waitFor(() => expect(daemon.cancels).toHaveLength(1));
+    expect(daemon.chats).toHaveLength(1);
+  });
+
+  test("one pointer press on Stop 300 ms after the send stops the load", async () => {
+    const daemon = notLoadedDaemon();
+    daemon.chatHandler = () => quickReply("Hi.");
+    const user = userEvent.setup({ delay: null });
+    await conversationWithOneExchange(daemon, user);
+    await user.type(await message(), "Second{Enter}");
+
+    vi.setSystemTime(Date.now() + 300);
+    fireEvent.click(await screen.findByRole("button", { name: "Stop" }), { detail: 1 });
+
+    await waitFor(() => expect(daemon.cancels).toHaveLength(1));
+    expect(daemon.chats).toHaveLength(1);
   });
 
   test("a second press on Stop 600 ms after the send stops the load", async () => {
