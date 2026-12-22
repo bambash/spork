@@ -272,11 +272,14 @@ Do not turn off the protection, and do not exclude a folder from it. Do these st
 | The checksums differ | The download is damaged, or it is not the file of the release. |
 | You built `spork.exe` yourself | No published checksum exists for your build. |
 
+If you built `spork.exe` from source, skip these steps, and follow [Report the detection](#report-the-detection) with the build command and the version of Go instead.
+
 To check also that the release workflow of Spork built the zip file, run this command with the
 [GitHub CLI](https://cli.github.com):
 
 ```
-gh attestation verify spork-windows-arm64.zip --repo bambash/spork
+gh attestation verify spork-windows-arm64.zip --repo bambash/spork \
+  --signer-workflow bambash/spork/.github/workflows/release.yaml
 ```
 
 ### Get the program back
