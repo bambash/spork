@@ -33,6 +33,11 @@
 #   bash tools/ci.sh go-test        the Go tests with the race detector
 #   bash tools/ci.sh go-vulncheck   govulncheck of the Go code; installs it
 #                                   in GOPATH/bin
+#   bash tools/ci.sh linux-archive  the Linux x86-64 archive of a release, in
+#                                   dist/out; starts the program on a Linux
+#                                   x86-64 host. Build the workbench first.
+#                                   VERSION sets the version (default:
+#                                   0.0.0-dev+<commit>)
 #
 # The check of the generated files is its own script: tools/check-generated.sh.
 #
@@ -189,6 +194,62 @@ step_go_vulncheck() {
     return 1
 }
 
+step_linux_archive() {
+    local archive=dist/out/spork-linux-amd64.tar.gz
+    local module commit version epoch date ldflags info dep work got want phdr
+    module="$(go list -m)"
+    commit="$(git rev-parse HEAD)"
+    version="${VERSION:-0.0.0-dev+${commit:0:12}}"
+    # The commit time, not the clock, so a second build of a commit gives the same bytes.
+    epoch="$(git log -1 --format=%ct HEAD)"
+    date="$(TZ=UTC0 git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ HEAD)"
+    ldflags="-s -w -X ${module}/internal/version.Version=${version} -X ${module}/internal/version.Commit=${commit} -X ${module}/internal/version.Date=${date}"
+    if [ ! -f internal/webui/dist/index.html ]; then
+        echo "The workbench is not built: build it in web first, then run this step." >&2
+        exit 1
+    fi
+    # The release job keeps its Windows files in the same folders. Remove only the Linux files.
+    mkdir -p dist/stage dist/out
+    rm -f dist/stage/spork "$archive"
+    # GOAMD64=v1 runs on every x86-64 processor.
+    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOAMD64=v1 go build -trimpath -buildvcs=false \
+        -ldflags "$ldflags" -o dist/stage/spork ./cmd/spork
+    if [ "$(head -c4 dist/stage/spork)" != $'\x7fELF' ]; then
+        echo "dist/stage/spork is not a Linux program." >&2
+        exit 1
+    fi
+    info="$(go version -m dist/stage/spork)"
+    for want in GOOS=linux GOARCH=amd64 CGO_ENABLED=0; do
+        grep -q "$want" <<<"$info" || { echo "The build information of spork has no $want." >&2; exit 1; }
+    done
+    # tools/notices.py reads the modules of the Windows build. A module that
+    # only the Linux build has must be in NOTICE too.
+    while read -r dep; do
+        grep -qxF "$dep" NOTICE || { echo "NOTICE has no entry for $dep." >&2; exit 1; }
+    done < <(awk '$1 == "dep" { print $2 " " $3 }' <<<"$info")
+    python3 tools/release_files.py tar --epoch "$epoch" --program dist/stage/spork "$archive" \
+        LICENSE NOTICE README.md
+    work="$(mktemp -d)"
+    # The trap expands the folder now: a local variable is gone when the script exits.
+    trap "rm -rf \"$work\"" EXIT
+    tar -xzf "$archive" -C "$work"
+    cmp dist/stage/spork "$work/spork"
+    if [ "$(uname -s)-$(uname -m)" = "Linux-x86_64" ]; then
+        # A program that names a loader needs the C library of the system. The
+        # output is kept in a variable: grep -q can stop reading early, and
+        # pipefail would then fail the pipe.
+        phdr="$(readelf -lW "$work/spork")"
+        if grep -q INTERP <<<"$phdr"; then
+            echo "spork is not a static program." >&2
+            exit 1
+        fi
+        got="$(SPORK_HOME="$work/home" "$work/spork" version)"
+        echo "$got"
+        [ "$got" = "spork ${version} (${commit:0:7}, linux/amd64)" ] || { echo "spork prints another version." >&2; exit 1; }
+    fi
+    sha256sum "$archive"
+}
+
 case "${1:-}" in
     web) step_web ;;
     web-csp) step_web_csp ;;
@@ -202,8 +263,9 @@ case "${1:-}" in
     go-lint) step_go_lint ;;
     go-test) step_go_test ;;
     go-vulncheck) step_go_vulncheck ;;
+    linux-archive) step_linux_archive ;;
     *)
-        echo "usage: bash tools/ci.sh {web|web-csp|web-csp-daemon|web-audit|site|docs|go-prepare|go-licences|go-vet|go-lint|go-test|go-vulncheck}" >&2
+        echo "usage: bash tools/ci.sh {web|web-csp|web-csp-daemon|web-audit|site|docs|go-prepare|go-licences|go-vet|go-lint|go-test|go-vulncheck|linux-archive}" >&2
         exit 2
         ;;
 esac
