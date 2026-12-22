@@ -104,6 +104,8 @@ jobs:
             docs:
               - '*.md'
               - '**/*.md'
+              # A Go comment can name a decision. The check finds its file.
+              - '**/*.go'
               - 'tools/ci.sh'
               - 'tools/check_links.py'
               - 'tools/test_check_links.py'

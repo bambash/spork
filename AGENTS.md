@@ -127,7 +127,17 @@ model, the API page and the device list under `docs/`. In them:
 - Where the guide and brand.md differ, the guide wins.
 
 A comment states a constraint or a reason that the code cannot show. It never names an
-issue or pull-request number, and never tells the history of a change.
+issue or pull-request number, and never tells the history of a change. It can name a
+decision, such as D104.
+
+### Decisions
+
+- Add a file to `docs/decisions/` for every decision that a future contributor could
+  reasonably question. Do not add a row or a list entry anywhere else.
+- The number is 1000 plus the issue number: issue 386 gives `D1386` in
+  `docs/decisions/1386-short-title.md`. A further decision of the same issue is `D1386-2`.
+- Do not change what an old decision says. Add a new one that replaces or changes it.
+- [docs/decisions/README.md](docs/decisions/README.md) has the form of the file.
 
 ## 6. Git, issues and pull requests
 

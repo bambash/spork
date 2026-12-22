@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fails when a Markdown file has a relative link that does not resolve.
+"""Fails when a relative link or a decision number does not resolve.
 
 A link resolves when the file or folder that it names exists, relative to the
 folder of the Markdown file. A link that starts with / names a path from the
@@ -10,15 +10,20 @@ that gives that anchor. Anchors follow the rule of GitHub: the heading text in
 lower case, without punctuation, with a dash for each space, and -1, -2 and so
 on for a repeated heading.
 
+A decision number, such as D104 or D1386-2, resolves when docs/decisions/ holds
+a file for it. The script reads the numbers in the text of a Markdown file and
+in the // comments of a Go file. It also checks the name and the shape of each
+decision file, and that no number has two files.
+
 The script makes no network request. It skips every link with a scheme, such
 as https: or mailto:, and every link in a code block, an indented code block,
-or a code span.
+or a code span. It skips a decision number there too.
 
 Usage:
 
   python3 tools/check_links.py FILE...
 
-Exit status: 0 when every link resolves, 1 when a link does not.
+Exit status: 0 when every link and number resolves, 1 when one does not.
 """
 
 from __future__ import annotations
@@ -38,6 +43,12 @@ REFERENCE = re.compile(r"^\s{0,3}\[[^\]]+\]:\s*<?(\S+?)>?(?:\s+.*)?$")
 HEADING = re.compile(r"^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$")
 HTML_ID = re.compile(r"<[^>]+\s(?:id|name)=\"([^\"]+)\"")
 SCHEME = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
+
+DECISIONS = "docs/decisions"
+DECISION_FILE = re.compile(r"^(\d{4,})(?:-(\d+))?-[a-z][a-z0-9]*(?:-[a-z0-9]+)*\.md$")
+DECISION_REF = re.compile(r"\bD([1-9]\d*(?:-[1-9]\d*)?)\b")
+DECISION_TITLE = re.compile(r"^# D([1-9]\d*(?:-[1-9]\d*)?): \S")
+DECISION_DATE = re.compile(r"^Date: \d{4}-\d{2}-\d{2}$")
 
 
 def slug(heading: str) -> str:
@@ -149,12 +160,74 @@ def check(path: str, anchors: dict[str, set[str]], root: str = ".") -> list[str]
     return problems
 
 
+def decision_problems(path: str, number: str) -> list[str]:
+    """Returns a line for each part of a decision file that is missing or wrong."""
+    with open(path, encoding="utf-8") as f:
+        lines = f.read().splitlines()
+    problems = []
+    title = DECISION_TITLE.match(lines[0]) if lines else None
+    if not title or title.group(1) != number:
+        problems.append(f"{path}:1: the first line must be # D{number}: and a title")
+    if len(lines) < 3 or not DECISION_DATE.match(lines[2]):
+        problems.append(f"{path}:3: the third line must be Date: YYYY-MM-DD")
+    parts = [line for line in lines if line.startswith("## ")]
+    if parts not in (["## Decision", "## Why"], ["## Decision", "## Why", "## Rejected"]):
+        problems.append(f"{path}: the headings must be Decision, Why, and an optional Rejected")
+    return problems
+
+
+def decisions(root: str = ".") -> tuple[set[str], list[str]]:
+    """Returns the numbers of the decision files, and the problems of the files."""
+    folder = os.path.join(root, DECISIONS)
+    found: dict[str, str] = {}
+    problems: list[str] = []
+    names = sorted(os.listdir(folder)) if os.path.isdir(folder) else []
+    for name in names:
+        if name == "README.md":
+            continue
+        path = os.path.join(folder, name)
+        m = DECISION_FILE.match(name)
+        if not m:
+            problems.append(f"{path}: the name must be a four-digit number and a short title, such as 0104-a-title.md")
+            continue
+        number = str(int(m.group(1))) + (f"-{int(m.group(2))}" if m.group(2) else "")
+        if number in found:
+            problems.append(f"{path}: D{number} is also the number of {found[number]}")
+        found.setdefault(number, name)
+        problems.extend(decision_problems(path, number))
+    return set(found), problems
+
+
+def go_comments(path: str):
+    """Yields the number and the text of each // comment of a Go file."""
+    with open(path, encoding="utf-8") as f:
+        for number, line in enumerate(f, 1):
+            comment = line.partition("//")[2]
+            if comment:
+                yield number, comment
+
+
+def check_references(path: str, numbers: set[str]) -> list[str]:
+    """Returns a line for each decision number of the file that has no decision file."""
+    lines = go_comments(path) if path.endswith(".go") else lines_outside_code(path)
+    return [
+        f"{path}:{number}: D{ref}: no such decision in {DECISIONS}"
+        for number, line in lines
+        for ref in DECISION_REF.findall(CODE_SPAN.sub("", line))
+        if ref not in numbers
+    ]
+
+
 def main(paths: list[str]) -> int:
     anchors: dict[str, set[str]] = {}
-    problems = [p for path in paths for p in check(path, anchors)]
+    numbers, problems = decisions()
+    for path in paths:
+        if not path.endswith(".go"):
+            problems.extend(check(path, anchors))
+        problems.extend(check_references(path, numbers))
     for p in problems:
         print(p)
-    print(f"Checked the links of {len(paths)} Markdown files: {len(problems)} do not resolve.")
+    print(f"Checked the links and the decision numbers of {len(paths)} files: {len(problems)} problems.")
     return 1 if problems else 0
 
 
