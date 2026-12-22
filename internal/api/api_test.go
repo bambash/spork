@@ -294,8 +294,8 @@ func wantNoCookie(t *testing.T, header http.Header) {
 // be meant.
 const (
 	wantAPIPolicy      = "default-src 'none'; frame-ancestors 'none'"
-	wantDocumentPolicy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; " +
-		"font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+	wantDocumentPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; " +
+		"worker-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 )
 
 // wantHeaders checks that the answer carries each of the headers once, with

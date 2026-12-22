@@ -26,26 +26,22 @@ const maxLoggedPath = 256
 const apiContentSecurityPolicy = "default-src 'none'; frame-ancestors 'none'"
 
 // documentContentSecurityPolicy is the content security policy of every
-// answer outside the API, unless the static handler sets its own: the files
-// of the workbench and the page for an unknown address.
+// answer outside the API: the files of the workbench and the page for an
+// unknown address. It names only the origin of the workbench. It allows no
+// inline script or style, no worker and no form target.
 //
-// The text must equal the policy that the static handler of package webui
-// sets for the document. The workbench is tested in a browser against that
-// text. No test of this package runs a browser, so a policy that differs
-// here could break the workbench and no test would fail. Change the two
-// texts together.
-const documentContentSecurityPolicy = "default-src 'self'; " +
-	"script-src 'self'; " +
-	"style-src 'self' 'unsafe-inline'; " +
-	"img-src 'self' data: blob:; " +
-	"font-src 'self'; " +
-	"connect-src 'self'; " +
-	"frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+// This is the one definition of the policy. The browser check in
+// tools/csp-check reads the string literals of this constant, and it runs
+// every page of the workbench under them. A source that a page needs is
+// added here, with its reason.
+const documentContentSecurityPolicy = "default-src 'none'; script-src 'self'; " +
+	"style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; " +
+	"worker-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 // setAnswerHeaders puts the security headers on an answer, before any
-// handler runs. A handler that sets one of them itself replaces the value:
-// the static handler knows what its files need, and a route can choose its
-// own Cache-Control.
+// handler runs. A handler may replace a value that it sets itself. The
+// static handler may set its own Cache-Control, and a route may choose its
+// own Cache-Control too.
 func setAnswerHeaders(h http.Header, api bool) {
 	// The browser must take the content type as it is and not guess one.
 	h.Set("X-Content-Type-Options", "nosniff")

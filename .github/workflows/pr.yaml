@@ -100,6 +100,10 @@ jobs:
               - 'tools/test_check_prose.py'
               - 'tools/prose-rules.json'
               - 'docs/non-affiliation.txt'
+              - 'internal/api/middleware.go'
+              - 'tools/csp-check/**'
+              - 'tools/site-shots/workbench/seed.ts'
+              - 'site/lib/browser.mjs'
               - '.github/workflows/pr.yaml'
               # A Markdown file can link to any file. Only a deleted or a
               # renamed file can break such a link.
@@ -190,6 +194,14 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - name: Install, check, test and build the workbench
         run: bash tools/ci.sh web
+      # The check runs every page of the build under the content security
+      # policy, in the Google Chrome of the runner image. The runner image also
+      # holds a Chromium that cannot start its sandbox there, so the script
+      # must name Google Chrome itself.
+      - name: Check every page under the content security policy
+        env:
+          SITE_BROWSER: /usr/bin/google-chrome
+        run: bash tools/ci.sh web-csp
 
   site:
     name: Site
