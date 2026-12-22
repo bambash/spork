@@ -8,6 +8,8 @@ import (
 )
 
 // MemoryStatus holds the memory counters of Windows. Every size is in bytes.
+// On Linux the fields hold the counters of /proc/meminfo: MemTotal,
+// MemAvailable, Committed_AS and CommitLimit.
 type MemoryStatus struct {
 	// PhysicalTotalBytes is the physical memory that Windows can use. It
 	// does not hold memory that the firmware keeps away from Windows.
@@ -22,6 +24,20 @@ type MemoryStatus struct {
 	// page file larger: physical memory plus the page files at their
 	// current size.
 	CommitLimitBytes uint64
+	// Linux holds what only Linux reports. It is nil on Windows.
+	Linux *LinuxMemory
+}
+
+// LinuxMemory holds the memory facts of a Linux system that Windows does not
+// have. Sizes are in bytes.
+type LinuxMemory struct {
+	// SwapTotalBytes and SwapFreeBytes are the size and the free part of the swap.
+	SwapTotalBytes uint64
+	SwapFreeBytes  uint64
+	// CommitEnforced says the system can refuse memory above the commit limit.
+	// It is false only when the overcommit mode was read and is 0 or 1. The
+	// commit numbers never hold the memory of a separate GPU.
+	CommitEnforced bool
 }
 
 // PageFileSetting is one entry of the page file settings of Windows.
