@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, type ReactNode } from "react";
 
 import { useT } from "../../strings";
 import { Button } from "../../ui/Button";
@@ -39,6 +39,8 @@ export interface ConversationViewProps {
   readonly onTryAgain: (exchange: Exchange) => void;
   /** The rows of the model list. The chosen one names the model on the box. */
   readonly models: readonly ModelRow[];
+  /** The model that gets the next message, named on the button, or null. See MessageBox. */
+  readonly named: { readonly name: string; readonly loading: boolean } | null;
   readonly onChooseModel: (id: string) => void;
   /** The settings of the conversation, and the function that sets them. */
   readonly settings: ConversationSettings;
@@ -47,6 +49,14 @@ export interface ConversationViewProps {
   readonly thinkingSwitch: boolean;
   /** Drawn above the box: a notice of a save, or the reason that nothing can be sent. */
   readonly note?: ReactNode;
+  /** The last item of the log while a message waits for its model, or null. */
+  readonly loading: ReactNode;
+  /** True while a message waits for its model. The box is read-only then, and Stop ends the wait. */
+  readonly waiting: boolean;
+  /** The line above the box that says what a send does. Empty when nothing is said. */
+  readonly line: string;
+  /** The state of a wait for a screen reader, said once per change. Empty when nothing is said. */
+  readonly said: string;
   /** True when the box takes the focus, such as after a new conversation. */
   readonly takeFocus: boolean;
   /** True when the box takes the focus as the view opens, but only if nothing else has it. */
@@ -71,11 +81,16 @@ export function ConversationView({
   onSendAgain,
   onTryAgain,
   models,
+  named,
   onChooseModel,
   settings,
   onSettings,
   thinkingSwitch,
   note,
+  loading,
+  waiting,
+  line,
+  said,
   takeFocus,
   focusIfFree,
   scroller,
@@ -85,7 +100,8 @@ export function ConversationView({
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const logRef = useRef<HTMLOListElement>(null);
   const latestRef = useRef<HTMLButtonElement>(null);
-  const empty = exchanges.length === 0;
+  const lineId = useId();
+  const empty = exchanges.length === 0 && !loading;
   // The button goes away when the log follows again. The focus moves first, or it falls to the page.
   const keepFocus = useCallback((): void => {
     if (latestRef.current !== null && latestRef.current === document.activeElement) {
@@ -99,7 +115,7 @@ export function ConversationView({
     if (!empty) {
       keepAtEnd();
     }
-  }, [empty, exchanges, draft, editing, keepAtEnd]);
+  }, [empty, exchanges, draft, editing, waiting, loading, keepAtEnd]);
 
   // The box takes the focus when the page says so. It is an effect on the prop, because
   // a dialog can give the focus back in a later commit than the change of conversation.
@@ -139,7 +155,7 @@ export function ConversationView({
   }, [editing]);
 
   const submit = (): void => {
-    if (!canSend || streaming || draft.trim() === "") {
+    if (!canSend || streaming || waiting || draft.trim() === "") {
       return;
     }
     goToEnd(false);
@@ -186,7 +202,7 @@ export function ConversationView({
           data-following={following || undefined}
           role="log"
           aria-label={t("chat.log.label")}
-          aria-busy={streaming}
+          aria-busy={streaming || waiting}
         >
           {exchanges.map((exchange, index) => (
             <ExchangeView
@@ -201,10 +217,14 @@ export function ConversationView({
               clipboard={clipboard}
             />
           ))}
+          {loading}
         </ol>
       )}
       {/* Beside the log, not in it: the log is busy during a reply. */}
       <ReadingStatus reading={reading} />
+      <p className="visually-hidden" role="status">
+        {said}
+      </p>
 
       <div className={styles.dock}>
         {!empty && !following ? (
@@ -214,6 +234,9 @@ export function ConversationView({
             </Button>
           </div>
         ) : null}
+        <p id={lineId} className={styles.line} role="status">
+          {line}
+        </p>
         {note}
         <MessageBox
           inputRef={inputRef}
@@ -221,9 +244,12 @@ export function ConversationView({
           onDraftChange={onDraftChange}
           canSend={canSend}
           streaming={streaming}
+          waiting={waiting}
           onSubmit={submit}
           onStop={onStop}
           models={models}
+          named={named}
+          lineId={lineId}
           onChooseModel={onChooseModel}
           settings={settings}
           onSettings={onSettings}

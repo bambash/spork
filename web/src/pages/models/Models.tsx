@@ -59,13 +59,14 @@ import {
 import { adviceOf } from "../serve/advice";
 import { messageOf } from "../serve/messages";
 import { FailureAdvice } from "../serve/FailureAdvice";
+import { failureText } from "../serve/refusal";
 import type { StartOptions } from "../serve/settings";
 import { UnloadRules } from "../serve/UnloadRules";
 import { replacedNoteOf, useModelLoad } from "../serve/swap";
 import { DeleteDialog, RemainingPaths } from "./DeleteModel";
 import { EngineLog } from "./EngineLog";
 import { Folders } from "./Folders";
-import { ModelPanel, failureText, shownView } from "./ModelPanel";
+import { ModelPanel, shownView } from "./ModelPanel";
 import { ModelTable, type PanelView } from "./ModelTable";
 import { RunningSection, comebackText, unloadedText } from "./RunningModel";
 import { PinnedDialog } from "./PinnedDialog";
