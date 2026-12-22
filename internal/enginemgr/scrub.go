@@ -1,11 +1,14 @@
 package enginemgr
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
+	"unicode/utf16"
 )
 
 // minScrubPath is the shortest folder that scrub replaces. A shorter text
@@ -17,8 +20,17 @@ const minScrubPath = 4
 // the "@".
 var userInfo = regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.-]*://)[^/\s@]+@`)
 
+// userFolder matches the name of a user in a Windows profile path, also when
+// WSL shows the drive under /mnt. The known folders do not cover these: under
+// WSL the profile of Spork is the Linux one, and Windows can give a profile in
+// its short form. A name can hold spaces only when a separator or a quote ends
+// it, so the text after an unquoted path stays.
+var userFolder = regexp.MustCompile(`(?i)((?:\b[a-z]:|[\\/]mnt[\\/]+[a-z])[\\/]+users[\\/]+)` +
+	`(?:[^\\/:*?"<>|\s](?:[^\\/:*?"<>|\r\n]*[^\\/:*?"<>|\s])?([\\/"'])|[^\\/:*?"<>|\s]+)`)
+
 // scrubber removes what a text of a tool must not show: the home folder of
-// Spork and the profile folder of the user become short names, and the user
+// Spork and the profile folder of the user become short names, the name of
+// a user in another Windows profile path becomes "<user>", and the user
 // part of an address is cut. The installer builds one for its home.
 type scrubber struct {
 	home, profile string
@@ -40,9 +52,10 @@ func newScrubber(home string) scrubber {
 	}
 }
 
-// pathPattern returns the pattern of a folder: either slash direction
-// matches a separator, and on Windows the letter case does not count. It
-// returns nil for a path that is empty or too short.
+// pathPattern returns the pattern of a folder. One or more separators of
+// either direction match a separator, because JSON doubles a backslash. A
+// character outside ASCII also matches its JSON escape. On Windows the letter
+// case does not count. It returns nil for a path that is empty or too short.
 func pathPattern(p string) *regexp.Regexp {
 	if len(p) < minScrubPath {
 		return nil
@@ -51,19 +64,34 @@ func pathPattern(p string) *regexp.Regexp {
 	if runtime.GOOS == "windows" {
 		b.WriteString("(?i)")
 	}
+	inSeparator := false
 	for _, r := range filepath.Clean(p) {
 		if r == '/' || r == '\\' {
-			b.WriteString(`[\\/]`)
-		} else {
-			b.WriteString(regexp.QuoteMeta(string(r)))
+			if !inSeparator {
+				b.WriteString(`[\\/]+`)
+			}
+			inSeparator = true
+			continue
 		}
+		inSeparator = false
+		lit := regexp.QuoteMeta(string(r))
+		if r < 0x80 {
+			b.WriteString(lit)
+			continue
+		}
+		b.WriteString("(?:" + lit + "|(?i:")
+		for _, unit := range utf16.Encode([]rune{r}) {
+			fmt.Fprintf(&b, `\\u%04x`, unit)
+		}
+		b.WriteString("))")
 	}
 	return regexp.MustCompile(b.String())
 }
 
 // scrub applies the rules in their order: the home folder becomes
-// "<spork home>", the profile folder becomes "<home>", and the user part of
-// an address is cut.
+// "<spork home>", the profile folder becomes "<home>", the name of another
+// user in a profile path becomes "<user>", and the user part of an address
+// is cut.
 func (s scrubber) scrub(text string) string {
 	if s.homeRe != nil {
 		text = s.homeRe.ReplaceAllLiteralString(text, "<spork home>")
@@ -71,6 +99,7 @@ func (s scrubber) scrub(text string) string {
 	if s.profileRe != nil {
 		text = s.profileRe.ReplaceAllLiteralString(text, "<home>")
 	}
+	text = userFolder.ReplaceAllString(text, "${1}<user>${2}")
 	return userInfo.ReplaceAllString(text, "${1}")
 }
 
@@ -87,7 +116,25 @@ func (s scrubber) boundTail(lines []string) []string {
 	return out
 }
 
+// maxFailedChecks bounds the lines of failed checks in a detail. It leaves
+// room for the last lines of the output.
+const maxFailedChecks = 8
+
 // joinTail returns the lines as the detail of a failure.
-func (s scrubber) joinTail(lines []string) string {
-	return cut(strings.Join(s.boundTail(lines), "\n"), maxDetailBytes)
+func (s scrubber) joinTail(lines []string) string { return s.joinDetail(nil, lines) }
+
+// joinDetail returns the detail of a failure: the lines of the failed checks,
+// and then the last lines of the output. Together they hold at most
+// maxTailLines lines and maxDetailBytes bytes. The oldest lines of the output
+// go first when there is too much.
+func (s scrubber) joinDetail(checks, tail []string) string {
+	head := s.boundTail(checks[:min(len(checks), maxFailedChecks)])
+	rest := s.boundTail(tail)
+	rest = rest[max(0, len(rest)-(maxTailLines-len(head))):]
+	out := strings.Join(slices.Concat(head, rest), "\n")
+	for len(out) > maxDetailBytes && len(rest) > 0 {
+		rest = rest[1:]
+		out = strings.Join(slices.Concat(head, rest), "\n")
+	}
+	return cut(out, maxDetailBytes)
 }

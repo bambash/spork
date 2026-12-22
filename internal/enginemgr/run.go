@@ -53,7 +53,9 @@ type RunResult struct {
 	// Tail holds the last lines of the output, at most 20.
 	Tail []string
 	// Stdout holds the standard output of the run, at most maxStdoutBytes, when
-	// the command named a StdoutFile. It is empty otherwise.
+	// the command named a StdoutFile. It is set for every end after the start,
+	// including an error, so that the output so far is kept. It is empty
+	// otherwise.
 	Stdout []byte
 }
 
@@ -61,7 +63,7 @@ type RunResult struct {
 // code, gives no error. An error means that it did not start, that the
 // caller's context ended (the error of the context), or that the time limit
 // passed (ErrRunTimeout). In both last cases the run ended the program and
-// every process that it started.
+// every process that it started. Such an error comes with the output so far.
 type Runner interface {
 	Run(ctx context.Context, cmd Command) (RunResult, error)
 }
@@ -110,24 +112,46 @@ func (r procRunner) Run(ctx context.Context, c Command) (RunResult, error) {
 	code, known, waitErr := r.procs.Wait(waitCtx, id)
 	cancel()
 	<-tailDone
-	tail, _ := proc.Tail(c.LogFile, maxTailLines)
+	end := runEnd{code: code, known: known, waitErr: waitErr}
 	if waitErr != nil {
-		stopCtx, end := context.WithTimeout(context.Background(), stopTimeout)
-		defer end()
+		stopCtx, done := context.WithTimeout(context.Background(), stopTimeout)
+		defer done()
 		// No grace time: the request to stop is for a console of an engine,
 		// and uv has nothing to save.
-		if err := r.procs.Stop(stopCtx, id, proc.StopOptions{}); err != nil {
-			return RunResult{Tail: tail}, fmt.Errorf("end %s and the processes that it started: %w", filepath.Base(c.Program), err)
-		}
-		if ctx.Err() != nil {
-			return RunResult{Tail: tail}, ctx.Err()
-		}
-		return RunResult{Tail: tail}, ErrRunTimeout
+		end.stopErr = r.procs.Stop(stopCtx, id, proc.StopOptions{})
+		end.callerErr = ctx.Err()
 	}
-	if !known {
-		return RunResult{Tail: tail}, fmt.Errorf("the exit code of %s is not known", filepath.Base(c.Program))
+	return c.result(end)
+}
+
+// runEnd says how a run ended.
+type runEnd struct {
+	code  int
+	known bool
+	// waitErr is set when the program did not end by itself. stopErr is then
+	// the error of the stop, and callerErr the one of the caller's context.
+	waitErr, stopErr, callerErr error
+}
+
+// result reads what the program left and returns it with the error of the run.
+// Call it after the program and its tree have ended: then nothing writes to the
+// files any more, and the result holds all the output, whatever the error is.
+func (c Command) result(end runEnd) (RunResult, error) {
+	res := RunResult{Stdout: readStdout(c.StdoutFile)}
+	res.Tail, _ = proc.Tail(c.LogFile, maxTailLines)
+	name := filepath.Base(c.Program)
+	switch {
+	case end.stopErr != nil:
+		return res, fmt.Errorf("end %s and the processes that it started: %w", name, end.stopErr)
+	case end.waitErr != nil && end.callerErr != nil:
+		return res, end.callerErr
+	case end.waitErr != nil:
+		return res, ErrRunTimeout
+	case !end.known:
+		return res, fmt.Errorf("the exit code of %s is not known", name)
 	}
-	return RunResult{ExitCode: code, Tail: tail, Stdout: readStdout(c.StdoutFile)}, nil
+	res.ExitCode = end.code
+	return res, nil
 }
 
 // maxStdoutBytes bounds the standard output that a run keeps. The answer of

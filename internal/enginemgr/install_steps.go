@@ -19,6 +19,7 @@ import (
 
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/engine/basalt"
 	"github.com/bambash/spork/internal/fetch"
 	"github.com/bambash/spork/internal/units"
 )
@@ -822,21 +823,29 @@ func (w *work) doctor(ctx context.Context) (stepOutcome, error) {
 		res.Tail = append(outputLines(res.Stdout), res.Tail...)
 	}
 	w.tail(res.Tail)
+	// The failed checks come first in the detail. The last lines of the output
+	// may not reach a check that failed earlier in a long answer.
+	var checks []string
+	if fc, ok := w.ch.(failedChecksChannel); ok {
+		checks = fc.failedChecks(res.Stdout)
+	}
+	detail := w.in.scrub.joinDetail(checks, res.Tail)
 	switch {
 	case ctx.Err() != nil:
 		return stepOutcome{}, ctx.Err()
 	case errors.Is(err, ErrRunTimeout):
-		return stepOutcome{}, &failure{code: apitypes.InstallFailureDoctorTimedOut, detail: w.in.scrub.joinTail(res.Tail),
+		return stepOutcome{}, &failure{code: apitypes.InstallFailureDoctorTimedOut, detail: detail,
 			message: fmt.Sprintf("The doctor of %s did not end in %s. Spork ended it.", w.ch.Engine(), durationText(timeout))}
 	case err != nil:
-		return stepOutcome{}, fail(apitypes.InstallFailureDoctorFailed, "The doctor of %s could not run: %v", w.ch.Engine(), err)
+		return stepOutcome{}, &failure{code: apitypes.InstallFailureDoctorFailed, detail: detail,
+			message: fmt.Sprintf("The doctor of %s could not run: %v", w.ch.Engine(), err)}
 	case res.ExitCode != 0:
 		if explains {
 			if err := w.ch.(doctorFailureChannel).doctorFailure(res); err != nil {
 				return stepOutcome{}, err
 			}
 		}
-		return stepOutcome{}, &failure{code: apitypes.InstallFailureDoctorFailed, detail: w.in.scrub.joinTail(res.Tail),
+		return stepOutcome{}, &failure{code: apitypes.InstallFailureDoctorFailed, detail: detail,
 			message: fmt.Sprintf("The doctor of %s found a problem with the new copy (exit code %d). The detail holds its last lines.", w.ch.Engine(), res.ExitCode)}
 	}
 	if ac, ok := w.ch.(answerChannel); ok {
@@ -1015,6 +1024,15 @@ func outputLines(out []byte) []string {
 	}
 	return lines
 }
+
+// failedChecksChannel is the optional part of a channel that can name the
+// failed checks in the answer of its doctor, one line for each.
+type failedChecksChannel interface {
+	failedChecks(answer []byte) []string
+}
+
+// failedChecks returns the failed checks in the answer of the doctor of Basalt.
+func (c basaltChannel) failedChecks(answer []byte) []string { return basalt.FailedChecks(answer) }
 
 // logFile returns the log of a program of a step.
 func (w *work) logFile(step string) string {
