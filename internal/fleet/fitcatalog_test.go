@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -483,16 +484,112 @@ type blockingSearch struct {
 	entered  chan struct{}
 	release  chan struct{}
 	searches atomic.Int64
+	// found says the search finds a copy. The copy is then kept after the search.
+	found bool
+	keep  atomic.Bool
 }
 
-func (s *blockingSearch) Installation(context.Context, engine.ID) (engine.Installation, engine.Capabilities, error) {
+func (s *blockingSearch) Installation(_ context.Context, id engine.ID) (engine.Installation, engine.Capabilities, error) {
 	s.searches.Add(1)
 	s.entered <- struct{}{}
 	<-s.release
+	if s.found {
+		s.keep.Store(true)
+		return engine.Installation{Engine: id}, engine.NewCapabilities(nil, nil, nil), nil
+	}
 	return engine.Installation{}, engine.Capabilities{}, fmt.Errorf("search: %w", ErrNotInstalled)
 }
 
-func (s *blockingSearch) Kept(engine.ID) (Install, bool) { return Install{}, false }
+func (s *blockingSearch) Kept(id engine.ID) (Install, bool) {
+	if !s.keep.Load() {
+		return Install{}, false
+	}
+	return Install{Installation: engine.Installation{Engine: id}, Capabilities: engine.NewCapabilities(nil, nil, nil)}, true
+}
+
+// TestFitCatalogWaiterGetsTheAnswerOfTheSearch checks that two live requests on
+// one blocked search both succeed, and that the search runs once. It runs for a
+// search that finds a copy and for one that finds none. The order of the two
+// requests is not fixed: a request that starts after the release finds the
+// copy or the miss, and gives the same answer.
+func TestFitCatalogWaiterGetsTheAnswerOfTheSearch(t *testing.T) {
+	variants := []apitypes.CatalogVariant{testVariant("demo-tarragon-7b-q4", engine.Basalt, "basalt_pack", 4*fitGiBTest)}
+	for _, found := range []bool{true, false} {
+		t.Run(fmt.Sprintf("found=%v", found), func(t *testing.T) {
+			installs := &blockingSearch{entered: make(chan struct{}, 4), release: make(chan struct{}), found: found}
+			h, samples := fitHarness(t, []engine.ID{engine.Basalt}, nil, installs)
+			*samples = append(*samples, fitSample(h.clock.Now(), 16*fitGiBTest))
+			results := make(chan error, 2)
+			start := func() {
+				go func() {
+					_, err := h.m.FitCatalog(t.Context(), variants)
+					results <- err
+				}()
+			}
+			start()
+			<-installs.entered
+			start()
+			close(installs.release)
+			for range 2 {
+				if err := <-results; err != nil {
+					t.Errorf("FitCatalog: %v", err)
+				}
+			}
+			if n := installs.searches.Load(); n != 1 {
+				t.Errorf("searches = %d, want 1", n)
+			}
+		})
+	}
+}
+
+// panickingSearch panics in every search and keeps no copy.
+type panickingSearch struct {
+	searches atomic.Int64
+}
+
+func (s *panickingSearch) Installation(context.Context, engine.ID) (engine.Installation, engine.Capabilities, error) {
+	s.searches.Add(1)
+	panic("a fault with a value that must not reach the log")
+}
+
+func (s *panickingSearch) Kept(engine.ID) (Install, bool) { return Install{}, false }
+
+// TestFitCatalogSearchThatPanicsIsContained checks that a panic in the search
+// does not reach the caller, clears the running search, keeps no miss, and
+// logs the engine and the fault type without the value.
+func TestFitCatalogSearchThatPanicsIsContained(t *testing.T) {
+	variant := testVariant("demo-tarragon-7b-q4", engine.Basalt, "basalt_pack", 4*fitGiBTest)
+	installs := &panickingSearch{}
+	h, samples := fitHarness(t, []engine.ID{engine.Basalt}, nil, installs)
+	*samples = append(*samples, fitSample(h.clock.Now(), 16*fitGiBTest))
+	variants := []apitypes.CatalogVariant{variant}
+	for range 2 {
+		list, err := h.m.FitCatalog(t.Context(), variants)
+		if err != nil {
+			t.Fatalf("FitCatalog: %v", err)
+		}
+		if label, reason := labelOf(t, list, variant.ID); label != "" || reason != "engine_not_checked" {
+			t.Errorf("label = %q (%q), want engine_not_checked", label, reason)
+		}
+	}
+	// Each call searched, so the panic cleared the running search both times.
+	if n := installs.searches.Load(); n != 2 {
+		t.Errorf("searches = %d, want 2: a panic must clear the running search", n)
+	}
+	h.m.copySearch.mu.Lock()
+	_, kept := h.m.copySearch.missed[engine.Basalt]
+	h.m.copySearch.mu.Unlock()
+	if kept {
+		t.Error("a panic kept a miss")
+	}
+	logged := h.logs.String()
+	if !strings.Contains(logged, "engine="+string(engine.Basalt)) || !strings.Contains(logged, "fault=string") {
+		t.Errorf("log = %q, want the engine and the fault type", logged)
+	}
+	if strings.Contains(logged, "must not reach the log") {
+		t.Errorf("log = %q holds the value of the fault", logged)
+	}
+}
 
 // TestFitCatalogWaitStopsWithItsContext checks that a request that waits for a
 // running search stops with its own context, and that the search runs once.

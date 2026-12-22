@@ -115,8 +115,8 @@ func (m *Manager) findCopy(ctx context.Context, copies *copyCache, id engine.ID)
 		return nil
 	}
 	for {
-		now := m.clock.Now()
 		m.copySearch.mu.Lock()
+		now := m.clock.Now()
 		if at, ok := m.copySearch.missed[id]; ok && missHolds(now, at) {
 			m.copySearch.mu.Unlock()
 			return nil
@@ -206,8 +206,10 @@ func (m *Manager) runCopySearch(ctx context.Context, copies *copyCache, id engin
 // a waiter that wakes sees the miss. The send never blocks: res has room for
 // one result. It is the only writer of copySearch while it runs.
 //
-// The fleet does not wait for this goroutine at Close. After Close it touches
-// only copySearch and the log, and it ends when the installs return.
+// The fleet does not wait for this goroutine at Close. After Close it can still
+// be inside the call of the installs. Once that call returns, the goroutine
+// reads the clock and writes copySearch, and it logs a recovered panic. It
+// ends when the installs return.
 func (m *Manager) searchCopy(ctx context.Context, id engine.ID, done chan struct{}, res chan<- copySearchResult) {
 	var out copySearchResult
 	defer func() {
@@ -215,9 +217,9 @@ func (m *Manager) searchCopy(ctx context.Context, id engine.ID, done chan struct
 			m.log.ErrorContext(ctx, "the search for an engine copy failed", "engine", id, "fault", fmt.Sprintf("%T", r))
 			out = copySearchResult{err: errCopySearchFault}
 		}
-		now := m.clock.Now()
 		s := &m.copySearch
 		s.mu.Lock()
+		now := m.clock.Now()
 		if errors.Is(out.err, ErrNotInstalled) && ctx.Err() == nil {
 			if s.missed == nil {
 				s.missed = make(map[engine.ID]time.Time)
