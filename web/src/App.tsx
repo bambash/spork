@@ -26,11 +26,12 @@ import { Notice } from "./ui/Notice";
 interface TitledPageProps {
   readonly title: StringKey;
   readonly strapline: StringKey;
+  readonly bare?: boolean | undefined;
   readonly children: ReactNode;
 }
 
 // Draws the page header and names the browser tab after the page.
-function TitledPage({ title, strapline, children }: TitledPageProps) {
+function TitledPage({ title, strapline, bare, children }: TitledPageProps) {
   const t = useT();
   const pageTitle = t(title);
   const documentTitle = t("shell.documentTitle", { page: pageTitle });
@@ -38,7 +39,7 @@ function TitledPage({ title, strapline, children }: TitledPageProps) {
     document.title = documentTitle;
   }, [documentTitle]);
   return (
-    <Page title={pageTitle} strapline={t(strapline)}>
+    <Page title={pageTitle} strapline={t(strapline)} bare={bare}>
       <PageBoundary>
         {/* A page can load its code on demand. The header shows at once. */}
         <Suspense fallback={null}>{children}</Suspense>
@@ -50,7 +51,7 @@ function TitledPage({ title, strapline, children }: TitledPageProps) {
 function RoutePage({ route }: { readonly route: RouteEntry }) {
   const t = useT();
   return (
-    <TitledPage title={route.title} strapline={route.strapline}>
+    <TitledPage title={route.title} strapline={route.strapline} bare={route.bare}>
       {route.element ?? <NotBuiltYet summary={t(route.summary)} />}
     </TitledPage>
   );

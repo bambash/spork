@@ -1,0 +1,43 @@
+/* The box holds the panels above it. The panels are placed from here. */
+.composer {
+  position: relative;
+}
+
+/* The field wrapper takes the width of the window, not of the longest name in the row. */
+.field {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* The model button takes the free space at its left, so it sits beside Send.
+   It shrinks before the send button does, and its name ends in an ellipsis. */
+.model {
+  min-width: 0;
+  max-width: 100%;
+  margin-left: auto;
+}
+
+.name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.send {
+  flex: none;
+}
+
+.hint {
+  padding-top: var(--space-2);
+  color: var(--ink-2);
+  font: var(--type-small);
+  text-align: center;
+}
+
+/* No room for the line about the keys, or no keys. It still describes the box
+   for a screen reader. */
+@media (max-width: 40rem), (hover: none) {
+  .hint {
+    display: none;
+  }
+}
