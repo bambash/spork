@@ -63,6 +63,9 @@ func systemRights() accessRights {
 				// Without the owner the rights cannot be proven.
 				return false, nil
 			}
+			// On Linux, an access list gives no right beyond the group bits, and
+			// mode 0600 has none. The access list of macOS is not read: see
+			// design.md section 7.3.
 			return info.Mode().Perm() == 0o600 && int(st.Uid) == os.Geteuid(), nil
 		},
 		common: func(a, b string) (string, bool) {

@@ -114,7 +114,8 @@ type Tool struct {
 	// Edits returns the changes for the settings, in order.
 	Edits func(s Settings) []Edit
 	// KeyInFile says that Edits writes Settings.Key into the file. Apply
-	// then creates an API key named Title.
+	// then creates an API key named Title. Such a tool needs a LaunchEnv and
+	// no LaunchNeedsFile: New refuses it otherwise.
 	KeyInFile bool
 	// KeyVar names the environment variable from which the tool reads its
 	// key when KeyInFile is false.

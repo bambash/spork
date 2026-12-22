@@ -515,7 +515,7 @@ func buildServices(ctx context.Context, w *wiring) error {
 			// has no installs, and a test daemon has the check switched off.
 			if !w.demo && w.checkUpdates && w.engines != nil {
 				w.services.UpdateCheck = startUpdateCheck(ctx, w, notes,
-					engineUpdateSource{engines: w.engines, installs: installer, now: w.clock.Now})
+					newEngineUpdateSource(w, installer))
 			}
 		}
 	}
@@ -1249,6 +1249,11 @@ func newDoctorEngines(adapters []engine.Engine, records *enginemgr.Store, dirs [
 	return &doctor.EngineSource{
 		Engines: refs,
 		Copies: func(_ context.Context, id engine.ID) ([]enginemgr.Record, string, error) {
+			// A record that is not read holds no copies. It is no sign that
+			// the engine is missing, so the answer is an error.
+			if err := records.Known(); err != nil {
+				return nil, "", err
+			}
 			var out []enginemgr.Record
 			for _, dir := range folders {
 				if r, ok := records.Get(enginemgr.RecordID(id, dir)); ok {

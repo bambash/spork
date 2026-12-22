@@ -10,3 +10,11 @@ func Waiting(d *Demand) int {
 	}
 	return d.current.waiters
 }
+
+// Retiring reports whether a swap is about to stop the instance: its drain
+// runs. The tests use it to send a request while the drain waits.
+func Retiring(d *Demand, instanceID string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.retiring[instanceID]
+}

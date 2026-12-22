@@ -1,6 +1,7 @@
 # Spork design
 
-Spork is the local inference workshoppe for RTX Spark laptops. This document defines the
+Spork runs Basalt on RTX Spark and on Linux x86-64 with an RTX Blackwell GPU, and loads the
+model that a request names. This document defines the
 product and architecture. See [decisions/](decisions/README.md) for the decisions and
 their reasons, [roadmap.md](roadmap.md) for the plan,
 [field-notes.md](field-notes.md) for the machine knowledge, and [brand.md](brand.md) for
@@ -13,9 +14,15 @@ or this document is stale.
 
 ### 1.1 Who it is for
 
-Spork targets RTX Spark owners. The laptop runs Windows 11 on Arm with an NVIDIA N1X SoC.
-Firmware gives part of the shared memory pool to the GPU. The owner runs large language
-models locally and connects coding agents and chat clients to them.
+Spork has two targets, in this order (D1460):
+
+1. **RTX Spark.** The laptop runs Windows 11 on Arm with an NVIDIA N1X SoC. Firmware gives
+   part of the shared memory pool to the GPU.
+2. **Linux x86-64 with an RTX Blackwell GPU**, also under WSL2. The GPU has its own memory.
+   Spork runs only Basalt there.
+
+The owner runs large language models locally and connects coding agents and chat clients to
+them. A request names a model, and Spork loads it.
 
 Spork is the first tool an owner installs. It must be useful before any engine or model
 is on the disk.
@@ -66,9 +73,9 @@ tests, demos and screenshots. It needs no GPU.
 
 - Training and fine-tuning.
 - Image, audio and video generation engines.
-- Machines other than RTX Spark, except Basalt on Linux x86-64/WSL2. Spork starts on other
-  machines, says that the machine is not an RTX Spark, and makes no promises about other engines
-  or features.
+- Machines other than the two targets of section 1.1. Linux on Arm64 is one of them. Spork
+  makes no promises there.
+- llama.cpp, vLLM and proposed launch settings on Linux.
 - A cloud account, a remote relay, or multi-machine clustering.
 - Running as a Windows service.
 
@@ -158,14 +165,15 @@ The table is in layer order: entry points first, leaf packages last.
 | `internal/winsys` | Thin Win32 bindings with stubs for other systems, and the memory and disk reads of Linux. No policy. |
 | `internal/api/apitypes` | The wire types. TypeScript types are generated from them. |
 | `internal/units` | The text of a size, as the command line and the messages that Go writes show it. The workbench has the same rule in its own code, and one file of cases, which both test suites read, proves that the two agree. |
+| `internal/modelname` | The names that a request can use in the `model` field: the order of the names, the shape of a short name, and the name that the model list shows for each model. It imports nothing from Spork. |
 | `internal/version` | The build identity. |
 | `web/` | The workbench source (TypeScript). |
 
 Dependency rules:
 
 1. A package imports only packages **below** it in this table.
-2. `events`, `httpguard`, `api/proof`, `webui`, `winsys`, `apitypes`, `units` and
-   `version` import nothing from Spork. `store` imports `winsys` and nothing else from
+2. `events`, `httpguard`, `api/proof`, `webui`, `winsys`, `apitypes`, `units`,
+   `modelname` and `version` import nothing from Spork. `store` imports `winsys` and nothing else from
    Spork: a file that holds a secret must be private from the moment it exists, whatever
    the access list of its folder is, and on Windows only a Win32 call can create it so.
 3. Adapters do not import each other.
@@ -443,6 +451,19 @@ reads a good state file. When the file cannot be moved, the daemon does not star
   `model_not_on_demand` at once, also when it asks for a stream, with no `Retry-After`.
   An empty list turns the load on demand off. The Settings page changes the list, and
   the gateway follows it at the next request (decision D44).
+- The `model` field resolves in this order, and the first step that matches wins (D1064):
+  1. The model ID or the served name of a loaded instance. A name that another listed
+     model has as its short name gets 409 `model_ambiguous`.
+  2. The model ID of a model in the library.
+  3. The served name or the short name of exactly one ordinary model.
+  4. The same name of two or more ordinary models: 409 `model_ambiguous`. Nothing loads
+     or stops.
+  5. The served name of exactly one draft, and of no ordinary model: the draft refusal.
+  6. Nothing: `model_not_found`, or `no_model_running` when nothing is loaded. While the
+     file of the short names cannot be read, 503 `state_unreadable`.
+  The short name is a fact of the model that the owner sets, in the facts file (D47). The
+  gateway writes the served name into a request that used a short name, because the
+  engine knows only the served name (D1064-2). The rule lives in `internal/modelname`.
 - A load on demand that fails answers 503 with the code `model_load_failed`. The error
   object holds the failure class and code of the fleet as `failure_class` and
   `failure_code`, the time as `failed_at`, and one sentence that names no path, host or
@@ -450,6 +471,9 @@ reads a good state file. When the file cannot be moved, the daemon does not star
   for that model gets this answer at once, without `Retry-After`, also when it asks for
   a stream, and nothing is loaded or unloaded.
   A refusal for a pin has the class `model_pinned`, no `failed_at` and no `Retry-After` (D126).
+  A stream that waits has the status 200 already, so it gets the error as its last event. The log
+  hold the status 503 (D1458). The usage record exists when the load had an instance. A load
+  that ends before it has one is in the log only.
 - `/v1/models` lists the loaded model, of any engine, and every model that the gateway
   loads on demand, each with its real context length. A key of the scope `inference`
   cannot list the models.
@@ -927,14 +951,14 @@ classified reason and the log tail.
   ready on its port. The process ID and the creation time must match the state file. On
   Linux the boot ID must match too, and the program may then differ, because a launcher
   can replace itself with another program (D91). Without a boot ID, as on Windows, the
-  program name must match. With another boot ID, the process of the record ended with the earlier run of the system, so Spork asks and stops nothing and shows the instance as stopped (D91). The question to the port comes after the identity check. A
+  program name must match. When the record does not prove the process, the server on the port must also refuse a request without the key of the instance and take the same request with it (D1381). This is the case of a Linux record without an equal boot ID, not of Windows: a Windows record has no boot ID, and its stamp proves the process. When the process table cannot name the program, a proven identity and this answer take the place of the program name. When the record does not prove the process and the table cannot name the program, the process is left running, and no key question is asked. With another boot ID, the process of the record ended with the earlier run of the system, so Spork asks and stops nothing and shows the instance as stopped (D91). The question to the port comes after the identity check. A
   process whose identity does not match is left alone. When a process of the record still
   runs and is not proven, the instance ends with the code `left_running`. Its message gives
   the process ID, the program name and the way to end it. On Linux, a stop of a recorded
   process needs a known and equal boot ID, and Spork signals no process on its ID and start
   time alone. The fleet waits for the end of a left process and then removes the warning. A
   left process does not keep the place. A take-over on Linux without a boot ID saves the one
-  of now. A key file that exists and cannot be read is not a failed check. The instance waits in the state `starting`, holds the place, and gets no request. When the file reads, every check runs again from the first one. A proven engine that fails a later check is stopped, and a missing key file is such a failure. Idle unload counts from
+  of now. A key file that exists and cannot be read is not a failed check. The instance waits in the state `starting`, holds the place, and gets no request. When the file reads, every check runs again from the first one. A proven engine that fails a later check is stopped, and a missing key file is such a failure. An engine whose program was not read is left running instead: a take-over never stops it. Idle unload counts from
   the take-over at the earliest.
 - **Engine groups** (D81): every engine starts in a group of its own, a job object on
   Windows and the process group of its first process on Linux. When the first process
@@ -1057,7 +1081,7 @@ A field type that the guard cannot resolve fails the test. The guard reads the s
 
 A write to the settings file of another program goes through an owner-only temporary file. The next Apply or Undo for that file removes a temporary file that a crash left. The file keeps its access rights, except while it holds a gateway key: then it is owner only, and Undo puts the old rights back when that is safe. On Linux the rights are the mode and the group. When Spork cannot keep the group, and the group makes a difference, the file stays owner only and the answer says so. The same holds for a file with a Linux access list. Spork sets the rights only on the file that it wrote: a link, or a file with other content, in its place is not changed. Undo gives a right only when the file had it before the setup and still has it. A file that is owner only as Spork left it gets the first rights back. When Spork cannot compare the two, the file stays owner only. Undo gives owner-only rights to a file whose restored content has a value in the key field of the tool, or a gateway key anywhere, whatever the record says. A value that the person had in that field before the setup also keeps the file owner only at Undo. When Spork cannot read the rights, the answer says that Spork cannot say who can open the file. The integrations journal holds the record of the rights, so it is a secret file.
 
-Before Spork creates a gateway key for a settings file, it proves that a file in that folder can be owner only. It writes the copy of the settings file, or an empty one when there is none, and reads the access rights back. Without the proof, Apply is refused with `integration_cannot_apply` and creates no key. On Windows, Spork also reads whether the volume keeps access lists. When it keeps none, the integration shows as set up by hand. Linux and macOS have no such flag, so the preview says that the check comes at Apply. On Linux and macOS the proof is the mode of the file and its owner. After a write, Spork says that only your account can open a file only when it has read that back. Before the write, the preview says it for a volume that keeps access lists, and Apply proves it before the key exists. The proof is what the system reports: Spork does not see a server that reports rights and does not enforce them.
+Before Spork creates a gateway key for a settings file, it proves that a file in that folder can be owner only. It writes the copy of the settings file, or an empty one when there is none, and reads the access rights back. Without the proof, Apply is refused with `integration_cannot_apply`, creates no key and leaves the integrations journal as it was. Every failure on the way to the proof gives that answer, whatever error the file system reports (D1389). The answer names `spork launch`, so a tool can have its key in its file only when that launch works without the file (D1389-2). On Windows, Spork also reads whether the volume keeps access lists. When it keeps none, the integration shows as set up by hand. Linux and macOS have no such flag, so the preview says that the check comes at Apply. On Linux and macOS the proof is the mode of the file and its owner. On Linux, an access list gives no right beyond that mode. macOS is not a release target: the proof there does not read an extended access list. After a write, Spork says that only your account can open a file only when it has read that back. Before the write, the preview says it for a volume that keeps access lists, and Apply proves it before the key exists. The proof is what the system reports: Spork does not see a server that reports rights and does not enforce them.
 
 ### 7.4 Network traffic
 

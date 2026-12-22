@@ -171,6 +171,9 @@ func New(deps Deps) (*Service, error) {
 		if t.ID == "" || t.Title == "" || len(t.File) == 0 || t.Edits == nil || t.TestTarget == nil {
 			return nil, fmt.Errorf("build the integrations: the tool %q needs an ID, a title, a file, edits and a test target", t.ID)
 		}
+		if t.KeyInFile && !launchesWithoutFile(t) {
+			return nil, fmt.Errorf("build the integrations: the tool %q writes its key into a file, so it needs a launch without that file", t.ID)
+		}
 		if _, dup := s.byID[t.ID]; dup {
 			return nil, fmt.Errorf("build the integrations: two tools have the ID %q", t.ID)
 		}
@@ -498,7 +501,8 @@ func readOnlyError() error {
 // records it in the journal. When a step fails, the steps before it are
 // undone: the file is put back, the key revoked, the copy removed. For a tool
 // with its key in the file, Apply first proves that a file in that folder can
-// be owner only. Without the proof it creates no key.
+// be owner only. Without the proof it creates no key, and the answer is
+// integration_cannot_apply.
 func (s *Service) Apply(ctx context.Context, id, token string) (apitypes.IntegrationResult, error) {
 	t, err := s.tool(id)
 	if err != nil {
@@ -561,7 +565,7 @@ func (s *Service) Apply(ctx context.Context, id, token string) (apitypes.Integra
 	}
 	dirs, err := ensureDirs(s.home, t.File)
 	if err != nil {
-		return apitypes.IntegrationResult{}, fail(err)
+		return apitypes.IntegrationResult{}, fail(s.copyFailure(t, err))
 	}
 	undo = append(undo, func() { removeDirs(dirs) })
 	backup := ""
@@ -653,8 +657,13 @@ func (s *Service) writeBackup(path string, content []byte) (string, error) {
 	base := path + ".spork-backup-" + s.now().UTC().Format("20060102T150405Z")
 	name := base
 	for n := 2; ; n++ {
-		if _, err := os.Lstat(name); errors.Is(err, os.ErrNotExist) {
+		_, err := os.Lstat(name)
+		if errors.Is(err, os.ErrNotExist) {
 			break
+		}
+		if err != nil {
+			// Without this return, an error that stays would never end the loop.
+			return "", fmt.Errorf("look for a free name for the copy: %w", err)
 		}
 		name = fmt.Sprintf("%s-%d", base, n)
 	}

@@ -2885,6 +2885,12 @@ export interface ModelFacts {
    * Owner holds the facts that the owner set. A null field is not set.
    */
   owner: ModelFactsRequest;
+  /**
+   * RequestName is the name that a request sends for the model: the short
+   * name when the owner set one, else the served name, else the model ID.
+   * A request that sends it names this model alone.
+   */
+  request_name?: string;
 }
 /**
  * ModelFactsRequest is the body of PUT /api/v1/models/{id}/facts: the facts
@@ -2895,6 +2901,13 @@ export interface ModelFacts {
  * ModelFacts after the save.
  */
 export interface ModelFactsRequest {
+  /**
+   * Alias is the short name that a request can send for the model. It is
+   * 1 to 64 lower case letters, digits, dots or dashes, and it starts and
+   * ends with a letter or a digit. An empty text sets no short name. No
+   * other model can have the name, and a draft takes none.
+   */
+  alias?: string;
   /**
    * MaxOutputTokens is the longest reply in tokens: a whole number from 1
    * to the context that the model list states, or to MaxOutputMost when
@@ -3012,6 +3025,10 @@ export const MaxOutputDefaultMost = 32768;
  * Nothing was saved. The status is 400.
  */
 export const CodeFactInvalid = "fact_invalid";
+/**
+ * The fields that an error with the code CodeFactInvalid names.
+ */
+export const FactFieldAlias = "alias";
 /**
  * The fields that an error with the code CodeFactInvalid names.
  */

@@ -63,6 +63,8 @@ hand:
 - Claude Code: the drive of the settings file keeps no access rights, such as a FAT32 or exFAT drive.
   Use `spork launch claude-code`, which writes no key to a file.
 
+For Claude Code, **Apply** also stops when Spork cannot make a file in the settings folder that only your account can open. Spork then creates no API key and does not change the settings file. Use `spork launch claude-code`.
+
 Spork cannot read some forms of a settings file. For these forms, Spork changes nothing and shows the entry to copy by hand:
 
 - OpenClaw: `openclaw.json` has an unquoted key or a single-quoted string. Trailing commas are fine.

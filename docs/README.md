@@ -20,7 +20,7 @@
 | [Design](design.md) | Product definition, architecture, and security model |
 | [Decisions](decisions/README.md) | Each design decision with its reason, one file each |
 | [Roadmap](roadmap.md) | Milestones, issues, and order of work |
-| [Field notes](field-notes.md) | What RTX Spark machines taught us |
+| [Field notes](field-notes.md) | Measurements and hardware notes |
 | [Brand](brand.md) | Look and voice |
 | [Prose rules](prose.md) | The rules for text, and the checks that enforce them |
 | [Releasing](releasing.md) | CI, releases, and the repository settings |

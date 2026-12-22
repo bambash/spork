@@ -64,7 +64,16 @@ The `model` field at the top level of the body picks the model:
 - A loaded model answers to its served name and to its model ID.
 - The served name comes from the name of the model file or folder: lower case letters, digits, and
 dots, with single dashes, at most 64 characters.
-- When two models share a served name, use the model ID.
+- You can give a model a short name. The gateway accepts it beside the served name and the model ID.
+- A name that fits more than one model gets `model_ambiguous`. Send the model ID. A loaded model still
+  answers to its served name, unless another listed model has that name as its short name.
+- While a swap stops the loaded model, a request for it waits, and Spork loads the model again. You get
+  503 `model_busy` with `Retry-After` instead in these cases:
+  - Your key has the scope `inference`.
+  - Load on demand does not load the model: it is off, or the engine of the model does not load on demand.
+  - The name is a served name that two models share.
+- The `model` field of a reply comes from the engine. It is normally the served name, also when you send
+  a short name.
 - A request without a `model` field goes to the one loaded model. With more than one loaded model,
   it gets `invalid_request`.
 - A `model` value longer than 4,096 bytes in the request, with its quotes and escapes, matches no
@@ -72,6 +81,14 @@ dots, with single dashes, at most 64 characters.
 
 `GET /v1/models` lists the loaded models and every model that loads on demand. Each entry has the
 `id` to send, `object`, `created`, and `owned_by`.
+
+The `id` of an entry is:
+
+- The short name, when the owner set one and no other model has it.
+- Else the served name, when no other model has it.
+- Else the model ID.
+
+The served name and the model ID still resolve.
 
 A model whose architecture the engine does not know is left out while it is not loaded. It is listed again when it is loaded.
 
@@ -87,13 +104,28 @@ it adds `context_length`, `context_window`, `max_output_tokens`, `max_completion
 ### Load on demand
 
 A request for a model that is not loaded, of an engine in `gateway.on_demand_engines`, loads the
-model and waits:
+model and waits. When another model is loaded, Spork swaps the models: it waits up to 30 seconds for
+the requests in flight, unloads the loaded model, and loads the one that the request names. If a
+reply still runs then, the request gets the error `model_busy`, and the loaded model stays.
+
+A swap never unloads a pinned model.
+
+While the model loads:
 
 - A request with `"stream": true` gets the status 200 at once, a comment line
   `: spork is loading the model` every 5 seconds, and then the reply.
 - Another request waits up to 2 minutes, then gets `model_loading` with `Retry-After: 10`.
 - A request that waits for a load, or for a replacement of the model, holds its body for the whole
   wait. The body counts against the 256 MiB of request bodies. A replacement can wait up to 30 minutes.
+
+When the load fails:
+
+- A stream has its status 200 already. Its last event holds the error with the code
+  `model_load_failed`: a `data:` line in the OpenAI API, and an `event: error` in the Anthropic API.
+  No `[DONE]` follows, so read the events of a stream, not its status alone, to find a failure.
+- Another request gets the status 503 with the same error.
+- Each request that waits for the same load gets the same error.
+- If the load replaced a model, Spork loads that model again, and that model does not answer the request.
 
 A client that goes away does not stop the load.
 
@@ -112,7 +144,8 @@ a `data:` line in the OpenAI API, and an `event: error` in the Anthropic API.
 ### Errors
 
 The gateway writes its own errors in the shape of the API of the path. An error of the engine passes
-through unchanged.
+through unchanged. After a load on demand, a stream gets an error of the engine as its last
+event.
 
 OpenAI paths:
 
@@ -144,6 +177,7 @@ Anthropic paths:
 | `method_not_allowed` | 405 | The route takes another method. The `Allow` header names it. |
 | `request_timeout` | 408 | The body arrived too slowly, or no byte arrived for 30 seconds. A body gets 30 seconds, plus 1 second for each 64 KiB that arrived. |
 | `model_not_on_demand` | 409 | The model is not loaded, and its engine does not load on demand. |
+| `model_ambiguous` | 409 | More than one model has the name in the `model` field. The message lists up to five model IDs, unless the key has the scope `inference`. Send one of them. Nothing loads or stops, and there is no `Retry-After`. |
 | `body_too_large` | 413 | The body is larger than 64 MiB. |
 | `unsupported_media_type` | 415 | The body is not sent as `application/json`. |
 | `headers_too_many` | 431 | The request has more than 100 header lines. |
@@ -221,6 +255,16 @@ where the table says otherwise. The wire types are in
 | Setup | `GET` and `PUT /api/v1/setup`, the choices of the first-run setup only |
 
 A route of a service that this daemon does not have answers 503 with the code `not_available`.
+
+The facts of a model (`/api/v1/models/{id}/facts`) hold two names for the request:
+
+- `owner.alias` is the short name that the owner sets. A `PUT` without the field clears it, because
+  a `PUT` replaces every owner fact. The name has these rules:
+  - 1 to 64 lower case letters, digits, dots or dashes.
+  - It starts and ends with a letter or a digit.
+  - A draft takes no short name, and no other model can have the name.
+- `request_name` is the name that a request sends for the model: the short name, else the served
+  name, else the model ID. The answer of each route holds it.
 
 A change that needs the prep state, the engine records, the saved launch settings, the facts, the setup choices or the download list while Spork cannot read that file answers 503 with the code `state_unreadable`. `detail.file` names the file. Nothing changes.
 

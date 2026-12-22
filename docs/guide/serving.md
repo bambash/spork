@@ -121,12 +121,18 @@ A request can name a model that is not loaded. When the engine of that model is 
 
 By default only Basalt models load on demand. To choose the engines, use **Load on demand** under **Gateway and network settings** on the **Settings** page.
 
-A load on demand unloads the model that runs, once no request for it is in flight. It never unloads
-a pinned model. While the model loads:
+When another model is loaded, Spork swaps the models: it waits up to 30 seconds for the requests in
+flight, unloads the loaded model, and loads the one that the request names. If a reply still runs
+then, the request gets the error `model_busy`, and the loaded model stays. A swap never unloads a
+pinned model.
+
+While the model loads:
 
 - A streaming request gets keep-alive comments every 5 seconds, and then the reply.
 - Another request waits up to 2 minutes. It then gets the error `model_loading` with
   `Retry-After: 10`, and the load goes on.
+- If the load fails, a streaming request gets the error `model_load_failed` as its last event.
+  Another request gets it with the status 503.
 
 A request for a model of another engine gets the error `model_not_on_demand`. Load that model on the
 **Models** page first. A key with the scope `inference` cannot start a load.
@@ -139,6 +145,30 @@ The **Models** page has a section named **When Spork unloads a model**. It is cl
   up to one day. It is off until you set it. A request in flight counts as a use.
 - **Keep <model> loaded** pins the model. Spork never unloads a pinned model for idleness, and never
   to load another model on demand. You can still unload it yourself.
+
+## Name a model in a request
+
+A request names a model in its `model` field. You can use one of these names:
+
+| Name | Example | Where it comes from |
+|---|---|---|
+| Served name | `example-model-7b` | The name of the model file or folder. A loaded model answers to it. |
+| Model ID | `lib/example-model-7b` | The ID of the model in the library. |
+| Short name | `coder` | A name that you set for the model. It is optional. |
+
+Use the model ID or the short name when two models share a served name. A name that fits two
+models gets the error `model_ambiguous`. Send one of the model IDs that the error lists.
+
+To set a short name:
+
+1. Send `PUT /api/v1/models/{id}/facts` with the admin token. Put the short name in `alias`.
+2. Send the other fields as well, such as `"max_output_tokens": null`. The `PUT` replaces every fact
+   that you set for the model.
+3. Check the answer. `request_name` shows the name that a request sends for the model.
+4. Send `GET /v1/models`. The `id` of the model is now the short name.
+
+A short name must be 1 to 64 lower case letters, digits, dots or dashes. It must start and end with a
+letter or a digit. No other model can have the same name, and a draft model takes none.
 
 ## Send a request
 
