@@ -29,6 +29,21 @@ func TestReadTheRealMachine(t *testing.T) {
 	}
 	checkProfile(t, profile)
 
+	// An RTX Spark runs Windows on Arm, and its GPU shares the memory of the
+	// CPU. It has no Linux part.
+	if profile.OS != OSWindows {
+		t.Errorf("OS = %q, want %q", profile.OS, OSWindows)
+	}
+	if profile.Architecture != ArchARM64 {
+		t.Errorf("Architecture = %q, want %q", profile.Architecture, ArchARM64)
+	}
+	if profile.MemoryKind != MemoryUnified {
+		t.Errorf("MemoryKind = %q, want %q", profile.MemoryKind, MemoryUnified)
+	}
+	if profile.Linux != nil {
+		t.Errorf("the profile of Windows has a Linux part: %+v", *profile.Linux)
+	}
+
 	if profile.Device == nil {
 		t.Errorf("no device: %+v", profile.DeviceAbsent)
 	} else {

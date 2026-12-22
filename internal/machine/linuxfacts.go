@@ -1,0 +1,326 @@
+package machine
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"regexp"
+	"strings"
+	"unicode/utf8"
+)
+
+// This file holds the policy of the Linux facts. It has no build tag, so its
+// tests run on every system. The only Linux code is the opening of a file,
+// in sysfiles_linux.go.
+//
+// The facts go into reports that people publish. So each fact is a closed
+// reading of one file and one key, and it leaves out what a person could
+// have written into it: a name, a path, an address or a serial number.
+
+// errNoProcessor is the reason why the processor of a Linux file has no name
+// or no core count. It is for the code; a person reads noProcessorMessage.
+var errNoProcessor = errors.New("linux gives no name or no core count for this processor")
+
+// noProcessorMessage is the sentence that the profile shows for errNoProcessor.
+// It names no other system.
+const noProcessorMessage = "Linux gives no name or no core count for this processor."
+
+// The words of the rules. Each one is a whole text, or the start of one.
+var (
+	// versionText matches a version of the distribution, such as "24.04".
+	versionText = regexp.MustCompile(`^[0-9A-Za-z._-]{1,32}$`)
+	// kernelNumbers matches the numbers at the start of a kernel release.
+	kernelNumbers = regexp.MustCompile(`^[0-9]+\.[0-9]+(\.[0-9]+)?`)
+	// drivePath matches a path that starts with a drive letter, as Windows writes it.
+	drivePath = regexp.MustCompile(`[A-Za-z]:/`)
+	// unixPath matches a path: a slash that starts a word or follows a
+	// character that is not a letter or a digit. "GNU/Linux" passes.
+	unixPath = regexp.MustCompile(`(^|[^\p{L}\p{N}])~?/\S`)
+	// address matches an address, such as a mail address. "CPU @ 3.60GHz" passes.
+	address = regexp.MustCompile(`\S@\S`)
+	// hardwareAddress matches a hardware address of six pairs of digits or letters.
+	hardwareAddress = regexp.MustCompile(`(?i)\b[0-9a-f]{2}([:-][0-9a-f]{2}){5}\b`)
+)
+
+// linux reads the Linux part of the profile: the distribution, its version,
+// the kernel and the WSL2 mark. No read of a file fails it: a missing or
+// unreadable file leaves out its own fact, and the others stay.
+//
+// The WSL2 mark comes from the kernel release. WSL1 has a release that ends
+// with "-Microsoft" and holds neither word, so it reads false. A WSL2 system
+// whose kernel a person renamed also reads false. Both are stated in
+// D1450-2.
+func (r *Reader) linux() *Linux {
+	out := &Linux{}
+	if data, err := r.deps.Files.ReadFile(FileOSRelease); err == nil {
+		out.Distribution, out.Version = parseOSRelease(data)
+	}
+	if data, err := r.deps.Files.ReadFile(FileKernelRelease); err == nil {
+		release := strings.TrimSpace(string(data))
+		out.Kernel = kernelVersion(release)
+		out.WSL2 = isWSL2(release)
+	}
+	return out
+}
+
+// linuxDevice reads the maker and the model of the device. wsl2 is the WSL2
+// mark of the Linux part. Under WSL2 the DMI files hold the name of the
+// virtual machine, so the profile reads none of them.
+func (r *Reader) linuxDevice(wsl2 bool) (*Device, *Absent) {
+	if wsl2 {
+		return nil, &Absent{
+			Code:    AbsentNotFound,
+			Message: "WSL2 does not show Linux the maker and the model of the device.",
+		}
+	}
+	const what = "the maker and the model of the device"
+	product, err := r.deps.Files.ReadFile(FileProductName)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, &Absent{
+			Code:    AbsentReadFailed,
+			Message: fmt.Sprintf("Spork could not read %s: %s.", what, cause(err)),
+		}
+	}
+	model := deviceText(string(product))
+	if model == "" {
+		return nil, &Absent{
+			Code:    AbsentNotFound,
+			Message: "The firmware gives Linux no product name for this device.",
+		}
+	}
+	// A maker that cannot be read is empty, and that is no error.
+	maker := ""
+	if data, err := r.deps.Files.ReadFile(FileProductVendor); err == nil {
+		maker = deviceText(string(data))
+	}
+	return &Device{Maker: maker, Model: model}, nil
+}
+
+// linuxProcessor reads the name of the processor and the counts of its
+// cores, from the file of the logical processors.
+func (r *Reader) linuxProcessor() (*Processor, *Absent) {
+	data, err := r.deps.Files.ReadFile(FileCPUInfo)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, &Absent{Code: AbsentNotFound, Message: noProcessorMessage}
+		}
+		return nil, &Absent{
+			Code:    AbsentReadFailed,
+			Message: fmt.Sprintf("Spork could not read the processor: %s.", cause(err)),
+		}
+	}
+	processor, err := parseCPUInfo(data)
+	if err != nil {
+		return nil, &Absent{Code: AbsentNotFound, Message: noProcessorMessage}
+	}
+	return &processor, nil
+}
+
+// parseOSRelease reads the NAME and the VERSION_ID of an os-release file. Each
+// line holds one assignment. A line that starts with "#" is a comment. The
+// last assignment of a key wins. The file is not run and not expanded.
+func parseOSRelease(data []byte) (name, version string) {
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		key, raw, found := strings.Cut(line, "=")
+		if !found {
+			continue
+		}
+		switch strings.TrimSpace(key) {
+		case "NAME":
+			name = factText(unquoteOSRelease(raw))
+		case "VERSION_ID":
+			value := unquoteOSRelease(raw)
+			version = ""
+			if versionText.MatchString(value) {
+				version = value
+			}
+		}
+	}
+	return name, version
+}
+
+// unquoteOSRelease returns the value of an assignment without its quotes. A
+// double-quoted value undoes the escapes that a shell undoes inside double
+// quotes: \" \\ \$ and \`. A single-quoted value holds no escape.
+func unquoteOSRelease(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if len(raw) < 2 {
+		return raw
+	}
+	first, last := raw[0], raw[len(raw)-1]
+	switch {
+	case first == '\'' && last == '\'':
+		return raw[1 : len(raw)-1]
+	case first == '"' && last == '"':
+		return undoDoubleQuotes(raw[1 : len(raw)-1])
+	}
+	return raw
+}
+
+// undoDoubleQuotes undoes the escapes of a double-quoted value. A backslash
+// before any other character stays a backslash.
+func undoDoubleQuotes(text string) string {
+	var b strings.Builder
+	for i := 0; i < len(text); i++ {
+		if text[i] == '\\' && i+1 < len(text) && strings.IndexByte(`"\$`+"`", text[i+1]) >= 0 {
+			i++
+		}
+		b.WriteByte(text[i])
+	}
+	return b.String()
+}
+
+// kernelVersion returns the numbers at the start of a kernel release, such as
+// "6.8.0" for "6.8.0-45-generic". The rest of the release is left out: a
+// person who builds a kernel can put a name there.
+func kernelVersion(release string) string {
+	return kernelNumbers.FindString(strings.TrimSpace(release))
+}
+
+// isWSL2 reports whether a kernel release is the kernel of WSL2. It looks at
+// the word "microsoft-standard" and at "wsl2", without regard to case.
+func isWSL2(release string) bool {
+	lower := strings.ToLower(release)
+	return strings.Contains(lower, "microsoft-standard") || strings.Contains(lower, "wsl2")
+}
+
+// parseCPUInfo reads the processor list of a Linux cpuinfo file. The logical
+// processors are the blocks that start with "processor" and hold digits. The
+// cores are the number of different pairs of "physical id" and "core id".
+// The name is the first "model name" that factText keeps.
+//
+// Linux gives no efficiency class, so every core is in one class. The reader
+// never reads the key "Serial" that some Arm boards have.
+func parseCPUInfo(data []byte) (Processor, error) {
+	var (
+		name    string
+		logical int
+		// physical and core hold the ids of the block that is read now.
+		physical, core string
+		// pairs holds each pair of ids that is a core.
+		pairs = map[[2]string]bool{}
+	)
+	// flush adds the core of the block that ends.
+	flush := func() {
+		if core != "" {
+			pairs[[2]string{physical, core}] = true
+		}
+		physical, core = "", ""
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		key, value, found := strings.Cut(line, ":")
+		if !found {
+			continue
+		}
+		key = strings.TrimSpace(key)
+		value = strings.TrimSpace(value)
+		switch key {
+		case "processor":
+			flush()
+			if isDigits(value) {
+				logical++
+			}
+		case "model name":
+			if name == "" {
+				name = factText(value)
+			}
+		case "physical id":
+			physical = value
+		case "core id":
+			core = value
+		}
+	}
+	flush()
+
+	cores := len(pairs)
+	if name == "" || cores < 1 || logical < cores {
+		return Processor{}, errNoProcessor
+	}
+	return Processor{
+		Name:              name,
+		Cores:             cores,
+		LogicalProcessors: logical,
+		CoreClasses:       []CoreClass{{EfficiencyClass: 0, Cores: cores}},
+	}, nil
+}
+
+// factText returns a text of the system if it is safe to show in a report. It
+// joins the white space of the text to single spaces. It returns "" for a text
+// that is not valid UTF-8, a text of more than 96 characters, a character
+// that a line of the tool refuses, or a text that holds a path, an address or
+// a hardware address.
+func factText(raw string) string {
+	if !utf8.ValidString(raw) {
+		return ""
+	}
+	text := strings.Join(strings.Fields(raw), " ")
+	if text == "" || utf8.RuneCountInString(text) > 96 {
+		return ""
+	}
+	if strings.ContainsRune(text, '\\') || strings.IndexFunc(text, notText) >= 0 {
+		return ""
+	}
+	if drivePath.MatchString(text) || unixPath.MatchString(text) || address.MatchString(text) || hardwareAddress.MatchString(text) {
+		return ""
+	}
+	return text
+}
+
+// deviceText returns a name of the device that a file gives, or "" for a
+// text that names no device: a placeholder that firmware writes when it has no
+// name, or the name of a virtual machine. The case of the text and a period at
+// its end do not count.
+func deviceText(raw string) string {
+	text := factText(raw)
+	if text == "" {
+		return ""
+	}
+	key := strings.TrimSuffix(strings.ToLower(text), ".")
+	for _, placeholder := range placeholderTexts() {
+		if key == placeholder {
+			return ""
+		}
+	}
+	for _, whole := range virtualMachineTexts() {
+		if key == whole {
+			return ""
+		}
+	}
+	for _, start := range virtualMachineStarts() {
+		if strings.HasPrefix(key, start) {
+			return ""
+		}
+	}
+	return text
+}
+
+// placeholderTexts returns the whole texts that firmware writes for a name
+// that it does not have. Each text is in lower case, without a period.
+func placeholderTexts() []string {
+	return []string{
+		"to be filled by o.e.m", "to be filled by oem", "o.e.m", "oem",
+		"system product name", "system name", "system manufacturer", "system version",
+		"product name", "default string", "default", "not specified", "not applicable",
+		"not available", "not defined", "undefined", "unknown", "none", "n/a", "na",
+		"empty", "invalid", "type1productconfigid", "all series", "0", "1", "123456789", "x.x",
+	}
+}
+
+// virtualMachineTexts returns the whole texts that a virtual machine writes
+// for its name. Each text is in lower case, without a period.
+func virtualMachineTexts() []string {
+	return []string{
+		"virtual machine", "virtualbox", "kvm", "bochs", "hvm domu", "bhyve",
+		"google compute engine", "droplet",
+	}
+}
+
+// virtualMachineStarts returns the starts of the texts that a virtual machine
+// writes for its name, followed by more words. Each start is in lower case.
+func virtualMachineStarts() []string {
+	return []string{"vmware", "standard pc", "qemu", "openstack", "parallels", "alibaba cloud", "kvm/"}
+}

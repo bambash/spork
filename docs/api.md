@@ -286,6 +286,17 @@ After a restart of the daemon, an instance can have the state `starting` with a 
 
 The reply speed is `decode_tokens` divided by `decode_seconds`, over any set of hours. Divide the sums once. Do not average the speeds of the hours.
 
+### Fields of the machine profile
+
+`GET /api/v1/machine` names the system and the kind of memory with these fields.
+
+| Field | Meaning |
+|---|---|
+| `os` | The system: `windows` or `linux`. |
+| `architecture` | The processor architecture of the system, such as `arm64` or `amd64`. It is missing when Spork cannot read it. |
+| `memory_kind` | `unified`: the CPU and the GPU share one memory. `discrete`: the GPU has its own memory. `unknown`: Spork cannot tell. |
+| `linux` | On Linux only: `distribution`, `version`, `kernel`, and `wsl2`. A text is empty when Spork cannot read it. `kernel` holds the version numbers only. |
+
 ### Errors of the device report route
 
 `POST /api/v1/bench/report` takes `{"runs": [...]}`, a list of saved benchmark IDs. These are the errors of this route:

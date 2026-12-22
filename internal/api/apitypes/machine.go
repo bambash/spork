@@ -13,9 +13,30 @@ import "time"
 //
 // A list is never nil. It is empty when it has no entry.
 //
+// The facts of the system and the kind of memory are not parts: they are
+// plain values, and a value that Spork could not read is left out. Linux is
+// a stated exception to the rule above. It has no Absent field, because the
+// system decides whether it exists: it is set on Linux and left out on every
+// other system.
+//
 // The profile holds no serial number, no host name, no user name and no
 // network address, and the reader reads none of them.
 type MachineProfile struct {
+	// OS is the system that the profile describes: MachineOSWindows,
+	// MachineOSLinux, or another name that runtime.GOOS gives. It is left out
+	// when it is not set.
+	OS string `json:"os,omitempty"`
+	// Architecture is the processor architecture of the system, such as
+	// "arm64" or "amd64". On Windows it is the architecture that Windows runs
+	// on, not the one that Spork was built for. It is left out when not read.
+	Architecture string `json:"architecture,omitempty"`
+	// MemoryKind says whether the GPU has memory of its own, or shares the
+	// memory of the CPU. Read always sets it.
+	MemoryKind MachineMemoryKind `json:"memory_kind,omitempty"`
+	// Linux holds the facts of Linux. It is set on Linux and left out on every
+	// other system.
+	Linux *MachineLinux `json:"linux,omitempty"`
+
 	// Device names the machine.
 	Device *MachineDevice `json:"device,omitempty"`
 	// DeviceAbsent says why Device is missing.
@@ -144,7 +165,8 @@ type MachineProcessor struct {
 	LogicalProcessors int `json:"logical_processors"`
 	// CoreClasses divides Cores by efficiency class, the fastest class
 	// first. It has one entry when Windows puts every core in one class:
-	// Windows then knows no fast and no efficient cores.
+	// Windows then knows no fast and no efficient cores. On Linux it always
+	// has one entry, with every core, because Linux gives no class.
 	CoreClasses []MachineCoreClass `json:"core_classes"`
 }
 
@@ -157,6 +179,45 @@ type MachineCoreClass struct {
 	// Cores is the number of cores of the class.
 	Cores int `json:"cores"`
 }
+
+// The values of MachineProfile.OS for the two systems that have a name here.
+// Another system gives its name in runtime.GOOS.
+const (
+	MachineOSWindows = "windows"
+	MachineOSLinux   = "linux"
+)
+
+// MachineLinux holds the facts of Linux that the profile reads. A text is
+// empty when Spork cannot read it.
+type MachineLinux struct {
+	// Distribution is the name of the distribution, such as "Ubuntu". It is
+	// the NAME of the file os-release.
+	Distribution string `json:"distribution"`
+	// Version is the version of the distribution, such as "24.04". It is
+	// empty for a distribution that has no version number.
+	Version string `json:"version"`
+	// Kernel is the version of the kernel, such as "6.8.0". Spork keeps the
+	// numbers only: a person can add any text to the name of a kernel.
+	Kernel string `json:"kernel"`
+	// WSL2 is true when the kernel is the one of WSL2, the Linux of Windows
+	// on the computer. Under WSL2, the profile reads no device, and the memory
+	// that Linux sees is the memory of the virtual machine.
+	WSL2 bool `json:"wsl2"`
+}
+
+// MachineMemoryKind says whether the GPU has memory of its own.
+type MachineMemoryKind string
+
+// The kinds of memory.
+const (
+	// MachineMemoryUnified: the CPU and the GPU share one memory.
+	MachineMemoryUnified MachineMemoryKind = "unified"
+	// MachineMemoryDiscrete: the GPU has memory of its own.
+	MachineMemoryDiscrete MachineMemoryKind = "discrete"
+	// MachineMemoryUnknown: Spork cannot tell. A machine with no GPU that
+	// reports a memory size, and an Arm64 machine on Linux, have this kind.
+	MachineMemoryUnknown MachineMemoryKind = "unknown"
+)
 
 // The values of MachineWindows.Architecture that have a name. They are the names
 // that Go uses, as in the output of "spork version".
