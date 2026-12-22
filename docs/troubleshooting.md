@@ -147,6 +147,7 @@ Other answers:
 - **`model_load_failed`** from the gateway: a load on demand failed. The workbench shows why.
   - While nothing changes, Spork answers this at once for 15 minutes and does not try again.
   - Load the model on the **Models** page: a load that a person starts always tries.
+- **`model_load_failed`** with the class `model_pinned` from the gateway: no load ran, because the loaded model is pinned. Unpin or unload it on the **Models** page.
 - **`model_not_on_demand`** from the gateway: the model belongs to an engine that does not load on
   demand. Load it on the **Models** page, or add its engine under **Load on demand**. That control is in **Gateway and network settings** on the **Settings** page, so open that section first.
 - **`key_scope`** from the gateway: the key has the scope `inference` and cannot start a load. Load

@@ -2,6 +2,7 @@ package fleet
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -268,6 +269,79 @@ func TestAStopOfAHeldEngine(t *testing.T) {
 			t.Error("the engine that is not proven does not run any more")
 		}
 	})
+}
+
+// TestTheLogSaysHowAStopOfAHeldEngineEnded: the log says whether the fleet
+// stopped the engine, or whether the engine had ended before the stop. The
+// last two cases guard the warnings, which do not change.
+func TestTheLogSaysHowAStopOfAHeldEngineEnded(t *testing.T) {
+	const (
+		stopped = "stopped an engine that waited for its key file"
+		ended   = "an engine that waited for its key file had ended before its stop"
+		warned  = "the fleet could not stop an engine that waits for its key file"
+	)
+	cases := []struct {
+		name     string
+		restart  []func(*Deps)
+		setup    func(h *harness)
+		wantStop bool
+		wantEnd  bool
+		wantWarn bool
+		wantErr  bool
+	}{
+		{name: "proven, runs", wantStop: true},
+		{name: "proven, ended", setup: func(h *harness) { h.procs.exit(firstEngine, 0) }, wantEnd: true},
+		{name: "not proven, ended", restart: []func(*Deps){onBoot("boot-a")},
+			setup: func(h *harness) { h.procs.exit(firstEngine, 0) }, wantEnd: true},
+		{name: "not proven, runs", restart: []func(*Deps){onBoot("boot-a")}},
+		{name: "the stop fails", setup: func(h *harness) {
+			h.procs.set(func(p *fakeProcs) {
+				p.stopErrOf = map[proc.Identity]error{firstEngine: errors.New("the process would not end")}
+			})
+		}, wantWarn: true, wantErr: true},
+		{name: "ended, and the stop fails", setup: func(h *harness) {
+			h.procs.exit(firstEngine, 0)
+			h.procs.set(func(p *fakeProcs) {
+				p.stopErrOf = map[proc.Identity]error{firstEngine: errors.New("the group would not end")}
+			})
+		}, wantWarn: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			first := newHarness(t)
+			ready, _ := readyThenClosed(first)
+			blockKey(t, first, ready.ID)
+
+			asked := first.procs.questions()
+			second := first.restart(tc.restart...)
+			wantWaiting(t, second, ready.ID, asked)
+			if tc.setup != nil {
+				tc.setup(second)
+			}
+			err := second.m.Stop(t.Context(), ready.ID)
+			if (err != nil) != tc.wantErr {
+				t.Errorf("Stop: error %v, want an error: %v", err, tc.wantErr)
+			}
+			logs := second.logs.String()
+			if got := strings.Count(logs, stopped); got != boolCount(tc.wantStop) {
+				t.Errorf("%d lines of %q, want %d; the log:\n%s", got, stopped, boolCount(tc.wantStop), logs)
+			}
+			if got := strings.Count(logs, ended); got != boolCount(tc.wantEnd) {
+				t.Errorf("%d lines of %q, want %d; the log:\n%s", got, ended, boolCount(tc.wantEnd), logs)
+			}
+			if got := strings.Contains(logs, warned); got != tc.wantWarn {
+				t.Errorf("the warning is in the log: %v, want %v; the log:\n%s", got, tc.wantWarn, logs)
+			}
+		})
+	}
+}
+
+// boolCount is 1 for true and 0 for false.
+func boolCount(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 // A close of the daemon while the instance waits keeps the record as it was
