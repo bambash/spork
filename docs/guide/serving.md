@@ -117,6 +117,8 @@ Spork keeps one model loaded. To load another one in its place, run `spork load 
 - If the new model does not load, Spork does not load the old one again.
 - A pinned model needs `--replace-pinned`.
 
+On the **Models** page, select **Load** for the new model. Spork waits for the replies of the loaded model, unloads it, and loads the new one. You can close the page.
+
 ## Load on demand
 
 A request can name a model that is not loaded. When the engine of that model is in the setting

@@ -664,7 +664,7 @@ export function benchSummaryOf(run: BenchRun): BenchSummary {
 }
 
 // The states in which an instance holds the engine.
-const ACTIVE_STATES = ["starting", "loading", "ready", "stopping"];
+const ACTIVE_STATES = ["queued", "starting", "loading", "ready", "stopping"];
 
 /** The fake daemon. Give its fetch to setFetchHandler or to createApi. */
 export class FakeDaemon {
@@ -2191,6 +2191,9 @@ export class FakeDaemon {
       const { status, code, message, detail = {} } = this.refuseStart;
       return error(status, code, message, detail);
     }
+    if (typeof parsed["replace"] === "string" && this.instances.some((instance) => ACTIVE_STATES.includes(instance.state))) {
+      return this.#queueReplacement(parsed);
+    }
     const busy = this.instances.find((instance) => ACTIVE_STATES.includes(instance.state));
     if (busy) {
       return error(409, "busy", "Another instance is running. Spork runs one instance at a time.", {
@@ -2214,6 +2217,42 @@ export class FakeDaemon {
     return json(202, instance);
   }
 
+  // Answers a start that replaces the loaded instance, as internal/fleet does: the new instance waits in
+  // the state queued, with the replaced instance named. Nothing is unloaded here: a test changes the
+  // states with updateInstance.
+  #queueReplacement(parsed: Record<string, unknown>): Response {
+    const old = this.instances.find((instance) => ACTIVE_STATES.includes(instance.state));
+    if (!old || old.id !== parsed["replace"] || old.state !== "ready") {
+      return error(409, "busy", "Another instance is running. Spork runs one instance at a time.", {
+        instance: old?.id ?? "",
+      });
+    }
+    if (this.policy.pinned.includes(old.model) && parsed["replace_pinned"] !== true) {
+      return error(409, "model_pinned", "The loaded model is pinned, so Spork does not replace it unless you confirm it. Nothing was unloaded.", {
+        instance: old.id,
+        model: old.model,
+      });
+    }
+    const model = this.models.find((entry) => entry.id === parsed["model"]);
+    if (!model) {
+      return error(404, "model_not_found", "There is no such model.");
+    }
+    const instance = fakeInstance({
+      id: `i-queued${String(this.starts.length).padStart(4, "0")}`,
+      model: model.id,
+      model_name: model.name,
+      served_name: model.id,
+      state: "queued",
+      port: 0,
+      pid: 0,
+      replaces: { instance: old.id, model: old.model, model_name: old.model_name, unload: "not_started" },
+      settings: typeof parsed["options"] === "object" && parsed["options"] !== null ? (parsed["options"] as Instance["settings"]) : {},
+    });
+    this.instances.unshift(instance);
+    this.publish(TopicFleetInstance, instance);
+    return json(202, instance);
+  }
+
   #instance(method: string, id: string, log: boolean): Response {
     const index = this.instances.findIndex((instance) => instance.id === id);
     const instance = this.instances[index];
@@ -2228,6 +2267,10 @@ export class FakeDaemon {
       if (this.refuseUnload) {
         const { status, code, message } = this.refuseUnload;
         return error(status, code, message);
+      }
+      // A cancel of a queued load: the load ends, and the replaced model is not unloaded.
+      if (instance.state === "queued") {
+        return json(202, this.updateInstance(id, { state: "stopped", stopped_at: "2026-01-01T00:10:00Z" }));
       }
       if (["starting", "loading", "ready"].includes(instance.state)) {
         if (this.endStops) {

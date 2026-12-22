@@ -1,238 +1,116 @@
 // The load of a model from a row of the Models page. Spork keeps one model
-// loaded, so a load of another model first unloads the loaded one. The daemon
-// refuses a load while an instance runs, and its unload does not wait for the
-// replies. So the workbench waits for the replies itself, then unloads, then
-// loads. runLoad holds the order of these steps; useModelLoad keeps the load
-// in the query cache, so a page that is left and opened again still shows it.
+// loaded. A load of another model names the loaded instance in `replace`, and
+// the daemon does the rest: it waits for the replies, unloads the loaded model,
+// and loads the new one. The page reads that state from the instance list, so a
+// reload, a closed tab or a second browser shows the same wait.
 
 import { useState } from "react";
 
-import { useMutation, useMutationState, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useMutation, useMutationState, useQueryClient } from "@tanstack/react-query";
 
 import { ApiError } from "../../api/errors";
 import { useApiClient } from "../../api/provider";
 import { queryKeys } from "../../api/queries";
 import {
-  CodeInstanceNotFound,
-  FailureStopFailed,
-  InstanceLoading,
-  InstanceQueued,
+  CodeModelPinned,
   InstanceReady,
-  InstanceStarting,
-  InstanceStopping,
-  type FleetResponse,
+  ReplaceUnloadNotStarted,
   type Instance,
+  type InstanceReplaces,
   type Model,
 } from "../../api/types.gen";
+import type { Translate } from "../../strings";
 import type { StartOptions } from "./settings";
 
-/** The key of the mutation of a load. The page reads the running load by it. */
+/** The key of the mutation of a load. The page reads the sent load by it. */
 export const LOAD_KEY = ["fleet.load"] as const;
 
-/** The pause between two reads of the replies of the loaded model, in milliseconds. */
-export const SWAP_POLL_MS = 1000;
+/** The key of the mutation of a cancel. */
+export const CANCEL_KEY = ["fleet.cancelLoad"] as const;
 
-/** The model that a load unloads first. */
+/** The model that a load replaces: the ready instance of another model. */
 export interface Replaced {
   readonly id: string;
   readonly name: string;
 }
 
-/** One load of a model from a row. The cancel controller stops the wait before the unload. */
+/** One load of a model from a row. */
 export interface LoadInput {
   readonly model: string;
   readonly name: string;
   readonly options?: StartOptions;
   readonly replaces: Replaced | null;
-  readonly cancel: AbortController;
+  /** True when the person confirmed that the loaded model is pinned. */
+  readonly replacePinned: boolean;
 }
 
-/** The wait ended because the person cancelled it. Nothing was unloaded. */
-export class LoadCancelled extends Error {}
-
-/** The load failed after the loaded model was unloaded for it. */
-export class LoadAfterUnload extends Error {
-  override readonly cause: unknown;
-  readonly unloaded: string;
-
-  constructor(cause: unknown, unloaded: string) {
-    super();
-    this.cause = cause;
-    this.unloaded = unloaded;
-  }
+/** The body of the start that the page sends: the fields of StartInstanceRequest that a load sets. */
+export interface StartBody {
+  model: string;
+  options?: StartOptions;
+  replace?: string;
+  replace_pinned?: boolean;
 }
 
-/** The calls that runLoad makes. A test passes fakes. */
-export interface LoadSteps {
-  readFleet(): Promise<FleetResponse>;
-  stop(id: string): Promise<unknown>;
-  start(body: { model: string; options?: StartOptions }): Promise<Instance>;
-  wait(ms: number, signal: AbortSignal): Promise<void>;
+/** The body of the start for a load. The options are left out when the load names none. */
+export function startBody(input: LoadInput): StartBody {
+  const body: StartBody = { model: input.model };
+  if (input.options !== undefined) {
+    body.options = input.options;
+  }
+  if (input.replaces !== null) {
+    body.replace = input.replaces.id;
+    if (input.replacePinned) {
+      body.replace_pinned = true;
+    }
+  }
+  return body;
 }
 
-// The states in which an instance holds the engine.
-const HOLDS: readonly string[] = [InstanceQueued, InstanceStarting, InstanceLoading, InstanceReady, InstanceStopping];
-
-/** The reads of the fleet that a run makes again after a failed read, once the stop was sent. */
-export const SWAP_READ_RETRIES = 3;
-
-/**
- * Runs one load. It waits until the replaced model has no reply in flight,
- * stops it once, then starts the new model. A cancel before the stop sends
- * nothing. After the stop the start still goes out, even when a read fails.
- */
-export async function runLoad(input: LoadInput, steps: LoadSteps): Promise<Instance> {
-  const body = input.options === undefined ? { model: input.model } : { model: input.model, options: input.options };
-  if (input.replaces === null) {
-    return steps.start(body);
-  }
-  const replaced = input.replaces;
-  // After the stop the cancel no longer counts: the load goes on once the unload has ended.
-  const afterStop = new AbortController().signal;
-  let stopped = false;
-  let failedReads = 0;
-  for (;;) {
-    let fleet: FleetResponse;
-    try {
-      fleet = await steps.readFleet();
-    } catch (error) {
-      if (!stopped) {
-        if (input.cancel.signal.aborted) {
-          throw new LoadCancelled();
-        }
-        throw error;
-      }
-      // The unload was sent: a read that fails is read again, and then the start goes on.
-      failedReads += 1;
-      if (failedReads > SWAP_READ_RETRIES) {
-        break;
-      }
-      await steps.wait(SWAP_POLL_MS, afterStop);
-      continue;
-    }
-    failedReads = 0;
-    // A cancel that came during the read counts too, before the instance is looked at.
-    if (!stopped && input.cancel.signal.aborted) {
-      throw new LoadCancelled();
-    }
-    const current = fleet.instances.find((instance) => instance.id === replaced.id);
-    if (current === undefined || !HOLDS.includes(current.state)) {
-      if (current !== undefined && stopped && current.failure?.code === FailureStopFailed) {
-        // The engine did not stop: the daemon refuses a start, and nothing was unloaded.
-        throw new ApiError(409, FailureStopFailed, current.failure.message, {});
-      }
-      break;
-    }
-    if (!stopped && current.state === InstanceReady && current.in_flight === 0) {
-      stopped = true;
-      try {
-        await steps.stop(current.id);
-      } catch (error) {
-        // The instance is gone already: the read below sees it, and the loop ends.
-        if (!(error instanceof ApiError && error.code === CodeInstanceNotFound)) {
-          throw error;
-        }
-      }
-      continue;
-    }
-    try {
-      await steps.wait(SWAP_POLL_MS, stopped ? afterStop : input.cancel.signal);
-    } catch (error) {
-      if (!stopped && input.cancel.signal.aborted) {
-        throw new LoadCancelled();
-      }
-      throw error;
-    }
-  }
-  try {
-    return await steps.start(body);
-  } catch (error) {
-    if (stopped) {
-      throw new LoadAfterUnload(error, replaced.name);
-    }
-    throw error;
-  }
-}
-
-/** The instance that a load must replace: another model that is ready, or null. */
+/** The ready instance of another model, which a load replaces, or null. */
 export function replacedBy(instances: readonly Instance[], model: string): Replaced | null {
   const ready = instances.find((instance) => instance.state === InstanceReady && instance.model !== model);
   return ready === undefined ? null : { id: ready.id, name: ready.model_name };
 }
 
-/** True while an instance is queued, starting, loading or stopping. Another load waits for it. */
-export function fleetIsBusy(instances: readonly Instance[]): boolean {
-  return instances.some((instance) => instance.state !== InstanceReady && HOLDS.includes(instance.state));
-}
-
-/** Where a load is: it waits for the replies, it unloads, or it sends the new model. */
-export type LoadPhase = "waiting" | "unloading" | "sending";
-
-/** The phase of a load, from the instances that the page reads now. */
-export function phaseOf(input: LoadInput, instances: readonly Instance[]): LoadPhase {
-  if (input.replaces === null) {
-    return "sending";
-  }
-  const replaced = instances.find((instance) => instance.id === input.replaces?.id);
-  if (replaced === undefined || !HOLDS.includes(replaced.state)) {
-    return "sending";
-  }
-  return replaced.state === InstanceStopping ? "unloading" : "waiting";
+/**
+ * The note on the model that a load replaced. The daemon says whether it
+ * unloaded that model. Only a load that did not unload it leaves it loaded.
+ */
+export function replacedNote(t: Translate, replaces: InstanceReplaces): string {
+  return replaces.unload === ReplaceUnloadNotStarted
+    ? t("models.load.stillLoaded", { model: replaces.model_name })
+    : t("models.load.unloadedFirst", { model: replaces.model_name });
 }
 
 /** The failure of the newest load that the person has not dismissed. */
 export interface LoadFailure {
   readonly model: string;
   readonly error: unknown;
-  readonly unloaded: string | null;
   readonly sentOptions: boolean;
+  /** True when the request named a loaded model to replace. */
+  readonly replaced: boolean;
 }
 
-/** The load of a row: the running one, the failure of the newest, and the calls of the page. */
+/** The load of a row: the request on its way, the refusal, the pin question, and the cancel. */
 export interface ModelLoad {
+  /** The request that is on its way, or null. */
   readonly pending: LoadInput | null;
+  /** The refusal of the newest request that the person has not dismissed, or null. */
   readonly failed: LoadFailure | null;
+  /** The load that needs the confirmation of a pinned model, or null. */
+  readonly pinned: LoadInput | null;
+  /** The answer of the newest cancel, or null. */
+  readonly cancelled: Instance | null;
+  /** The error of the newest cancel, or null. */
+  readonly cancelFailed: unknown;
   start(model: Model, options: StartOptions | undefined, instances: readonly Instance[], onStarted?: (instance: Instance) => void): void;
-  /** Cancels the wait of the running load. It does nothing after the unload. */
-  cancel(): void;
+  /** Sends the load of the pinned model again, with the confirmation. */
+  confirmPinned(): void;
+  /** Cancels a queued load. The daemon unloads nothing that a cancel stops. */
+  cancel(id: string): void;
   dismiss(): void;
-}
-
-/** The steps of runLoad that read and change the daemon. */
-function stepsOf(client: ReturnType<typeof useApiClient>, queryClient: QueryClient): LoadSteps {
-  return {
-    readFleet: () =>
-      queryClient.fetchQuery({
-        queryKey: queryKeys.fleet,
-        staleTime: 0,
-        queryFn: ({ signal }) => client.request<FleetResponse>("GET", "/fleet", { signal }),
-      }),
-    stop: (id) => client.request<Instance>("DELETE", `/fleet/instances/${encodeURIComponent(id)}`),
-    start: (body) => client.request<Instance>("POST", "/fleet/instances", { body }),
-    wait: pause,
-  };
-}
-
-/**
- * Waits for the time, or rejects at once with LoadCancelled when the signal
- * is aborted, also when it was aborted before the call.
- */
-export function pause(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise<void>((resolve, reject) => {
-    if (signal.aborted) {
-      reject(new LoadCancelled());
-      return;
-    }
-    const onAbort = (): void => {
-      clearTimeout(timer);
-      reject(new LoadCancelled());
-    };
-    const timer = setTimeout(() => {
-      signal.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    signal.addEventListener("abort", onAbort, { once: true });
-  });
+  dismissCancel(): void;
 }
 
 /** The load of a row: one mutation, shared by every row, that outlives the page that started it. */
@@ -241,7 +119,12 @@ export function useModelLoad(): ModelLoad {
   const queryClient = useQueryClient();
   const mutation = useMutation<Instance, unknown, LoadInput>({
     mutationKey: LOAD_KEY,
-    mutationFn: (input) => runLoad(input, stepsOf(client, queryClient)),
+    mutationFn: (input) => client.request<Instance>("POST", "/fleet/instances", { body: startBody(input) }),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.fleet }),
+  });
+  const cancelMutation = useMutation<Instance, unknown, string>({
+    mutationKey: CANCEL_KEY,
+    mutationFn: (id) => client.request<Instance>("DELETE", `/fleet/instances/${encodeURIComponent(id)}`),
     onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.fleet }),
   });
   const running = useMutationState({
@@ -260,38 +143,50 @@ export function useModelLoad(): ModelLoad {
   const last = newest[newest.length - 1];
   const pending = running[running.length - 1] ?? null;
   const [dismissedAt, setDismissed] = useState<number | null>(null);
-  const failed =
-    last !== undefined && last.status === "error" && last.submittedAt !== dismissedAt && !(last.error instanceof LoadCancelled)
-      ? {
-          model: last.variables.model,
-          // The cause is the answer of the daemon: its message and its advice are what the page shows.
-          error: last.error instanceof LoadAfterUnload ? last.error.cause : last.error,
-          unloaded: last.error instanceof LoadAfterUnload ? last.error.unloaded : null,
-          sentOptions: last.variables.options !== undefined,
-        }
-      : null;
+  const refused = last !== undefined && last.status === "error" && last.submittedAt !== dismissedAt;
+  const pinnedRefusal = refused && last.error instanceof ApiError && last.error.code === CodeModelPinned;
 
   return {
     pending,
-    failed,
+    failed:
+      refused && !pinnedRefusal
+        ? {
+            model: last.variables.model,
+            error: last.error,
+            sentOptions: last.variables.options !== undefined,
+            replaced: last.variables.replaces !== null,
+          }
+        : null,
+    pinned: pinnedRefusal ? last.variables : null,
+    cancelled: cancelMutation.data ?? null,
+    cancelFailed: cancelMutation.isError ? cancelMutation.error : null,
     start: (model, options, instances, onStarted) => {
       if (pending !== null || mutation.isPending) {
         return;
       }
+      // A new load ends the note of the last cancel: that note is about the load before.
+      cancelMutation.reset();
       const input: LoadInput = {
         model: model.id,
         name: model.name,
         ...(options === undefined ? {} : { options }),
         replaces: replacedBy(instances, model.id),
-        cancel: new AbortController(),
+        replacePinned: false,
       };
       mutation.mutate(input, { onSuccess: (instance) => onStarted?.(instance) });
     },
-    cancel: () => {
-      if (pending !== null && phaseOf(pending, queryClient.getQueryData<FleetResponse>(queryKeys.fleet)?.instances ?? []) === "waiting") {
-        pending.cancel.abort();
+    confirmPinned: () => {
+      if (last === undefined || !pinnedRefusal || mutation.isPending) {
+        return;
+      }
+      mutation.mutate({ ...last.variables, replacePinned: true });
+    },
+    cancel: (id) => {
+      if (!cancelMutation.isPending) {
+        cancelMutation.mutate(id);
       }
     },
     dismiss: () => setDismissed(last?.submittedAt ?? null),
+    dismissCancel: () => cancelMutation.reset(),
   };
 }

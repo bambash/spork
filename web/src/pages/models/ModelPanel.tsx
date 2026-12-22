@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
+import { ApiError } from "../../api/errors";
 import type { FitAnswer, Instance, Model } from "../../api/types.gen";
 import { useT, type Translate } from "../../strings";
 import { Button } from "../../ui/Button";
@@ -13,7 +14,7 @@ import { LaunchSettings } from "../serve/SettingsPanel";
 import { fieldErrors, type StartOptions } from "../serve/settings";
 import { adviceOf } from "../serve/advice";
 import { EngineLog } from "./EngineLog";
-import type { LoadFailure, ModelLoad } from "../serve/swap";
+import { replacedNote, type LoadFailure, type ModelLoad } from "../serve/swap";
 import type { PanelView } from "./ModelTable";
 import styles from "./ModelPanel.module.css";
 
@@ -26,13 +27,16 @@ export function shownView(view: PanelView, failed: Instance | null): PanelView {
   return view === "failure" && failed !== null ? "failure" : "settings";
 }
 
-/** The title and the text of a failed load: the reason of the daemon, and the note when the loaded model was unloaded for it. */
+/** The title and the text of a refused load: the reason of the daemon. A refusal leaves the loaded model as it was. */
 export function failureText(t: Translate, failed: LoadFailure): { readonly title: string; readonly body: string } {
-  const busy = isBusy(failed.error);
+  // A daemon without the replacement answers a load of another model with an error that names no route.
+  // The page then says the same as for a busy fleet: nothing was unloaded, and the person unloads by hand.
+  const olderDaemon =
+    failed.replaced && failed.error instanceof ApiError && failed.error.status === 404 && failed.error.code !== "model_not_found";
+  const busy = isBusy(failed.error) || olderDaemon;
   const reason = busy ? t("serve.oneAtATime") : refusalText(t, failed.error);
   const title = t(busy ? "serve.busy.title" : failed.sentOptions ? "serve.settings.loadFailed" : "serve.failed.load");
-  const body = failed.unloaded === null ? reason : `${reason} ${t("models.load.unloadedFirst", { model: failed.unloaded })}`;
-  return { title, body };
+  return { title, body: reason };
 }
 
 /** Props of the panel of one model. */
@@ -153,6 +157,7 @@ export function ModelPanel({
     body = (
       <>
         {files}
+        {failed.replaces ? <p>{replacedNote(t, failed.replaces)}</p> : null}
         <FailureAdvice
           instance={failed}
           live={false}
