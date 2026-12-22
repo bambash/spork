@@ -1,12 +1,17 @@
 package prep
 
 import (
+	"bufio"
+	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/bambash/spork/internal/proc"
 )
 
 // rolePrefix starts the name of the script that selects what this test binary does
@@ -64,8 +69,95 @@ func converterRole(role string) int {
 		fmt.Println(converterSectionRowText("layers/0", 0.001, 100))
 		time.Sleep(time.Minute)
 		return 1
+	case "worker":
+		return workerRole()
+	case "spawn":
+		return spawnWorker()
+	case "ok-worker":
+		if code := runChild("spawn"); code != 0 {
+			return code
+		}
+		return converterRole("ok")
+	case "fail-worker":
+		if code := runChild("spawn"); code != 0 {
+			return code
+		}
+		return converterRole("fail")
+	case "hang-worker":
+		if code := runChild("spawn"); code != 0 {
+			return code
+		}
+		return converterRole("hang")
 	}
 	return 2
+}
+
+// workerRole is the worker of the group tests. It prints its identity, and it waits.
+// The minute bounds a test run that is cut off.
+func workerRole() int {
+	self, err := proc.New(nil).Self()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "identify the worker: %v\n", err)
+		return 2
+	}
+	data, err := json.Marshal(self)
+	if err != nil {
+		return 2
+	}
+	fmt.Printf("identity %s\n", data)
+	time.Sleep(time.Minute)
+	return 0
+}
+
+// spawnWorker starts the worker and prints its identity. It does not wait for the
+// worker, so the worker has no parent when this process ends.
+func spawnWorker() int {
+	exe, err := os.Executable()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "find the test binary: %v\n", err)
+		return 2
+	}
+	cmd := exec.Command(exe, roleArgs("worker")...)
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "pipe the worker: %v\n", err)
+		return 2
+	}
+	if err := cmd.Start(); err != nil {
+		fmt.Fprintf(os.Stderr, "start the worker: %v\n", err)
+		return 2
+	}
+	line, err := bufio.NewReader(out).ReadString('\n')
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "read the worker identity: %v\n", err)
+		return 2
+	}
+	fmt.Print(line)
+	return 0
+}
+
+// runChild runs this test binary in another role, with the same interpreter flags,
+// and waits for it. Its output goes to the output of this process.
+func runChild(role string) int {
+	exe, err := os.Executable()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "find the test binary: %v\n", err)
+		return 2
+	}
+	cmd := exec.Command(exe, roleArgs(role)...)
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
+		fmt.Fprintf(os.Stderr, "run the %s role: %v\n", role, err)
+		return 2
+	}
+	return 0
+}
+
+// roleArgs returns the arguments that start this test binary in the role: the
+// interpreter flags of this process, and the script that names the role.
+func roleArgs(role string) []string {
+	return append(append([]string(nil), os.Args[1:7]...), filepath.Join(filepath.Dir(os.Args[7]), rolePrefix+role+".py"))
 }
 
 // converterSectionRowText returns a section row in the form of the converter.

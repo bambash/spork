@@ -52,6 +52,9 @@ type running struct {
 	WorkDir string `json:"work_dir"`
 	// Process is the converter process. It is zero before the start.
 	Process proc.Identity `json:"process"`
+	// left holds the members of the converter's group that still ran after the last
+	// stop. It is not saved: a later daemon cannot prove them.
+	left []proc.Identity
 	// Targets are the final paths. They are saved before the first link.
 	Targets []string `json:"targets"`
 	// Published is true when every link is made.

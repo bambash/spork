@@ -1,8 +1,12 @@
 import { describe, expect, test } from "vitest";
 
+import pageCss from "../../shell/Page.module.css?raw";
+import textAreaCss from "../../ui/TextArea.module.css?raw";
+import boxPanelCss from "./BoxPanel.module.css?raw";
 import chatCss from "./Chat.module.css?raw";
 import conversationCss from "./ConversationView.module.css?raw";
 import exchangeCss from "./ExchangeView.module.css?raw";
+import modelChoiceCss from "./ModelChoice.module.css?raw";
 
 // jsdom does not lay out a page, so these tests read the rules as text. The
 // browser check is a manual step (the pull request says which).
@@ -52,6 +56,38 @@ describe("chat layout style sheets", () => {
     expect(side).toMatch(/contain:\s*size;/);
     expect(side).toMatch(/height:\s*min\(calc\(100%/);
     expect(side).not.toMatch(/max-height/);
+  });
+
+  test("the list takes the height under the masthead, with no title in its count", () => {
+    const side = ruleOf(chatCss, ".side");
+    expect(side).not.toMatch(/100dvh - 12rem/);
+    expect(side).toMatch(/100dvh - var\(--pass-height\) - var\(--line-strong\) - var\(--line\) - var\(--space-6\)/);
+  });
+
+  test("a bare page keeps its body in the second row, with no gap above it", () => {
+    expect(ruleOf(pageCss, ".bare")).toMatch(/gap:\s*0;/);
+    expect(ruleOf(pageCss, ".bare > .body")).toMatch(/grid-row:\s*2;/);
+  });
+
+  test("a bare page takes the hidden title's wrapper out of the header row, so no gap pushes the controls", () => {
+    expect(ruleOf(pageCss, ".bare .titles")).toMatch(/display:\s*contents;/);
+  });
+
+  test("the box and its row can shrink below a long model name, so send stays in the window", () => {
+    expect(ruleOf(textAreaCss, ".boxed")).toMatch(/min-width:\s*0;/);
+    expect(ruleOf(textAreaCss, ".bar")).toMatch(/min-width:\s*0;/);
+  });
+
+  test("the model list has one column as wide as the panel, so a long name cannot widen it", () => {
+    expect(ruleOf(modelChoiceCss, ".list")).toMatch(/grid-template-columns:\s*minmax\(0,\s*1fr\);/);
+    expect(ruleOf(modelChoiceCss, ".name")).toMatch(/overflow-wrap:\s*anywhere;/);
+  });
+
+  test("the panel above the box keeps under the masthead, and scrolls inside", () => {
+    const panel = ruleOf(boxPanelCss, ".panel");
+    expect(panel).toMatch(/max-height:\s*max\(10rem,/);
+    expect(panel).toMatch(/overflow-y:\s*auto;/);
+    expect(panel).not.toMatch(/box-shadow/);
   });
 
   test("the actions show on focus, and always on a touch screen", () => {

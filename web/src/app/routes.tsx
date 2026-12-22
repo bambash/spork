@@ -36,6 +36,8 @@ export interface RouteEntry {
   readonly title: StringKey;
   /** The line beside the title. It may be flavoured. */
   readonly strapline: StringKey;
+  /** Set this when the page draws its title for a screen reader only, and no strapline. */
+  readonly bare?: boolean;
   /** What the page holds, in one literal sentence. */
   readonly summary: StringKey;
   /** The content of the page. Without it the page is "not built yet". */
@@ -74,6 +76,7 @@ export const routes: readonly RouteEntry[] = [
     params: "/:id?",
     title: "nav.chat",
     strapline: "page.chat.strapline",
+    bare: true,
     summary: "page.chat.summary",
     element: <Chat />,
   },

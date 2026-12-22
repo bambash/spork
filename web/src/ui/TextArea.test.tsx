@@ -27,9 +27,9 @@ describe("TextArea", () => {
     expect(ref.current).toBe(screen.getByRole("textbox", { name: "Message" }));
   });
 
-  test("holds a control in the box, and the control takes the focus by Tab", async () => {
+  test("holds a row of controls under the text, and a control takes the focus by Tab", async () => {
     const user = userEvent.setup();
-    render(<TextArea label="Message" action={<button type="button">Send</button>} />);
+    render(<TextArea label="Message" bar={<button type="button">Send</button>} />);
     const box = screen.getByRole("textbox", { name: "Message" });
     await user.click(box);
     await user.tab();
