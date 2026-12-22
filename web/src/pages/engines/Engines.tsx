@@ -239,7 +239,7 @@ function EngineBody({
 
       {models === null ? null : (
         <p className={styles.quiet}>
-          {t("engines.models", { count: formatAmount(models) })} <Link href="/models">{t("action.openModels")}</Link>
+          {t("engines.models", { count: formatAmount(models) })} <Link href="/models">{t("engines.openModelsTab")}</Link>
         </p>
       )}
     </div>
@@ -393,7 +393,7 @@ function scrollToFolders(): void {
 }
 
 /**
- * The Engines page: the recommended engine first, with its one primary
+ * The Engines tab: the recommended engine first, with its one primary
  * action, then the other engines as rows, then the engine folders, closed
  * until a person opens them.
  */

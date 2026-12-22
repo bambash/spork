@@ -179,7 +179,7 @@ describe("elapsedText", () => {
 
 describe("blockerText", () => {
   test.each([
-    [CodePrepNoEngine, {}, "Install Basalt on the Engines page first."],
+    [CodePrepNoEngine, {}, "Install Basalt on the Engines tab first."],
     [CodePrepRecipeNotFound, {}, "Spork has no recipe with this ID."],
     [CodePrepSourceNotFound, {}, "This model is not in the library any more. Look again."],
     [CodePrepRecipeNotForSource, {}, "This recipe does not apply to this model."],

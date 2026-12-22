@@ -1,4 +1,4 @@
-// The Engines page as code: the queries of the engines and of the engine
+// The Engines tab as code: the queries of the engines and of the engine
 // folders, the save of the folders, and the helpers of the engine cards.
 
 import { useMutation, useQuery, useQueryClient, type UseMutationResult, type UseQueryResult } from "@tanstack/react-query";

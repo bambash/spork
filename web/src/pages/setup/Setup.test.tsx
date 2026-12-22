@@ -7,6 +7,7 @@ import { memoryLocation } from "wouter/memory-location";
 import { ApiProvider } from "../../api/provider";
 import {
   EngineChecksumSigned,
+  EngineReleaseBlockedNotAccepted,
   EngineStateWorking,
   FitBasisCurrent,
   FitLabelFits,
@@ -321,7 +322,7 @@ describe("the setup page: the steps", () => {
     const daemon = realMachine(new FakeDaemon(), ["engine_install"]);
     daemon.engines = [{ ...basalt, state: "failed", problem: "The program did not answer." }];
     await renderSetup(daemon);
-    expect(screen.getByRole("link", { name: "Open Engines" })).toHaveAttribute("href", "/engines");
+    expect(screen.getByRole("link", { name: "Open Engines" })).toHaveAttribute("href", "/models/engines");
     expect(screen.queryByRole("button", { name: /Install Basalt/ })).not.toBeInTheDocument();
   });
 });
@@ -768,8 +769,32 @@ describe("the setup page: the engine install", () => {
     const daemon = realMachine(new FakeDaemon());
     await renderSetup(daemon);
     const step = stepOf("1. Install an engine");
-    expect(within(step).getByRole("link", { name: "Open Engines" })).toHaveAttribute("href", "/engines");
+    expect(within(step).getByRole("link", { name: "Open Engines" })).toHaveAttribute("href", "/models/engines");
     expect(within(step).queryByRole("button", { name: /^Install Basalt/ })).not.toBeInTheDocument();
+  });
+
+  test("the other engines of the install step link to the Engines tab and its folders", async () => {
+    const user = userEvent.setup();
+    await renderSetup(installDaemon());
+    const step = stepOf("1. Install an engine");
+    await user.click(await within(step).findByRole("button", { name: "Other engines and copies" }));
+    expect(within(step).getByRole("link", { name: "Basalt is already on this laptop? Add its folder." })).toHaveAttribute(
+      "href",
+      "/models/engines#folders",
+    );
+    expect(within(step).getByRole("link", { name: "Install llama.cpp or vLLM." })).toHaveAttribute("href", "/models/engines");
+  });
+
+  test("the accept button of a release from a repository that is not accepted leads to the Engines tab", async () => {
+    const user = userEvent.setup();
+    const daemon = installDaemon();
+    daemon.engineReleases.basalt = basaltReleases([
+      releaseOf("0.9.3", { installable: false, verified: false, blocked: EngineReleaseBlockedNotAccepted }),
+    ]);
+    const { history } = await renderSetup(daemon);
+    const step = stepOf("1. Install an engine");
+    await user.click(await within(step).findByRole("button", { name: "Open Details and sources to accept the repository" }));
+    expect(history[history.length - 1]).toBe("/models/engines");
   });
 });
 
@@ -1015,6 +1040,15 @@ describe("the setup page: the fit of a pick", () => {
     expect(await within(model).findByRole("button", { name: "Open Discover" })).toBeInTheDocument();
     await user.click(within(model).getByRole("button", { name: primary }));
     await waitFor(() => expect(daemon.hubDownloads).toHaveLength(1));
+  });
+
+  test("Open Discover leads to the Discover tab of the Models page", async () => {
+    const user = userEvent.setup();
+    const daemon = readyToDownload(catalogFitOf({ model: "heron-7b-q4-k-m", label: FitLabelWillNotFit, unavailable: null }));
+    const { history } = await renderSetup(daemon);
+    const model = stepOf("3. Download a model");
+    await user.click(await within(model).findByRole("button", { name: "Open Discover" }));
+    expect(history[history.length - 1]).toBe("/models/discover");
   });
 
   test.each<[string, FitListResponse["models"][number], string]>([

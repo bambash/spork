@@ -1,4 +1,4 @@
-// The catalog as the Discover page shows it: the read of the catalog, and
+// The catalog as the Discover tab shows it: the read of the catalog, and
 // the rules that turn a variant, its speeds and its sources into text.
 //
 // The catalog ships inside Spork and does not change while it runs, so the

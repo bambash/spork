@@ -71,7 +71,7 @@ export function actionHref(action: string, reportUrl?: string): string | null {
     case AdviceActionDoctor:
       return "/doctor";
     case AdviceActionEngines:
-      return "/engines";
+      return "/models/engines";
     case AdviceActionModels:
       return "/models";
     case AdviceActionReport:

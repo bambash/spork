@@ -67,7 +67,7 @@ func ResolveRepo(id engine.ID, set config.EngineRepo) (Repo, error) {
 		r, err = config.ParseRepository(set.Repo)
 		if err != nil {
 			return Repo{}, &Error{Code: apitypes.CodeEngineRepoInvalid, Message: fmt.Sprintf(
-				"The config file names a repository for %s that Spork cannot follow. %v Correct engines.repos.%s.repo on the Engines page or in the config file.", id, err, id)}
+				"The config file names a repository for %s that Spork cannot follow. %v Correct engines.repos.%s.repo on the Engines tab of the Models page or in the config file.", id, err, id)}
 		}
 	}
 	accepted := false

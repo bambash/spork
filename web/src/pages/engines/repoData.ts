@@ -1,4 +1,4 @@
-// The repository that an engine follows, as the Engines page reads and saves
+// The repository that an engine follows, as the Engines tab reads and saves
 // it, and the words of its trust and of the reasons why a release cannot be
 // installed.
 

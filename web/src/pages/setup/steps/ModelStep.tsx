@@ -81,7 +81,7 @@ export function ModelStep({
     false,
   );
   const toDiscover = (
-    <Button variant="primary" onClick={() => navigate("/discover")}>
+    <Button variant="primary" onClick={() => navigate("/models/discover")}>
       {t("setup.model.openDiscover")}
     </Button>
   );

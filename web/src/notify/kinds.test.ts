@@ -27,7 +27,7 @@ describe("textOf", () => {
       kind: "download_failed",
       params: { repo: "example/tern-9b" },
       title: "Download failed: example/tern-9b",
-      body: "The Discover page has the reason. Retry goes on from where it stopped.",
+      body: "The Discover tab of the Models page has the reason. Retry goes on from where it stopped.",
     },
   ])("writes the words of $name from its parameters", ({ kind, params, title, body }) => {
     const text = textOf(t, fakeNotification({ kind, params }));

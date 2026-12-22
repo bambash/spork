@@ -304,7 +304,7 @@ func (in *Installer) channel(engineID string) (Channel, error) {
 	ch, ok := in.channels[engine.ID(engineID)]
 	if !ok {
 		return nil, &Error{Code: apitypes.CodeEngineChannelNotFound, Message: fmt.Sprintf(
-			"Spork cannot install the engine %s. Install it by hand and add its folder on the Engines page.", engineID)}
+			"Spork cannot install the engine %s. Install it by hand and add its folder on the Engines tab of the Models page.", engineID)}
 	}
 	return ch, nil
 }

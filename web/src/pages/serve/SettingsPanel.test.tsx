@@ -725,7 +725,7 @@ describe("LaunchSettings in an open row", () => {
       closed: true,
     });
     expect(await screen.findByText("Missing engine is not installed, so this model cannot load yet.")).toBeVisible();
-    expect(screen.getByRole("link", { name: "Open Engines" })).toHaveAttribute("href", "/engines");
+    expect(screen.getByRole("link", { name: "Open Engines" })).toHaveAttribute("href", "/models/engines");
     expect(screen.getByRole("button", { name: "Load" })).toBeEnabled();
   });
 

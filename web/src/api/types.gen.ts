@@ -1782,7 +1782,7 @@ export interface EngineReleases {
   /**
    * LibrariesLicence is the address of the licence of the libraries that
    * an install of the engine can download on this system, such as NVIDIA's
-   * cuBLAS for Basalt. The Engines page links it before an install starts.
+   * cuBLAS for Basalt. The Engines tab of the Models page links it before an install starts.
    * It is absent when an install of the engine downloads no libraries.
    */
   libraries_licence?: string;
@@ -4032,7 +4032,7 @@ export const AdviceActionLaunchSettings = "launch_settings";
  */
 export const AdviceActionDoctor = "doctor";
 /**
- * AdviceActionEngines opens the Engines page.
+ * AdviceActionEngines opens the Engines tab of the Models page.
  */
 export const AdviceActionEngines = "engines";
 /**
