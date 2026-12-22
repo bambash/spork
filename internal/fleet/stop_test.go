@@ -797,3 +797,33 @@ func TestCloseWaitsForTheSaveOfAStop(t *testing.T) {
 		t.Errorf("the state file after Close = %+v, want the instance as stopped", saved)
 	}
 }
+
+// The retry of a stop of a restored instance needs the proof of its record, as
+// the first stop does. Without one, the retry gives errNotProven and no process
+// gets a signal.
+func TestARetryOfARestoredInstanceNeedsAProof(t *testing.T) {
+	h := newHarness(t, noBootID, adoptIDs(firstEngine))
+	done := make(chan struct{})
+	close(done)
+	in := &instance{
+		id:       "i-retry",
+		identity: firstEngine,
+		restored: true,
+		stopErr:  errEarlierStopFailed,
+		done:     done,
+		snap:     apitypes.Instance{ID: "i-retry", State: apitypes.InstanceStopped},
+	}
+	h.m.mu.Lock()
+	h.m.list = append(h.m.list, in)
+	h.m.mu.Unlock()
+	err := h.m.Stop(t.Context(), "i-retry")
+	if !errors.Is(err, errNotProven) {
+		t.Errorf("Stop = %v, want %v", err, errNotProven)
+	}
+	if n := len(h.procs.stops()); n != 0 {
+		t.Errorf("%d stops, want none", n)
+	}
+	if !h.procs.Alive(firstEngine) {
+		t.Error("the retry ended a process without a proof")
+	}
+}

@@ -39,6 +39,8 @@ export const REASONING_LEVELS: readonly string[] = [
 
 /** The fields of the form. */
 export interface FactsDraft {
+  /** The short name that clients send. Empty sets none. */
+  readonly alias: string;
   /** The text of the longest reply. Empty leaves it to the default. */
   readonly maxOutput: string;
   readonly vision: Choice;
@@ -61,6 +63,7 @@ function valueOf(choice: Choice): boolean | null {
 /** Returns the first fields of the form: what the owner set. */
 export function factsDraft(facts: ModelFacts): FactsDraft {
   return {
+    alias: facts.owner.alias ?? "",
     maxOutput: facts.owner.max_output_tokens === null ? "" : String(facts.owner.max_output_tokens),
     vision: choiceOf(facts.owner.vision),
     reasoning: choiceOf(facts.owner.reasoning),
@@ -71,9 +74,12 @@ export function factsDraft(facts: ModelFacts): FactsDraft {
 /**
  * Returns the request that Save sends, or null when the longest reply is not
  * a whole number that the form can send. Commas between thousands are taken.
- * The levels go only with a model that reasons, in their order.
+ * The levels go only with a model that reasons, in their order. The short
+ * name goes when the field has one; the API clears a short name that the
+ * request leaves out, so the draft holds the short name that was read.
  */
 export function factsRequest(draft: FactsDraft): ModelFactsRequest | null {
+  const alias = draft.alias.trim();
   const text = draft.maxOutput.trim().replaceAll(",", "");
   let maxOutput: number | null = null;
   if (text !== "") {
@@ -88,6 +94,7 @@ export function factsRequest(draft: FactsDraft): ModelFactsRequest | null {
   }
   const reasoning = valueOf(draft.reasoning);
   return {
+    ...(alias === "" ? {} : { alias }),
     max_output_tokens: maxOutput,
     vision: valueOf(draft.vision),
     reasoning,

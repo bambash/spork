@@ -5,6 +5,7 @@ import { formatClockTime, isNotAvailable, type Comeback, useInstanceLog } from "
 import { adviceOf } from "../serve/advice";
 import { InstanceTicket } from "../serve/InstanceTicket";
 import { LaunchDetails } from "../serve/LaunchDetails";
+import { RequestName } from "../serve/RequestName";
 import { useT, type Translate } from "../../strings";
 import { EmptyState } from "../../ui/EmptyState";
 import { Link } from "../../ui/Link";
@@ -49,6 +50,7 @@ export function RunningModel({ instance }: { readonly instance: Instance }) {
       <InstanceTicket instance={instance}>
         {instance.state === "ready" ? <Link href="/chat">{t("action.openChat")}</Link> : null}
       </InstanceTicket>
+      <RequestName model={instance.model} fallback={instance.served_name} />
       <LaunchDetails instance={instance} />
       {failed ? (
         <EngineLog

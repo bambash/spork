@@ -371,6 +371,10 @@ export interface BenchTarget {
  * BenchMachine is the machine that a run measures on. It holds no host
  * name, no user name and no serial number. A text is empty and a size is 0
  * when Spork could not read it.
+ * A run file that has none of the last five fields was not recorded with
+ * them, so an absent field means "not recorded". A new run leaves out only a
+ * field that Spork could not read. An absent field and a zero value differ:
+ * MemoryKind "unknown" means that Spork looked and could not tell.
  */
 export interface BenchMachine {
   /**
@@ -394,6 +398,33 @@ export interface BenchMachine {
    * reports it.
    */
   gpu_memory_share_bytes: number /* int64 */;
+  /**
+   * OS is the system of the run: MachineOSWindows or MachineOSLinux, or
+   * another name that runtime.GOOS gives.
+   */
+  os?: string;
+  /**
+   * Arch is the processor architecture of the system, such as "arm64" or
+   * "amd64". On Windows it is the architecture that Windows runs on.
+   */
+  arch?: string;
+  /**
+   * WSL2 is true when the run is on Linux under WSL2, and false on every
+   * other system. It is left out when the system could not say, such as a
+   * Linux kernel that was not read.
+   */
+  wsl2?: boolean;
+  /**
+   * RAMBytes is the RAM that the system sees, in bytes. On an RTX Spark it
+   * does not include the share of the GPU. Under WSL2 it is the RAM of the
+   * virtual machine, not of the computer.
+   */
+  ram_bytes?: number /* int64 */;
+  /**
+   * MemoryKind says whether the GPU shares the memory of the CPU. It is a
+   * copy of MachineProfile.MemoryKind at the start of the run.
+   */
+  memory_kind?: MachineMemoryKind;
 }
 /**
  * BenchSample is what one request measured.

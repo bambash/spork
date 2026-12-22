@@ -184,16 +184,23 @@ so it did not stop it. The process can still hold GPU memory.
 1. Find the process ID and the program name in the message. The **Models** page and `spork ps` show
    the message.
 2. Check that the process is the engine:
-   - On Linux, run `ps -o args= -p PID`, where `PID` is the process ID. For Basalt on Linux,
-     the output contains `serve.server`.
+   - On Linux, run `ps -ww -o args= -p PID`, where `PID` is the process ID. The `-ww` option
+     prints the whole command line. For Basalt on Linux, the output contains `serve.server`.
    - On Windows, open the **Details** tab of Task Manager, and read the **Command line**
-     column for the process ID.
+     column for the process ID. Task Manager does not show that column until you add it.
+     Right-click a column heading, select **Select columns**, and select **Command line**.
 3. End the process:
    - On Windows, select the process ID in the **Details** tab, and select **End task**.
    - On Linux, run `kill PID`, where `PID` is the process ID.
 
-The message goes away when the process ends. You can load another model before that, when
-enough memory is free.
+When one of several processes ends, the message names the ones that still run. The message goes
+away when the last one ends. Until then:
+
+- You can load another model, when enough memory is free.
+- You can delete the model or the engine copy that the process uses. On Linux, the disk space
+  comes back when the process ends.
+- On Windows, a file that the process holds stays on the disk, and Spork names the file or the
+  folder. End the process, then delete again.
 
 ## A loaded model stays in the state starting
 
