@@ -181,7 +181,7 @@ in the temporary folder of the system, and removes that folder when it stops.
 ```
 config.toml            user settings
 config.toml.lock       held while a writer changes config.toml; the file exists only during a change
-run\daemon.json        process ID and creation time, ports, start time of the running daemon
+run\daemon.json        process ID, creation time and, on Linux, boot ID, ports, start time of the running daemon
 run\stop.json          outcome of the last stop: process ID, replies in flight, replies cut, time waited (written at each stop, removed by the next start)
 run\daemon.lock        held by the running daemon, so a second one does not start
 run\admin.token        admin API token (readable by the user only)
@@ -202,7 +202,7 @@ logs\                  daemon log, one log per engine start, job logs (rotated)
 logs\installs\         the output of uv and of the doctor of an engine, per install
 cache\                 release feeds (cache\releases), the cache of uv (cache\uv), catalog, model cards
 history\               request log, usage history, benchmark results (bench\, one JSON file per run)
-history\chats\<id>.json one saved conversation each (readable by the user only): title, prompts, replies, and thinking; at most 500, kept until the user deletes them
+history\chats\<id>.json one saved conversation each (readable by the user only): title, instructions and the other settings, prompts, replies, and thinking; at most 500, kept until the user deletes them
 ```
 
 Models are **not** under the home directory by default. The user picks a models folder at
@@ -325,8 +325,9 @@ retention. There is no database (decision D7).
   The Go client asks for the proof on every new connection, inside its dialer, so the
   admin token never travels on a connection that was not proved.
 - The Go client tells three cases apart, and the command line and the tray keep them
-  apart for the user. **No daemon runs**: there is no run file, or nothing listens at its
-  address, or the program there fails the proof, or the daemon there is shutting down;
+  apart for the user. **No daemon runs**: there is no run file, or the run file is of an
+  earlier run of the system, or nothing listens at its address, or the program there fails
+  the proof, or the daemon there is shutting down;
   a command can then offer to start the daemon. **No answer in time**: a program holds
   the address and gives no connection in half a second or no proof in two seconds; that
   is most likely a daemon on a machine that is very busy, because the load of a model
@@ -812,7 +813,7 @@ classified reason and the log tail.
   demand gets a failed load of class `prep_running` at once, and nothing stops. A swap reserves its
   start before it stops the old model. A prep job asks the fleet again before its converter starts, and
   ends with `prep_model_loaded` when an instance may run or a start is under way (D63, D74).
-- **Converter group**: the converter of a prep job starts in a group of its own, as an engine does (D81). When it ends or the job is canceled, prep ends what the group still holds, before it verifies the pack or removes the work folder. A process that cannot be ended fails the job and is named in its message. It counts as a running conversion while the system reports it alive (D74).
+- **Converter group**: the converter of a prep job starts in a group of its own, as an engine does (D81). When it ends or the job is canceled, prep ends what the group still holds, before it verifies the pack or removes the work folder. A process that cannot be ended fails the job and is named in its message. It counts as a running conversion while the system reports it alive (D74). The state file keeps the boot ID of Linux with the converter. A converter of another boot has ended, and Spork asks and stops nothing. Without a known and equal boot ID on Linux, a later daemon (one that reads the record after a restart of Spork) leaves the process alone, logs its ID, and counts it as a running conversion while it runs. The daemon that started a converter stops it on a cancel.
 - **No draft alone.** A start or a swap to a draft model gets 409 `model_is_draft` with the
   model as `model`. The fleet refuses it before it reserves the place, so nothing stops (D80).
 - **Admission** uses the fit model with live numbers. An engine that sizes itself to the
@@ -966,8 +967,9 @@ host. Nothing else: no analytics, no crash reports, no identifiers.
 ### 7.5 Kept conversations
 
 The daemon keeps each conversation that a client saves through `/api/v1/chats`, in
-`history\chats\`, one file for each. A file holds the title, the prompts, the replies, the
-thinking, and the model name. Only the owner account, SYSTEM, and the Administrators group can
+`history\chats\`, one file for each. A file holds the title, the instructions and the other
+settings, the prompts, the replies, the thinking, and the model name. A file without the settings
+loads with none. Only the owner account, SYSTEM, and the Administrators group can
 read a file. Spork sends a conversation only to a holder of the admin token or a workbench
 session. It never writes the text to a log or to an event, and it never deletes a conversation
 by itself. Software that runs as the same user can read the files.
@@ -1005,7 +1007,7 @@ a notification whose fact is no longer true. A parameter is a name of at most 20
 never a path, a secret or a prompt. Spork shows no notification of the operating system and
 plays no sound.
 
-**Conversations.** The Chat page keeps a conversation through `/api/v1/chats` (section 7.5). It makes the conversation when the first message is sent and saves it when a reply ends, in any way. The address holds the ID, and never a title or a text. The title is the first message, cut to 60 characters, until the person renames the conversation. A rename keeps the messages. The page sends one write at a time with the revision that it read. After a stale one it saves nothing until the person loads the conversation again. A refused save shows a notice, and the messages stay on the page. The browser stores no part of a conversation. With `chat.keep_history` off the page has no list and sends no write. The page shows no title. A screen reader still gets one. The button in the message box names the model that answers, and its list holds the loaded models.
+**Conversations.** The Chat page keeps a conversation through `/api/v1/chats` (section 7.5). It makes the conversation when the first message is sent and saves it when a reply ends, in any way. The address holds the ID, and never a title or a text. The title is the first message, cut to 60 characters, until the person renames the conversation. A rename keeps the messages. The page sends one write at a time with the revision that it read. After a stale one it saves nothing until the person loads the conversation again. A refused save shows a notice, and the messages stay on the page. The browser stores no part of a conversation. With `chat.keep_history` off the page has no list and sends no write. The page shows no title. A screen reader still gets one. The button in the message box names the model that answers, and its list holds the loaded models. A conversation can have instructions, a temperature and a longest reply. The page sends the instructions as the first message with the role `system`, and leaves out each value that is not set. A save without `settings` keeps the stored ones.
 
 **Device report.** `POST /api/v1/bench/report` writes a device report in Markdown: the laptop, the
 GPU, the memory and the share of the GPU, the driver, Windows, Spork, the engines that work, the
@@ -1149,3 +1151,5 @@ edit old rows; supersede them.
 | D96 | 2026-12-21 | Adds to D74 and D81. The converter of a prep job runs in a group of its own. Prep ends the group before it verifies a pack. A group that is not proven empty fails the job and keeps its work folder. A known member that still runs counts as a running conversion. A group that no stop can reach counts as ended. Prep saves no member. | A process that goes on can write in a pack after its hash check, and it holds memory. After a daemon restart, a saved member would need a proof of its own. |
 | D97 | 2026-12-21 | Adds to D87. A Basalt load with no cap has a known RAM tier in one case: no plan, no resident cache, a pack of at most 61.9 GB whose weights fit on the GPU, Windows sees 45 to 48 GiB, and the GPU share is at least 78 GiB. The tier counts as the most RAM that a recorded load locked, and it is a soft term in every limit. The disk limit counts the disk with less free space of the models disk and the home disk. A disk with no reading is left out. | One pack of 61.9 GB loaded there with no cap (FN-46), and its label was tight. The rule extends that to smaller packs. The tier of that load was not recorded, so the count is high, and as a soft term it can make a label tight but never will not fit. The place of an engine's cache is not recorded, so either disk can hold it. At the 96 GB split the same pack failed with no cap, so the rule does not hold there. |
 | D98 | 2026-12-21 | Adds to D92. The guard compares the text of each allowed write, the fields of each plain file, and the callers of a plain writer that takes any bytes. A write function of `store` is called directly or through an unexported struct field. A write to the settings file of another program keeps the access rights of the file. A file that gets a gateway key is owner only until Undo, which puts the recorded rights back. Apply and Undo first remove the temporary files that Spork left in that folder, at any age. | A count does not show that one write replaced another. A key in a file that other accounts can read is no secret. The content is written owner only before the rights come back, so a crash leaves the file too closed and never too open. One lock covers these writes, so a temporary file there is a leftover. |
+| D99 | 2026-12-21 | The settings of a conversation are stored with it. A save that leaves them out keeps them. | A page that was open during an update does not know them and would erase them. |
+| D100 | 2026-12-21 | Adds to D74, D91 and D96. The preparation record and the run file keep the boot ID of Linux. A record of another boot has ended. A run file of another boot reads as no daemon. | A start time on Linux counts from the start of the system. |

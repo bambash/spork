@@ -1,0 +1,39 @@
+# Chat
+
+This page shows you how to chat with a loaded model. It also shows you how to set the instructions
+and the limits of a conversation.
+
+## Choose the model
+
+1. Open the **Chat** page.
+2. Select the model button in the message box. It shows the name of the model that answers.
+3. Select a model in the list. The next message goes to that model.
+
+The list holds the loaded models. The button is off while a reply runs.
+
+## Set the instructions and the limits
+
+1. Select **Settings** in the message box.
+2. Type the values in the fields. Each field is empty at first, so the model chooses the value.
+3. Close the panel. Select **Settings** again, or press Escape.
+
+| Field | What it does | Accepts |
+|---|---|---|
+| **Instructions for this conversation** | Tells the model how to answer. Spork sends the text with each message. | Up to 20,000 characters |
+| **Temperature** | Sets how varied the replies are. | A number from 0 to 2 |
+| **Longest reply** | Sets the longest reply, in tokens. The thinking counts too. | A whole number from 1 to 4194304 |
+
+Spork applies the values when the panel closes. A value that Spork does not accept shows an error and is not used. The field keeps its earlier value, and the other fields still apply.
+
+The **Settings** button shows a mark until you fix the value.
+
+Spork saves the settings with the conversation. A reply that reaches the longest reply shows the
+note "The reply reached its length limit."
+
+## Use the keys
+
+| Key | Action |
+|---|---|
+| Enter | Sends the message. |
+| Shift+Enter | Starts a new line. |
+| Escape | Closes an open panel. With no panel open, and the focus in the message box, stops a reply that runs. |

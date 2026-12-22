@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -92,32 +93,163 @@ func TestCallerDisconnectEndsTheRequestToTheEngine(t *testing.T) {
 	gatewaytest.Eventually(t, "the engine sees its request end", func() bool {
 		return e.Fake.Stats().Cancelled == 1 && e.Fake.Stats().Running == 0
 	})
+	// The caller left, so the log line of the request has no failure.
+	gatewaytest.Eventually(t, "the log has the line of the request", func() bool {
+		return strings.Contains(r.logs.String(), "gateway request")
+	})
+	if text := r.logs.String(); strings.Contains(text, "reply_aborted") {
+		t.Errorf("a caller that left is logged as a broken reply:\n%s", text)
+	}
 }
 
-// An engine that goes away in the middle of a reply ends the reply: the
-// caller sees an error and not a complete stream.
-func TestEngineThatStopsEndsTheReply(t *testing.T) {
+// brokenEngine is an engine that sends the head and part of the reply, then
+// breaks the connection. The Content-Length, when set, is larger than what
+// is sent.
+func brokenEngine(t *testing.T, contentType, length, sent string) *httptest.Server {
+	t.Helper()
 	broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Content-Type", contentType)
+		if length != "" {
+			w.Header().Set("Content-Length", length)
+		}
 		w.WriteHeader(http.StatusOK)
-		_, _ = io.WriteString(w, "data: one\n\n")
+		_, _ = io.WriteString(w, sent)
 		w.(http.Flusher).Flush()
 		panic(http.ErrAbortHandler)
 	}))
 	t.Cleanup(broken.Close)
+	return broken
+}
+
+// An engine that goes away in the middle of a reply ends the reply: the
+// caller sees an error and not a complete body. The log and the observer
+// record the reply as 502 with the code reply_aborted, because the head had
+// gone out.
+func TestEngineThatStopsEndsTheReply(t *testing.T) {
+	tests := []struct {
+		name, contentType, length, sent string
+		stream                          bool
+	}{
+		{"a stream", "text/event-stream", "", "data: one\n\n", true},
+		{"a JSON reply with a longer length", "application/json", "100", `{"object":"chat`, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			broken := brokenEngine(t, tt.contentType, tt.length, tt.sent)
+			obs := &observed{}
+			r := newRig(t, []gateway.Target{{
+				InstanceID: "inst-1", ModelID: model, Names: []string{model},
+				Endpoint: engine.Endpoint{BaseURL: broken.URL, Key: engine.NewSecret(gatewaytest.Key)},
+			}}, func(o *gateway.Options) { o.Observer = obs })
+
+			resp := r.open(context.Background(), http.MethodPost, "/v1/chat/completions", chatBody(model, tt.stream, 4))
+			defer resp.Body.Close()
+			body := bufio.NewReader(resp.Body)
+			if tt.stream {
+				if first := readEvent(t, body); !strings.Contains(first, "data: one") {
+					t.Fatalf("first event = %q", first)
+				}
+			}
+			if _, err := io.ReadAll(body); err == nil {
+				t.Error("the reply ended as if it were complete, but the engine had gone away")
+			}
+
+			gatewaytest.Eventually(t, "the log has the broken reply as 502", func() bool {
+				text := r.logs.String()
+				return strings.Contains(text, "status=502") && strings.Contains(text, "code=reply_aborted")
+			})
+			gatewaytest.Eventually(t, "the observer records the broken reply as 502", func() bool {
+				all := obs.all()
+				return len(all) == 1 && all[0].Status == http.StatusBadGateway
+			})
+		})
+	}
+}
+
+// The proxy writes no error log of its own. A broken reply reaches the
+// caller and the gateway log, and nothing reaches the standard logger. The
+// swap is restored after the rig is gone, and no test of the package runs in
+// parallel with it.
+func TestTheProxyWritesNoErrorLog(t *testing.T) {
+	prev := log.Writer()
+	var buf logBuffer
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(prev) })
+
+	broken := brokenEngine(t, "text/event-stream", "", "data: one\n\n")
 	r := newRig(t, []gateway.Target{{
 		InstanceID: "inst-1", ModelID: model, Names: []string{model},
 		Endpoint: engine.Endpoint{BaseURL: broken.URL, Key: engine.NewSecret(gatewaytest.Key)},
 	}})
-
 	resp := r.open(context.Background(), http.MethodPost, "/v1/chat/completions", chatBody(model, true, 4))
 	defer resp.Body.Close()
-	body := bufio.NewReader(resp.Body)
-	if first := readEvent(t, body); !strings.Contains(first, "data: one") {
-		t.Fatalf("first event = %q", first)
+	_, _ = io.ReadAll(resp.Body)
+	gatewaytest.Eventually(t, "the log has the broken reply", func() bool {
+		return strings.Contains(r.logs.String(), "code=reply_aborted")
+	})
+	if got := buf.String(); got != "" {
+		t.Errorf("the standard logger got %q", got)
 	}
-	if _, err := io.ReadAll(body); err == nil {
-		t.Error("the stream ended as if it were complete, but the engine had gone away")
+}
+
+// A caller of an engine that sends CORS headers gets none of them, for a
+// whole reply, a stream and an error. The other headers pass.
+func TestCORSHeadersOfAnEngineAreRemoved(t *testing.T) {
+	tests := []struct {
+		name, path, contentType, body string
+		status                        int
+		stream                        bool
+	}{
+		{"a JSON reply", "/v1/chat/completions", "application/json", `{"object":"chat.completion"}`, http.StatusOK, false},
+		{"an event stream", "/v1/chat/completions", "text/event-stream", "data: [DONE]\n\n", http.StatusOK, true},
+		{"an error", "/v1/chat/completions", "application/json", `{"error":{"message":"bad"}}`, http.StatusBadRequest, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				h := w.Header()
+				h.Set("Access-Control-Allow-Origin", "*")
+				h.Set("Access-Control-Allow-Credentials", "true")
+				h.Set("Access-Control-Expose-Headers", "X-Engine-Header")
+				h.Set("X-Engine-Header", "stays")
+				h.Set("Content-Type", tt.contentType)
+				w.WriteHeader(tt.status)
+				_, _ = io.WriteString(w, tt.body)
+			}))
+			t.Cleanup(srv.Close)
+			r := newRig(t, []gateway.Target{{
+				InstanceID: "inst-1", ModelID: model, Names: []string{model},
+				Endpoint: engine.Endpoint{BaseURL: srv.URL, Key: engine.NewSecret(gatewaytest.Key)},
+			}})
+
+			// open checks that no CORS header is in the answer.
+			resp := r.open(context.Background(), http.MethodPost, tt.path, chatBody(model, tt.stream, 4))
+			defer resp.Body.Close()
+			if got := resp.Header.Get("X-Engine-Header"); got != "stays" {
+				t.Errorf("X-Engine-Header = %q, want it to pass", got)
+			}
+			if _, err := io.ReadAll(resp.Body); err != nil {
+				t.Fatalf("read the answer: %v", err)
+			}
+		})
+	}
+
+	// The internal handler of the workbench takes the same path.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("X-Engine-Header", "stays")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"object":"chat.completion"}`)
+	}))
+	t.Cleanup(srv.Close)
+	r := newRig(t, []gateway.Target{{
+		InstanceID: "inst-1", ModelID: model, Names: []string{model},
+		Endpoint: engine.Endpoint{BaseURL: srv.URL, Key: engine.NewSecret(gatewaytest.Key)},
+	}})
+	rec := serveInternal(r.gw, http.MethodPost, "/v1/chat/completions", chatBody(model, false, 4))
+	wantNoCORS(t, rec.Header())
+	if got := rec.Header().Get("X-Engine-Header"); got != "stays" {
+		t.Errorf("internal: X-Engine-Header = %q, want it to pass", got)
 	}
 }
 
@@ -165,6 +297,8 @@ func TestCallerCredentialsNeverReachTheEngine(t *testing.T) {
 		"X-Api-Key", credAPIKey,
 		"Cookie", credCookie,
 		"Proxy-Authorization", credProxy,
+		"Api-Key", credAPIKey,
+		"X-Goog-Api-Key", "CALLER-CREDENTIAL-FIVE",
 		"Anthropic-Version", "2023-06-01",
 	)
 	if resp.StatusCode != http.StatusOK {
@@ -181,7 +315,7 @@ func TestCallerCredentialsNeverReachTheEngine(t *testing.T) {
 	if got := h.Values("Authorization"); len(got) != 1 {
 		t.Errorf("the engine got %d Authorization headers", len(got))
 	}
-	for _, name := range []string{"X-Api-Key", "Cookie", "Proxy-Authorization"} {
+	for _, name := range []string{"X-Api-Key", "Api-Key", "X-Goog-Api-Key", "Cookie", "Proxy-Authorization"} {
 		if got := h.Values(name); len(got) != 0 {
 			t.Errorf("the engine got %s: %q", name, got)
 		}

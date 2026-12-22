@@ -6,7 +6,9 @@ import boxPanelCss from "./BoxPanel.module.css?raw";
 import chatCss from "./Chat.module.css?raw";
 import conversationCss from "./ConversationView.module.css?raw";
 import exchangeCss from "./ExchangeView.module.css?raw";
+import messageBoxCss from "./MessageBox.module.css?raw";
 import modelChoiceCss from "./ModelChoice.module.css?raw";
+import settingsPanelCss from "./SettingsPanel.module.css?raw";
 
 // jsdom does not lay out a page, so these tests read the rules as text. The
 // browser check is a manual step (the pull request says which).
@@ -94,5 +96,20 @@ describe("chat layout style sheets", () => {
     const text = withoutComments(exchangeCss);
     expect(text).toMatch(/\.actions:focus-within\s*,?[^{]*\{/);
     expect(text).toMatch(/@media \(hover: none\)\s*\{\s*\.actions\s*\{\s*opacity:\s*1;/);
+  });
+});
+
+describe("settings panel style sheets", () => {
+  test("the two number fields align at their top, so an error under one moves nothing beside it", () => {
+    expect(ruleOf(settingsPanelCss, ".pair")).toMatch(/align-items:\s*start;/);
+  });
+
+  test("the message box field adds no gap above the panel, so the panel sits 8 px above the box", () => {
+    expect(ruleOf(messageBoxCss, ".field")).toMatch(/gap:\s*0;/);
+    expect(ruleOf(messageBoxCss, ".composer")).toMatch(/position:\s*relative;/);
+  });
+
+  test("the open Settings button has the pressed tint of a quiet button", () => {
+    expect(withoutComments(messageBoxCss)).toMatch(/\.settings\.settings\[aria-expanded="true"\] \{\s*background:\s*var\(--press\);/);
   });
 });

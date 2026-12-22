@@ -1,0 +1,37 @@
+/* The bar of a load in a row of the table. It has the look of the bar of the
+   instance ticket, so the two read the same. */
+
+.progress {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  min-width: 0;
+  min-height: var(--leading-small);
+}
+
+.track {
+  flex: 1;
+  min-width: 0;
+  height: 0.375rem;
+  border: var(--line) solid var(--rule-strong);
+  border-radius: 1px;
+  background: var(--surface);
+}
+
+.fill {
+  height: 100%;
+  background: var(--ink);
+  transition: width var(--duration-slow) var(--ease-out);
+}
+
+/* No value: an empty bar with a dashed edge. It claims nothing. */
+.unknownTrack {
+  border-style: dashed;
+  background: transparent;
+}
+
+@media (forced-colors: active) {
+  .fill {
+    background-color: CanvasText;
+  }
+}

@@ -26,8 +26,9 @@ import (
 const dialTimeout = 2 * time.Second
 
 // credentialHeaders are the headers that carry the credentials of the
-// caller. They never reach an engine.
-var credentialHeaders = []string{"Authorization", "X-Api-Key", "Cookie", "Proxy-Authorization"}
+// caller. They never reach an engine. The gateway does not accept Api-Key
+// or X-Goog-Api-Key as its own key: it only removes them.
+var credentialHeaders = []string{"Authorization", "X-Api-Key", "Api-Key", "X-Goog-Api-Key", "Cookie", "Proxy-Authorization"}
 
 // upstream is the engine that one request goes to.
 type upstream struct {

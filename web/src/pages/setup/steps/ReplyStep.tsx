@@ -8,6 +8,7 @@ import { Link } from "../../../ui/Link";
 import { Notice } from "../../../ui/Notice";
 import { Spinner } from "../../../ui/Spinner";
 import { TextArea } from "../../../ui/TextArea";
+import { NO_SETTINGS } from "../../chat/chatSettings";
 import { chatRequest, splitThinking, streamChat } from "../../chat/chatStream";
 import { Markdown } from "../../chat/Markdown";
 import { messageOf } from "../../serve/Serve";
@@ -54,7 +55,7 @@ export function ReplyStep({
     setFailure(null);
     const outcome = await streamChat({
       client,
-      request: chatRequest(instance.served_name, [{ role: "user", content: prompt }]),
+      request: chatRequest(instance.served_name, [{ role: "user", content: prompt }], NO_SETTINGS),
       signal: abort.signal,
       now: Date.now,
       onText: (piece) => {
