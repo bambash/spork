@@ -469,6 +469,12 @@ type InstanceLogResponse struct {
 // InstanceLogMaxLines. Without it the route sends InstanceLogDefaultLines.
 const InstanceLogLinesParameter = "lines"
 
+// InstanceStopWhileParameter is the name of the query parameter of the stop
+// route that limits the stop to a load that is still queued. Its one value is
+// the state queued. In any other state the route stops nothing and answers
+// with the instance as it is.
+const InstanceStopWhileParameter = "while"
+
 // The limits of the log route.
 const (
 	// InstanceLogDefaultLines is the number of lines that the log route
