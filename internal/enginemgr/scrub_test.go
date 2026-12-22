@@ -11,7 +11,7 @@ import (
 // makeScrubber builds a scrubber from two folders, as newScrubber does, but
 // without the profile of the machine.
 func makeScrubber(home, profile string) scrubber {
-	return scrubber{home: home, profile: profile, homeRe: pathPattern(home), profileRe: pathPattern(profile)}
+	return scrubber{home: home, profile: profile, homeRe: pathPattern(home), profileRe: profilePattern(profile)}
 }
 
 func TestScrub(t *testing.T) {
@@ -77,6 +77,35 @@ func TestScrubPathShapes(t *testing.T) {
 		{"two paths", `C:\Users\Ben and C:\Users\Cleo\x`, `C:\Users\<user> and C:\Users\<user>\x`},
 		{"a web address", `https://example.invalid/users/ben`, `https://example.invalid/users/ben`},
 		{"a system path", `cuBLAS 13 (/usr/local/cuda/lib/libcublas.so.13)`, `cuBLAS 13 (/usr/local/cuda/lib/libcublas.so.13)`},
+		{"WSL name with a JSON escape", `"cache": "/mnt/c/Users/Bj\u00f6rn/AppData",`, `"cache": "/mnt/c/Users/<user>/AppData",`},
+		{"Windows name with a JSON escape", `C:\\Users\\Zo\u00eb\\x`, `C:\\Users\\<user>\\x`},
+		{"drive letter after a JSON line break", `"message": "tried:\nC:\\Users\\Ben\\x"`, `"message": "tried:\nC:\\Users\\<user>\\x"`},
+		{"drive letter at the start of the text", `C:\Users\Ben\x`, `C:\Users\<user>\x`},
+		{"apostrophe inside a name, before a separator", `C:\Users\O'Brien\x`, `C:\Users\<user>\x`},
+		{"apostrophe inside a name, before a colon", `C:\Users\O'Brien: denied`, `C:\Users\<user>: denied`},
+		{"single quotes around a path", `'C:\Users\Ben'`, `'C:\Users\<user>'`},
+		{"longer name than the profile", `C:\Users\Anabel Smith\x`, `C:\Users\<user>\x`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := s.scrub(tc.in); got != tc.want {
+				t.Errorf("case %q: the scrubbed text is not the wanted one", tc.name)
+			}
+		})
+	}
+}
+
+// TestScrubProfileBoundary checks that a profile name matches only as a whole
+// name. The names are invented.
+func TestScrubProfileBoundary(t *testing.T) {
+	s := makeScrubber("C:/Invented/spork-home", "C:/Users/Ana")
+	cases := []struct{ name, in, want string }{
+		{"profile followed by a separator", `C:\Users\Ana\x`, `<home>\x`},
+		{"profile in quotes", `"C:\\Users\\Ana"`, `"<home>"`},
+		{"profile followed by a space", `C:\Users\Ana and more`, `<home> and more`},
+		{"longer name, quoted", `"C:\\Users\\Anabel Smith\\x"`, `"C:\\Users\\<user>\\x"`},
+		{"longer name, unquoted, with a space", `C:\Users\Anabel Smith\x`, `C:\Users\<user>\x`},
+		{"longer name, with a letter after the profile", `C:\Users\Anabel\x`, `C:\Users\<user>\x`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

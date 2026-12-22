@@ -20,13 +20,37 @@ const minScrubPath = 4
 // the "@".
 var userInfo = regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.-]*://)[^/\s@]+@`)
 
+// The parts of a user name in a path. A character of a name is a JSON escape
+// of a character outside ASCII, an apostrophe inside the name, or a plain
+// character. An apostrophe ends a name only when no letter or digit follows it.
+const (
+	nameEscape = `\\u[0-9a-fA-F]{4}`
+	nameQuote  = `'(?:[\p{L}\p{N}]|` + nameEscape + `)`
+	nameEnd    = `(?:` + nameEscape + `|` + nameQuote + `|[^\\/:*?"<>|\s'])`
+	nameInner  = `(?:` + nameEscape + `|` + nameQuote + `|[^\\/:*?"<>|\r\n'])`
+)
+
 // userFolder matches the name of a user in a Windows profile path, also when
-// WSL shows the drive under /mnt. The known folders do not cover these: under
-// WSL the profile of Spork is the Linux one, and Windows can give a profile in
-// its short form. A name can hold spaces only when a separator or a quote ends
-// it, so the text after an unquoted path stays.
-var userFolder = regexp.MustCompile(`(?i)((?:\b[a-z]:|[\\/]mnt[\\/]+[a-z])[\\/]+users[\\/]+)` +
-	`(?:[^\\/:*?"<>|\s](?:[^\\/:*?"<>|\r\n]*[^\\/:*?"<>|\s])?([\\/"'])|[^\\/:*?"<>|\s]+)`)
+// WSL shows the drive under /mnt, and also after a JSON escape of a line break
+// or a tab. The known folders do not cover these: under WSL the profile of
+// Spork is the Linux one, and Windows can give a profile in its short form. A
+// name can hold spaces only when a separator or a quote ends it, so the text
+// after an unquoted path stays. The name is replaced whole, also when it holds
+// a JSON escape or an apostrophe.
+var userFolder = regexp.MustCompile(`(?i)((?:(?:\b|\\[nrt])[a-z]:|[\\/]mnt[\\/]+[a-z])[\\/]+users[\\/]+)` +
+	`(?:` + nameEnd + `(?:` + nameInner + `*` + nameEnd + `)?([\\/"]|'(?:[^\p{L}\p{N}\\]|$))|` + nameEnd + `+)`)
+
+// profilePattern returns the pattern of the profile folder. It matches only
+// when a separator, a quote, a space, punctuation or the end of the text
+// follows the name, so a longer name is left to userFolder. The character that
+// follows is captured, and the replacement writes it back.
+func profilePattern(p string) *regexp.Regexp {
+	re := pathPattern(p)
+	if re == nil {
+		return nil
+	}
+	return regexp.MustCompile(`(?:` + re.String() + `)(\\(?:[^u]|u(?:[^0-9a-fA-F]|$)|$)|'(?:[^\p{L}\p{N}\\]|$)|[^\p{L}\p{N}\\']|$)`)
+}
 
 // scrubber removes what a text of a tool must not show: the home folder of
 // Spork and the profile folder of the user become short names, the name of
@@ -48,7 +72,7 @@ func newScrubber(home string) scrubber {
 	}
 	return scrubber{
 		home: home, profile: profile,
-		homeRe: pathPattern(home), profileRe: pathPattern(profile),
+		homeRe: pathPattern(home), profileRe: profilePattern(profile),
 	}
 }
 
@@ -97,7 +121,7 @@ func (s scrubber) scrub(text string) string {
 		text = s.homeRe.ReplaceAllLiteralString(text, "<spork home>")
 	}
 	if s.profileRe != nil {
-		text = s.profileRe.ReplaceAllLiteralString(text, "<home>")
+		text = s.profileRe.ReplaceAllString(text, "<home>${1}")
 	}
 	text = userFolder.ReplaceAllString(text, "${1}<user>${2}")
 	return userInfo.ReplaceAllString(text, "${1}")
