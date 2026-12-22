@@ -1,8 +1,9 @@
 import { ApiError } from "../../api/errors";
-import { CodeBusy } from "../../api/types.gen";
+import { CodeBusy, InstanceLoading, InstanceQueued, InstanceStarting, type Instance } from "../../api/types.gen";
 import type { Translate } from "../../strings";
 import { refusalAdvice } from "./advice";
 import { messageOf } from "./messages";
+import type { LoadFailure } from "./swap";
 
 /** A load that the daemon refused because another instance runs. */
 export function isBusy(error: unknown): boolean {
@@ -16,4 +17,40 @@ export function refusalText(t: Translate, error: unknown): string {
     return messageOf(t, error);
   }
   return `${advice.cause} ${t("serve.failed.nextStep")} ${advice.next_step}`;
+}
+
+// The states of a load that another replacement or a model still holds. A second load waits for them.
+const HOLDING_STATES: readonly string[] = [InstanceQueued, InstanceStarting, InstanceLoading];
+
+/**
+ * The title and the text of a refused load: the reason of the daemon. A refusal leaves the loaded model as it was.
+ * The instances name the other load when the daemon refuses for it.
+ */
+export function failureText(
+  t: Translate,
+  failed: LoadFailure,
+  instances: readonly Instance[] = [],
+): { readonly title: string; readonly body: string } {
+  // An older daemon refuses the unknown field "replace" before it reads the rest of the request.
+  // It starts nothing, and the page unloads nothing: the person unloads by hand.
+  const olderDaemon =
+    failed.replaced &&
+    failed.error instanceof ApiError &&
+    failed.error.status === 400 &&
+    failed.error.code === "invalid_json" &&
+    failed.error.detail["field"] === "replace";
+  if (olderDaemon) {
+    return { title: t("serve.failed.load"), body: t("models.load.olderDaemon") };
+  }
+  if (isBusy(failed.error)) {
+    const id = failed.error instanceof ApiError ? failed.error.detail["instance"] : undefined;
+    const other = instances.find((instance) => instance.id === id);
+    if (other !== undefined && HOLDING_STATES.includes(other.state)) {
+      return { title: t("serve.busy.title"), body: t("models.load.busyLoading", { model: other.model_name }) };
+    }
+  }
+  const busy = isBusy(failed.error);
+  const reason = busy ? t("serve.oneAtATime") : refusalText(t, failed.error);
+  const title = t(busy ? "serve.busy.title" : failed.sentOptions ? "serve.settings.loadFailed" : "serve.failed.load");
+  return { title, body: reason };
 }

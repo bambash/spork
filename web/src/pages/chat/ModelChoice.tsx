@@ -2,21 +2,42 @@ import { useRef, type KeyboardEvent } from "react";
 
 import { InstanceReady, type Instance } from "../../api/types.gen";
 import { IconCheck } from "../../ui/icons";
-import { readyInstance } from "../serve/fleet";
+import { loadingInstance, readyInstance } from "../serve/fleet";
 import styles from "./ModelChoice.module.css";
 
+/** The model that the person chose in this conversation. */
+export interface ChosenModel {
+  /** The ID of the model, as Instance.model. */
+  readonly id: string;
+}
+
+/** What gets the next message. */
+export type ChatChoice = { readonly kind: "ready" | "loading"; readonly instance: Instance } | { readonly kind: "none" };
+
 /**
- * The model that gets the next message. The chosen model wins while it is
- * ready. Else the ready model with the name of the last reply, so a reloaded
- * conversation keeps its model. Else the first ready model.
+ * The choice of the model that gets the next message. The first rule that
+ * holds decides. A load that runs comes first: a loaded model takes no request
+ * while another one loads. Then the chosen model, when it is ready. Else the
+ * ready model with the name of the last reply, so a reloaded conversation
+ * keeps its model. Else the first ready model.
  */
-export function chooseTarget(
-  instances: readonly Instance[],
-  chosen: string | null,
-  lastModel: string,
-): Instance | null {
+export function chooseTarget(instances: readonly Instance[], chosen: ChosenModel | null, lastModel: string): ChatChoice {
+  const loading = loadingInstance(instances);
+  if (loading !== null) {
+    return { kind: "loading", instance: loading };
+  }
+  const target = readyTarget(instances, chosen, lastModel);
+  return target === null ? { kind: "none" } : { kind: "ready", instance: target };
+}
+
+/**
+ * The ready model that gets a message when no load runs: the chosen model when
+ * it is ready, else the model of the last reply, else the first ready model.
+ * The page also names it while a load runs, so the box keeps its name.
+ */
+export function readyTarget(instances: readonly Instance[], chosen: ChosenModel | null, lastModel: string): Instance | null {
   const ready = instances.filter((instance) => instance.state === InstanceReady);
-  const picked = chosen === null ? undefined : ready.find((instance) => instance.served_name === chosen);
+  const picked = chosen === null ? undefined : ready.find((instance) => instance.model === chosen.id);
   if (picked !== undefined) {
     return picked;
   }
