@@ -24,7 +24,9 @@ const bodyTime = 30 * time.Second
 
 // codeReplyAborted is the code of a chat reply that broke off after its head
 // was sent. It is written to the request log only. The answer on the wire
-// stays as it was sent. The gateway logs the same request under this code.
+// stays as it was sent. The gateway logs the same code for a reply that an
+// engine broke off; when Spork stops and cuts a reply that cannot end with an
+// error event, the gateway logs gateway_stopping instead.
 const codeReplyAborted = "reply_aborted"
 
 // maxLoggedPath is the longest path that the request log holds. A path can
@@ -260,19 +262,17 @@ func loggedPath(r *http.Request) string {
 // body gets none, so the event stream and the long answers keep no limit.
 //
 // The limit is a read deadline of the connection, set before every check, so
-// a request that a check refuses is limited too. Two parts of net/http rely
-// on the deadline ending with the body, and the code relies on both:
+// a request that a check refuses is limited too.
 //
 //   - While a handler runs, net/http reads the connection to notice that the
-//     client left. A deadline that fires then cancels the request context. So
-//     timedBody clears the deadline when the body has ended.
-//   - After the handler returns, net/http still reads the body that the
-//     handler left unread: to answer, and to reuse the connection. That read
-//     must keep the limit. Without it, the answer of a refused request waits
-//     for ever. So this function does not clear the deadline on return.
-//     net/http sets the read deadline again before it reads the head of the
-//     next request on a kept-alive connection (conn.serve). So a deadline that
-//     is left behind cannot cut a later request.
+//     client left, and a deadline that fires then cancels the request context.
+//     So timedBody clears the deadline when the body has ended. net/http also
+//     clears it in its background read after the body, so on HTTP/1 timedBody
+//     is a second guard and not the only one.
+//   - After the handler returns, net/http can still read the rest of the body.
+//     That read keeps the limit, so this function does not clear the deadline
+//     on return. net/http sets the read deadline again before it reads the
+//     head of the next request on a kept-alive connection (conn.serve).
 func (s *Server) limitBodyTime(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.ContentLength == 0 {

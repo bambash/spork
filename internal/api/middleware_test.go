@@ -1448,6 +1448,17 @@ func TestABodyHasATimeLimit(t *testing.T) {
 			}
 		}
 	})
+	t.Run("the event stream with a body", func(t *testing.T) {
+		// The stream reads no body, so the limit of the body stays on it: the
+		// stream does not clear the deadline that a declared body set.
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		w, before, after := serve(request(http.MethodGet, "/api/v1/events", withBearer(h.token), withJSON(`{}`)).WithContext(ctx))
+		wantLimit(t, w.deadlines, before, after)
+		if len(w.deadlines) != 1 {
+			t.Errorf("deadlines = %v, want the one that the body set", w.deadlines)
+		}
+	})
 }
 
 // listenControl serves the handler of the control listener on a real
@@ -1462,6 +1473,7 @@ func listenControl(t *testing.T, limit time.Duration) (*harness, int) {
 	port := ln.Addr().(*net.TCPAddr).Port
 	h := newHarness(t, func(o *Options) { o.ControlPort = port })
 	echoRoute(h)
+	workRoute(h)
 	h.srv.bodyTime = limit
 	ts := httptest.NewUnstartedServer(h.srv.Handler())
 	ts.Listener.Close()
@@ -1469,6 +1481,99 @@ func listenControl(t *testing.T, limit time.Duration) (*harness, int) {
 	ts.Start()
 	t.Cleanup(ts.Close)
 	return h, port
+}
+
+// workTime is how long the work route runs after it has read its body. It is
+// longer than the body time of the listener tests.
+const workTime = 600 * time.Millisecond
+
+// workRoute adds a route that reads its body, then works longer than the
+// body time, and answers "alive" when its request context is still open.
+func workRoute(h *harness) {
+	h.srv.route("POST /api/v1/test/work", session, func(w http.ResponseWriter, r *http.Request) {
+		var in echoInput
+		if !DecodeJSON(w, r, &in) {
+			return
+		}
+		time.Sleep(workTime)
+		if r.Context().Err() != nil {
+			WriteError(w, http.StatusInternalServerError, apitypes.CodeInternalError, "the request was canceled")
+			return
+		}
+		WriteJSON(w, http.StatusOK, map[string]string{"state": "alive"})
+	})
+}
+
+// A handler that works longer than the body time, after it has read its
+// body, keeps its request context, and its late answer arrives. The test
+// guards against a change of net/http that would cancel the context.
+func TestALongHandlerKeepsItsContext(t *testing.T) {
+	h, port := listenControl(t, 200*time.Millisecond)
+	req, err := http.NewRequest(http.MethodPost, "http://127.0.0.1:"+strconv.Itoa(port)+"/api/v1/test/work",
+		strings.NewReader(`{"name":"spatula"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+h.token)
+	client := &http.Client{Timeout: 10 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("no answer to the request: %v", err)
+	}
+	defer resp.Body.Close()
+	answer, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(answer), "alive") {
+		t.Fatalf("status = %d, answer = %s; want 200 and alive", resp.StatusCode, answer)
+	}
+}
+
+// A second request on the same kept-alive connection, sent after the body
+// time has passed, gets its answer. The test guards against a change of
+// net/http that would leave the first request's limit on the connection.
+func TestASecondRequestOnAKeptAliveConnectionIsNotCut(t *testing.T) {
+	h, port := listenControl(t, 200*time.Millisecond)
+	conn, err := net.Dial("tcp", "127.0.0.1:"+strconv.Itoa(port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := conn.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	br := bufio.NewReader(conn)
+	send := func(body string) {
+		t.Helper()
+		head := fmt.Sprintf("POST /api/v1/test/echo HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nAuthorization: Bearer %s\r\n"+
+			"Content-Type: application/json\r\nContent-Length: %d\r\n\r\n", port, h.token, len(body))
+		if _, err := io.WriteString(conn, head+body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func() *http.Response {
+		t.Helper()
+		resp, err := http.ReadResponse(br, nil)
+		if err != nil {
+			t.Fatalf("no answer on the connection: %v", err)
+		}
+		if _, err := io.Copy(io.Discard, resp.Body); err != nil {
+			t.Fatalf("read the answer: %v", err)
+		}
+		resp.Body.Close()
+		return resp
+	}
+
+	send(`{"name":"first"}`)
+	if resp := read(); resp.StatusCode != http.StatusOK || resp.Close {
+		t.Fatalf("first answer: status %d, close %v", resp.StatusCode, resp.Close)
+	}
+	// The pause is longer than the body time of the listener, so the first
+	// request's limit has run out before the second request starts.
+	time.Sleep(workTime)
+	send(`{"name":"second"}`)
+	if resp := read(); resp.StatusCode != http.StatusOK {
+		t.Fatalf("second answer: status %d, want 200", resp.StatusCode)
+	}
 }
 
 // partialBody sends the head of a request to the echo route, with a body of

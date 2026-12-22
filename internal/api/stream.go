@@ -81,8 +81,11 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	who := callerOf(r)
 
 	rc := http.NewResponseController(w)
-	// The stream outlives a read timeout of the http.Server.
-	_ = rc.SetReadDeadline(time.Time{})
+	// The stream outlives a read timeout of the http.Server. A request with a
+	// body keeps the body limit of the API. The stream reads no such body.
+	if r.ContentLength == 0 {
+		_ = rc.SetReadDeadline(time.Time{})
+	}
 	// The deadline of the last write stays on the connection, and the
 	// client can use the connection again. Take the deadline away.
 	defer func() { _ = rc.SetWriteDeadline(time.Time{}) }()

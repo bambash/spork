@@ -248,7 +248,7 @@ reads a good state file. See decision D110.
   answers that route with `not_available` in the shape above.
 - A request of the control API has 30 seconds to send its body. The chat route has the
   rule of the gateway. The request log shows a reply that broke off after its head as
-  502 with the code `reply_aborted`, as the log of the gateway does.
+  502 with the code `reply_aborted`. The gateway logs the same code for a reply that an engine broke off, and `gateway_stopping` for a reply that Spork cut when it stopped.
 - The control listener binds `127.0.0.1` with the control port. With `control.host` set to `0.0.0.0`,
   `control.lan` true and a workbench password set, it binds every IPv4 address of the machine instead. Without
   a password it binds `127.0.0.1`, logs why, and the settings answer reports `lan_fallback`. `control.host` takes a loopback

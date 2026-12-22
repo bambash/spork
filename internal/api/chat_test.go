@@ -78,6 +78,18 @@ func chatServerWithBodyTime(t *testing.T, e *gatewaytest.Engine, writeTimeout, l
 	return h, "http://127.0.0.1:" + strconv.Itoa(port)
 }
 
+// bodyWrapped reports whether the checks wrap the body of a POST to the path
+// with timedBody. The probe runs the checks alone, with a JSON body.
+func bodyWrapped(h *harness, path string) bool {
+	wrapped := false
+	probe := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, wrapped = r.Body.(timedBody)
+	})
+	req := request(http.MethodPost, path, withJSON(chatRequestBody(false)))
+	h.srv.checkBody(probe).ServeHTTP(httptest.NewRecorder(), req)
+	return wrapped
+}
+
 // requestLine returns the request record of the path in the log, or "".
 func requestLine(log, path string) string {
 	for _, line := range strings.Split(log, "\n") {
@@ -227,6 +239,16 @@ func TestChatBodyKeepsTheGatewayLimit(t *testing.T) {
 	e.Clock.Free()
 	h, base := chatServerWithBodyTime(t, e, 0, 200*time.Millisecond)
 	body := chatRequestBody(false)
+
+	// The chat body must not get the control listener's wrapper, which would
+	// add the control limit's clearing to the gateway's own. A route that is
+	// not chat must get it, so the probe itself is checked.
+	if bodyWrapped(h, chatRoutePath) {
+		t.Errorf("the chat body is wrapped in timedBody, want the gateway's limit alone")
+	}
+	if !bodyWrapped(h, "/api/v1/test/echo") {
+		t.Errorf("a route that is not chat is not wrapped; the probe is wrong")
+	}
 
 	pr, pw := io.Pipe()
 	t.Cleanup(func() { _ = pr.Close() })
