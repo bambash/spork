@@ -2885,6 +2885,113 @@ describe("the smaller points of a message to any model", () => {
     expect(daemon.chats).toHaveLength(0);
   });
 
+  test("a Stop before the answer holds the box at every read of the fleet until the cancel is sent", async () => {
+    const daemon = notLoadedDaemon();
+    let release: () => void = () => undefined;
+    daemon.startHold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const user = userEvent.setup({ delay: null });
+    await renderChat(daemon);
+    await chooseOther(user);
+    await user.type(await message(), "Hello{Enter}");
+    const button = await screen.findByRole("button", { name: "Stop" });
+    button.focus();
+    vi.setSystemTime(Date.now() + 600);
+    await user.keyboard("{Enter}");
+    expect(await within(screen.getByRole("log")).findByText("Stopping the load")).toBeInTheDocument();
+
+    // Every read of the list is held. Each held read is a moment in which the answer of the start has not
+    // sent its cancel yet, and the box must stay held at each of them.
+    const held: (() => void)[] = [];
+    daemon.fleetHold = (free) => {
+      held.push(free);
+    };
+    act(() => {
+      release();
+    });
+    for (let index = 0; index < 10; index += 1) {
+      await waitFor(() => expect(held.length + daemon.cancels.length).toBeGreaterThan(0));
+      if (daemon.cancels.length > 0) {
+        break;
+      }
+      await settle();
+      expect(button).toHaveAccessibleName("Stop");
+      expect(lineText("Stopping the load")).toBeDefined();
+      expect(await message()).toHaveAttribute("readonly");
+      fireEvent.keyDown(await message(), { key: "Enter" });
+      expect(daemon.starts).toHaveLength(1);
+      act(() => {
+        for (const free of held.splice(0)) {
+          free();
+        }
+      });
+    }
+    await waitFor(() => expect(daemon.cancels).toHaveLength(1));
+
+    daemon.fleetHold = null;
+    act(() => {
+      for (const free of held.splice(0)) {
+        free();
+      }
+    });
+    await waitFor(() => expect(button).toHaveAccessibleName("Send"));
+    await waitFor(() => expect(button).toBeEnabled());
+    expect(daemon.cancels).toHaveLength(1);
+    expect(daemon.starts).toHaveLength(1);
+    expect(daemon.chats).toHaveLength(0);
+    expect(await message()).not.toHaveAttribute("readonly");
+    expect(await message()).toHaveValue("Hello");
+  });
+
+  test("with nothing loaded, an unload that is not confirmed says above the box why nothing can be sent", async () => {
+    const daemon = new FakeDaemon();
+    daemon.models = [fakeModel, otherModel];
+    daemon.instances = [
+      fakeInstance({
+        id: "i-stuck",
+        state: "stopped",
+        ready_at: "2026-01-01T00:00:03Z",
+        failure: { class: "stop", code: FailureStopFailed, message: "Invented.", log_tail: [], advice: null },
+      }),
+    ];
+    const user = userEvent.setup({ delay: null });
+    await renderChat(daemon);
+    await user.type(await message(), "Hello{Enter}");
+    await waitFor(() =>
+      expect(
+        lineText("Spork could not confirm that Demo Chat 1B was unloaded. Select Unload for it on the Models page, then choose a model here."),
+      ).toBeDefined(),
+    );
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    fireEvent.keyDown(await message(), { key: "Enter" });
+    await settle();
+    expect(daemon.starts).toHaveLength(0);
+    expect(daemon.chats).toHaveLength(0);
+  });
+
+  test("while a model is ready, the line does not name an unload that is not confirmed", async () => {
+    const daemon = readyDaemon();
+    daemon.instances = [
+      ...daemon.instances,
+      fakeInstance({
+        id: "i-stuck",
+        model: "other-model",
+        model_name: "Other Chat 3B",
+        served_name: "other-model",
+        state: "stopped",
+        ready_at: "2026-01-01T00:00:03Z",
+        failure: { class: "stop", code: FailureStopFailed, message: "Invented.", log_tail: [], advice: null },
+      }),
+    ];
+    const user = userEvent.setup({ delay: null });
+    await renderChat(daemon);
+    await user.type(await message(), "Hello");
+    await settle();
+    expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
+    expect(screen.queryByText(/could not confirm that/)).not.toBeInTheDocument();
+  });
+
   test("a second Enter right after Unload and load does not stop the load", async () => {
     const daemon = notLoadedDaemon();
     daemon.policy = { ...daemon.policy, pinned: ["demo-chat"] };

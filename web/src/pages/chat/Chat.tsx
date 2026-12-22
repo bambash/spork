@@ -148,13 +148,17 @@ function cancelLeavesLoad(answer: Instance): boolean {
 
 /**
  * The line above the box: what a send does. A load names the model and the
- * model that it unloads first. Empty when a send does nothing new.
+ * model that it unloads first. With nothing loaded and an unload that is not
+ * confirmed, it names that model. Empty when a send does nothing new.
  */
-function lineOf(t: Translate, choice: ChatChoice, loaded: Instance | null, locked: boolean): string {
+function lineOf(t: Translate, choice: ChatChoice, loaded: Instance | null, locked: boolean, unconfirmed: Instance | null): string {
   if (choice.kind === "loading") {
     // No message waits here: the page was left during a load, or another window started the load. The text in
     // the box is a draft, so the line does not say that it goes out.
     return t("chat.load.loading", { model: choice.instance.model_name });
+  }
+  if (choice.kind === "none" && unconfirmed !== null) {
+    return t("chat.model.unloadFirst", { model: unconfirmed.model_name });
   }
   if (choice.kind !== "load") {
     return "";
@@ -167,6 +171,12 @@ function lineOf(t: Translate, choice: ChatChoice, loaded: Instance | null, locke
   }
   return t("chat.load.willReplace", { model: choice.model.name, loaded: loaded.model_name });
 }
+
+/**
+ * The longest time in milliseconds between the end of a failed load and its notification. The daemon raises it
+ * right after the end, with the same clock. A later one belongs to another load of the model.
+ */
+const FAILURE_POPUP_MS = 10_000;
 
 // The page of a conversation. The session outlives the component, so a reply
 // that ends after the person leaves the page is still saved.
@@ -221,8 +231,6 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
   const wait = rawWait !== null && rawWait.key === open.key ? rawWait : null;
   // A Stop that left a load running: the line above the box says that it goes on. The record ends with the next send or choice.
   const [left, setLeft] = useState<{ readonly key: number; readonly model: string; readonly name: string } | null>(null);
-  // The instance that this page canceled with Stop, or null. Only its stopping holds the box.
-  const [canceledId, setCanceledId] = useState<string | null>(null);
   // A cancel that is out: until its answer, the page says that the load is stopping, and does not say that it keeps loading.
   const cancelling = useMutationState({ filters: { mutationKey: CANCEL_KEY, status: "pending" } }).length > 0;
   // The text of the filter and the conversation that is being renamed. The page keeps them; they are not stored.
@@ -310,6 +318,8 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
   // With nothing loaded, the default of a send must be a model that the list does not show as off. The
   // reads for that rule run only then, and while they are out or failed there is no default.
   const defaults = useDefaultReads(loadable, idle);
+  // The instance whose unload is not confirmed, or null. Its model is off, and the line above the box names it.
+  const unconfirmed = unconfirmedOf(instances);
   // The same off rule as the list decides the default and a model that was chosen: an off model is never the target.
   const offNow = (model: Model): boolean =>
     offReasonOf(t, {
@@ -318,7 +328,7 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
       engine: defaults.engines?.get(model.engine),
       converting: defaults.converting.has(model.id),
       notConfirmed: rowStateOf(model, instances, null).kind === "notConfirmed",
-      unloadFirst: unconfirmedOf(instances)?.model_name ?? null,
+      unloadFirst: unconfirmed?.model_name ?? null,
     }) !== null;
   const defaultable =
     defaults.ready && loadable !== undefined
@@ -333,27 +343,33 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
   const chosenId = choice.kind === "none" ? null : choice.kind === "load" ? choice.model.id : choice.instance.model;
   const view = wait === null ? null : waitView(wait, instances, load);
   // The place of the reply says why the load failed, so the popup of that failure closes, once. Its notification
-  // stays in the list. Only a popup raised at or after the end of that instance counts: an older one, or a later
-  // failure of the same model, keeps its popup.
+  // stays in the list. Only a popup that the daemon raised right after the end of that instance counts. An older
+  // one, a later failure of the same model, or a failure of a model that was ready before, keeps its popup.
   const { popups, closePopup } = useNotificationsState();
   const failed = view?.kind === "failed" ? view.instance : null;
   const failedId = failed?.id ?? null;
   const failedName = failed?.model_name ?? null;
   const failedEnd = failed?.stopped_at ?? null;
+  const failedReady = failed?.ready_at ?? null;
   const handledFailures = useRef(new Set<string>());
-  const firstSeenFailure = useRef(new Map<string, number>());
   useLayoutEffect(() => {
-    if (failedId === null || failedName === null || handledFailures.current.has(failedId)) {
+    if (
+      failedId === null ||
+      failedName === null ||
+      failedEnd === null ||
+      failedReady !== null ||
+      handledFailures.current.has(failedId)
+    ) {
       return;
     }
-    if (!firstSeenFailure.current.has(failedId)) {
-      firstSeenFailure.current.set(failedId, Date.now());
-    }
-    const since = failedEnd !== null ? Date.parse(failedEnd) : (firstSeenFailure.current.get(failedId) ?? Date.now());
+    const since = Date.parse(failedEnd);
     let oldest: (typeof popups)[number] | null = null;
     for (const entry of popups) {
       const at = Date.parse(entry.created_at);
-      if (entry.kind !== NotifyKindLoadFailed || entry.params[NotifyParamModelName] !== failedName || !(at >= since)) {
+      if (entry.kind !== NotifyKindLoadFailed || entry.params[NotifyParamModelName] !== failedName) {
+        continue;
+      }
+      if (!(at >= since && at <= since + FAILURE_POPUP_MS)) {
         continue;
       }
       if (oldest === null || at < Date.parse(oldest.created_at)) {
@@ -364,7 +380,7 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
       handledFailures.current.add(failedId);
       closePopup(oldest.id);
     }
-  }, [popups, closePopup, failedId, failedName, failedEnd]);
+  }, [popups, closePopup, failedId, failedName, failedEnd, failedReady]);
   // A message that waits takes the box as a reply does: the text is read-only and Stop ends the wait.
   const busy = view !== null && (view.kind === "waiting" || view.kind === "ready");
   // A load does not start while another one runs or a model unloads.
@@ -378,18 +394,20 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
     wait.started &&
     (load.cancelFailed !== null ||
       (load.cancelled !== null && load.cancelled.id === wait.instance?.id && cancelLeavesLoad(load.cancelled)));
+  // The state of the instance that this page canceled, while the cancel is out. A load that went on does not count.
+  const canceledState =
+    wait !== null && wait.cancel === "sent" && !cancelKeepsLoad
+      ? instances.find((entry) => entry.id === wait.instance?.id)?.state
+      : undefined;
+  // The cancel is owed or out: the page does not know yet whether the load goes on.
+  const cancelOut = cancelling || (wait !== null && wait.cancel === "due") || canceledState === InstanceQueued;
   // A Stop ends when the daemon has answered the start and the cancel, and the canceled load is gone. Until
   // then the button stays Stop, so it keeps the focus, and a second press does nothing. Only the instance that
   // this page canceled holds the box: a load that went on after a Stop does not.
   const settling =
     wait !== null &&
     wait.stopped &&
-    (view?.kind === "stopping" ||
-      (wait.started && cancelling) ||
-      (canceledId !== null &&
-        canceledId === wait.instance?.id &&
-        !cancelKeepsLoad &&
-        instances.some((entry) => entry.id === canceledId && entry.state === InstanceStopping)));
+    (view?.kind === "stopping" || (wait.started && cancelOut) || canceledState === InstanceStopping);
   const canSend = !state.reloading && !busy && !settling && load.pending === null && sendable;
 
   // The text of a waiting edit goes into the draft when its wait ends without a send. The edit is not
@@ -464,16 +482,22 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
     if (current === null || !current.started || current.instance !== null || current.model.id !== model) {
       return;
     }
-    waits.set({ ...current, instance });
+    waits.set({ ...current, instance, cancel: current.stopped ? "due" : "none" });
     if (!current.stopped) {
       return;
     }
     // The cancel rule reads the list as it is now, not the snapshot of the answer, because the unload may have begun
     // since the answer. A daemon that still stops a queued load then unloads the old model and loads nothing. A daemon
     // that refuses such a cancel keeps the load. The list read and the cancel are two requests, so the page cannot
-    // close the window alone.
+    // close the window alone. Until the wait says "sent" or "none", the box stays held.
     const key = current.key;
     const name = current.model.name;
+    const decide = (cancel: LoadWait["cancel"]): void => {
+      const now = waits.get();
+      if (now !== null && now.instance?.id === instance.id) {
+        waits.set({ ...now, cancel });
+      }
+    };
     void queryClient
       .fetchQuery({
         queryKey: queryKeys.fleet,
@@ -485,13 +509,17 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
           const live = list.instances.find((entry) => entry.id === instance.id);
           const cancel = live === undefined ? null : cancelableOf([live], model);
           if (cancel !== null) {
-            setCanceledId(cancel.id);
+            decide("sent");
             load.cancel(cancel.id);
           } else {
             setLeft({ key, model, name });
+            decide("none");
           }
         },
-        () => setLeft({ key, model, name }),
+        () => {
+          setLeft({ key, model, name });
+          decide("none");
+        },
       );
   };
 
@@ -525,6 +553,7 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
         started: false,
         seen: true,
         stopped: false,
+        cancel: "none",
       });
       // The choice counts from the send, so a later load of another model does not replace this one by surprise.
       setOpen({ ...open, chosen: { id: instance.model, load: null } });
@@ -542,6 +571,7 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
         started: true,
         seen: false,
         stopped: false,
+        cancel: "none",
       });
       // The choice keeps the model that is not loaded, so a stop or a failure leaves the choice on it.
       setOpen({ ...open, chosen: { id: model.id, load: model } });
@@ -618,13 +648,12 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
       const target = cancel !== null && cancel.id === wait.instance?.id ? cancel : null;
       // A stopped wait stays, so the log says what happened. A stopped edit becomes the draft: its text is there.
       const from = wait.message.from === "edit" ? "draft" : wait.message.from;
-      waits.set({ ...wait, stopped: true, message: { ...wait.message, from } });
+      waits.set({ ...wait, stopped: true, message: { ...wait.message, from }, cancel: target === null ? "none" : "sent" });
       if (wait.message.from === "edit") {
         keepEdit(wait);
         setStarted(null);
       }
       if (target !== null) {
-        setCanceledId(target.id);
         load.cancel(target.id);
       } else if (wait.instance !== null) {
         // Stop cancels nothing here: the load goes on, and the line says where to stop it.
@@ -719,7 +748,7 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
         instances={instances}
         cancelError={load.cancelFailed}
         cancelled={load.cancelled}
-        cancelling={cancelling}
+        cancelling={cancelOut}
       />
     ) : null;
   const readyLoaded = readyInstance(instances);
@@ -732,21 +761,21 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
         : null;
   const goingOn =
     goesOnFrom !== null &&
-    !cancelling &&
+    !cancelOut &&
     instances.some(
       (entry) =>
         entry.model === goesOnFrom.model &&
         (entry.state === InstanceQueued || entry.state === InstanceStarting || entry.state === InstanceLoading),
     );
-  const line = cancelling || settling
+  const line = cancelOut || settling
     ? t("chat.load.stopping")
     : pinAsking
-      ? lineOf(t, choice, readyLoaded, lockedNow)
+      ? lineOf(t, choice, readyLoaded, lockedNow, unconfirmed)
       : busy && wait !== null
         ? t("chat.load.waits", { model: wait.model.name })
         : goingOn && goesOnFrom !== null
           ? t("chat.load.goesOn", { model: goesOnFrom.name })
-          : lineOf(t, choice, readyLoaded, lockedNow);
+          : lineOf(t, choice, readyLoaded, lockedNow, unconfirmed);
   const said = view === null || pinAsking ? "" : saidOf(t, view);
 
   // Without the store, a kept conversation cannot open: the page says so, and offers the way on.
