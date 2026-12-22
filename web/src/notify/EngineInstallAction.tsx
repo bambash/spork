@@ -12,7 +12,7 @@ import {
   useStartInstall,
 } from "../pages/engines/installData";
 import { InstallProgress } from "../pages/engines/InstallViews";
-import { unavailableKey } from "../pages/engines/repoData";
+import { unavailableKey, useEngineRepository } from "../pages/engines/repoData";
 import { isLocalRefusal, useControlSettings } from "../pages/settings/workbench";
 import { useT } from "../strings";
 import { Button } from "../ui/Button";
@@ -39,12 +39,18 @@ export function EngineInstallAction({ entry, onHold }: ActionProps) {
   const engineName = entry.params["engine_name"] ?? engine;
   const version = entry.params["version"] ?? "";
   const control = useControlSettings();
+  // The repository answer says whether the engine has a channel. The jobs and the releases are read only for an engine that has one.
+  const repo = useEngineRepository(engine);
+  const channel = repo.data?.has_channel === true;
   const installs = useEngineInstalls(engine);
   // The cached release list says whether Spork verifies the release. The read asks nobody.
   const releases = useEngineReleases(engine);
   const start = useStartInstall(engine);
   const cancel = useCancelInstall(engine);
-  const running = currentInstall(installs.data?.installs ?? []);
+  // Without a channel, a cached list or job is not read: the page treats the engine as one with no job and no release.
+  const jobs = channel ? installs.data : undefined;
+  const cached = channel ? releases.data : undefined;
+  const running = currentInstall(jobs?.installs ?? []);
   // A second click before the first answer is one start, not two.
   const sending = useRef(false);
 
@@ -53,8 +59,10 @@ export function EngineInstallAction({ entry, onHold }: ActionProps) {
     onHold(holding);
   }, [holding, onHold]);
 
-  // The button waits for the jobs and the setting, so it never shows for a job that runs.
-  if (installs.isPending || control.isPending || releases.isPending) {
+  // The button waits for the setting and the repository answer. It waits for the jobs and the list only for an engine with a
+  // channel: a read that the page does not make would never answer. So the button never shows for a job that runs, and a
+  // failed or refused repository answer shows the note at once.
+  if (repo.isPending || control.isPending || (channel && (installs.isPending || releases.isPending))) {
     return null;
   }
 
@@ -93,13 +101,12 @@ export function EngineInstallAction({ entry, onHold }: ActionProps) {
   }
 
   // An engine whose facts say it needs a confirmation installs on the Engines tab only: View opens it.
-  if (releases.data?.install.needs_confirm === true) {
+  if (cached?.install.needs_confirm === true) {
     return <p className={styles.note}>{t("notify.engineInstall.confirm")}</p>;
   }
 
   // The one-click button needs a release that the cached list names as verified. Any other case
   // (the version is missing, the list is empty, or its read failed) leads to the Engines tab instead.
-  const cached = releases.data;
   const release = cached?.releases.find((candidate) => candidate.version === version);
   if (cached === undefined || release === undefined) {
     return <p className={styles.note}>{t("notify.engineInstall.unknown")}</p>;

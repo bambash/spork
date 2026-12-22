@@ -138,6 +138,11 @@ export function useReleaseChannel(engineId: string, enabled = true): boolean {
   return offersReleases(useEngineRepository(engineId, enabled).data);
 }
 
+/** Reports whether the daemon has answered that it cannot install the engine on its system. A repository that is not read yet reports false. */
+export function notInstalledHere(repo: EngineRepository | undefined): boolean {
+  return repo !== undefined && !repo.has_channel;
+}
+
 /**
  * PUT /api/v1/engines/{engine}/repository. The body replaces the repository
  * and the acceptance together. The answer replaces the repository in the

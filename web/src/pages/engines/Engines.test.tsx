@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import type { ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 
@@ -138,6 +139,28 @@ function holdRead(
   return holdPaths(daemon, [`/engines/${engine}/${part}`]);
 }
 
+/** The paths of the requests that the page sent, without the prefix of the API. A fetch that holds the given paths, as holdPaths does. Invented values. */
+function recordPaths(
+  daemon: FakeDaemon,
+  held: readonly string[] = [],
+): { fetch: (input: string, init: RequestInit) => Promise<Response>; release: () => void; paths: string[] } {
+  const gate = holdPaths(daemon, held);
+  const paths: string[] = [];
+  return {
+    paths,
+    release: gate.release,
+    fetch: (input, init) => {
+      paths.push(new URL(input, "http://localhost").pathname.replace(/^\/api\/v1/, ""));
+      return gate.fetch(input, init);
+    },
+  };
+}
+
+/** The releases and the installs of an engine, as the paths of the requests name them. */
+function isChannelRead(path: string): boolean {
+  return /^\/engines\/[^/]+\/(releases|installs)$/.test(path);
+}
+
 function holdReleases(daemon: FakeDaemon, engine: string) {
   return holdRead(daemon, engine, "releases");
 }
@@ -174,6 +197,8 @@ async function renderHeldAddress(path = "/models/engines?engine=llamacpp") {
   daemon.meta = { ...fakeMeta, features: [...fakeMeta.features, "engine_install"] };
   // A checked list with no release: the card then says so once its read has come.
   daemon.engineReleases.basalt = { ...llamaReleases([]), engine: "basalt", repository: "example/basalt", checked_at: "2026-01-01T00:00:00Z" };
+  // llama.cpp has a channel, so its row reads its releases: an empty list is a read that works.
+  daemon.engineReleases.llamacpp = llamaReleases([]);
   const held = holdReleases(daemon, "basalt");
   await renderHeld(daemon, held.fetch, path);
   return held;
@@ -218,7 +243,12 @@ describe("the address moves the view once more when the page settles", () => {
     const row = await screen.findByRole("button", { name: /^llama\.cpp/ });
     await waitFor(() => expect(row).toHaveFocus());
     const card = await screen.findByRole("region", { name: "Recommended engine" });
-    await within(card).findByText("Advanced");
+    // The releases of the card wait for its repository: the badge shows only once the repository answers.
+    if (part === "installs") {
+      await within(card).findByText("Advanced");
+    } else {
+      expect(within(card).queryByText("Advanced")).not.toBeInTheDocument();
+    }
     expect(scroll).toHaveBeenCalledTimes(1);
 
     // The person's focus is elsewhere when the card settles: the second move scrolls and takes no focus.
@@ -356,6 +386,10 @@ describe("Engines", () => {
   test("shows one card per engine with what Spork found, Basalt first", async () => {
     const daemon = machineDaemon();
     daemon.meta = { ...fakeMeta, features: [...fakeMeta.features, "engine_install"] };
+    // The repository panels of the engines with a channel show the accept step unless they are verified.
+    for (const id of ["llamacpp", "vllm"]) {
+      daemon.engineRepositories[id] = { ...(daemon.engineRepositories[id] as EngineRepository), trust: EngineRepoVerified };
+    }
     daemon.engineReleases.vllm = vllmAdvanced;
     await renderEngines(daemon);
     const recommended = await screen.findByRole("region", { name: "Recommended engine" });
@@ -385,7 +419,8 @@ describe("Engines", () => {
     const vllmCard = screen.getByRole("group", { name: /^vLLM/ });
     expect(screen.getByRole("button", { name: /^vLLM Not found/ })).toBeInTheDocument();
     expect(await within(vllmCard).findByText("Advanced")).toBeInTheDocument();
-    expect(within(vllmCard).getByText(/Spork uses a copy that is already on this machine/)).toBeInTheDocument();
+    // vLLM has a channel in the default daemon, so the card offers the install in its hint.
+    expect(within(vllmCard).getByText("Install it here, or use a copy that is already on this machine.")).toBeInTheDocument();
     expect(within(vllmCard).queryByText("Folder")).not.toBeInTheDocument();
 
     expect(screen.queryByRole("button", { name: /install/i })).not.toBeInTheDocument();
@@ -803,6 +838,8 @@ describe("the default view", () => {
     // llama.cpp is accepted, so its row starts closed and counts nothing. Its releases are read too: a read that fails would open the row.
     daemon.engineRepositories.llamacpp = { ...(daemon.engineRepositories.llamacpp as EngineRepository), has_channel: true, trust: "accepted" };
     daemon.engineReleases.llamacpp = llamaReleases([]);
+    // vLLM reads its releases too, and a read with no answer would open its row.
+    daemon.engineReleases.vllm = { ...llamaReleases([]), engine: "vllm", repository: "example/vllm" };
     const user = userEvent.setup();
     await renderEngines(daemon, false);
     const others = await screen.findByRole("region", { name: "Other engines" });
@@ -1015,7 +1052,7 @@ describe("the problems that a closed part holds", () => {
     );
   });
 
-  test("a running install of an open row still shows its progress when the repository read fails", async () => {
+  test("a running install of an open row shows its progress once the repository read works again", async () => {
     const daemon = machineDaemon();
     installFeature(daemon);
     daemon.failRepositoryRead = true;
@@ -1023,6 +1060,13 @@ describe("the problems that a closed part holds", () => {
     daemon.engineInstalls.llamacpp = [runningLlamaJob()];
     await renderEngines(daemon, false);
     await user().click(await screen.findByRole("button", { name: /^llama\.cpp/ }));
+    // A failed repository read leaves the page no install to read: the progress waits for the read.
+    await waitFor(() => expect(current?.api.queries.getQueryState(["engines.repository", "llamacpp"])?.status).toBe("error"));
+    expect(screen.queryByRole("button", { name: "Cancel the install of llama.cpp 0.9.0" })).not.toBeInTheDocument();
+
+    daemon.failRepositoryRead = false;
+    const others = screen.getByRole("region", { name: "Other engines" });
+    await user().click(within(others).getAllByRole("button", { name: "Try again" })[0]!);
     expect(await screen.findByRole("button", { name: "Cancel the install of llama.cpp 0.9.0" })).toBeInTheDocument();
   });
 
@@ -1223,5 +1267,217 @@ describe("the licence of Basalt in its details", () => {
     // The closed details stay in the page, hidden: the line is there but not visible.
     expect(screen.queryByRole("link", { name: "Sources and licences" })).not.toBeInTheDocument();
     expect(screen.getByText("Licence: MIT.")).not.toBeVisible();
+  });
+});
+
+describe("an engine that Spork does not install on this system", () => {
+  // jsdom has no layout, so the scroll is a spy on the element, as in the address tests above.
+  const scroll = vi.fn();
+  const element = Element.prototype as { scrollIntoView?: unknown };
+  /** The line of vLLM, with the words of the page. */
+  const LINE = "Spork does not install vLLM on this system yet.";
+
+  beforeEach(() => {
+    element.scrollIntoView = scroll;
+  });
+
+  afterEach(() => {
+    delete element.scrollIntoView;
+    scroll.mockClear();
+  });
+
+  /** Sets the daemon's answer for the channel of one engine: a daemon without a channel for it here. */
+  function noChannel(daemon: FakeDaemon, id: string): void {
+    daemon.engineRepositories[id] = { ...(daemon.engineRepositories[id] as EngineRepository), has_channel: false };
+  }
+
+  test("shows one line and no row", async () => {
+    const daemon = machineDaemon();
+    installFeature(daemon);
+    noChannel(daemon, "vllm");
+    await renderEngines(daemon, false);
+    const others = await screen.findByRole("region", { name: "Other engines" });
+    const line = await within(others).findByText(LINE);
+    expect(line.tagName).toBe("P");
+    expect(line).toHaveAttribute("id", "engine-vllm");
+    expect(line).toHaveAttribute("tabindex", "-1");
+    // The line holds no button, link or badge.
+    expect(line.querySelector("button, a, [role='button']")).toBeNull();
+    expect(within(others).queryByRole("button", { name: /^vLLM/ })).not.toBeInTheDocument();
+    expect(within(others).queryByRole("link", { name: "Use a copy that is already on this machine" })).not.toBeInTheDocument();
+    expect(within(others).queryByText("Not found")).not.toBeInTheDocument();
+    expect(document.querySelectorAll('[id="engine-vllm"]')).toHaveLength(1);
+    // llama.cpp has a copy that was found, so it keeps its row.
+    expect(within(others).getByRole("button", { name: /^llama\.cpp/ })).toBeInTheDocument();
+  });
+
+  test("a copy that was found keeps its row", async () => {
+    const daemon = machineDaemon();
+    installFeature(daemon);
+    noChannel(daemon, "llamacpp");
+    await renderEngines(daemon, false);
+    const others = await screen.findByRole("region", { name: "Other engines" });
+    // The repository of llama.cpp has no channel here, and its read has answered.
+    await waitFor(() => expect(current?.api.queries.getQueryState(["engines.repository", "llamacpp"])?.status).toBe("success"));
+    expect(within(others).getByRole("button", { name: /^llama\.cpp/ })).toBeInTheDocument();
+    expect(within(others).queryByText("Spork does not install llama.cpp on this system yet.")).not.toBeInTheDocument();
+  });
+
+  test("a found copy without a channel stays closed on a remount, though its failed releases read is cached", async () => {
+    const daemon = machineDaemon();
+    installFeature(daemon);
+    const handle = await signedInApi(daemon);
+    current = handle;
+    const location = memoryLocation({ path: "/models/engines" });
+    const page = (): ReactNode => (
+      <Router hook={location.hook}>
+        <PrefsProvider>
+          <ApiProvider api={handle.api}>
+            <Engines />
+          </ApiProvider>
+        </PrefsProvider>
+      </Router>
+    );
+    // llama.cpp has a channel here, and the daemon has no releases for it: the read fails and stays in the cache.
+    const first = render(page());
+    await waitFor(() => expect(handle.api.queries.getQueryState(["engines.releases", "llamacpp"])?.status).toBe("error"));
+
+    // Then the daemon has no channel for llama.cpp, and the page leaves the tab and comes back.
+    noChannel(daemon, "llamacpp");
+    await handle.api.queries.invalidateQueries({ queryKey: ["engines.repository", "llamacpp"] });
+    await waitFor(() => expect(handle.api.queries.getQueryData<EngineRepository>(["engines.repository", "llamacpp"])?.has_channel).toBe(false));
+    first.unmount();
+    render(page());
+
+    const others = await screen.findByRole("region", { name: "Other engines" });
+    const row = await within(others).findByRole("button", { name: /^llama\.cpp/ });
+    expect(row).toHaveAttribute("aria-expanded", "false");
+    expect(row).not.toHaveTextContent("to fix");
+  });
+
+  test("an engine without a channel gets no release or install request", async () => {
+    const daemon = machineDaemon();
+    installFeature(daemon);
+    daemon.engines = [basalt, { ...llama, state: "not_found", folder: "", program: "", version: "" }, vllm];
+    noChannel(daemon, "llamacpp");
+    noChannel(daemon, "vllm");
+    const rec = recordPaths(daemon);
+    await renderHeld(daemon, rec.fetch, "/models/engines");
+    const others = await screen.findByRole("region", { name: "Other engines" });
+    await within(others).findByText("Spork does not install llama.cpp on this system yet.");
+    await within(others).findByText(LINE);
+    await act(async () => {});
+    expect(rec.paths.filter((path) => isChannelRead(path) && !path.startsWith("/engines/basalt/"))).toEqual([]);
+  });
+
+  test("the releases and installs wait for the repository answer, and then the install control shows", async () => {
+    const daemon = machineDaemon();
+    installFeature(daemon);
+    daemon.engineRepositories.vllm = { ...(daemon.engineRepositories.vllm as EngineRepository), trust: EngineRepoVerified };
+    daemon.engineReleases.vllm = {
+      ...llamaReleases([{ ...llamaRelease("0.9.0"), checksum: EngineChecksumSigned }]),
+      engine: "vllm",
+      repository: "example/vllm",
+      latest: "0.9.0",
+    };
+    const rec = recordPaths(daemon, ["/engines/vllm/repository"]);
+    await renderHeld(daemon, rec.fetch, "/models/engines?engine=vllm");
+    await screen.findByRole("button", { name: /^vLLM/ });
+    await waitFor(() => expect(rec.paths).toContain("/engines/vllm/repository"));
+    await act(async () => {});
+    expect(rec.paths.filter((path) => path.startsWith("/engines/vllm/"))).toEqual(["/engines/vllm/repository"]);
+
+    rec.release();
+    await screen.findByRole("button", { name: /^Install vLLM 0\.9\.0/ });
+    expect(rec.paths).toContain("/engines/vllm/releases");
+  });
+
+  test("a found copy without a channel keeps its row and makes no release or install request", async () => {
+    const daemon = machineDaemon();
+    installFeature(daemon);
+    noChannel(daemon, "llamacpp");
+    const rec = recordPaths(daemon);
+    await renderHeld(daemon, rec.fetch, "/models/engines");
+    const others = await screen.findByRole("region", { name: "Other engines" });
+    expect(await within(others).findByRole("button", { name: /^llama\.cpp/ })).toBeInTheDocument();
+    await waitFor(() => expect(current?.api.queries.getQueryState(["engines.repository", "llamacpp"])?.status).toBe("success"));
+    await act(async () => {});
+    expect(rec.paths.filter((path) => isChannelRead(path) && path.startsWith("/engines/llamacpp/"))).toEqual([]);
+  });
+
+  test("the second move of an address ends when the repository read failed", async () => {
+    const daemon = machineDaemon();
+    installFeature(daemon);
+    daemon.failRepositoryRead = true;
+    const rec = recordPaths(daemon);
+    await renderHeld(daemon, rec.fetch, "/models/engines?engine=vllm");
+    const row = await screen.findByRole("button", { name: /^vLLM/ });
+    await waitFor(() => expect(row).toHaveFocus());
+    await waitFor(() => expect(scroll).toHaveBeenCalledTimes(2));
+    expect(rec.paths.filter((path) => isChannelRead(path) && path.startsWith("/engines/vllm/"))).toEqual([]);
+  });
+
+  test("with a channel, the row and its badge stay", async () => {
+    const daemon = machineDaemon();
+    installFeature(daemon);
+    daemon.engineRepositories.vllm = { ...(daemon.engineRepositories.vllm as EngineRepository), trust: "accepted" };
+    daemon.engineReleases.vllm = vllmAdvanced;
+    await renderEngines(daemon);
+    const vllmCard = screen.getByRole("group", { name: /^vLLM/ });
+    expect(screen.getByRole("button", { name: /^vLLM Not found/ })).toBeInTheDocument();
+    expect(await within(vllmCard).findByText("Advanced")).toBeInTheDocument();
+    expect(within(vllmCard).getByRole("link", { name: "Use a copy that is already on this machine" })).toBeInTheDocument();
+    expect(screen.queryByText(LINE)).not.toBeInTheDocument();
+  });
+
+  test("without the install feature the row stays", async () => {
+    await renderEngines(machineDaemon(), false);
+    const others = await screen.findByRole("region", { name: "Other engines" });
+    expect(within(others).getByRole("button", { name: /^vLLM/ })).toBeInTheDocument();
+    expect(screen.queryByText(LINE)).not.toBeInTheDocument();
+  });
+
+  test("the line is not shown while the repository read is pending", async () => {
+    const daemon = machineDaemon();
+    installFeature(daemon);
+    noChannel(daemon, "vllm");
+    const held = holdPaths(daemon, ["/engines/vllm/repository"]);
+    await renderHeld(daemon, held.fetch, "/models/engines");
+    const others = await screen.findByRole("region", { name: "Other engines" });
+    expect(within(others).getByRole("button", { name: /^vLLM/ })).toBeInTheDocument();
+    expect(screen.queryByText(LINE)).not.toBeInTheDocument();
+
+    held.release();
+    await within(others).findByText(LINE);
+    expect(within(others).queryByRole("button", { name: /^vLLM/ })).not.toBeInTheDocument();
+  });
+
+  test("the line is not shown when the repository read failed, and the row shows its notice", async () => {
+    const daemon = machineDaemon();
+    installFeature(daemon);
+    daemon.failRepositoryRead = true;
+    await renderEngines(daemon, false);
+    const others = await screen.findByRole("region", { name: "Other engines" });
+    await waitFor(() => expect(within(others).getAllByRole("button", { name: "Try again" })).toHaveLength(2));
+    expect(screen.queryByText(LINE)).not.toBeInTheDocument();
+    expect(within(others).getByRole("button", { name: /^vLLM/ })).toBeInTheDocument();
+  });
+
+  test("an address of the engine moves to the line and gives it the focus", async () => {
+    const daemon = machineDaemon();
+    installFeature(daemon);
+    noChannel(daemon, "vllm");
+    const held = holdPaths(daemon, ["/engines/vllm/repository"]);
+    await renderHeld(daemon, held.fetch, "/models/engines?engine=vllm");
+    // While the read is out, the row holds the focus of the first move.
+    const row = await screen.findByRole("button", { name: /^vLLM/ });
+    await waitFor(() => expect(row).toHaveFocus());
+    expect(scroll).toHaveBeenCalledTimes(1);
+
+    held.release();
+    const line = await screen.findByText(LINE);
+    await waitFor(() => expect(line).toHaveFocus());
+    await waitFor(() => expect(scroll).toHaveBeenCalledTimes(2));
+    expect(line).toHaveAttribute("id", "engine-vllm");
   });
 });
