@@ -2,6 +2,8 @@ package config
 
 import (
 	"fmt"
+	"net/netip"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -223,6 +225,23 @@ func TestValidate(t *testing.T) {
 		{
 			name:   "another loopback address",
 			change: func(c *Config) { c.Gateway.Host = "127.8.9.10" },
+			want:   []found{{CodeInvalidHost, "gateway.host"}},
+			says:   []string{"gateway.host is 127.8.9.10", "loopback address that the gateway does not hold", "127.0.0.1"},
+		},
+		{
+			name:   "another loopback address with the LAN switch",
+			change: func(c *Config) { c.Gateway.Host, c.Gateway.LAN = "127.0.0.2", true },
+			want:   []found{{CodeInvalidHost, "gateway.host"}},
+		},
+		{
+			name:   "another loopback address in its IPv6 form",
+			change: func(c *Config) { c.Gateway.Host, c.Gateway.LAN = "::ffff:127.0.0.2", true },
+			want:   []found{{CodeInvalidHost, "gateway.host"}},
+		},
+		{
+			name:   "the IPv6 loopback address with a zone",
+			change: func(c *Config) { c.Gateway.Host, c.Gateway.LAN = "::1%eth0", true },
+			want:   []found{{CodeInvalidHost, "gateway.host"}},
 		},
 		{
 			name:   "the IPv6 loopback address",
@@ -693,5 +712,67 @@ func TestPort443IsRefusedOnTheNetwork(t *testing.T) {
 		if p.Code == CodePortHTTPSDefault {
 			t.Errorf("control.port 443 on loopback: unexpected problem %+v", p)
 		}
+	}
+}
+
+// TestHeldLoopback lists the addresses that the gateway holds and the ones
+// it refuses. The gateway tests in internal/gateway state the same rule for
+// Listen. The two tables stay apart, because this package does not import
+// the gateway.
+func TestHeldLoopback(t *testing.T) {
+	tests := []struct {
+		addr string
+		held bool
+	}{
+		{"127.0.0.1", true},
+		{"::1", true},
+		{"::ffff:127.0.0.1", true},
+		{"127.0.0.2", false},
+		{"127.8.9.10", false},
+		{"::ffff:127.0.0.2", false},
+		{"::1%eth0", false},
+		{"::ffff:127.0.0.1%eth0", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.addr, func(t *testing.T) {
+			addr, err := netip.ParseAddr(tt.addr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := heldLoopback(addr); got != tt.held {
+				t.Errorf("heldLoopback(%s) = %v, want %v", tt.addr, got, tt.held)
+			}
+		})
+	}
+}
+
+// TestLoadKeepsAnUnheldLoopbackHostForValidate: a file that holds a loopback
+// address the gateway does not hold loads. Validate refuses the value with
+// invalid_host, and Spork does not rewrite the file.
+func TestLoadKeepsAnUnheldLoopbackHostForValidate(t *testing.T) {
+	text := "[gateway]\nhost = \"127.0.0.2\"\n"
+	path := writeConfig(t, text)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	found := false
+	for _, p := range cfg.Validate() {
+		if p.Code == CodeInvalidHost && p.Key == "gateway.host" {
+			found = true
+			if !strings.Contains(p.Message, "Use 127.0.0.1 to serve this machine only.") {
+				t.Errorf("message %q has no remedy", p.Message)
+			}
+		}
+	}
+	if !found {
+		t.Errorf("no %s problem for gateway.host 127.0.0.2", CodeInvalidHost)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != text {
+		t.Errorf("Load and Validate changed the file to %q", after)
 	}
 }
