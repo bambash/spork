@@ -246,19 +246,38 @@ func TestRecoverSignalsNothingWithoutAProof(t *testing.T) {
 // TestRecoverSettlesAnUnprovenConverterThatEnded: the process of an unproven record
 // has ended. The entry settles with no signal.
 func TestRecoverSettlesAnUnprovenConverterThatEnded(t *testing.T) {
-	h := newHarness(t, blockConverter, func(o *Options, _ *harness) { o.BootID = bootOf("boot-a") })
-	r := runningFor(h, "p-0123456789ab")
-	r.Process = proc.Identity{PID: 9, Created: 9}
-	savePending(t, h, r)
+	tests := []struct {
+		name  string
+		group string
+	}{
+		{"without a group", ""},
+		{"with a group, which is named in the log", testGroup},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			h := newHarness(t, blockConverter, func(o *Options, _ *harness) {
+				o.BootID = bootOf("boot-a")
+				o.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+			})
+			r := runningFor(h, "p-0123456789ab")
+			r.Process = proc.Identity{PID: 9, Created: 9, Group: tt.group}
+			savePending(t, h, r)
 
-	if err := h.svc.Recover(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if stops := h.procs.stopCalls(); len(stops) != 0 {
-		t.Errorf("Stop was called %d times, want none", len(stops))
-	}
-	if st := stateOf(t, h); len(st.Pending) != 0 {
-		t.Errorf("pending entries = %d, want none", len(st.Pending))
+			if err := h.svc.Recover(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if stops := h.procs.stopCalls(); len(stops) != 0 {
+				t.Errorf("Stop was called %d times, want none", len(stops))
+			}
+			if st := stateOf(t, h); len(st.Pending) != 0 {
+				t.Errorf("pending entries = %d, want none", len(st.Pending))
+			}
+			warned := strings.Contains(logs.String(), "cannot check for processes that the converter started")
+			if warned != (tt.group != "") {
+				t.Errorf("the group warning in the log = %v, want %v: %s", warned, tt.group != "", logs.String())
+			}
+		})
 	}
 }
 

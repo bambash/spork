@@ -385,6 +385,9 @@ func (s *Service) settle(ctx context.Context, dir string, r *running, st *stateF
 			s.recordInterrupted(r, st, r.Published)
 			return true
 		}
+		if r.Process.Group != "" {
+			log.Warn("cannot check for processes that the converter started; they are left alone", "job", r.JobID)
+		}
 		r.Process = proc.Identity{}
 	}
 	// The group can hold processes also when the first process has ended.
