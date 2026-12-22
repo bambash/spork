@@ -17,7 +17,7 @@ func TestLoadReplaceCancelWhenTheDaemonIsStopped(t *testing.T) {
 	f.stopErrs = map[string]error{"i-2": client.ErrNotRunning}
 	got := runCmd(t, newLoadCmd(interruptNow(f, false)), "demo-mirepoix-9b", "--replace")
 	got.wantCode(t, exitNotRunning)
-	want := "Could not cancel the load of Mirepoix 9B. Check what is loaded with spork ps."
+	want := "Could not cancel the load of Mirepoix 9B. Spork may go on loading it. Check what is loaded with spork ps."
 	if !strings.Contains(got.stderr, want) {
 		t.Errorf("stderr = %q, want %q", got.stderr, want)
 	}
@@ -30,9 +30,47 @@ func TestLoadReplaceCancelWithNoAnswer(t *testing.T) {
 	f.stopErrs = map[string]error{"i-2": client.ErrNoAnswer}
 	got := runCmd(t, newLoadCmd(interruptNow(f, false)), "demo-mirepoix-9b", "--replace")
 	got.wantCode(t, exitNoAnswer)
-	want := "Could not cancel the load of Mirepoix 9B. Check what is loaded with spork ps."
+	want := "Could not cancel the load of Mirepoix 9B. Spork may go on loading it. Check what is loaded with spork ps."
 	if !strings.Contains(got.stderr, want) {
 		t.Errorf("stderr = %q, want %q", got.stderr, want)
+	}
+}
+
+// TestLoadReplaceCancelIsNotSentWithoutAState: the read after Ctrl+C fails, so
+// the state of the load is not known. The command sends no cancel, because a
+// cancel could stop a model that is ready.
+func TestLoadReplaceCancelIsNotSentWithoutAState(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		exit int
+	}{
+		{name: "no answer", err: client.ErrNoAnswer, exit: exitNoAnswer},
+		{name: "daemon stopped", err: client.ErrNotRunning, exit: exitNotRunning},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			brioche := readyInst("i-1", "demo-brioche-27b")
+			queued := replacing("i-2", "demo-mirepoix-9b", apitypes.InstanceQueued, brioche, apitypes.ReplaceUnloadNotStarted)
+			f := &fakeFleet{
+				models:      demoModels(),
+				startAnswer: queued,
+				steps: []fleetStep{
+					{insts: []apitypes.Instance{brioche}},
+					{err: client.ErrNoAnswer},
+					{err: tc.err},
+				},
+			}
+			got := runCmd(t, newLoadCmd(interruptNow(f, false)), "demo-mirepoix-9b", "--replace")
+			got.wantCode(t, tc.exit)
+			want := "Could not cancel the load of Mirepoix 9B. Spork may go on loading it. Check what is loaded with spork ps."
+			if !strings.Contains(got.stderr, want) {
+				t.Errorf("stderr = %q, want %q", got.stderr, want)
+			}
+			if _, stopped, _ := f.calls(); len(stopped) != 0 || len(f.canceled) != 0 {
+				t.Errorf("stops = %v, cancels = %v, want none", stopped, f.canceled)
+			}
+		})
 	}
 }
 

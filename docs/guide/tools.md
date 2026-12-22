@@ -49,8 +49,8 @@ API keys:
 - The OpenClaw Gateway service reads the same file. Give the service the variable `SPORK_API_KEY`
   when the gateway has an API key.
 
-Spork does not change the file when the agent reads its settings from another place. The page then
-shows the settings for you to copy by hand. The other places are:
+Spork does not change the file in these cases. The page then shows the settings for you to copy by
+hand:
 
 - Claude Code: `CLAUDE_CONFIG_DIR` is set.
 - Codex: `CODEX_HOME` is set.
@@ -60,6 +60,8 @@ shows the settings for you to copy by hand. The other places are:
   names another folder.
 - Hermes Agent: `HERMES_HOME` or `HERMES_DATA_DIR_SUFFIX` is set, or `LOCALAPPDATA` names a folder
   other than `%USERPROFILE%\AppData\Local`.
+- Claude Code: the drive of the settings file keeps no access rights, such as a FAT32 or exFAT drive.
+  Use `spork launch claude-code`, which writes no key to a file.
 
 Spork cannot read some forms of a settings file. For these forms, Spork changes nothing and shows the entry to copy by hand:
 

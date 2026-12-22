@@ -424,6 +424,7 @@ func writeFile(t *testing.T, path, content string) {
 // start while its converter may still run. Plan says so too.
 func TestStartRefusesWhilePendingProcessRuns(t *testing.T) {
 	h := newHarness(t, blockConverter, nil)
+	settleMissingState(t, h)
 	id := unfinished(t, h)
 	h.svc.st.Pending = []*running{{JobID: "p-0123456789ab", WorkDir: filepath.Join(h.models, workFolder, "p-0123456789ab"), Process: id}}
 	_, err := h.svc.Start(context.Background(), h.request())

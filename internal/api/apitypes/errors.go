@@ -62,4 +62,8 @@ const (
 	// needs. Meta.Features lists the services that it has. The status is
 	// 503.
 	CodeNotAvailable = "not_available"
+	// CodeStateUnreadable: a file of the home folder exists and cannot be
+	// read. Nothing was changed. Detail holds "file", the name of the file
+	// in the home folder, such as state\prep.json. The status is 503.
+	CodeStateUnreadable = "state_unreadable"
 )

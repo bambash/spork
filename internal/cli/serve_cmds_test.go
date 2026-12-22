@@ -131,6 +131,8 @@ type fakeFleet struct {
 	// stopAnswers, when set for an ID, is the answer of a stop of that ID.
 	stopAnswers map[string]apitypes.Instance
 	stopped     []string
+	// canceled lists the IDs of the cancels of a load, in the order asked.
+	canceled []string
 
 	// hungFrom is the first call of Fleet that blocks until its context ends;
 	// hung receives one value when such a call starts.
@@ -211,6 +213,14 @@ func (f *fakeFleet) StopInstance(_ context.Context, id string) (apitypes.Instanc
 		return ans, nil
 	}
 	return apitypes.Instance{ID: id, State: apitypes.InstanceStopping}, nil
+}
+
+// CancelLoad records the cancel, and then answers as a stop of the same ID does.
+func (f *fakeFleet) CancelLoad(ctx context.Context, id string) (apitypes.Instance, error) {
+	f.mu.Lock()
+	f.canceled = append(f.canceled, id)
+	f.mu.Unlock()
+	return f.StopInstance(ctx, id)
 }
 
 func (f *fakeFleet) FleetPolicy(context.Context) (apitypes.FleetPolicy, error) {

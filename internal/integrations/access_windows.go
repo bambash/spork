@@ -34,6 +34,16 @@ func systemRights() accessRights {
 		// Windows keeps no group and no mode that can be compared, so two
 		// access lists never have rights in common that Spork can state.
 		common: func(a, b string) (string, bool) { return "", false },
+		volume: func(path string) (volumeRights, error) {
+			keeps, err := winsys.KeepsAccessLists(path)
+			switch {
+			case err != nil:
+				return rightsUnproven, err
+			case !keeps:
+				return rightsAbsent, nil
+			}
+			return rightsKept, nil
+		},
 	}
 }
 

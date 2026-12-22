@@ -1,9 +1,8 @@
 package prep
 
 import (
-	"errors"
+	"encoding/json"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"time"
@@ -77,26 +76,28 @@ type stateFile struct {
 	Pending []*running `json:"pending"`
 }
 
-// loadState reads the state file. A missing file is an empty state. A broken
-// file is an error, which the caller logs and treats as empty.
-func loadState(path string) (stateFile, error) {
-	var st stateFile
-	err := store.ReadJSON(path, &st)
-	if errors.Is(err, fs.ErrNotExist) {
-		return stateFile{}, nil
+// decodeState returns the decode function of the state file. It decodes into a
+// new value and sets st only when the content is valid, so a failed decode
+// never leaves a half-filled state.
+func decodeState(st *stateFile) func([]byte) error {
+	return func(data []byte) error {
+		var v stateFile
+		if err := json.Unmarshal(data, &v); err != nil {
+			return err
+		}
+		*st = v
+		return nil
 	}
-	if err != nil {
-		return stateFile{}, fmt.Errorf("read the prep state: %w", err)
-	}
-	return st, nil
 }
 
-// saveState writes the state file with owner-only permissions.
-func saveState(path string, st stateFile) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+// saveState writes the state file with owner-only permissions. It refuses while
+// the file is not read: see store.File.
+func saveState(file *store.File, st stateFile) error {
+	if err := os.MkdirAll(filepath.Dir(file.Path()), 0o700); err != nil {
 		return fmt.Errorf("make the prep state folder: %w", err)
 	}
-	if err := store.WriteJSON(path, st, 0o600); err != nil {
+	err := file.Save(func(path string) error { return store.WriteJSON(path, st, 0o600) })
+	if err != nil {
 		return fmt.Errorf("write the prep state: %w", err)
 	}
 	return nil

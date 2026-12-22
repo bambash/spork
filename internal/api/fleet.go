@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
 
 	"github.com/bambash/spork/internal/api/apitypes"
@@ -37,6 +38,9 @@ type Fleet interface {
 	// RequestStop starts the stop of an instance and returns at once. For
 	// an instance that has ended it returns the instance as it is.
 	RequestStop(id string) (apitypes.Instance, error)
+	// CancelLoad stops an instance only while it is still queued. In any other
+	// state it changes nothing and returns the instance as it is.
+	CancelLoad(id string) (apitypes.Instance, error)
 	// LogTail returns the last lines of the engine log of an instance, with
 	// the engine key masked.
 	LogTail(id string, lines int) ([]string, error)
@@ -191,7 +195,8 @@ func checkStartOptions(w http.ResponseWriter, options map[string]any) bool {
 // handleInstanceStop starts the stop of an instance and does not wait for
 // it: the answer is 202 with the instance in the state stopping, and the end
 // arrives as an event. For an instance that has ended already, the answer is
-// 200 with the instance as it is.
+// 200 with the instance as it is. With the parameter "while" set to "queued",
+// the stop starts only for a queued load, and any other state is left alone.
 func (s *Server) handleInstanceStop(w http.ResponseWriter, r *http.Request) {
 	service := s.services.Fleet
 	if service == nil {
@@ -202,7 +207,27 @@ func (s *Server) handleInstanceStop(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	instance, err := service.RequestStop(id)
+	// A query that cannot be parsed is refused, so that it cannot turn into a
+	// plain stop. url.Query would drop the pair and hide the error.
+	query, perr := url.ParseQuery(r.URL.RawQuery)
+	if perr != nil {
+		WriteError(w, http.StatusBadRequest, apitypes.CodeInvalidRequest, "The query of the request cannot be read.")
+		return
+	}
+	var instance apitypes.Instance
+	var err error
+	asked, given := query[apitypes.InstanceStopWhileParameter]
+	if given {
+		if len(asked) != 1 || asked[0] != string(apitypes.InstanceQueued) {
+			WriteErrorDetail(w, http.StatusBadRequest, apitypes.CodeInvalidRequest,
+				"The parameter \"while\" must be \"queued\".",
+				map[string]any{"parameter": apitypes.InstanceStopWhileParameter})
+			return
+		}
+		instance, err = service.CancelLoad(id)
+	} else {
+		instance, err = service.RequestStop(id)
+	}
 	if err != nil {
 		writeFleetError(w, err, "Spork could not stop the instance.")
 		return

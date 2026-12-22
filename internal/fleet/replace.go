@@ -432,6 +432,40 @@ func queuedFailure(cause error) *apitypes.InstanceFailure {
 	return failure
 }
 
+// CancelLoad cancels a load that is still queued, and returns the instance in
+// the state stopping. It changes nothing for an instance in any other state,
+// and returns it as it is. The check and the mark are one critical section, so
+// a load that turns ready first is never stopped.
+func (m *Manager) CancelLoad(id string) (apitypes.Instance, error) {
+	now := m.clock.Now()
+	m.mu.Lock()
+	in := m.findLocked(id)
+	if in == nil {
+		m.mu.Unlock()
+		return apitypes.Instance{}, errInstanceNotFound(id)
+	}
+	if !in.queued || !isActive(in.snap.State) || in.stopAsked {
+		snap := cloneSnapshot(in.snap)
+		m.mu.Unlock()
+		return snap, nil
+	}
+	if m.closed {
+		m.mu.Unlock()
+		return apitypes.Instance{}, ErrClosed
+	}
+	m.markStopLocked(in, now)
+	snap := cloneSnapshot(in.snap)
+	// Close must not return before the save below, as in requestStop.
+	m.work.Add(1)
+	m.mu.Unlock()
+	defer m.work.Done()
+
+	m.log.Info("a stop of an instance was asked for", "instance", id)
+	m.commit()
+	in.wake()
+	return snap, nil
+}
+
 // CancelQueued asks for the stop of the queued load, if one waits. It does not
 // wait for the stop. The daemon calls it first when it stops, so the end of
 // the last reply does not start a load while the daemon ends.

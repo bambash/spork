@@ -216,8 +216,15 @@ retention. There is no database (decision D7).
 
 The daemon tries a read of the state file of the fleet again for about one second while
 another program holds the file. If it still cannot read the file, it does not treat the
-fleet as empty, and it does not start (`state_unreadable`). Other stores do not follow this
-rule yet. A state file of the fleet that was read and is damaged is moved aside
+fleet as empty, and it does not start (`state_unreadable`).
+
+The prep state and the engine records never write over a file that they could not read. They use
+`store.File`, which refuses a save until a read succeeds, and it tries the read again at the next
+use. While either file is not read, a change of it answers 503 `state_unreadable`. A probe of an
+engine copy stays in memory until the records can be read. A damaged file is moved aside as
+`<stem>.unreadable-<UTC time><ext>`. Other stores do not follow this rule yet.
+
+A state file of the fleet that was read and is damaged is moved aside
 as `state\fleet.unreadable-<UTC time>.json`, and the instance folders stay until a start
 reads a good state file. See decision D110.
 
@@ -1010,6 +1017,8 @@ A field type that the guard cannot resolve fails the test. The guard reads the s
 
 A write to the settings file of another program goes through an owner-only temporary file. The next Apply or Undo for that file removes a temporary file that a crash left. The file keeps its access rights, except while it holds a gateway key: then it is owner only, and Undo puts the old rights back when that is safe. On Linux the rights are the mode and the group. When Spork cannot keep the group, and the group makes a difference, the file stays owner only and the answer says so. The same holds for a file with a Linux access list. Spork sets the rights only on the file that it wrote: a link, or a file with other content, in its place is not changed. Undo gives a right only when the file had it before the setup and still has it. A file that is owner only as Spork left it gets the first rights back. When Spork cannot compare the two, the file stays owner only. Undo gives owner-only rights to a file whose restored content has a value in the key field of the tool, or a gateway key anywhere, whatever the record says. A value that the person had in that field before the setup also keeps the file owner only at Undo. When Spork cannot read the rights, the answer says that Spork cannot say who can open the file. The integrations journal holds the record of the rights, so it is a secret file.
 
+Before Spork creates a gateway key for a settings file, it proves that a file in that folder can be owner only. It writes the copy of the settings file, or an empty one when there is none, and reads the access rights back. Without the proof, Apply is refused with `integration_cannot_apply` and creates no key. On Windows, Spork also reads whether the volume keeps access lists. When it keeps none, the integration shows as set up by hand. Linux and macOS have no such flag, so the preview says that the check comes at Apply. On Linux and macOS the proof is the mode of the file and its owner. After a write, Spork says that only your account can open a file only when it has read that back. Before the write, the preview says it for a volume that keeps access lists, and Apply proves it before the key exists. The proof is what the system reports: Spork does not see a server that reports rights and does not enforce them.
+
 ### 7.4 Network traffic
 
 | Traffic | When | Can be turned off |
@@ -1229,4 +1238,6 @@ edit old rows; supersede them.
 | D111 | 2026-12-22 | The gateway holds a request body once, as a list of chunks that one budget of 256 MiB charges for all requests together. The scan reads the `model` and `stream` fields from the chunks and copies no text longer than 4 KiB. A chunk goes back to the budget when the gateway has sent it to the engine, and the rest goes back when the request ends. A request that does not fit gets 503 with `gateway_busy` at once and does not wait. | A body that is read into one buffer and decoded again copies a prompt about three times. A limit for each request does not bound the memory of many requests. A wait for free budget holds connections, and requests can wait for each other. |
 | D112 | 2026-12-22 | The rail has seven pages. Discover and Engines are tabs of Models, at `/models/discover` and `/models/engines`. The old addresses redirect, with their query and fragment. Usage leaves the rail and stays at `/usage`. | A new owner must see at once which page to open first. Home shows the usage, but only the Usage page has the request log and the clear. |
 | D113 | 2026-12-22 | Adds to D91 and D95. A recorded process that Spork cannot prove is left alone, and its instance ends with the code `left_running`. On Linux, every stop of a recorded process needs a known and equal boot ID. A take-over without one saves the boot ID of now. | A record of an earlier build has no boot ID, and a process that goes on is a smaller fault than the end of a process of another program. |
+| D114 | 2026-12-22 | Adds to D110. A file that was not read is unknown, and no store writes over it. The daemon starts without it: a store refuses a change, or keeps new entries in memory and joins them later. This decision adds no other file that stops a start; the state file of the fleet still does. Rejected: a refused start for every store, and a save under a new name. | A held file is a passing state. A usage file must not keep a person out of a model. |
 | D115 | 2026-12-22 | Adds to D101. A load on demand finds its engine copy and checks the architecture before the gateway waits for the replies of the loaded model. Only the copy that the start takes can refuse the load; the copy that the model list assumes cannot. The start checks again. | A drain holds new requests back from the loaded model for up to 30 seconds, and a refusal after it disturbs replies for nothing. A search for a copy can take seconds, so the gateway reads the place again after it. |
+| D116 | 2026-12-22 | Adds to D98. Spork writes a gateway key into a settings file only after it proved that a file in that folder can be owner only. Without the proof, Apply is refused before the key exists. No confirmation goes around it. | A key in a file that other accounts can read is no secret. A list of file systems gets old, and a new file shows what the volume does. `spork launch` needs no key in a file. |

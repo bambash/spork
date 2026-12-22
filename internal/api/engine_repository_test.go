@@ -106,6 +106,8 @@ type noCopies struct{}
 
 func (noCopies) Copies(engine.ID) ([]enginemgr.Record, string) { return nil, "" }
 
+func (noCopies) RecordsKnown() error { return nil }
+
 func (noCopies) Register(context.Context, engine.ID, string, engine.Installation, enginemgr.Managed) (enginemgr.Record, error) {
 	return enginemgr.Record{}, errors.New("this test installs nothing")
 }
