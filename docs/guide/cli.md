@@ -204,7 +204,7 @@ To keep completion, add the same line to your profile: the file that `$PROFILE` 
 | 6 | Spork refused the request, such as when another model is loaded. From `load`, `unload`, `logs`, and `run`. |
 | 7 | The load failed, the wait ran out of time, or a reply failed. From `load`, `unload`, and `run`. |
 | 130 | `spork serve` ended at once at a second Ctrl+C. |
-| 130 | Ctrl+C during the wait of `load`, `unload`, or `run`. The load or unload goes on. The one exception is a `load --replace` that this command sent, while its load still waits for the replies: the queued load is canceled, and the loaded model stays. The command also ends with 130 when the new model has already started to load, because then the load goes on. |
+| 130 | Ctrl+C during the wait of `load`, `unload`, or `run`. The load or unload goes on. The one exception is a `load --replace` that this command sent, while its load still waits for the replies: the queued load is canceled, and the loaded model stays. The command also ends with 130 when the new model has already started to load or is ready, because Spork then does not cancel it. |
 | 7 | Ctrl+C during the wait of a `load --replace` that this command sent, after Spork had begun to unload the loaded model. The command says so, and `spork ps` shows what is loaded. |
 | 3 or 4 | Ctrl+C during the wait of a `load --replace` that this command sent, when the cancel does not reach Spork: 3 when Spork is stopped, and 4 when it gives no answer. The command makes no claim about the models. Check them with `spork ps`. |
 | 130 | Ctrl+C during a one-reply `run`. The reply stops. |

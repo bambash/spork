@@ -224,6 +224,44 @@ func assertSameJSON(t *testing.T, got, want string) {
 
 // TestInstanceLog checks the path, the lines parameter, and the list of the
 // log call. A count of 0 sends no parameter, and a null list is an empty list.
+// TestCancelLoadSendsTheCondition: the cancel sends the DELETE of the instance
+// with the parameter while=queued, and reads the instance that the daemon
+// answers.
+func TestCancelLoadSendsTheCondition(t *testing.T) {
+	var mu sync.Mutex
+	var gotPath, gotQuery string
+	s := startStub(t, func(w http.ResponseWriter, r *http.Request) {
+		if answerPing(w, r) {
+			return
+		}
+		mu.Lock()
+		gotPath, gotQuery = r.URL.EscapedPath(), r.URL.RawQuery
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = io.WriteString(w, `{"id":"i-a/b","model":"demo-mirepoix-9b","state":"stopping"}`)
+	})
+	c := newClient(t, stubLayout(t, s.addr))
+	inst, err := c.CancelLoad(testContext(t), "i-a/b")
+	if err != nil {
+		t.Fatalf("CancelLoad: %v", err)
+	}
+	if inst.State != apitypes.InstanceStopping {
+		t.Errorf("answer = %+v, want stopping", inst)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if gotPath != "/api/v1/fleet/instances/i-a%2Fb" {
+		t.Errorf("path = %s", gotPath)
+	}
+	if gotQuery != "while=queued" {
+		t.Errorf("query = %q, want while=queued", gotQuery)
+	}
+	if _, err := c.CancelLoad(testContext(t), ""); err == nil {
+		t.Error("CancelLoad with an empty ID gave no error")
+	}
+}
+
 func TestInstanceLog(t *testing.T) {
 	tests := []struct {
 		name   string

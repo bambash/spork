@@ -78,6 +78,15 @@ describe("rowStateOf", () => {
     expect(rowStateOf(tern, [], null)).toMatchObject({ kind: "onDisk", action: "load", locked: false, busy: false });
   });
 
+  it("a model whose process Spork left running is on the disk, so it offers Load", () => {
+    const left = fakeInstance({
+      model: tern.id,
+      state: "stopped",
+      failure: { class: "unknown", code: "left_running", message: "", log_tail: [], advice: null },
+    });
+    expect(rowStateOf(tern, [left], null)).toMatchObject({ kind: "onDisk", action: "load", locked: false });
+  });
+
   it("a draft or an unknown file has no button", () => {
     const draft = model({ kind: ModelKindDraft });
     expect(rowStateOf(draft, [], null)).toMatchObject({ kind: "onDisk", action: "none" });

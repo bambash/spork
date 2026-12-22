@@ -21,7 +21,7 @@ function model(id: string, engine: string): Model {
   };
 }
 
-describe("the Engines page helpers", () => {
+describe("the Engines tab helpers", () => {
   test("purposeKey has a sentence for each engine and one for an engine it does not know", () => {
     expect(purposeKey("basalt")).toBe("engines.purpose.basalt");
     expect(purposeKey("llamacpp")).toBe("engines.purpose.llamacpp");

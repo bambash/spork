@@ -16,6 +16,7 @@ import (
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/engine"
 	"github.com/bambash/spork/internal/engine/basalt"
+	"github.com/bambash/spork/internal/store"
 	"github.com/bambash/spork/internal/winsys"
 )
 
@@ -634,6 +635,58 @@ func TestALeftoverVersionFolderIsReplaced(t *testing.T) {
 	}
 	if end := fx.wait(); end.State != apitypes.EngineInstallDone {
 		t.Errorf("state = %s, code %s: %s", end.State, end.Code, end.Message)
+	}
+}
+
+// unknownRecords is the answer of a host whose record file cannot be read.
+func unknownRecords() error {
+	return &store.NotReadError{File: `state\engines.json`, Err: errors.New("held by another program")}
+}
+
+// TestCleanupKeepsVersionFoldersWhileTheRecordsAreUnknown: a version folder with
+// its marker stays, because the record may name it. The staging folder goes.
+func TestCleanupKeepsVersionFoldersWhileTheRecordsAreUnknown(t *testing.T) {
+	fx := newFixture(t)
+	writeFiles(t, fx.layout.Home, map[string]string{
+		"engines/.staging/j-1/file":              "left",
+		"engines/basalt/1.0.0/.spork-installing": "j-1",
+		"engines/basalt/1.0.0/bin/basalt.exe":    "half installed",
+	})
+	fx.host.recordsUnknown = unknownRecords()
+	if err := fx.installer().Cleanup(nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(fx.layout.EnginesDir(), ".staging")); err == nil {
+		t.Error("the staging folder stays")
+	}
+	folder := filepath.Join(fx.layout.EnginesDir(), "basalt", "1.0.0")
+	if _, err := os.Stat(filepath.Join(folder, markerName)); err != nil {
+		t.Errorf("the marker of the version folder was removed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(folder, "bin", "basalt.exe")); err != nil {
+		t.Errorf("the version folder was removed: %v", err)
+	}
+}
+
+// TestInstallIsRefusedWhileTheRecordsAreUnknown: an install that cannot be
+// recorded is refused before anything is downloaded, so no request reaches the
+// test server.
+func TestInstallIsRefusedWhileTheRecordsAreUnknown(t *testing.T) {
+	fx := newFixture(t)
+	fx.host.recordsUnknown = unknownRecords()
+	_, err := fx.installer().Install(t.Context(), "basalt", apitypes.EngineInstallRequest{Version: testVersion})
+	var nr *store.NotReadError
+	if !errors.As(err, &nr) {
+		t.Fatalf("Install = %v, want a *store.NotReadError", err)
+	}
+	fx.mu.Lock()
+	n := len(fx.hits)
+	fx.mu.Unlock()
+	if n != 0 {
+		t.Errorf("%d requests reached the test server, want none", n)
+	}
+	if _, err := os.Stat(fx.finalDir()); err == nil {
+		t.Error("a version folder was made")
 	}
 }
 

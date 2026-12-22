@@ -90,6 +90,7 @@ type fleetAPI interface {
 	Fleet(ctx context.Context) ([]apitypes.Instance, error)
 	StartInstance(ctx context.Context, req apitypes.StartInstanceRequest) (apitypes.Instance, error)
 	StopInstance(ctx context.Context, id string) (apitypes.Instance, error)
+	CancelLoad(ctx context.Context, id string) (apitypes.Instance, error)
 	FleetPolicy(ctx context.Context) (apitypes.FleetPolicy, error)
 	SetFleetPolicy(ctx context.Context, p apitypes.FleetPolicy) (apitypes.FleetPolicy, error)
 	InstanceLog(ctx context.Context, id string, lines int) ([]string, error)
@@ -768,8 +769,7 @@ func waitReady(ctx context.Context, deps *serveDeps, api fleetAPI, seed apitypes
 			if !found {
 				missing++
 				if missing >= instanceMissingLimit {
-					return last, serveError{exit: exitFailed, code: codeLoadMissing,
-						message: fmt.Sprintf("The load of %s ended, and Spork no longer lists it.", displayName(last))}
+					return last, loadMissing(last)
 				}
 				break
 			}
@@ -822,36 +822,92 @@ func interruptedLoad(last apitypes.Instance) error {
 		message: fmt.Sprintf("Stopped waiting. Spork goes on loading %s. Stop it with spork unload %s.", displayName(last), plain(last.Model))}
 }
 
+// loadMissing is the error of a load that ended and that Spork no longer lists.
+func loadMissing(last apitypes.Instance) error {
+	return serveError{exit: exitFailed, code: codeLoadMissing,
+		message: fmt.Sprintf("The load of %s ended, and Spork no longer lists it.", displayName(last))}
+}
+
+// pastCancel is the end of the wait for a load that a cancel must not claim:
+// it has started, it is ready, or it ended by itself. It returns nil for a
+// load that is queued or stopping.
+func pastCancel(in apitypes.Instance) error {
+	switch in.State {
+	case apitypes.InstanceStarting, apitypes.InstanceLoading:
+		return interruptedLoad(in)
+	case apitypes.InstanceReady:
+		return serveError{exit: exitInterrupted, code: codeInterrupted,
+			message: fmt.Sprintf("Stopped waiting. %s is ready, and it stays loaded. Unload it with spork unload %s.", displayName(in), plain(in.Model))}
+	case apitypes.InstanceFailed, apitypes.InstanceStopped:
+		return loadFailure(in)
+	}
+	return nil
+}
+
+// cancelFailed is the error of a Ctrl+C whose cancel did not run: the read
+// failed, or the cancel did not reach Spork. No claim about the models is
+// made. The last poll may be stale, so the JSON leaves its unload mark out.
+// The exit code is the one of the other commands for this error: 3 when
+// Spork is stopped, 4 when it gives no answer.
+func cancelFailed(last apitypes.Instance, err error) (apitypes.Instance, error) {
+	stale := last
+	stale.Replaces = nil
+	exit, code := exitFailed, codeNoAnswer
+	var se serveError
+	if errors.As(apiError(err), &se) {
+		exit, code = se.exit, se.code
+	}
+	return stale, serveError{exit: exit, code: code,
+		message: fmt.Sprintf("Could not cancel the load of %s. Spork may go on loading it. Check what is loaded with spork ps.", displayName(last))}
+}
+
 // interruptedWait ends a wait that a Ctrl+C ended. Only a load that this command
-// sent with --replace is canceled, and only while it still waits for its
-// replies. Any other load goes on in the daemon. The answer of the cancel says
-// how far the unload of the replaced model is, and the message and the JSON
-// field take that answer. The instance it returns is the one that the command
-// prints.
+// sent with --replace is canceled, and only while it is still queued. Any other
+// load goes on in the daemon.
+//
+// The last poll may be old, so the command reads the fleet once more before it
+// cancels. It sends no cancel for a load that is past queued, and none when it
+// cannot read the state. The cancel itself asks the daemon to stop the load only
+// while it is still queued, so a load that turns ready in between is kept. The
+// answer of the cancel says how far the unload of the replaced model is, and the
+// message and the JSON field take that answer. The instance it returns is the
+// one that the command prints.
 func interruptedWait(api fleetAPI, last apitypes.Instance, sentReplace bool) (apitypes.Instance, error) {
 	if !sentReplace || last.State != apitypes.InstanceQueued || last.Replaces == nil {
 		return last, interruptedLoad(last)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), pollCallTimeout)
 	defer cancel()
-	answer, err := api.StopInstance(ctx, last.ID)
+	fleet, err := api.Fleet(ctx)
 	if err != nil {
-		// The cancel may not have reached Spork, so no claim about the models
-		// is made. The last poll may be stale, so the JSON leaves its unload
-		// mark out. The exit code is the one of the other commands for this
-		// error: 3 when Spork is stopped, 4 when it gives no answer.
+		return cancelFailed(last, err)
+	}
+	now, found := instanceByID(fleet, last.ID)
+	if !found {
 		stale := last
 		stale.Replaces = nil
-		exit, code := exitFailed, codeNoAnswer
-		var se serveError
-		if errors.As(apiError(err), &se) {
-			exit, code = se.exit, se.code
+		return stale, loadMissing(last)
+	}
+	if err := pastCancel(now); err != nil {
+		return now, err
+	}
+	answer, err := api.CancelLoad(ctx, last.ID)
+	if err != nil {
+		var ce *client.Error
+		if errors.As(err, &ce) && ce.Code == apitypes.CodeInstanceNotFound {
+			stale := last
+			stale.Replaces = nil
+			return stale, loadMissing(last)
 		}
-		return stale, serveError{exit: exit, code: code,
-			message: fmt.Sprintf("Could not cancel the load of %s. Check what is loaded with spork ps.", displayName(last))}
+		return cancelFailed(last, err)
 	}
 	if answer.ID == "" {
-		answer = last
+		answer = now
+	}
+	// A cancel that took effect answers stopping. A failed or stopped load
+	// means that the load ended first.
+	if err := pastCancel(answer); err != nil {
+		return answer, err
 	}
 	name := plain(last.Replaces.ModelName)
 	if answer.Replaces != nil {

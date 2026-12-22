@@ -216,8 +216,15 @@ retention. There is no database (decision D7).
 
 The daemon tries a read of the state file of the fleet again for about one second while
 another program holds the file. If it still cannot read the file, it does not treat the
-fleet as empty, and it does not start (`state_unreadable`). Other stores do not follow this
-rule yet. A state file of the fleet that was read and is damaged is moved aside
+fleet as empty, and it does not start (`state_unreadable`).
+
+The prep state and the engine records never write over a file that they could not read. They use
+`store.File`, which refuses a save until a read succeeds, and it tries the read again at the next
+use. While either file is not read, a change of it answers 503 `state_unreadable`. A probe of an
+engine copy stays in memory until the records can be read. A damaged file is moved aside as
+`<stem>.unreadable-<UTC time><ext>`. Other stores do not follow this rule yet.
+
+A state file of the fleet that was read and is damaged is moved aside
 as `state\fleet.unreadable-<UTC time>.json`, and the instance folders stay until a start
 reads a good state file. See decision D110.
 
@@ -574,8 +581,10 @@ occurrence wins.
 The same holds for environment variables that an engine reads as flags.
 
 An adapter can name the program files that hold the architecture names of a copy, and names
-that every release holds. Spork reads the files and runs nothing. A name that is absent means
-that the copy cannot load the model. Every other result means that Spork cannot tell.
+that every release holds. Spork reads the files and runs nothing. It trusts the files only when
+one of them holds every one of these names, each as a text of its own. A name that is then absent
+from all files means that the copy cannot load the model. Every other result means that Spork
+cannot tell.
 
 Adapters are held in a registry that the daemon builds. There is no global registry, so
 a test builds its own with the fake engine alone. Every adapter passes one shared
@@ -649,7 +658,7 @@ of these steps, each with a stable failure code:
    Basalt skips this step and its doctor checks the system loader instead; a missing library ends
    the install with `cublas_not_found`. Record the SHA-256 of each file and the folder or
    the address that they came from, and for a download the package and the SHA-256 of the archive.
-   Before an install starts, the Engines page says that the install can download NVIDIA software
+   Before an install starts, the Engines tab of the Models page says that the install can download NVIDIA software
    under NVIDIA's licence, and links the licence. The releases answer names that licence in
    `libraries_licence` only when an install of the engine can download libraries on this system.
 6. Get the pinned `uv` into `tools\uv\<version>` once, checked by its size and SHA-256. Its ZIP or
@@ -685,7 +694,7 @@ remove of a registered copy, which only forgets it.
   starts and then once a day, while `updates.check` is true, which is the default. A saved
   answer younger than a day serves the check without a request (D48). The Settings
   page turns it off and shows when the last check ran. With it off, no request leaves the machine
-  for it, for any repository. The Engines page also reads a feed when the user asks. A read of the releases without
+  for it, for any repository. The Engines tab also reads a feed when the user asks. A read of the releases without
   that request answers from the cache and sends nothing.
 - The same check reads the release list of `bambash/spork` in a release build, with the same cache and the same
   switch. A build from source sends no request for it. The newest release that is not a draft or a pre-release, by
@@ -695,19 +704,19 @@ remove of a registered copy, which only forgets it.
 - `newer` and the update notification compare a release only with a default copy of the same repository. A managed
   copy records the repository that it came from; a record without one came from the default repository of its
   engine. When the default copy comes from another repository, or is a copy that Spork did not install while the
-  engine follows another repository than its default, the Engines page offers the latest release (`latest`) and the
+  engine follows another repository than its default, the Engines tab offers the latest release (`latest`) and the
   check raises no notification. A copy that Spork did not install compares by version with the releases of the
   default repository, as before. Within one repository, two tags of three numbers order by number, and other tags
   order by the time of publication.
 - A release that is newer than the default copy, is not a pre-release, has an asset for this machine and the files
   that hold its checksums, and is not installed yet raises the notification "Update <engine> to <version>"
-  (section 8). For a repository that is not accepted, the notification opens the Engines page and installs nothing.
+  (section 8). For a repository that is not accepted, the notification opens the Engines tab and installs nothing.
   The same release raises it once. A check that fails raises nothing.
 - The button of that notification is the confirmation. It installs the release **beside** the
   current version and makes it the default when the install ends well. Nothing is stopped: a model
   that runs keeps the copy it started with until it is loaded again, and the notification that
-  follows says so. The Engines page offers an install without the switch. "Update" on the Engines
-  page installs the newest release and makes it the default in one click; "Install" leaves the
+  follows says so. The Engines tab offers an install without the switch. "Update" on the Engines tab
+  installs the newest release and makes it the default in one click; "Install" leaves the
   default alone (decision D46 and D48).
 - The previous version stays until the user removes it. Rollback is a switch, not a
   download.
@@ -758,7 +767,7 @@ The disk limit reads the disk of the models folder and the disk of the home fold
 
 `GET /api/v1/catalog/fit` rates the catalog variants before a download. It uses the machine reading, the proposed settings, and the rules of the library labels, and it treats the files as on the disk. The setup page compares the download size with the free space of the models disk by itself. The setup page shows the label, and a pick that will not fit is not the first pick while another one can be downloaded.
 
-The Discover page shows the label on each card and reads the numbers of a card when a person opens them. A label that the daemon cannot give reads as not known, with the reason. The label covers memory only, and it changes neither the order of the cards nor their download.
+The Discover tab shows the label on each card and reads the numbers of a card when a person opens them. A label that the daemon cannot give reads as not known, with the reason. The label covers memory only, and it changes neither the order of the cards nor their download.
 
 `GET /api/v1/catalog/fit/{id}` returns the verdict of one variant with its arithmetic, from the same rule. Both routes can search for an engine copy that is not kept. One search runs at a time, a search that finds none stands for 10 seconds, and a request that waits stops with its context.
 
@@ -1010,11 +1019,13 @@ A field type that the guard cannot resolve fails the test. The guard reads the s
 
 A write to the settings file of another program goes through an owner-only temporary file. The next Apply or Undo for that file removes a temporary file that a crash left. The file keeps its access rights, except while it holds a gateway key: then it is owner only, and Undo puts the old rights back when that is safe. On Linux the rights are the mode and the group. When Spork cannot keep the group, and the group makes a difference, the file stays owner only and the answer says so. The same holds for a file with a Linux access list. Spork sets the rights only on the file that it wrote: a link, or a file with other content, in its place is not changed. Undo gives a right only when the file had it before the setup and still has it. A file that is owner only as Spork left it gets the first rights back. When Spork cannot compare the two, the file stays owner only. Undo gives owner-only rights to a file whose restored content has a value in the key field of the tool, or a gateway key anywhere, whatever the record says. A value that the person had in that field before the setup also keeps the file owner only at Undo. When Spork cannot read the rights, the answer says that Spork cannot say who can open the file. The integrations journal holds the record of the rights, so it is a secret file.
 
+Before Spork creates a gateway key for a settings file, it proves that a file in that folder can be owner only. It writes the copy of the settings file, or an empty one when there is none, and reads the access rights back. Without the proof, Apply is refused with `integration_cannot_apply` and creates no key. On Windows, Spork also reads whether the volume keeps access lists. When it keeps none, the integration shows as set up by hand. Linux and macOS have no such flag, so the preview says that the check comes at Apply. On Linux and macOS the proof is the mode of the file and its owner. After a write, Spork says that only your account can open a file only when it has read that back. Before the write, the preview says it for a volume that keeps access lists, and Apply proves it before the key exists. The proof is what the system reports: Spork does not see a server that reports rights and does not enforce them.
+
 ### 7.4 Network traffic
 
 | Traffic | When | Can be turned off |
 |---|---|---|
-| Engine release feeds: `api.github.com`, or the host of the repository that the owner sets for an engine | 2 minutes after the daemon starts and then daily; and when the user asks on the Engines page | Yes: `updates.check` turns off the daily check |
+| Engine release feeds: `api.github.com`, or the host of the repository that the owner sets for an engine | 2 minutes after the daemon starts and then daily; and when the user asks on the Engines tab | Yes: `updates.check` turns off the daily check |
 | Hugging Face API: search, repos, model cards | When the user searches or opens a repo | Not used unless the user acts |
 | Hugging Face downloads, and the file-storage hosts that the Hub redirects a download to | When the user downloads. A download that was running or queued resumes when the daemon starts | Pause or cancel the download |
 | Engine archives from the release pages of the repository of the engine on `github.com`, or the host of the repository that the owner sets | When the user installs or updates an engine | Not used unless the user acts |
@@ -1231,4 +1242,7 @@ edit old rows; supersede them.
 | D111 | 2026-12-22 | The gateway holds a request body once, as a list of chunks that one budget of 256 MiB charges for all requests together. The scan reads the `model` and `stream` fields from the chunks and copies no text longer than 4 KiB. A chunk goes back to the budget when the gateway has sent it to the engine, and the rest goes back when the request ends. A request that does not fit gets 503 with `gateway_busy` at once and does not wait. | A body that is read into one buffer and decoded again copies a prompt about three times. A limit for each request does not bound the memory of many requests. A wait for free budget holds connections, and requests can wait for each other. |
 | D112 | 2026-12-22 | The rail has seven pages. Discover and Engines are tabs of Models, at `/models/discover` and `/models/engines`. The old addresses redirect, with their query and fragment. Usage leaves the rail and stays at `/usage`. | A new owner must see at once which page to open first. Home shows the usage, but only the Usage page has the request log and the clear. |
 | D113 | 2026-12-22 | Adds to D91 and D95. A recorded process that Spork cannot prove is left alone, and its instance ends with the code `left_running`. On Linux, every stop of a recorded process needs a known and equal boot ID. A take-over without one saves the boot ID of now. | A record of an earlier build has no boot ID, and a process that goes on is a smaller fault than the end of a process of another program. |
+| D114 | 2026-12-22 | Adds to D110. A file that was not read is unknown, and no store writes over it. The daemon starts without it: a store refuses a change, or keeps new entries in memory and joins them later. This decision adds no other file that stops a start; the state file of the fleet still does. Rejected: a refused start for every store, and a save under a new name. | A held file is a passing state. A usage file must not keep a person out of a model. |
 | D115 | 2026-12-22 | Adds to D101. A load on demand finds its engine copy and checks the architecture before the gateway waits for the replies of the loaded model. Only the copy that the start takes can refuse the load; the copy that the model list assumes cannot. The start checks again. | A drain holds new requests back from the loaded model for up to 30 seconds, and a refusal after it disturbs replies for nothing. A search for a copy can take seconds, so the gateway reads the place again after it. |
+| D116 | 2026-12-22 | Adds to D98. Spork writes a gateway key into a settings file only after it proved that a file in that folder can be owner only. Without the proof, Apply is refused before the key exists. No confirmation goes around it. | A key in a file that other accounts can read is no secret. A list of file systems gets old, and a new file shows what the volume does. `spork launch` needs no key in a file. |
+| D118 | 2026-12-22 | Changes D101. A copy counts as readable only when one program file holds every anchor, each as a text of its own. A name in any file still counts as known. The anchors of llama.cpp do not occur in the tokenizer or chat-template sources of b13595 that were read. | Anchors that are spread over files, or that are the ends of other texts, do not prove that the table is there. If a release moved the table, every real name would read as absent. |

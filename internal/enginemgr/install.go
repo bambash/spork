@@ -94,6 +94,11 @@ type Host interface {
 	// Copies returns the records of the copies of the engine in the
 	// folders of engines.dirs, and the ID of the default copy or "".
 	Copies(id engine.ID) (records []Record, defaultID string)
+	// RecordsKnown returns nil when the records of the copies are known, and
+	// the *store.NotReadError of the record file when they are not. An
+	// install that cannot be recorded is refused before it downloads, and a
+	// cleanup keeps every version folder while the records are unknown.
+	RecordsKnown() error
 	// Register adds dir to engines.dirs and records the copy as a managed
 	// copy. Register either records the copy and returns nil, or returns an
 	// error. After an error the copy may or may not be recorded, so the
@@ -299,7 +304,7 @@ func (in *Installer) channel(engineID string) (Channel, error) {
 	ch, ok := in.channels[engine.ID(engineID)]
 	if !ok {
 		return nil, &Error{Code: apitypes.CodeEngineChannelNotFound, Message: fmt.Sprintf(
-			"Spork cannot install the engine %s. Install it by hand and add its folder on the Engines page.", engineID)}
+			"Spork cannot install the engine %s. Install it by hand and add its folder on the Engines tab of the Models page.", engineID)}
 	}
 	return ch, nil
 }
@@ -418,6 +423,11 @@ func (in *Installer) Releases(ctx context.Context, engineID string, refresh bool
 func (in *Installer) Install(ctx context.Context, engineID string, req apitypes.EngineInstallRequest) (apitypes.EngineInstall, error) {
 	ch, err := in.channel(engineID)
 	if err != nil {
+		return apitypes.EngineInstall{}, err
+	}
+	// An install that cannot be recorded is refused before anything is
+	// downloaded.
+	if err := in.host.RecordsKnown(); err != nil {
 		return apitypes.EngineInstall{}, err
 	}
 	repo, err := in.repoOf(ch.Engine())
@@ -632,6 +642,7 @@ func (in *Installer) Close(ctx context.Context) error {
 // job in the staging folder, the download and the unpack of uv, and each
 // version folder of an engine with a channel that still holds the marker. A
 // version folder that keep names (one with a record) only loses its marker.
+// While the records are not read, no version folder and no marker is touched.
 // A file that a lock of package fetch guards stays while another process
 // holds the lock. The daemon calls it once at its start, before the first
 // Install.
@@ -642,6 +653,12 @@ func (in *Installer) Cleanup(keep func(dir string) bool) error {
 	}
 	if err := in.removeUVFolders(filepath.Join(in.layout.ToolsDir(), "uv")); err != nil {
 		errs = append(errs, briefError(err))
+	}
+	// A version folder is kept with its marker while the records are not
+	// read: the record may name it, and the next start decides.
+	if err := in.host.RecordsKnown(); err != nil {
+		in.log.Warn("the version folders of the engine installs stay until the record of the engine copies can be read", "error", err.Error())
+		return errors.Join(errs...)
 	}
 	for id := range in.channels {
 		parent := filepath.Join(in.layout.EnginesDir(), string(id))

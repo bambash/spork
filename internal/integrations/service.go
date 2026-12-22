@@ -190,6 +190,8 @@ type view struct {
 	reason  string
 	entry   journalEntry
 	applied bool
+	// volume is set only for a tool with its key in the file.
+	volume volumeRights
 }
 
 func (s *Service) tool(id string) (Tool, error) {
@@ -229,18 +231,29 @@ func (s *Service) look(t Tool) (view, error) {
 		}
 		v.content = content
 	}
+	if t.KeyInFile {
+		v.volume = s.volumeOf(t.ID, path)
+	}
 	if has {
 		if exists && digest(v.content) == entry.Written {
 			v.state = apitypes.IntegrationApplied
 		} else {
 			v.state, v.reason = apitypes.IntegrationChanged,
 				"The settings file changed after Spork wrote it, so Undo does not put the old file back. Preview shows a new change."
+			if v.volume == rightsAbsent {
+				// Preview refuses this volume, so the reason says why.
+				v.reason = noRightsText + keyRemedy(t)
+			}
 		}
 		return v, nil
 	}
 	if !s.found(t) {
 		v.state, v.reason = apitypes.IntegrationNotFound,
 			fmt.Sprintf("Spork did not find %s on this machine. Install it, or copy the settings below by hand.", t.Title)
+		return v, nil
+	}
+	if v.volume == rightsAbsent {
+		v.state, v.reason = apitypes.IntegrationManual, noRightsText+keyRemedy(t)
 		return v, nil
 	}
 	if err := checkFormat(t.Format, v.content); err != nil {
@@ -391,6 +404,9 @@ func (s *Service) Preview(ctx context.Context, id string) (apitypes.IntegrationP
 	default:
 		return apitypes.IntegrationPreview{}, &Error{Code: apitypes.CodeIntegrationCannotApply, Message: v.reason}
 	}
+	if v.volume == rightsAbsent {
+		return apitypes.IntegrationPreview{}, noRights(t)
+	}
 	set, err := s.settings(ctx, MaskedKey, true)
 	if err != nil {
 		return apitypes.IntegrationPreview{}, err
@@ -436,9 +452,12 @@ func (s *Service) notes(ctx context.Context, v view) []string {
 		if keys, err := s.keys.ListKeys(ctx); err == nil && len(keys) == 0 {
 			out = append(out, "This is the first API key of the gateway. From then on every program that calls the gateway needs a key.")
 		}
-	}
-	if t.KeyInFile && v.exists {
-		out = append(out, "Only your account can open the file while it holds the key. Undo puts the old access rights back when that is safe.")
+		switch {
+		case v.volume != rightsKept:
+			out = append(out, checkFirstNote)
+		case v.exists:
+			out = append(out, onlyYouNote)
+		}
 	}
 	return out
 }
@@ -477,7 +496,9 @@ func readOnlyError() error {
 // inputs must give exactly the previewed text. Apply copies the file beside
 // itself, creates the API key of the tool, writes the file in one step and
 // records it in the journal. When a step fails, the steps before it are
-// undone: the file is put back, the key revoked, the copy removed.
+// undone: the file is put back, the key revoked, the copy removed. For a tool
+// with its key in the file, Apply first proves that a file in that folder can
+// be owner only. Without the proof it creates no key.
 func (s *Service) Apply(ctx context.Context, id, token string) (apitypes.IntegrationResult, error) {
 	t, err := s.tool(id)
 	if err != nil {
@@ -495,6 +516,9 @@ func (s *Service) Apply(ctx context.Context, id, token string) (apitypes.Integra
 	v, err := s.look(t)
 	if err != nil {
 		return apitypes.IntegrationResult{}, err
+	}
+	if v.volume == rightsAbsent {
+		return apitypes.IntegrationResult{}, noRights(t)
 	}
 	if v.state != apitypes.IntegrationReady && v.state != apitypes.IntegrationChanged {
 		return apitypes.IntegrationResult{}, staleError()
@@ -543,9 +567,14 @@ func (s *Service) Apply(ctx context.Context, id, token string) (apitypes.Integra
 	backup := ""
 	if v.exists {
 		if backup, err = s.writeBackup(v.path, v.content); err != nil {
-			return apitypes.IntegrationResult{}, fail(err)
+			return apitypes.IntegrationResult{}, fail(s.copyFailure(t, err))
 		}
 		undo = append(undo, func() { _ = os.Remove(backup) })
+	}
+	if t.KeyInFile {
+		if err := s.proveOwnerOnly(t, v.path, backup); err != nil {
+			return apitypes.IntegrationResult{}, fail(err)
+		}
 	}
 	entry := journalEntry{Integration: id, Path: v.path, Backup: backup, Created: !v.exists,
 		CreatedDirs: dirs, AppliedAt: s.now().UTC()}
@@ -589,7 +618,7 @@ func (s *Service) Apply(ctx context.Context, id, token string) (apitypes.Integra
 	}
 	notes := []string{}
 	if v.exists && !known {
-		notes = append(notes, rightsLost)
+		notes = append(notes, s.closedNote(id, v.path, rightsLost))
 	}
 	if lost != "" {
 		notes = append(notes, lost)

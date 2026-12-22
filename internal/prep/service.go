@@ -24,6 +24,7 @@ import (
 	"github.com/bambash/spork/internal/events"
 	"github.com/bambash/spork/internal/models/basaltpack"
 	"github.com/bambash/spork/internal/proc"
+	"github.com/bambash/spork/internal/store"
 )
 
 // The limits and the names of the service.
@@ -111,9 +112,11 @@ type Options struct {
 // the free space, and no call to the fleet, runs under it. The fleet asks Running
 // while it holds its own lock, so Running takes no lock.
 type Service struct {
-	opts      Options
-	statePath string
-	logsDir   string
+	opts Options
+	// file is the state file. While it is not read, no job starts and Recover
+	// touches no process, work folder or link: see readAgainLocked.
+	file    *store.File
+	logsDir string
 	// life ends when Close gives up its wait. The waits between two tries of a
 	// removal end with it.
 	life    context.Context
@@ -200,8 +203,10 @@ func New(opts Options) (*Service, error) {
 	}
 	life, endLife := context.WithCancel(context.Background())
 	return &Service{
-		opts:      opts,
-		statePath: filepath.Join(opts.Layout.StateDir(), "prep.json"),
+		opts: opts,
+		file: store.NewFile(filepath.Join(opts.Layout.StateDir(), "prep.json"), store.FileOptions{
+			Damaged: store.MoveDamagedAside,
+		}),
 		logsDir:   filepath.Join(opts.Layout.LogsDir(), "prep"),
 		life:      life,
 		endLife:   endLife,
@@ -328,11 +333,61 @@ func (s *Service) Recover(ctx context.Context) error {
 	if s.cur != nil || s.starting != "" {
 		return errors.New("prep: a job runs; recovery waits for its end")
 	}
-	st, err := loadState(s.statePath)
-	if err != nil {
-		s.opts.Logger.Warn("the prep state is unreadable; it starts empty", "error", err)
+	var st stateFile
+	err := s.file.Read(decodeState(&st))
+	var damaged *store.DamagedError
+	switch {
+	case err == nil, errors.Is(err, fs.ErrNotExist):
+	case errors.As(err, &damaged):
+		s.opts.Logger.Warn("the prep state is damaged, so it was moved aside and starts empty", "file", s.file.Name(), "moved_to", damaged.MovedTo, "error", errors.Unwrap(err))
+		st = stateFile{}
+	default:
+		// Nothing else is touched while the state is unknown: no process, work
+		// folder or link. A start is refused until a read settles the state.
+		s.opts.Logger.Warn("the prep state cannot be read, so Spork changes nothing in the file until it can", "file", s.file.Name(), "error", errors.Unwrap(err))
+		return err
+	}
+	return s.settleAll(ctx, st)
+}
+
+// lateSettle is the limit of the late settle of the state, which
+// readAgainLocked runs under the lock of the service.
+const lateSettle = 5 * time.Second
+
+// readAgainLocked tries to read the state file again when it was not read. It
+// returns at once when the state is settled, when the service is closed and
+// when a job runs or is reserved. When the try settles the state, the entries
+// that the state names are settled under the lock, with a limit of lateSettle.
+// The caller holds s.mu.
+func (s *Service) readAgainLocked() {
+	if s.closed || s.cur != nil || s.starting != "" || s.file.Unread() == nil {
+		return
+	}
+	var st stateFile
+	settled, err := s.file.Retry(decodeState(&st))
+	if !settled {
+		return
+	}
+	var damaged *store.DamagedError
+	switch {
+	case err == nil:
+		s.opts.Logger.Info("the prep state can be read again", "file", s.file.Name())
+	case errors.Is(err, fs.ErrNotExist):
+		st = stateFile{}
+	case errors.As(err, &damaged):
+		s.opts.Logger.Warn("the prep state is damaged, so it was moved aside and starts empty", "file", s.file.Name(), "moved_to", damaged.MovedTo, "error", causeText(err))
 		st = stateFile{}
 	}
+	ctx, cancel := context.WithTimeout(s.life, lateSettle)
+	defer cancel()
+	if err := s.settleAll(ctx, st); err != nil {
+		s.opts.Logger.Warn("save the prep state after it was read again", "file", s.file.Name(), "error", causeText(err))
+	}
+}
+
+// settleAll settles the entries of the state st, then keeps st as the state
+// and saves it. The caller holds s.mu.
+func (s *Service) settleAll(ctx context.Context, st stateFile) error {
 	dir := s.opts.ModelsDir()
 	names := map[string]bool{}
 	if st.Running != nil {
@@ -358,7 +413,7 @@ func (s *Service) Recover(ctx context.Context) error {
 	s.logUnnamed(dir, names)
 	s.st = st
 	s.setLingeringLocked()
-	return saveState(s.statePath, st)
+	return saveState(s.file, st)
 }
 
 // settle acts on one entry of the state. It returns true when the entry must
@@ -524,6 +579,7 @@ func (s *Service) logUnnamed(dir string, names map[string]bool) {
 // Overview returns the state of prep that the workbench shows.
 func (s *Service) Overview(ctx context.Context) (apitypes.PrepOverview, error) {
 	s.mu.Lock()
+	s.readAgainLocked()
 	jobs := s.jobsLocked()
 	s.mu.Unlock()
 	eng := s.engine(ctx)
@@ -602,6 +658,12 @@ func (s *Service) reserve() (string, stateView, error) {
 			Message: blockerMessage(apitypes.CodePrepJobRunning),
 			Detail:  map[string]any{"job": busy},
 		}
+	}
+	// A start of a job needs the state. A state that cannot be read refuses the
+	// start before the slot is taken.
+	s.readAgainLocked()
+	if err := s.file.Unread(); err != nil {
+		return "", stateView{}, err
 	}
 	// The view is taken before the slot is marked, so the checks of this start do
 	// not see their own reservation as a running job.
@@ -687,7 +749,7 @@ func (s *Service) commit(ctx context.Context, j *job) (apitypes.PrepJob, error) 
 		return apitypes.PrepJob{}, errClosed
 	}
 	s.st.Running = j.run
-	if err := saveState(s.statePath, s.st); err != nil {
+	if err := saveState(s.file, s.st); err != nil {
 		s.st.Running = nil
 		return apitypes.PrepJob{}, err
 	}
@@ -728,6 +790,7 @@ func (s *Service) checkLinks(dir string) error {
 func (s *Service) Jobs(context.Context) (apitypes.PrepJobList, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.readAgainLocked()
 	return apitypes.PrepJobList{Jobs: s.jobsLocked()}, nil
 }
 
@@ -1242,4 +1305,22 @@ func (s *Service) removeLinkProbes(dir string) {
 			s.opts.Logger.Warn("remove a leftover of the link probe", "error", err)
 		}
 	}
+}
+
+// causeText returns the cause of a failed write or read without a path, which
+// a log must not hold. A file error keeps its operation and its cause. Any other
+// error gives the text of its innermost cause.
+func causeText(err error) string {
+	var path *fs.PathError
+	var link *os.LinkError
+	switch {
+	case errors.As(err, &path):
+		return path.Op + ": " + path.Err.Error()
+	case errors.As(err, &link):
+		return link.Op + ": " + link.Err.Error()
+	}
+	for next := errors.Unwrap(err); next != nil; next = errors.Unwrap(err) {
+		err = next
+	}
+	return err.Error()
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -16,7 +17,139 @@ import (
 	"time"
 
 	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/store"
 )
+
+// recordHold is the clock and the hold of a record file that a test opens with
+// openHeld. While held, a read fails with an error that no system calls held,
+// so a read does not wait.
+type recordHold struct {
+	held bool
+	now  time.Time
+}
+
+// openHeld opens the record file at path through a store.File that the test
+// holds. A held file is not read at the open: the store keeps it unknown.
+func openHeld(path string, now time.Time, held bool) (*Store, *recordHold) {
+	hold := &recordHold{now: now, held: held}
+	file := store.NewFile(path, store.FileOptions{
+		Damaged:  store.MoveDamagedAside,
+		MaxBytes: maxFileBytes,
+		Now:      func() time.Time { return hold.now },
+		ReadFile: func(p string) ([]byte, error) {
+			if _, err := os.Stat(p); hold.held && err == nil {
+				return nil, &fs.PathError{Op: "open", Path: p, Err: errors.New("held by a test")}
+			}
+			return os.ReadFile(p)
+		},
+	})
+	return openWith(file, knownEngines, func() time.Time { return hold.now }, quietLog()), hold
+}
+
+// TestRecordsThatCannotBeReadAreKept: while the record file cannot be read, a probe
+// stays in memory, a Keep writes nothing, and a change of a managed copy or of the
+// default is refused. The file keeps its bytes.
+func TestRecordsThatCannotBeReadAreKept(t *testing.T) {
+	now := time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)
+	path := filepath.Join(t.TempDir(), FileName)
+	dirA := t.TempDir()
+	s := Open(path, knownEngines, func() time.Time { return now }, quietLog())
+	if _, err := s.Note(engine.Basalt, dirA, okInstall(dirA)); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	s2, _ := openHeld(path, now, true)
+	dirB := t.TempDir()
+	if _, err := s2.Note(engine.Basalt, dirB, okInstall(dirB)); err != nil {
+		t.Errorf("Note of a file that cannot be read = %v, want no error", err)
+	}
+	if err := s2.Keep([]string{dirA, dirB}); err != nil {
+		t.Errorf("Keep of a file that cannot be read = %v, want no error", err)
+	}
+	var unread *store.NotReadError
+	if err := s2.SetDefault(engine.Basalt, RecordID(engine.Basalt, dirA)); !errors.As(err, &unread) {
+		t.Errorf("SetDefault = %v, want a *store.NotReadError", err)
+	}
+	if _, err := s2.NoteManaged(engine.Basalt, dirB, okInstall(dirB), Managed{Channel: "upstream"}); !errors.As(err, &unread) {
+		t.Errorf("NoteManaged = %v, want a *store.NotReadError", err)
+	}
+	if err := s2.Known(); !errors.As(err, &unread) {
+		t.Errorf("Known = %v, want a *store.NotReadError", err)
+	}
+	if after, _ := os.ReadFile(path); !bytes.Equal(after, before) {
+		t.Error("the record file changed while it could not be read")
+	}
+}
+
+// TestTheRecordsJoinWhenTheyCanBeRead: when the file can be read, the probes join
+// it. The file keeps the managed facts, the default and the added time of a copy,
+// the probe takes the new version and the check time, and a Keep that came in
+// between is applied.
+func TestTheRecordsJoinWhenTheyCanBeRead(t *testing.T) {
+	t0 := time.Date(2026, 12, 20, 8, 0, 0, 0, time.UTC)
+	path := filepath.Join(t.TempDir(), FileName)
+	dirA, dirC := t.TempDir(), t.TempDir()
+	s := Open(path, knownEngines, func() time.Time { return t0 }, quietLog())
+	m := Managed{Channel: "upstream", Tag: "v0.8.0", Commit: "0123abc"}
+	recA, err := s.NoteManaged(engine.Basalt, dirA, okInstall(dirA), m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Note(engine.Basalt, dirC, okInstall(dirC)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetDefault(engine.Basalt, recA.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	now := t0.Add(time.Hour)
+	s2, hold := openHeld(path, now, true)
+	probe := okInstall(dirA)
+	probe.Version = "0.9.0"
+	if _, err := s2.Note(engine.Basalt, dirA, probe); err != nil {
+		t.Fatal(err)
+	}
+	dirB := t.TempDir()
+	if _, err := s2.Note(engine.Basalt, dirB, okInstall(dirB)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s2.Keep([]string{dirA, dirB}); err != nil {
+		t.Fatal(err)
+	}
+
+	hold.held = false
+	hold.now = now.Add(2 * time.Second)
+	if got := s2.Default(engine.Basalt); got != recA.ID {
+		t.Errorf("default after the read = %q, want %q", got, recA.ID)
+	}
+	got, ok := s2.Get(recA.ID)
+	if !ok {
+		t.Fatal("the copy with managed facts is gone after the read")
+	}
+	if got.Managed == nil || got.Managed.Tag != m.Tag || got.Managed.Commit != m.Commit {
+		t.Errorf("the managed facts = %+v, want the facts of the file", got.Managed)
+	}
+	if got.Adopted || !got.Added.Equal(t0) {
+		t.Errorf("adopted = %v, added = %v; want the file's adopted false and added %v", got.Adopted, got.Added, t0)
+	}
+	if got.Version != "0.9.0" || !got.Checked.Equal(now) {
+		t.Errorf("the probe = version %q checked %v; want 0.9.0 and %v", got.Version, got.Checked, now)
+	}
+	if _, ok := s2.Get(RecordID(engine.Basalt, dirB)); !ok {
+		t.Error("the probe of a new copy is not in the records")
+	}
+	if _, ok := s2.Get(RecordID(engine.Basalt, dirC)); ok {
+		t.Error("Keep was not applied: the copy outside the folders is still there")
+	}
+	reopened := Open(path, knownEngines, nil, quietLog())
+	if n := len(reopened.Records()); n != 2 {
+		t.Errorf("the file holds %d records after the join; want 2", n)
+	}
+}
 
 // knownEngines accepts the engines of the tests.
 func knownEngines(id engine.ID) bool { return id == engine.Basalt || id == engine.LlamaCpp }
@@ -191,8 +324,17 @@ func TestOpenStartsEmptyForAFileItCannotRead(t *testing.T) {
 			if n := len(s.Records()); n != 0 {
 				t.Errorf("records = %d; want none", n)
 			}
-			if !strings.Contains(logs.String(), "cannot be read") {
-				t.Errorf("log = %q; want a warning", logs.String())
+			if !strings.Contains(logs.String(), "is damaged") {
+				t.Errorf("log = %q; want a warning that the file is damaged", logs.String())
+			}
+			// The damaged file is moved aside with its bytes, and the next
+			// change writes a new file.
+			moved, _ := filepath.Glob(filepath.Join(filepath.Dir(path), "engines.unreadable-*.json"))
+			if len(moved) != 1 {
+				t.Fatalf("the damaged file was not moved aside: %v", moved)
+			}
+			if data, _ := os.ReadFile(moved[0]); !bytes.Equal(data, tt.content) {
+				t.Error("the file moved aside does not hold the bytes of the damaged file")
 			}
 			dir := t.TempDir()
 			if _, err := s.Note(engine.Basalt, dir, okInstall(dir)); err != nil {

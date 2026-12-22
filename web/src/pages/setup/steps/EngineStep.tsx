@@ -17,7 +17,7 @@ import styles from "../Setup.module.css";
 
 /**
  * The engine step: Basalt, and only Basalt. Its install is the one of the
- * Engines page: the same releases, the same checksum rule, the same
+ * Engines tab: the same releases, the same checksum rule, the same
  * repository, and the same dialogs. A broken copy sends the person to Engines.
  */
 export function EngineStep({ basalt, installs }: { readonly basalt: Engine | undefined; readonly installs: boolean }) {
@@ -29,7 +29,7 @@ export function EngineStep({ basalt, installs }: { readonly basalt: Engine | und
     return (
       <>
         <Notice kind="caution" title={t("home.start.engine.broken", { engine: basalt.name })}>
-          <Link href="/engines">{t("prep.engine.open")}</Link>
+          <Link href="/models/engines">{t("prep.engine.open")}</Link>
         </Notice>
       </>
     );
@@ -37,7 +37,7 @@ export function EngineStep({ basalt, installs }: { readonly basalt: Engine | und
   if (!installs) {
     return (
       <p className={styles.quiet}>
-        {t("setup.engine.noInstall")} <Link href="/engines">{t("prep.engine.open")}</Link>
+        {t("setup.engine.noInstall")} <Link href="/models/engines">{t("prep.engine.open")}</Link>
       </p>
     );
   }
@@ -62,14 +62,14 @@ function BasaltInstall({ engine }: { readonly engine: Engine }) {
           {messageOf(t, repo.error)}
         </Notice>
       ) : null}
-      <ReleaseAction flow={flow} primary onAccept={() => navigate("/engines")} />
+      <ReleaseAction flow={flow} primary onAccept={() => navigate("/models/engines")} />
       {offered ? <ReleaseDialogs flow={flow} /> : null}
       <Disclosure label={t("setup.engine.other")}>
         <p className={styles.quiet}>
-          <Link href="/engines#folders">{t("setup.engine.addFolder")}</Link>
+          <Link href="/models/engines#folders">{t("setup.engine.addFolder")}</Link>
         </p>
         <p className={styles.quiet}>
-          <Link href="/engines">{t("setup.engine.installOther")}</Link>
+          <Link href="/models/engines">{t("setup.engine.installOther")}</Link>
         </p>
       </Disclosure>
     </>

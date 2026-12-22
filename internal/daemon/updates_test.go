@@ -144,7 +144,7 @@ func TestADefaultCopyOfAnotherRepositoryRaisesNothing(t *testing.T) {
 }
 
 // TestAReleaseOfARepositoryThatIsNotAcceptedStillCounts: the notice of such a
-// release opens the Engines page, so the release counts for the source, and
+// release opens the Engines tab of the Models page, so the release counts for the source, and
 // the releases that cannot install do not.
 func TestAReleaseOfARepositoryThatIsNotAcceptedStillCounts(t *testing.T) {
 	source := engineUpdateSource{

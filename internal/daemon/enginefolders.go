@@ -116,6 +116,11 @@ func (f *engineFolderSettings) ApplyEngineFolders(ctx context.Context, req apity
 func (f *engineFolderSettings) removeCopy(ctx context.Context, id engine.ID, copyID string, uses func() []fleet.Use, installing func(engine.ID, string) bool) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	// A removal without the facts of the record would leave the folder of a
+	// managed copy behind, so it waits for a record that can be read.
+	if err := f.installs.records.Known(); err != nil {
+		return err
+	}
 	r, inFolder, ok := f.installs.copyFolder(id, copyID)
 	if !ok {
 		return copyNotFound(id, copyID)

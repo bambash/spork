@@ -70,7 +70,7 @@ function downloadDaemon(): FakeDaemon {
   return daemon;
 }
 
-/** Renders the Discover page signed in to a fake daemon, through the given fetch when there is one. */
+/** Renders the Discover tab signed in to a fake daemon, through the given fetch when there is one. */
 async function renderDiscover(daemon = hubDaemon(), fetch?: FetchOf) {
   current = fetch === undefined ? await signedInApi(daemon) : await signedInWith(daemon, fetch);
   const { hook } = memoryLocation({ path: "/discover" });
@@ -91,7 +91,7 @@ async function searchOnce(user: ReturnType<typeof userEvent.setup>) {
   await screen.findByRole("button", { name: "mapleworks/heron-7b-gguf" });
 }
 
-describe("Discover page", () => {
+describe("Discover tab", () => {
   test("asks the Hub nothing until the user searches", async () => {
     const daemon = hubDaemon();
     await renderDiscover(daemon);
@@ -320,7 +320,7 @@ describe("Discover page", () => {
     daemon.engines = [];
     await renderDiscover(daemon);
     expect(
-      await screen.findByText("These models need an engine to run. Install Basalt on the Engines page."),
+      await screen.findByText("These models need an engine to run. Install Basalt on the Engines tab."),
     ).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open Engines" })).toHaveAttribute("href", "/models/engines");
     expect(screen.queryByText("Choose a folder for models before you download.")).not.toBeInTheDocument();

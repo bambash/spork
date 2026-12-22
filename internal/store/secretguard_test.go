@@ -66,6 +66,12 @@ type rawWriter struct {
 	text  string // the source of the call on one line; for a value, the selector
 	value bool   // the function is used as a value and not called
 	line  int
+	// guarded is set for a store write that is inside a function literal
+	// that is an argument of a call of Save of a File. Save calls its write
+	// only when the content is settled. A write in Replace is not guarded:
+	// Replace runs whatever the state, so its caller needs an unguardedWriters
+	// entry with its reason.
+	guarded bool
 }
 
 // allowedWriter is one entry of a list of writers. calls holds the text of
@@ -144,7 +150,7 @@ var plainStoreWriters = []plainWriter{
 	{allowedWriter{"internal/cli/cert.go", "runCertExport", []string{"store.WriteFileAtomic(file, info.AuthorityPEM, certFileMode)"}, "the exported certificate is public"}, dataLocal, nil},
 	{allowedWriter{"internal/config/file.go", "write", []string{"store.WriteFileAtomic(path, data, fileMode)"}, "the config file holds settings and no secret"}, "internal/config.Config", nil},
 	{allowedWriter{"internal/engine/launch.go", "writeFile", []string{"store.WriteFileAtomic(f.Path, []byte(f.Content), mode)"}, "a plain file of a plan holds no secret: WriteFiles sends a secret to the named write"}, "", []string{"internal/engine/launch.go LaunchPlan.WriteFiles: writeFile(f)"}},
-	{allowedWriter{"internal/enginemgr/store.go", "Store.writeLocked", []string{"store.WriteJSON(s.path, recordFile{Records: records, Defaults: s.defaults}, 0o600)"}, "the engine records hold folders, versions and checksums"}, "internal/enginemgr.recordFile", nil},
+	{allowedWriter{"internal/enginemgr/store.go", "Store.writeLocked", []string{"store.WriteJSON(path, recordFile{Records: records, Defaults: s.defaults}, 0o600)"}, "the engine records hold folders, versions and checksums"}, "internal/enginemgr.recordFile", nil},
 	{allowedWriter{"internal/enginemgr/uv.go", "Installer.ensureUV", []string{"store.WriteJSON(filepath.Join(unpack, uvRecordName), uvRecord{Version: pin.Version, ArchiveSHA256: pin.SHA256, ExeSHA256: sum}, 0o600)"}, "the record of uv holds a version and checksums"}, "internal/enginemgr.uvRecord", nil},
 	{allowedWriter{"internal/fetch/download.go", "transfer.saveState", []string{"store.WriteJSON(t.side, t.state, 0o600)"}, "the state of a download holds the address without its query, and a digest of the full address"}, "internal/fetch.partState", nil},
 	{allowedWriter{"internal/fetch/feed.go", "Client.writeFeedCache", []string{"store.WriteJSON(path, cache, 0o600)"}, "the feed cache holds public release data"}, "internal/fetch.feedCache", nil},
@@ -464,6 +470,177 @@ var secretStoreWrites = map[string]bool{"WriteSecretFile": true, "WriteSecretJSO
 var storeNoWrites = map[string]bool{
 	"ReadFile": true, "ReadJSON": true, "DecodeError.Error": true, "DecodeError.Unwrap": true,
 	"RemoveStaleTemp": true,
+	"NewFile":         true, "File.Path": true, "File.Name": true, "File.Read": true, "File.Retry": true,
+	"File.Unread": true, "File.Save": true, "File.Replace": true,
+	"NotReadError.Error": true, "NotReadError.Unwrap": true,
+	"DamagedError.Error": true, "DamagedError.Unwrap": true,
+}
+
+// guardedSpans returns the position spans of the function literals that are
+// an argument of a call of Save. A write in such a span is guarded: File calls
+// the write only when the content is settled. The match is by the method name
+// only. The guard does not type-check the file, so a method named Save of
+// another type counts too; such a call needs an unguardedWriters entry or a
+// rename. A call of Replace is not a guard.
+func guardedSpans(file *ast.File) [][2]token.Pos {
+	var spans [][2]token.Pos
+	ast.Inspect(file, func(n ast.Node) bool {
+		c, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		sel, ok := c.Fun.(*ast.SelectorExpr)
+		if !ok || sel.Sel.Name != "Save" {
+			return true
+		}
+		for _, arg := range c.Args {
+			if lit, ok := arg.(*ast.FuncLit); ok {
+				spans = append(spans, [2]token.Pos{lit.Pos(), lit.End()})
+			}
+		}
+		return true
+	})
+	return spans
+}
+
+// inSpans reports whether pos lies in one of the spans.
+func inSpans(pos token.Pos, spans [][2]token.Pos) bool {
+	for _, s := range spans {
+		if pos >= s[0] && pos < s[1] {
+			return true
+		}
+	}
+	return false
+}
+
+// unguardedWriters lists the store writes that do not go through File.Save or
+// File.Replace yet. The key is the file and the function, with a space
+// between them, as the lists above name them. The value is the reason. A
+// store that moves to File removes its entries. An entry whose write is
+// guarded, or gone, fails the guard.
+var unguardedWriters = map[string]string{
+	"internal/api/auth.go createToken":                     "a key file that is made once",
+	"internal/api/client/runinfo.go WriteRunInfo":          "written new for one run",
+	"internal/api/client/stoprecord.go WriteStopRecord":    "written new for one run",
+	"internal/api/password/password.go Write":              "a person sets the password, and the new record replaces the old one on purpose",
+	"internal/api/setup.go setupStore.save":                "to be moved to store.File",
+	"internal/api/sessions.go sessionList.save":            "to be moved to store.File",
+	"internal/bench/store.go Service.save":                 "one file per item",
+	"internal/chats/chats.go Store.writeLocked":            "reads before each write and refuses when the read fails",
+	"internal/cli/cert.go runCertExport":                   "written new for one run",
+	"internal/config/file.go write":                        "reads before each write and refuses when the read fails",
+	"internal/doctor/journal.go journal.save":              "reads before each write and refuses when the read fails",
+	"internal/engine/launch.go writeFile":                  "a plan writes its files new, and a key file of a start is made once",
+	"internal/enginemgr/uv.go Installer.ensureUV":          "a cache",
+	"internal/fetch/download.go transfer.saveState":        "one file per item",
+	"internal/fetch/feed.go Client.writeFeedCache":         "a cache",
+	"internal/fleet/factsfile.go openSavedFacts":           "to be moved to store.File",
+	"internal/fleet/factsfile.go savedFacts.set":           "to be moved to store.File",
+	"internal/fleet/reattach.go writeFleetKey":             "a key file that is made once",
+	"internal/fleet/saved.go openSavedSettings":            "to be moved to store.File",
+	"internal/fleet/saved.go savedSettings.change":         "to be moved to store.File",
+	"internal/fleet/state.go Manager.save":                 "the start is refused",
+	"internal/gateway/keys.go Keys.save":                   "reads before each write and refuses when the read fails",
+	"internal/gateway/keys.go Keys.touch":                  "to be moved to store.File",
+	"internal/hub/download.go Downloads.downloadFile":      "one file per item",
+	"internal/hub/download.go Downloads.saveLocked":        "the start is refused: the service is off until the next start",
+	"internal/hub/download_folder.go writeRecord":          "one file per item",
+	"internal/integrations/journal.go journal.save":        "reads before each write and refuses when the read fails",
+	"internal/integrations/service.go Service.Apply":       "the settings of another program, with a backup",
+	"internal/integrations/service.go Service.Undo":        "the settings of another program, with a backup",
+	"internal/integrations/service.go Service.putBack":     "the settings of another program, with a backup",
+	"internal/integrations/service.go Service.writeBackup": "the settings of another program, with a backup",
+	"internal/models/storage_use.go UseLog.writeLocked":    "to be moved to store.File",
+	"internal/notify/notify.go Center.saveLocked":          "to be moved to store.File",
+	"internal/tlscert/manager.go writeCert":                "reads before each write and refuses when the read fails",
+	"internal/tlscert/tlscert.go Authority.issueLeaf":      "a key file that is made once",
+	"internal/tlscert/tlscert.go authorityOf":              "a key file that is made once",
+	"internal/usage/history.go writeDay":                   "to be moved to store.File",
+}
+
+// TestEveryStoreFileIsGuarded fails when a store write of the product code is
+// neither inside File.Save or File.Replace nor listed in unguardedWriters, and
+// when a listed write is guarded or gone.
+func TestEveryStoreFileIsGuarded(t *testing.T) {
+	root := repoRoot(t)
+	plain, secret, _, err := productStoreWriters(root)
+	if err != nil {
+		t.Fatalf("scan the product code: %v", err)
+	}
+	for _, msg := range checkGuard(append(plain, secret...), unguardedWriters) {
+		t.Error(msg)
+	}
+}
+
+// checkGuard compares the store writes with the unguarded entries. A write
+// that is not guarded needs an entry. An entry needs an unguarded write.
+func checkGuard(writes []rawWriter, unguarded map[string]string) []string {
+	var msgs []string
+	found := map[string]bool{}
+	for _, w := range writes {
+		if w.guarded {
+			continue
+		}
+		key := w.file + " " + w.fn
+		if _, ok := unguarded[key]; !ok {
+			msgs = append(msgs, fmt.Sprintf("store write outside File.Save and File.Replace: %s %s has %s at line %d. Move the write into a File, or add an entry to unguardedWriters with its reason.", w.file, w.fn, w.call, w.line))
+			continue
+		}
+		found[key] = true
+	}
+	for _, key := range slices.Sorted(maps.Keys(unguarded)) {
+		if !found[key] {
+			msgs = append(msgs, fmt.Sprintf("unguardedWriters entry has no unguarded store write: %s. Remove the entry.", key))
+		}
+	}
+	return msgs
+}
+
+// TestGuardSeesAnUnguardedWrite plants a store write inside a Save closure and
+// one outside it. The guard passes the first and fails the second. An entry
+// for the guarded write fails too.
+func TestGuardSeesAnUnguardedWrite(t *testing.T) {
+	const src = `package prep
+
+import "github.com/bambash/spork/internal/store"
+
+func save(file *store.File, v int) error {
+	return file.Save(func(path string) error { return store.WriteJSON(path, v, 0o600) })
+}
+
+func leak(path string, v int) error {
+	return store.WriteJSON(path, v, 0o600)
+}
+
+func drop(file *store.File) error {
+	return file.Replace(func(path string) error { return store.WriteJSON(path, nil, 0o600) })
+}
+`
+	const file = "internal/prep/state.go"
+	root := plantRepo(t, map[string]string{file: src})
+	plain, secret, _, err := productStoreWriters(root)
+	if err != nil {
+		t.Fatalf("scan: %v", err)
+	}
+	writes := slices.Concat(plain, secret)
+	tests := []struct {
+		name     string
+		unguards map[string]string
+		want     int
+	}{
+		{"no entry", map[string]string{}, 2},
+		{"an entry for the unguarded write", map[string]string{file + " leak": "test fixture"}, 1},
+		{"entries for both unguarded writes", map[string]string{file + " leak": "test fixture", file + " drop": "test fixture"}, 0},
+		{"an entry for the guarded write", map[string]string{file + " save": "test fixture", file + " leak": "test fixture", file + " drop": "test fixture"}, 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			msgs := checkGuard(writes, tt.unguards)
+			if len(msgs) != tt.want {
+				t.Errorf("messages = %d, want %d: %q", len(msgs), tt.want, msgs)
+			}
+		})
+	}
 }
 
 // storeSelector returns the selector of a write function of store, with the
@@ -571,6 +748,7 @@ func fieldWritesIn(fset *token.FileSet, file *ast.File, fields map[string]string
 		return nil, nil
 	}
 	calls := callsOf(file)
+	spans := guardedSpans(file)
 	for _, decl := range file.Decls {
 		fn := declName(decl)
 		ast.Inspect(decl, func(n ast.Node) bool {
@@ -583,6 +761,7 @@ func fieldWritesIn(fset *token.FileSet, file *ast.File, fields map[string]string
 				return true
 			}
 			w := useOf(fset, calls, sel, fn, callText(fset, sel))
+			w.guarded = inSpans(sel.Pos(), spans)
 			if secretStoreWrites[holds] {
 				secret = append(secret, w)
 			} else {
@@ -606,6 +785,7 @@ func storeWritesIn(fset *token.FileSet, file *ast.File) (plain, secret []rawWrit
 		return nil, nil, nil
 	}
 	calls := callsOf(file)
+	spans := guardedSpans(file)
 	for _, decl := range file.Decls {
 		fn := declName(decl)
 		ast.Inspect(decl, func(n ast.Node) bool {
@@ -618,6 +798,7 @@ func storeWritesIn(fset *token.FileSet, file *ast.File) (plain, secret []rawWrit
 				return true
 			}
 			w := useOf(fset, calls, sel, fn, x.Name+"."+sel.Sel.Name)
+			w.guarded = inSpans(sel.Pos(), spans)
 			switch {
 			case plainStoreWrites[sel.Sel.Name]:
 				plain = append(plain, w)
