@@ -796,9 +796,13 @@ func TestTheStateIsReadAgainWithoutARequest(t *testing.T) {
 	tick <- time.Now()
 
 	awaitValue(t, h.procs.began, "the converter of the state was stopped")
-	// The settle holds the lock until it ends, so a locked read waits for it.
-	h.svc.mu.Lock()
-	h.svc.mu.Unlock()
+	// The read loop ends once the state is known, and that is after the settle.
+	loopEnded := make(chan struct{})
+	go func() {
+		h.svc.readers.Wait()
+		close(loopEnded)
+	}()
+	awaitValue(t, loopEnded, "the read loop ended after the settle")
 	if busy, job := h.svc.Running(); !busy || job != jobID {
 		t.Errorf("Running = %v, %s; want true, %s", busy, job, jobID)
 	}
