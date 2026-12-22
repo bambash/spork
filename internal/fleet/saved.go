@@ -5,12 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"io/fs"
 	"log/slog"
 	"maps"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/bambash/spork/internal/api/apitypes"
@@ -59,10 +58,12 @@ type savedFile struct {
 // takes its key and its value, and it checks the plan as every start does.
 // It is safe for use by several goroutines.
 type savedSettings struct {
-	path string
+	// file is the file of the saved settings. It refuses a change while the
+	// file was not read, and a start asks it first (known).
+	file *store.File
 	now  func() time.Time
 	log  *slog.Logger
-	// write writes the file. It is store.WriteFileAtomic, and a test replaces
+	// write writes the file. Nil means store.WriteFileAtomic. A test replaces
 	// it to hold a write.
 	write func(path string, data []byte, perm os.FileMode) error
 
@@ -72,50 +73,151 @@ type savedSettings struct {
 	writeMu sync.Mutex
 	// mu guards models. It is held only for a copy or a swap of the map, and
 	// never while the file is written: a start and the model list read the
-	// saved settings, so a slow disk must not make them wait.
+	// saved settings, so a slow disk must not make them wait. Its order is
+	// the lock of the file, then mu.
 	mu     sync.RWMutex
 	models map[string]savedEntry
+	// ready is set once the file counts as read. A reader that sees it does
+	// not take the lock of the file, so it never waits for a write.
+	ready atomic.Bool
+	// settledHook is called under the lock of the file, after the models are
+	// in place. A test uses it to hold a request at that point. Nil in use.
+	settledHook func()
 }
 
-// openSavedSettings reads the file at path. A missing file gives no saved
-// settings. A file that cannot be read, is larger than 1 MiB, is not JSON
-// or has another version is logged, Spork starts with no saved settings,
-// and the next save replaces the file. An entry with no model ID, with
-// neither options nor an ignored proposal, or with options over the limits
-// of a start is dropped, and so is
-// every entry beyond savedSettingsMax, the oldest first; the log gives the
-// number. An entry whose key or value the engine does not take is kept: a
-// start leaves that value out, and the settings route reports it.
+// unreadErr reports whether err says that a file exists and was not read.
+func unreadErr(err error) bool {
+	var unread *store.NotReadError
+	return errors.As(err, &unread)
+}
+
+// savedSubject names the saved settings in the log.
+const savedSubject = "the saved launch settings"
+
+// openSavedSettings reads the file at path. See openSavedSettingsWith.
 func openSavedSettings(path string, now func() time.Time, log *slog.Logger) *savedSettings {
-	s := &savedSettings{path: path, now: now, log: log, write: store.WriteFileAtomic, models: make(map[string]savedEntry)}
-	var f savedFile
-	if err := readSavedFile(path, &f); err != nil {
-		if !errors.Is(err, fs.ErrNotExist) {
-			log.Warn("the saved launch settings cannot be read, so Spork starts with none; the next save replaces the file",
-				"file", path, "error", err.Error())
-		}
-		return s
+	file := store.NewFile(path, store.FileOptions{Damaged: store.MoveDamagedAside, MaxBytes: savedSettingsMaxBytes, Now: now})
+	return openSavedSettingsWith(file, now, log)
+}
+
+// openSavedSettingsWith reads the file once. A missing file gives no saved
+// settings. A damaged file is moved aside, and Spork starts with no saved
+// settings. A file that cannot be read keeps the settings unknown: a change
+// is refused, and a start is refused, until a read settles the file (known).
+// An entry with no model ID, with neither options nor an ignored proposal, or
+// with options over the limits of a start is dropped, and so is every entry
+// beyond savedSettingsMax, the oldest first. An entry whose key or value the
+// engine does not take is kept: a start leaves that value out, and the
+// settings route reports it.
+func openSavedSettingsWith(file *store.File, now func() time.Time, log *slog.Logger) *savedSettings {
+	s := &savedSettings{file: file, now: now, log: log, models: make(map[string]savedEntry)}
+	err := file.Read(s.adopt)
+	s.markRead(err)
+	logRead(log, savedSubject, file, err, false)
+	return s
+}
+
+// adopt makes the saved settings of the file the models of the store. It runs
+// under the lock of the file, so the models are in place before the file
+// counts as read. A file that does not decode returns its error, and the
+// models stay empty.
+func (s *savedSettings) adopt(data []byte) error {
+	f, err := decodeSaved(data)
+	if err != nil {
+		return err
 	}
+	models, dropped := loadSaved(f)
+	s.mu.Lock()
+	s.models = models
+	s.mu.Unlock()
+	s.logDropped(dropped)
+	if s.settledHook != nil {
+		s.settledHook()
+	}
+	return nil
+}
+
+// markRead sets the ready flag once the file counts as read. It is set after
+// adopt has run, so a reader that sees the flag sees the models.
+func (s *savedSettings) markRead(err error) {
+	if !unreadErr(err) {
+		s.ready.Store(true)
+	}
+}
+
+// decodeSaved decodes the file. A file that is not JSON, or has another
+// version, is an error, and its content is not returned.
+func decodeSaved(data []byte) (savedFile, error) {
+	var f savedFile
+	if err := json.Unmarshal(data, &f); err != nil {
+		return savedFile{}, fmt.Errorf("read the saved launch settings: %w", err)
+	}
+	if f.Version != savedSettingsVersion {
+		return savedFile{}, fmt.Errorf("read the saved launch settings: the file has the version %d, and this Spork reads the version %d",
+			f.Version, savedSettingsVersion)
+	}
+	return f, nil
+}
+
+// loadSaved keeps the entries that a start can use. It returns the models and
+// how many entries it dropped.
+func loadSaved(f savedFile) (map[string]savedEntry, int) {
+	models := make(map[string]savedEntry, len(f.Models))
 	dropped := 0
 	for id, entry := range f.Models {
 		if id == "" || (len(entry.Options) == 0 && !entry.IgnoreProposal) || checkLimits(entry.Options) != nil {
 			dropped++
 			continue
 		}
-		s.models[id] = entry
+		models[id] = entry
 	}
-	for len(s.models) > savedSettingsMax {
-		delete(s.models, oldestSaved(s.models, ""))
+	for len(models) > savedSettingsMax {
+		delete(models, oldestSaved(models, ""))
 		dropped++
 	}
+	return models, dropped
+}
+
+// logDropped warns about the entries that loadSaved dropped.
+func (s *savedSettings) logDropped(dropped int) {
 	if dropped > 0 {
-		log.Warn("the saved launch settings hold entries that Spork does not use", "file", path, "dropped", dropped)
+		s.log.Warn("the saved launch settings hold entries that Spork does not use", "file", s.file.Name(), "dropped", dropped)
 	}
-	return s
+}
+
+// known returns nil when the saved settings are read. Otherwise it tries to
+// read the file again, once, and returns the error of the last try. It does
+// not wait: see store.File.Retry.
+func (s *savedSettings) known() error {
+	if s.ready.Load() {
+		return nil
+	}
+	if !s.writeMu.TryLock() {
+		return s.file.Unread()
+	}
+	defer s.writeMu.Unlock()
+	return s.settleLocked()
+}
+
+// settleLocked tries to read the file again when it was not read. It returns
+// nil when the saved settings are settled. The caller holds writeMu. A file
+// that is not read has no save in flight, so the lock of the file is free.
+func (s *savedSettings) settleLocked() error {
+	if s.ready.Load() {
+		return nil
+	}
+	settled, err := s.file.Retry(s.adopt)
+	if settled {
+		s.markRead(err)
+		logRead(s.log, savedSubject, s.file, err, true)
+	}
+	return s.file.Unread()
 }
 
 // get returns a copy of the saved settings of the model, or nil when none
-// are saved.
+// are saved. It reads memory only: a read must not wait for the file. A start
+// asks known first, so no start uses what is in memory while the file is
+// unknown.
 func (s *savedSettings) get(modelID string) engine.Options {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -168,6 +270,10 @@ func (s *savedSettings) proposalIgnored(modelID string) bool {
 func (s *savedSettings) change(modelID string, edit func(savedEntry) (savedEntry, bool)) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	// A file that was not read is not changed: the change is refused first.
+	if err := s.settleLocked(); err != nil {
+		return err
+	}
 	s.mu.RLock()
 	next := maps.Clone(s.models)
 	s.mu.RUnlock()
@@ -191,7 +297,13 @@ func (s *savedSettings) change(modelID string, edit func(savedEntry) (savedEntry
 	if len(data) > savedSettingsMaxBytes {
 		return fmt.Errorf("save the launch settings: the settings of one model are larger than %d bytes", savedSettingsMaxBytes)
 	}
-	if err := s.write(s.path, data, 0o600); err != nil {
+	err = s.file.Save(func(path string) error {
+		if s.write != nil {
+			return s.write(path, data, 0o600)
+		}
+		return store.WriteFileAtomic(path, data, 0o600)
+	})
+	if err != nil {
 		return fmt.Errorf("write the saved launch settings: %w", err)
 	}
 	s.mu.Lock()
@@ -257,28 +369,22 @@ func checkLimits(options engine.Options) error {
 	return nil
 }
 
-// readSavedFile reads the file into f. A file larger than
-// savedSettingsMaxBytes or with another version is an error. A missing
-// file gives an error that satisfies errors.Is(err, fs.ErrNotExist).
-func readSavedFile(path string, f *savedFile) error {
-	file, err := os.Open(path)
-	if err != nil {
-		return err
+// logRead writes the log line of a read of a store file. A file that cannot
+// be read gives a warning. A damaged file gives a warning too, and it was
+// moved aside. A file that a later read settles gives one line at info when
+// again is true. The lines name the file by its name in the home folder, and
+// the cause, which holds no path.
+func logRead(log *slog.Logger, subject string, file *store.File, err error, again bool) {
+	var unread *store.NotReadError
+	var damaged *store.DamagedError
+	switch {
+	case errors.As(err, &unread):
+		log.Warn(subject+" cannot be read, so Spork changes nothing in the file until it can",
+			"file", file.Name(), "error", unread.Err.Error())
+	case errors.As(err, &damaged):
+		log.Warn(subject+" is damaged, so it was moved aside and starts empty",
+			"file", file.Name(), "moved_to", damaged.MovedTo, "error", damaged.Err.Error())
+	case err == nil && again:
+		log.Info(subject+" can be read now", "file", file.Name())
 	}
-	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, savedSettingsMaxBytes+1))
-	if err != nil {
-		return fmt.Errorf("read the saved launch settings: %w", err)
-	}
-	if len(data) > savedSettingsMaxBytes {
-		return fmt.Errorf("read the saved launch settings: the file is larger than %d bytes", savedSettingsMaxBytes)
-	}
-	if err := json.Unmarshal(data, f); err != nil {
-		return fmt.Errorf("read the saved launch settings: %w", err)
-	}
-	if f.Version != savedSettingsVersion {
-		return fmt.Errorf("read the saved launch settings: the file has the version %d, and this Spork reads the version %d",
-			f.Version, savedSettingsVersion)
-	}
-	return nil
 }

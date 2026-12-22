@@ -51,6 +51,11 @@ func (m *Manager) startReplacing(ctx context.Context, req StartRequest) (apitype
 	if found.model.Kind.IsDraft() {
 		return apitypes.Instance{}, errModelIsDraft(req.Model)
 	}
+	// The saved settings are checked before the running model is held or
+	// drained: a replacement that cannot read them stops nothing.
+	if err := m.saved.known(); err != nil {
+		return apitypes.Instance{}, err
+	}
 	if !req.IgnoreUnsupported {
 		if u := m.checkSupport(ctx, found); u != nil {
 			return apitypes.Instance{}, errModelNotSupported(req.Model, u)

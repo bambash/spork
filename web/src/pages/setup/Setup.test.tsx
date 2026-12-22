@@ -1205,4 +1205,51 @@ describe("the setup page: the held primary pick", () => {
     expect(row).toHaveTextContent("Needs");
     expect(row).not.toHaveTextContent("Fits");
   });
+
+  test("the first pick stays while the labels are read again, then follows the new labels", async () => {
+    const daemon = readyToDownload(
+      catalogFitOf(
+        { model: "heron-7b-q4-k-m", label: FitLabelWillNotFit, unavailable: null },
+        { model: "heron-7b-q8", label: FitLabelFits, unavailable: null },
+      ),
+    );
+    daemon.catalog = twoFamilyCatalog();
+    // Holds the list of labels once the test asks, and counts the requests that it holds.
+    const original = daemon.fetch;
+    let hold: Promise<void> | null = null;
+    let release: () => void = () => undefined;
+    let held = 0;
+    (daemon as { fetch: FakeDaemon["fetch"] }).fetch = async (input, init) => {
+      const path = new URL(input, "http://daemon.test").pathname;
+      if (hold !== null && path === "/api/v1/catalog/fit") {
+        held += 1;
+        await hold;
+      }
+      return original(input, init);
+    };
+    await renderSetup(daemon);
+    const model = stepOf("3. Download a model");
+    expect(await within(model).findByText(/^Heron 7B Q8_0/, { selector: "p" })).toBeInTheDocument();
+
+    // The labels change, and the list is read again while it is held.
+    hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    daemon.catalogFit = catalogFitOf(
+      { model: "heron-7b-q4-k-m", label: FitLabelFits, unavailable: null },
+      { model: "heron-7b-q8", label: FitLabelWillNotFit, unavailable: null },
+    );
+    daemon.instances = [fakeInstance({ id: "i-a", state: "ready" })];
+    act(() => daemon.publish(TopicFleetInstance, daemon.instances[0]));
+    await waitFor(() => expect(held).toBeGreaterThan(0));
+
+    // The first pick and its fit line stay: nothing moves while the labels are read.
+    expect(within(model).getByText(/^Heron 7B Q8_0/, { selector: "p" })).toBeInTheDocument();
+    expect(within(model).getByRole("button", { name: /^Download Heron 7B Q8_0/ })).toBeInTheDocument();
+
+    // The list comes back: the first pick follows the new labels.
+    release();
+    hold = null;
+    expect(await within(model).findByText(/^Heron 7B Q4_K_M/, { selector: "p" })).toBeInTheDocument();
+  });
 });

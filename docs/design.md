@@ -191,7 +191,7 @@ run\ca.pem, run\ca.key            the certificate authority of Spork and its key
 run\workbench.pem, run\workbench.key   the certificate of the workbench on the network and its key (readable by the user only)
 run\instances\<id>\    files of one engine start: its key files (owner only), a rendered config
 state\*.json           fleet, the saved launch settings of each model (model-settings.json, readable by the user only), the facts that the owner sets for the model list of the gateway (model-facts.json, readable by the user only), installations, jobs, doctor journal, integrations journal (integrations-journal.json: one entry for each applied change, with the SHA-256 of what Spork wrote; no key value), API keys as salted hashes (keys.json, readable by the user only) and their last use (keys-used.json), notifications (notifications.json, readable by the user only: at most 200 notifications, and the key of each dismissed one for 30 days)
-state\setup.json       the choices of the first-run setup: the steps skipped, the invite dismissed, the first reply, finished (setup.json, readable by the user only: at most six step names and the save time; a file that cannot be read counts as no choice)
+state\setup.json       the choices of the first-run setup: the steps skipped, the invite dismissed, the first reply, finished (setup.json, readable by the user only: at most six step names and the save time; a change is refused while the file cannot be read)
 <file>.spork-backup-<UTC time>   a copy beside a settings file of another program, made before Spork changes that file on an applied integration (owner only); Undo puts it back and removes it
 recipes\*.toml         launch settings per model
 engines\<engine>\<version>\   managed engine installs
@@ -218,11 +218,15 @@ The daemon tries a read of the state file of the fleet again for about one secon
 another program holds the file. If it still cannot read the file, it does not treat the
 fleet as empty, and it does not start (`state_unreadable`).
 
-The prep state and the engine records never write over a file that they could not read. They use
-`store.File`, which refuses a save until a read succeeds, and it tries the read again at the next
-use. While either file is not read, a change of it answers 503 `state_unreadable`. A probe of an
-engine copy stays in memory until the records can be read. A damaged file is moved aside as
-`<stem>.unreadable-<UTC time><ext>`. Other stores do not follow this rule yet.
+The prep state, the engine records, the saved launch settings, the facts and the setup choices never
+write over a file that they could not read. They use `store.File`, which refuses a save until a read
+succeeds, and it tries the read again at the next use. While one of these files is not read, a change
+of it answers 503 `state_unreadable`. A load of a model is refused while the saved launch settings of
+the model cannot be read, before anything stops. The facts do not block a load, because a start reads
+none of them. A probe of an engine copy stays in memory until the records can be read. The sessions
+stay in memory and join the file when it can be read. A damaged file is moved aside as
+`<stem>.unreadable-<UTC time><ext>`, except the sessions and the setup choices, which are replaced.
+Other stores do not follow this rule yet.
 
 The key file of a ready engine follows the same rule. While it exists and cannot be read, the engine keeps running, its instance has the state `starting`, and the fleet tries the file again every 2 seconds. The key check of a gateway request reads the API key file once and does not wait.
 
@@ -1252,6 +1256,7 @@ edit old rows; supersede them.
 | D114 | 2026-12-22 | Adds to D110. A file that was not read is unknown, and no store writes over it. The daemon starts without it: a store refuses a change, or keeps new entries in memory and joins them later. This decision adds no other file that stops a start; the state file of the fleet still does. Rejected: a refused start for every store, and a save under a new name. | A held file is a passing state. A usage file must not keep a person out of a model. |
 | D115 | 2026-12-22 | Adds to D101. A load on demand finds its engine copy and checks the architecture before the gateway waits for the replies of the loaded model. Only the copy that the start takes can refuse the load; the copy that the model list assumes cannot. The start checks again. | A drain holds new requests back from the loaded model for up to 30 seconds, and a refusal after it disturbs replies for nothing. A search for a copy can take seconds, so the gateway reads the place again after it. |
 | D116 | 2026-12-22 | Adds to D98. Spork writes a gateway key into a settings file only after it proved that a file in that folder can be owner only. Without the proof, Apply is refused before the key exists. No confirmation goes around it. | A key in a file that other accounts can read is no secret. A list of file systems gets old, and a new file shows what the volume does. `spork launch` needs no key in a file. |
+| D117 | 2026-12-22 | Adds to D114. A load is refused while the saved launch settings of its model cannot be read, before anything stops. Rejected: a load with the defaults and a warning in the log. | A load with other settings than the saved ones changes what a person configured, and nothing on the screen says so. |
 | D118 | 2026-12-22 | Changes D101. A copy counts as readable only when one program file holds every anchor, each as a text of its own. A name in any file still counts as known. The anchors of llama.cpp do not occur in the tokenizer or chat-template sources of b13595 that were read. | Anchors that are spread over files, or that are the ends of other texts, do not prove that the table is there. If a release moved the table, every real name would read as absent. |
 | D119 | 2026-12-22 | Adds to D115. The pin of the loaded model is checked first in the preparation of a load on demand, before the search for an engine copy and before the gateway waits for replies. The swap checks it again. A model that drains is loaded, so a key of the scope `inference` gets `model_busy` for it, not `key_scope`. | Each request for another model held new requests back from a pinned model for up to 30 seconds, and then failed. The pin needs no search, and no engine copy changes its answer. |
 | D120 | 2026-12-22 | Adds to D39, D110 and D113. A key file of a ready engine that exists and cannot be read stops nothing and removes nothing. The instance waits in the state `starting`, the state file keeps it as `ready`, and Spork tries the file every 2 seconds with no limit. When the file reads, the take-over runs again from its first check. A missing key file is still a lost engine. The key check of a gateway request makes one try and does not wait. Rejected: a refused start, and the code `left_running`. | A held file is a passing state, and a model load is expensive. The fleet knows this engine, so one file must not keep the workbench closed. A wait under the lock of the key check delays every request. |

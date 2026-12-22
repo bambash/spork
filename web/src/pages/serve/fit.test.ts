@@ -10,6 +10,7 @@ import { FakeDaemon } from "../../test/fakeDaemon";
 import {
   basisWord,
   basisWords,
+  isKnownLimit,
   labelsOf,
   labelWord,
   labelWords,
@@ -109,6 +110,8 @@ describe("the words of a code", () => {
     expect(stepSentence(t, "mystery_step", null)).toBe(t("serve.fit.unknown.line"));
     expect(limitSentence(t, "gpu_memory", "pass")).toBe(t("serve.fit.unknown.line"));
     expect(limitSentence(t, "mystery_limit", "over")).toBe(t("serve.fit.unknown.line"));
+    expect(isKnownLimit("gpu_memory")).toBe(true);
+    expect(isKnownLimit("mystery_limit")).toBe(false);
     expect(basisWord(t, "mystery_basis")).toBeNull();
     expect(planWord(t, "mystery_plan")).toBe(t("serve.fit.unknown.line"));
     for (const text of [
