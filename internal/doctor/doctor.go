@@ -284,6 +284,7 @@ func Registry(deps Deps) []Check {
 		homeWritable(deps.Layout),
 		homeAccess(deps.Layout, config.CheckHomeAccess, config.NewHomePrivacy(deps.Layout)),
 		fleetState(deps.Layout),
+		storesReadable(deps.Layout),
 		portsFree(deps.Config, deps.DaemonPorts),
 	)
 }

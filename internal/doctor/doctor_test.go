@@ -36,7 +36,7 @@ func TestRegistryOnLinux(t *testing.T) {
 		ids = append(ids, c.ID)
 	}
 	want := []string{"machine.identity", "driver.version", "memory.share", "memory.headroom",
-		"storage.space", "env.hf", "home-writable", "home-access", "fleet-state", "ports-free"}
+		"storage.space", "env.hf", "home-writable", "home-access", "fleet-state", "stores-readable", "ports-free"}
 	if !slices.Equal(ids, want) {
 		t.Errorf("the checks on Linux are %v, want %v", ids, want)
 	}
@@ -353,6 +353,7 @@ func TestRegistryHasTheBuiltInChecks(t *testing.T) {
 		{"home-writable", GroupSpork},
 		{"home-access", GroupSpork},
 		{"fleet-state", GroupSpork},
+		{"stores-readable", GroupSpork},
 		{"ports-free", GroupSpork},
 	}
 	checks := Registry(testDeps(t))

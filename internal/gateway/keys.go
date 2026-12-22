@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -111,11 +112,10 @@ type KeysOptions struct {
 // revokes counts at the next request of the daemon. Only the daemon writes
 // keys-used.json. Keys is safe for concurrent use.
 type Keys struct {
-	path     string
-	usedPath string
-	now      func() time.Time
-	rand     io.Reader
-	log      *slog.Logger
+	path string
+	now  func() time.Time
+	rand io.Reader
+	log  *slog.Logger
 
 	// readOnce reads keys.json with one try. Check uses it, because Check
 	// holds mu for each request. readWait reads it with the waits of the
@@ -129,21 +129,27 @@ type Keys struct {
 	modTime time.Time
 	size    int64
 	keys    []storedKey
-	// used holds the last use of each key. It is read once, at its first
-	// use.
+	// used holds the last use of each key. The file joins it once it can be
+	// read (loadUsed), and a use is kept in memory until then.
 	used map[string]time.Time
+	// usedFile is the file of the last uses. It is replaced when it is damaged,
+	// and it is never written while it cannot be read.
+	usedFile *store.File
+	// usedWarned says that the log has the warning of a file that cannot be
+	// read, so the warning comes once for each time that the file is not read.
+	usedWarned bool
 }
 
 // NewKeys opens the key store in a folder. It reads nothing yet.
 func NewKeys(opts KeysOptions) *Keys {
 	k := &Keys{
 		path:     filepath.Join(opts.Dir, keysFileName),
-		usedPath: filepath.Join(opts.Dir, usedFileName),
 		now:      opts.Now,
 		rand:     opts.Rand,
 		log:      opts.Logger,
 		readOnce: store.ReadJSONOnce,
 		readWait: store.ReadJSON,
+		used:     map[string]time.Time{},
 	}
 	if k.now == nil {
 		k.now = time.Now
@@ -154,6 +160,8 @@ func NewKeys(opts KeysOptions) *Keys {
 	if k.log == nil {
 		k.log = slog.Default()
 	}
+	k.usedFile = store.NewFile(filepath.Join(opts.Dir, usedFileName),
+		store.FileOptions{Damaged: store.ReplaceDamaged, Now: k.now})
 	return k
 }
 
@@ -335,24 +343,53 @@ func (k *Keys) save(keys []storedKey) error {
 	return nil
 }
 
-// loadUsed reads keys-used.json once. A file that cannot be read gives no
-// last use. mu is held.
+// loadUsed joins keys-used.json into the last uses in memory, once the file can
+// be read. It makes one try, and it does not wait for a file that another
+// program holds: the key check holds mu, so a wait here would hold every
+// request. Each key keeps the later of its two times. A file that cannot be
+// read leaves the memory as it is, and the next call tries again. mu is held.
 func (k *Keys) loadUsed() {
-	if k.used != nil {
+	if k.usedFile.Unread() == nil {
 		return
 	}
-	used := map[string]time.Time{}
-	if err := store.ReadJSON(k.usedPath, &used); err != nil {
-		if !errors.Is(err, fs.ErrNotExist) {
-			k.log.Warn("the last use of the API keys could not be read", "error", err)
+	settled, err := k.usedFile.Retry(k.joinUsed)
+	if !settled {
+		var unread *store.NotReadError
+		if errors.As(err, &unread) && !k.usedWarned {
+			k.usedWarned = true
+			k.log.Warn("the last use of the API keys cannot be read, so Spork changes nothing in the file until it can",
+				"file", k.usedFile.Name(), "error", unread.Err.Error())
 		}
-		used = map[string]time.Time{}
+		return
 	}
-	k.used = used
+	k.usedWarned = false
+	var damaged *store.DamagedError
+	if errors.As(err, &damaged) {
+		k.log.Warn("the last use of the API keys is damaged, so the next save replaces it",
+			"file", k.usedFile.Name(), "error", damaged.Err.Error())
+	}
+}
+
+// joinUsed adds the last uses of the file to the memory: each key keeps the
+// later of its two times. It runs under the lock of the file, and the caller
+// holds mu. A file that does not decode returns its error.
+func (k *Keys) joinUsed(data []byte) error {
+	var used map[string]time.Time
+	if err := json.Unmarshal(data, &used); err != nil {
+		return fmt.Errorf("read the last use of the API keys: %w", err)
+	}
+	for id, at := range used {
+		if old, ok := k.used[id]; !ok || at.After(old) {
+			k.used[id] = at
+		}
+	}
+	return nil
 }
 
 // touch notes the use of a key, and writes it at most once a minute for
-// each key. It keeps only the IDs of keys that exist. mu is held.
+// each key. It keeps only the IDs of keys that exist. A file that cannot be
+// read is not written: the use stays in memory and joins the file later. mu is
+// held.
 func (k *Keys) touch(id string) {
 	k.loadUsed()
 	now := k.now().UTC()
@@ -367,7 +404,9 @@ func (k *Keys) touch(id string) {
 		}
 	}
 	k.used = kept
-	if err := store.WriteJSON(k.usedPath, kept, 0o600); err != nil {
+	err := k.usedFile.Save(func(path string) error { return store.WriteJSON(path, kept, 0o600) })
+	var unread *store.NotReadError
+	if err != nil && !errors.As(err, &unread) {
 		k.log.Warn("the last use of an API key could not be saved", "key", id, "error", err)
 	}
 }

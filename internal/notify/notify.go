@@ -14,7 +14,8 @@
 // read. It holds at most MaxNotifications notifications and maxFileBytes
 // bytes. A parameter is a name, never a path, a secret or a prompt: each
 // kind takes a fixed set of parameters, and Raise refuses any other. A file
-// that cannot be read starts the list empty.
+// that cannot be read keeps the changes in memory. They join the file when a
+// read succeeds, and the file is written then. A damaged file is moved aside.
 package notify
 
 import (
@@ -26,9 +27,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"log/slog"
-	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -234,12 +233,22 @@ type Options struct {
 
 // Center keeps the notifications. It is safe for use by several
 // goroutines.
+//
+// Two locks guard it. writeMu serializes the changes: a change holds it for
+// its read of the file, its change of the list, and its write. mu guards the
+// list and is held for memory only, never while the file is read or written.
+// The order is writeMu, then the lock of the file, then mu, which the read
+// takes inside the decode function. A reader takes mu only, so a list never
+// waits for a write. A List that settles the file writes the merged list
+// itself, so a List can write, but it never waits for a change.
 type Center struct {
-	path   string
+	file   *store.File
 	events events.Publisher
 	now    func() time.Time
 	rand   io.Reader
 	log    *slog.Logger
+
+	writeMu sync.Mutex
 
 	mu sync.Mutex
 	// items are the notifications, the oldest first.
@@ -247,16 +256,67 @@ type Center struct {
 	// dismissed holds the key of each dismissed notification with the time
 	// of the dismissal.
 	dismissed map[string]time.Time
+
+	// The resolves that were made while the file was not read, for the join.
+	// The join drops the file's notices and dismissals that they name. A notice
+	// raised after the resolve is in memory, and it stays. Each set holds a
+	// name once, so a repeated resolve adds nothing. Past the bounds, a new name
+	// is not kept and heldFull is set: the file's content stays. A notice that
+	// such a resolve withdrew may then show again after the read. A dismissal
+	// in the file that such a resolve should have dropped also stays, so it
+	// still hides a notice of that key for the rest of its period.
+	heldKeys     map[string]struct{}
+	heldPrefixes map[string]struct{}
+	heldPreds    []func(key string) bool
+	heldFull     bool
 }
 
+// heldKind says what a resolve names: one key, a prefix, or a predicate of a
+// source.
+type heldKind int
+
+const (
+	heldKey heldKind = iota
+	heldPrefix
+	heldPredicate
+)
+
+// heldName is a resolve, as the join needs it. match is set for a predicate.
+type heldName struct {
+	kind  heldKind
+	name  string
+	match func(key string) bool
+}
+
+const (
+	// maxHeldNames is the most distinct keys and prefixes that a file that was
+	// not read keeps for its join.
+	maxHeldNames = maxDismissed
+	// maxHeldPredicates is the most predicates of the sources that a file that
+	// was not read keeps for its join.
+	maxHeldPredicates = 100
+)
+
 // Open reads the file at opts.Path. A missing file gives an empty list. A
-// file that cannot be read, is larger than maxFileBytes, is not JSON or has
-// another version is logged, the list starts empty, and the next change
-// replaces the file. A record that does not fit its kind, or repeats an ID
-// or a key, is dropped, and the log gives the number.
+// damaged file is moved aside, and the list starts empty. A file that cannot
+// be read keeps the list in memory until a later read succeeds, and nothing
+// is written before that. A record that does not fit its kind, or repeats an
+// ID or a key, is dropped, and the log gives the number.
 func Open(opts Options) *Center {
+	now := opts.Now
+	if now == nil {
+		now = time.Now
+	}
+	file := store.NewFile(opts.Path, store.FileOptions{Damaged: store.MoveDamagedAside, MaxBytes: maxFileBytes, Now: now})
+	opts.Now = now
+	return openWith(file, opts)
+}
+
+// openWith reads the file once. Open calls it with the file of the list, and a
+// test calls it with a file that fails its read.
+func openWith(file *store.File, opts Options) *Center {
 	c := &Center{
-		path:      opts.Path,
+		file:      file,
 		events:    opts.Events,
 		now:       opts.Now,
 		rand:      opts.Rand,
@@ -272,41 +332,198 @@ func Open(opts Options) *Center {
 	if c.log == nil {
 		c.log = slog.Default()
 	}
-	var f fileForm
-	if err := readFile(c.path, &f); err != nil {
-		if !errors.Is(err, fs.ErrNotExist) {
-			c.log.Warn("the notifications cannot be read, so Spork starts with none; the next change replaces the file",
-				"file", c.path, "error", err.Error())
-		}
-		return c
+	err := file.Read(c.adopt)
+	logRead(c.log, file, err, false)
+	return c
+}
+
+// adopt joins the content of the file with the list. It runs under the lock
+// of the file, so the list holds the content before the file counts as read.
+// A file that does not decode returns its error, and the list is not changed.
+func (c *Center) adopt(data []byte) error {
+	f, err := decodeFile(data)
+	if err != nil {
+		return err
 	}
+	c.mu.Lock()
+	dropped := c.joinLocked(f)
+	c.mu.Unlock()
+	if dropped > 0 {
+		c.log.Warn("the notifications hold entries that Spork does not use", "file", c.file.Name(), "dropped", dropped)
+	}
+	return nil
+}
+
+// decodeFile decodes the file. A file that is not JSON, or has another
+// version, is an error, and its content is not returned.
+func decodeFile(data []byte) (fileForm, error) {
+	var f fileForm
+	if err := json.Unmarshal(data, &f); err != nil {
+		return fileForm{}, fmt.Errorf("read the notifications: %w", err)
+	}
+	if f.Version != fileVersion {
+		return fileForm{}, fmt.Errorf("read the notifications: the file has the version %d, and this Spork reads the version %d",
+			f.Version, fileVersion)
+	}
+	return f, nil
+}
+
+// joinLocked joins what the file holds with the list. A key that a resolve named
+// while the file was not read leaves the file's content. A dismissed key joins
+// with the later of its two times. A notification of the file joins unless its
+// ID or its key is in the list, or its key was dismissed at or after the time
+// that the notification was made. A notification in the list that was made
+// less than DismissedFor after the file dismissed its key leaves: the owner
+// dismissed the fact before the notice was made. It returns how many records of
+// the file are not used. The caller holds mu.
+func (c *Center) joinLocked(f fileForm) int {
+	items, dropped := validRecords(f.Notifications)
+	now := c.now()
+	for key, at := range f.Dismissed {
+		if key == "" || len(key) > MaxKeyBytes || c.heldMatchLocked(key) {
+			continue
+		}
+		// A time after now would keep the key away for longer than
+		// DismissedFor, so it counts from now.
+		if at.After(now) {
+			at = now
+		}
+		if old, ok := c.dismissed[key]; !ok || at.After(old) {
+			c.dismissed[key] = at
+		}
+	}
+	for _, r := range items {
+		if c.heldMatchLocked(r.Key) || c.indexOfID(r.ID) >= 0 || c.indexOfKey(r.Key) >= 0 {
+			continue
+		}
+		if at, ok := c.dismissed[r.Key]; ok && !r.Created.After(at) {
+			continue
+		}
+		c.items = append(c.items, r)
+	}
+	c.items = slices.DeleteFunc(c.items, func(r record) bool {
+		at, ok := c.dismissed[r.Key]
+		return ok && !r.Created.Before(at) && r.Created.Sub(at) < DismissedFor
+	})
+	c.clearHeldLocked()
+	slices.SortStableFunc(c.items, func(a, b record) int { return a.Created.Compare(b.Created) })
+	c.trimLocked()
+	return dropped
+}
+
+// heldMatchLocked reports whether a resolve made while the file was not read
+// names the key. The caller holds mu.
+func (c *Center) heldMatchLocked(key string) bool {
+	if _, ok := c.heldKeys[key]; ok {
+		return true
+	}
+	for prefix := range c.heldPrefixes {
+		if strings.HasPrefix(key, prefix) {
+			return true
+		}
+	}
+	for _, match := range c.heldPreds {
+		if match(key) {
+			return true
+		}
+	}
+	return false
+}
+
+// holdLocked keeps a resolve made while the file was not read, for the join. A
+// name that is kept already adds nothing. Past a bound, the name is not kept
+// and heldFull is set, with one warning for the hold. The caller holds mu.
+func (c *Center) holdLocked(h heldName) {
+	if c.heldFull {
+		return
+	}
+	switch h.kind {
+	case heldKey:
+		if _, ok := c.heldKeys[h.name]; ok {
+			return
+		}
+		if len(c.heldKeys)+len(c.heldPrefixes) >= maxHeldNames {
+			c.fullLocked()
+			return
+		}
+		if c.heldKeys == nil {
+			c.heldKeys = map[string]struct{}{}
+		}
+		c.heldKeys[h.name] = struct{}{}
+	case heldPrefix:
+		if _, ok := c.heldPrefixes[h.name]; ok {
+			return
+		}
+		if len(c.heldKeys)+len(c.heldPrefixes) >= maxHeldNames {
+			c.fullLocked()
+			return
+		}
+		if c.heldPrefixes == nil {
+			c.heldPrefixes = map[string]struct{}{}
+		}
+		c.heldPrefixes[h.name] = struct{}{}
+	case heldPredicate:
+		if len(c.heldPreds) >= maxHeldPredicates {
+			c.fullLocked()
+			return
+		}
+		c.heldPreds = append(c.heldPreds, h.match)
+	}
+}
+
+// fullLocked sets heldFull and writes the one warning of a hold. It holds no
+// key text: the count is the only detail. The caller holds mu.
+func (c *Center) fullLocked() {
+	if c.heldFull {
+		return
+	}
+	c.heldFull = true
+	c.log.Warn("the resolves of a notification file that cannot be read outgrew their bound; a withdrawn notice may show again after the read",
+		"file", c.file.Name(), "held", len(c.heldKeys)+len(c.heldPrefixes)+len(c.heldPreds))
+}
+
+// clearHeldLocked forgets the resolves that were kept for the join. The caller
+// holds mu.
+func (c *Center) clearHeldLocked() {
+	c.heldKeys, c.heldPrefixes, c.heldPreds, c.heldFull = nil, nil, nil, false
+}
+
+// validRecords keeps the records that fit their kind and repeat neither an
+// ID nor a key. It returns them and how many it dropped.
+func validRecords(list []record) ([]record, int) {
 	ids, keys := map[string]bool{}, map[string]bool{}
+	var out []record
 	dropped := 0
-	for _, r := range f.Notifications {
+	for _, r := range list {
 		if r.ID == "" || ids[r.ID] || keys[r.Key] || check(Notice{Kind: r.Kind, Key: r.Key, Params: r.Params}) != nil {
 			dropped++
 			continue
 		}
 		ids[r.ID], keys[r.Key] = true, true
-		c.items = append(c.items, r)
+		out = append(out, r)
 	}
-	slices.SortStableFunc(c.items, func(a, b record) int { return a.Created.Compare(b.Created) })
-	now := c.now()
-	for key, at := range f.Dismissed {
-		if key != "" && len(key) <= MaxKeyBytes {
-			// A time after now would keep the key away for longer than
-			// DismissedFor, so it counts from now.
-			if at.After(now) {
-				at = now
-			}
-			c.dismissed[key] = at
-		}
+	return out, dropped
+}
+
+// settleLocked tries to read the file again while it is not read. When the
+// read settles, the list is written with what the file held. It returns at
+// once when the file is read, and when the last try was less than a second
+// ago. The caller holds writeMu.
+func (c *Center) settleLocked(ctx context.Context) {
+	if c.file.Unread() == nil {
+		return
 	}
-	c.trimLocked()
-	if dropped > 0 {
-		c.log.Warn("the notifications hold entries that Spork does not use", "file", c.path, "dropped", dropped)
+	settled, err := c.file.Retry(c.adopt)
+	if !settled {
+		return
 	}
-	return c
+	// The join has run inside the read when the file had content. A missing or
+	// damaged file has nothing to drop, so the kept resolves end here.
+	c.mu.Lock()
+	c.clearHeldLocked()
+	c.mu.Unlock()
+	logRead(c.log, c.file, err, true)
+	c.saveLocked(ctx)
 }
 
 // Raise adds a notification for the notice and sends its event. It returns
@@ -319,31 +536,44 @@ func (c *Center) Raise(ctx context.Context, n Notice) (apitypes.NotificationEntr
 	if err := check(n); err != nil {
 		return apitypes.NotificationEntry{}, false, err
 	}
+	entry, added, id, err := c.raise(ctx, n)
+	if err != nil || added == nil {
+		return entry, false, err
+	}
+	c.publish(apitypes.NotifyChangeRaised, id, added)
+	return entry, true, nil
+}
+
+// raise makes the change of Raise. It returns the notification, the record
+// that was added (nil when there is none), and the ID.
+func (c *Center) raise(ctx context.Context, n Notice) (apitypes.NotificationEntry, *apitypes.NotificationEntry, string, error) {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	c.settleLocked(ctx)
 	c.mu.Lock()
 	if i := c.indexOfKey(n.Key); i >= 0 {
 		entry := entryOf(c.items[i])
 		c.mu.Unlock()
-		return entry, false, nil
+		return entry, nil, "", nil
 	}
 	now := c.now()
 	if at, ok := c.dismissed[n.Key]; ok && now.Sub(at) < DismissedFor {
 		c.mu.Unlock()
-		return apitypes.NotificationEntry{}, false, nil
+		return apitypes.NotificationEntry{}, nil, "", nil
 	}
 	delete(c.dismissed, n.Key)
 	id, err := c.newIDLocked()
 	if err != nil {
 		c.mu.Unlock()
-		return apitypes.NotificationEntry{}, false, fmt.Errorf("make the ID of a notification: %w", err)
+		return apitypes.NotificationEntry{}, nil, "", fmt.Errorf("make the ID of a notification: %w", err)
 	}
 	r := record{ID: id, Key: n.Key, Kind: n.Kind, Params: cloneParams(n.Params), Created: now.UTC()}
 	c.items = append(c.items, r)
+	c.mu.Unlock()
 	c.saveLocked(ctx)
 	entry := entryOf(r)
-	c.mu.Unlock()
 	published := entryOf(r)
-	c.publish(apitypes.NotifyChangeRaised, id, &published)
-	return entry, true, nil
+	return entry, &published, id, nil
 }
 
 // Resolve removes the notification with the key, because its fact is no
@@ -351,7 +581,7 @@ func (c *Center) Raise(ctx context.Context, n Notice) (apitypes.NotificationEntr
 // failure shows again when it happens again. A key that is neither in the
 // list nor dismissed changes nothing.
 func (c *Center) Resolve(ctx context.Context, key string) {
-	c.resolve(ctx, func(k string) bool { return k == key })
+	c.resolveHeld(ctx, func(k string) bool { return k == key }, heldName{kind: heldKey, name: key})
 }
 
 // ResolvePrefix removes every notification whose key starts with prefix, and
@@ -361,14 +591,37 @@ func (c *Center) ResolvePrefix(ctx context.Context, prefix string) {
 	if prefix == "" {
 		return
 	}
-	c.resolve(ctx, func(k string) bool { return strings.HasPrefix(k, prefix) })
+	c.resolveHeld(ctx, func(k string) bool { return strings.HasPrefix(k, prefix) }, heldName{kind: heldPrefix, name: prefix})
 }
 
-// resolve removes the notifications whose key matches and forgets the
-// dismissed keys that match. It writes the file when either changed, and
-// sends one resolved event for each removed notification.
+// resolve is resolveHeld for a predicate of a source.
 func (c *Center) resolve(ctx context.Context, match func(key string) bool) {
+	c.resolveHeld(ctx, match, heldName{kind: heldPredicate, match: match})
+}
+
+// resolveHeld removes the notifications whose key matches and forgets the
+// dismissed keys that match. While the file is not read, h is kept for the join,
+// so the file's notices and dismissals for it do not come back. It writes the
+// file when either changed, and sends one resolved event for each removed
+// notification.
+func (c *Center) resolveHeld(ctx context.Context, match func(key string) bool, h heldName) {
+	gone, _ := c.resolveLocked(ctx, match, h)
+	for _, id := range gone {
+		c.publish(apitypes.NotifyChangeResolved, id, nil)
+	}
+}
+
+// resolveLocked makes the change of resolve. It returns the IDs that it
+// removed and whether it changed anything.
+func (c *Center) resolveLocked(ctx context.Context, match func(key string) bool, h heldName) ([]string, bool) {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	c.settleLocked(ctx)
+	unread := c.file.Unread() != nil
 	c.mu.Lock()
+	if unread {
+		c.holdLocked(h)
+	}
 	var gone []string
 	kept := make([]record, 0, len(c.items))
 	for _, r := range c.items {
@@ -385,19 +638,27 @@ func (c *Center) resolve(ctx context.Context, match func(key string) bool) {
 			forgot = true
 		}
 	}
-	if len(gone) > 0 || forgot {
+	changed := len(gone) > 0 || forgot
+	if changed {
 		c.items = kept
-		c.saveLocked(ctx)
 	}
 	c.mu.Unlock()
-	for _, id := range gone {
-		c.publish(apitypes.NotifyChangeResolved, id, nil)
+	if changed {
+		c.saveLocked(ctx)
 	}
+	return gone, changed
 }
 
 // List returns the notifications, the newest first, with the number of
-// unread ones.
+// unread ones. When no change is in progress, it tries to read a file that is
+// not read. A read that settles writes the merged list, so List can write the
+// file. It never waits: when a change holds the lock, List shows the list in
+// memory.
 func (c *Center) List(ctx context.Context) apitypes.NotificationList {
+	if c.writeMu.TryLock() {
+		c.settleLocked(ctx)
+		c.writeMu.Unlock()
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.listLocked()
@@ -406,27 +667,53 @@ func (c *Center) List(ctx context.Context) apitypes.NotificationList {
 // MarkRead marks the notification with the ID as read and returns the
 // list. An ID that names no notification is ErrNotFound.
 func (c *Center) MarkRead(ctx context.Context, id string) (apitypes.NotificationList, error) {
-	c.mu.Lock()
-	i := c.indexOfID(id)
-	if i < 0 {
-		c.mu.Unlock()
-		return apitypes.NotificationList{}, ErrNotFound
+	list, changed, err := c.markRead(ctx, id)
+	if err != nil {
+		return apitypes.NotificationList{}, err
 	}
-	changed := !c.items[i].Read
-	if changed {
-		c.items[i].Read = true
-		c.saveLocked(ctx)
-	}
-	list := c.listLocked()
-	c.mu.Unlock()
 	if changed {
 		c.publish(apitypes.NotifyChangeRead, id, nil)
 	}
 	return list, nil
 }
 
+// markRead makes the change of MarkRead.
+func (c *Center) markRead(ctx context.Context, id string) (apitypes.NotificationList, bool, error) {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	c.settleLocked(ctx)
+	c.mu.Lock()
+	i := c.indexOfID(id)
+	if i < 0 {
+		c.mu.Unlock()
+		return apitypes.NotificationList{}, false, ErrNotFound
+	}
+	changed := !c.items[i].Read
+	if changed {
+		c.items[i].Read = true
+	}
+	list := c.listLocked()
+	c.mu.Unlock()
+	if changed {
+		c.saveLocked(ctx)
+	}
+	return list, changed, nil
+}
+
 // MarkAllRead marks every notification as read and returns the list.
 func (c *Center) MarkAllRead(ctx context.Context) (apitypes.NotificationList, error) {
+	list, changed := c.markAllRead(ctx)
+	if changed {
+		c.publish(apitypes.NotifyChangeRead, "", nil)
+	}
+	return list, nil
+}
+
+// markAllRead makes the change of MarkAllRead.
+func (c *Center) markAllRead(ctx context.Context) (apitypes.NotificationList, bool) {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	c.settleLocked(ctx)
 	c.mu.Lock()
 	changed := false
 	for i := range c.items {
@@ -435,21 +722,31 @@ func (c *Center) MarkAllRead(ctx context.Context) (apitypes.NotificationList, er
 			changed = true
 		}
 	}
-	if changed {
-		c.saveLocked(ctx)
-	}
 	list := c.listLocked()
 	c.mu.Unlock()
 	if changed {
-		c.publish(apitypes.NotifyChangeRead, "", nil)
+		c.saveLocked(ctx)
 	}
-	return list, nil
+	return list, changed
 }
 
 // Dismiss removes the notification with the ID, remembers its key for
 // DismissedFor, and returns the list. An ID that names no notification is
 // ErrNotFound.
 func (c *Center) Dismiss(ctx context.Context, id string) (apitypes.NotificationList, error) {
+	list, err := c.dismiss(ctx, id)
+	if err != nil {
+		return apitypes.NotificationList{}, err
+	}
+	c.publish(apitypes.NotifyChangeDismissed, id, nil)
+	return list, nil
+}
+
+// dismiss makes the change of Dismiss.
+func (c *Center) dismiss(ctx context.Context, id string) (apitypes.NotificationList, error) {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	c.settleLocked(ctx)
 	c.mu.Lock()
 	i := c.indexOfID(id)
 	if i < 0 {
@@ -458,16 +755,27 @@ func (c *Center) Dismiss(ctx context.Context, id string) (apitypes.NotificationL
 	}
 	c.dismissed[c.items[i].Key] = c.now().UTC()
 	c.items = slices.Delete(c.items, i, i+1)
-	c.saveLocked(ctx)
 	list := c.listLocked()
 	c.mu.Unlock()
-	c.publish(apitypes.NotifyChangeDismissed, id, nil)
+	c.saveLocked(ctx)
 	return list, nil
 }
 
 // DismissAll removes every notification, remembers their keys for
 // DismissedFor, and returns the empty list.
 func (c *Center) DismissAll(ctx context.Context) (apitypes.NotificationList, error) {
+	list, changed := c.dismissAll(ctx)
+	if changed {
+		c.publish(apitypes.NotifyChangeDismissed, "", nil)
+	}
+	return list, nil
+}
+
+// dismissAll makes the change of DismissAll.
+func (c *Center) dismissAll(ctx context.Context) (apitypes.NotificationList, bool) {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	c.settleLocked(ctx)
 	c.mu.Lock()
 	changed := len(c.items) > 0
 	now := c.now().UTC()
@@ -475,15 +783,12 @@ func (c *Center) DismissAll(ctx context.Context) (apitypes.NotificationList, err
 		c.dismissed[r.Key] = now
 	}
 	c.items = nil
-	if changed {
-		c.saveLocked(ctx)
-	}
 	list := c.listLocked()
 	c.mu.Unlock()
 	if changed {
-		c.publish(apitypes.NotifyChangeDismissed, "", nil)
+		c.saveLocked(ctx)
 	}
-	return list, nil
+	return list, changed
 }
 
 // listLocked returns the list, the newest first. The caller holds c.mu.
@@ -499,12 +804,14 @@ func (c *Center) listLocked() apitypes.NotificationList {
 	return out
 }
 
-// indexOfID returns the index of the notification with the ID, or -1.
+// indexOfID returns the index of the notification with the ID, or -1. The
+// caller holds c.mu.
 func (c *Center) indexOfID(id string) int {
 	return slices.IndexFunc(c.items, func(r record) bool { return r.ID == id })
 }
 
-// indexOfKey returns the index of the notification with the key, or -1.
+// indexOfKey returns the index of the notification with the key, or -1. The
+// caller holds c.mu.
 func (c *Center) indexOfKey(key string) int {
 	return slices.IndexFunc(c.items, func(r record) bool { return r.Key == key })
 }
@@ -567,12 +874,14 @@ func oldestKey(dismissed map[string]time.Time) string {
 	return oldest
 }
 
-// saveLocked applies the bounds and writes the file. While the file would
-// be larger than maxFileBytes, notifications leave as evictLocked chooses,
-// then dismissed keys, the oldest first. A write that fails is logged: the
-// list in memory stays, and the next change writes it again. The caller
-// holds c.mu.
+// saveLocked applies the bounds and writes the file. While the file would be
+// larger than maxFileBytes, notifications leave as evictLocked chooses, then
+// dismissed keys, the oldest first. A file that is not read is not written:
+// the list stays in memory, and it joins the file when a read succeeds. A
+// write that fails is logged: the list in memory stays, and the next change
+// writes it again. The caller holds writeMu, and not mu.
 func (c *Center) saveLocked(ctx context.Context) {
+	c.mu.Lock()
 	c.trimLocked()
 	data, err := c.encodeLocked()
 	for err == nil && len(data) > maxFileBytes && (len(c.items) > 0 || len(c.dismissed) > 0) {
@@ -583,17 +892,25 @@ func (c *Center) saveLocked(ctx context.Context) {
 		}
 		data, err = c.encodeLocked()
 	}
+	c.mu.Unlock()
 	if err == nil {
-		err = store.WriteFileAtomic(c.path, data, 0o600)
+		err = c.file.Save(func(path string) error { return store.WriteFileAtomic(path, data, 0o600) })
 	}
-	if err != nil {
-		c.log.WarnContext(ctx, "the notifications were not saved; Spork keeps them until the next change",
-			"file", c.path, "error", err.Error())
+	if err == nil {
+		return
 	}
+	var unread *store.NotReadError
+	if errors.As(err, &unread) {
+		// The warning came at the read. Nothing is lost: the list is in memory.
+		return
+	}
+	c.log.WarnContext(ctx, "the notifications were not saved; Spork keeps them until the next change",
+		"file", c.file.Name(), "error", err.Error())
 }
 
 // encodeLocked returns the file for the list, as store.WriteJSON writes a
-// file: indented, with a final newline, and with no HTML escapes.
+// file: indented, with a final newline, and with no HTML escapes. The caller
+// holds mu.
 func (c *Center) encodeLocked() ([]byte, error) {
 	items := c.items
 	if items == nil {
@@ -609,7 +926,7 @@ func (c *Center) encodeLocked() ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// publish sends the event of a change. The caller does not hold c.mu.
+// publish sends the event of a change. The caller does not hold a lock.
 // Events of two callers for the same key can arrive in either order, so a
 // reader of the stream reads the list again when it connects.
 func (c *Center) publish(change, id string, entry *apitypes.NotificationEntry) {
@@ -645,28 +962,21 @@ func cloneParams(params map[string]string) map[string]string {
 	return out
 }
 
-// readFile reads the file into f. A file larger than maxFileBytes or with
-// another version is an error. A missing file gives an error that
-// satisfies errors.Is(err, fs.ErrNotExist).
-func readFile(path string, f *fileForm) error {
-	file, err := os.Open(path)
-	if err != nil {
-		return err
+// logRead writes the line of a read of the file: a warning when the file was
+// not read or was damaged, and an information line when a later read
+// succeeded. A read that found no file, and a first read that succeeded, write
+// nothing.
+func logRead(log *slog.Logger, file *store.File, err error, again bool) {
+	var unread *store.NotReadError
+	var damaged *store.DamagedError
+	switch {
+	case errors.As(err, &unread):
+		log.Warn("the notification file cannot be read, so Spork changes nothing in the file until it can",
+			"file", file.Name(), "error", unread.Err.Error())
+	case errors.As(err, &damaged):
+		log.Warn("the notification file is damaged, so it was moved aside and starts empty",
+			"file", file.Name(), "moved_to", damaged.MovedTo, "error", damaged.Err.Error())
+	case err == nil && again:
+		log.Info("the notification file can be read now", "file", file.Name())
 	}
-	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, maxFileBytes+1))
-	if err != nil {
-		return fmt.Errorf("read the notifications: %w", err)
-	}
-	if len(data) > maxFileBytes {
-		return fmt.Errorf("read the notifications: the file is larger than %d bytes", maxFileBytes)
-	}
-	if err := json.Unmarshal(data, f); err != nil {
-		return fmt.Errorf("read the notifications: %w", err)
-	}
-	if f.Version != fileVersion {
-		return fmt.Errorf("read the notifications: the file has the version %d, and this Spork reads the version %d",
-			f.Version, fileVersion)
-	}
-	return nil
 }

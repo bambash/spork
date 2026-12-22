@@ -225,8 +225,12 @@ of it answers 503 `state_unreadable`. A load of a model is refused while the sav
 the model cannot be read, before anything stops. The facts do not block a load, because a start reads
 none of them. A probe of an engine copy stays in memory until the records can be read. The sessions
 stay in memory and join the file when it can be read. A damaged file is moved aside as
-`<stem>.unreadable-<UTC time><ext>`, except the sessions and the setup choices, which are replaced.
-Other stores do not follow this rule yet.
+`<stem>.unreadable-<UTC time><ext>`, except the sessions, the setup choices, the usage days and the
+last-use files, which are replaced.
+The notifications, the usage of each day and the last use of each model and key follow the same
+rule. A held file is read again at the next use, without a wait. A usage day that is not read keeps
+its counts in memory until the file can be read. The Doctor check `stores-readable` reads these files,
+and the usage days too, and names each one that cannot be read.
 
 The key file of a ready engine follows the same rule. While it exists and cannot be read, the engine keeps running, its instance has the state `starting`, and the fleet tries the file again every 2 seconds. The key check of a gateway request reads the API key file once and does not wait.
 
@@ -455,7 +459,7 @@ reads a good state file. See decision D110.
   first. They change no launch setting. The list reads every fact at each request, so a
   saved fact, a saved launch setting, a load, an unload and a scan of the library show
   at the next request (decision D47).
-- The gateway strips the client's credentials and adds the engine's own key.
+- The gateway strips the client's credentials and adds the engine's own key. It passes only the query name `beta` on.
 - The gateway counts the requests in flight of each instance, those of the workbench Chat
   and the bench included. A request that waits for a load is not in the count. The fleet
   snapshot of an instance carries the count as `in_flight`. An event of a new count goes
@@ -1264,4 +1268,5 @@ edit old rows; supersede them.
 | D119 | 2026-12-22 | Adds to D115. The pin of the loaded model is checked first in the preparation of a load on demand, before the search for an engine copy and before the gateway waits for replies. The swap checks it again. A model that drains is loaded, so a key of the scope `inference` gets `model_busy` for it, not `key_scope`. | Each request for another model held new requests back from a pinned model for up to 30 seconds, and then failed. The pin needs no search, and no engine copy changes its answer. |
 | D120 | 2026-12-22 | Adds to D39, D110 and D113. A key file of a ready engine that exists and cannot be read stops nothing and removes nothing. The instance waits in the state `starting`, the state file keeps it as `ready`, and Spork tries the file every 2 seconds with no limit. When the file reads, the take-over runs again from its first check. A missing key file is still a lost engine. The key check of a gateway request makes one try and does not wait. Rejected: a refused start, and the code `left_running`. | A held file is a passing state, and a model load is expensive. The fleet knows this engine, so one file must not keep the workbench closed. A wait under the lock of the key check delays every request. |
 | D121 | 2026-12-22 | Changes D111. One eighth of the budget, 32 MiB, is only for bodies of at most 1 MiB. A body from which no byte arrives for 30 seconds ends with 408. Rejected: a share for each key, and a second budget. | A few large bodies could fill the whole budget, so the reserve keeps a part that they cannot use. While no key exists, there is no key to count. A second budget raises the memory that the gateway can hold. |
+| D123 | 2026-12-22 | The gateway passes a query name to an engine only when it is on a list. The list holds `beta`. Other names are dropped and not refused. | A client can put a key in the address, and an engine can log it. A refusal would break a client that adds a name of its own. |
 | D124 | 2026-12-22 | Adds to D104. A stop with `while=queued` cancels a queued load only while `replaces.unload` is `not_started`. After that it answers 200 with the instance, and the load goes on. A plain stop ends the load at any time. Rejected: a cancel that keeps the old model, and a cancel that is only reported. | The stop of an engine cannot be taken back, so a cancel after it left no model loaded. The fleet decides under the lock that marks the unload, so no request falls between the check and the mark. |

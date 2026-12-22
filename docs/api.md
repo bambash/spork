@@ -47,6 +47,7 @@ The gateway removes your key before it passes a request on, and adds the key of 
 
 - The body is a JSON object, at most 64 MiB. Send `Content-Type: application/json`.
 - The request head has at most 100 header lines.
+- The gateway passes only the query name `beta` to an engine. It drops every other name.
 - A request from a web page is refused: the gateway answers no `OPTIONS` request and refuses a
   foreign `Origin`.
 - The `Host` header must name an address that the gateway holds. On a network address, use the IP
@@ -62,6 +63,8 @@ dots, with single dashes, at most 64 characters.
 - When two models share a served name, use the model ID.
 - A request without a `model` field goes to the one loaded model. With more than one loaded model,
   it gets `invalid_request`.
+- A `model` value longer than 4,096 bytes in the request, with its quotes and escapes, matches no
+  model.
 
 `GET /v1/models` lists the loaded models and every model that loads on demand. Each entry has the
 `id` to send, `object`, `created`, and `owned_by`.
