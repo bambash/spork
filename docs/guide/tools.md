@@ -60,6 +60,8 @@ shows the settings for you to copy by hand. The other places are:
   names another folder.
 - Hermes Agent: `HERMES_HOME` or `HERMES_DATA_DIR_SUFFIX` is set, or `LOCALAPPDATA` names a folder
   other than `%USERPROFILE%\AppData\Local`.
+- Claude Code: the drive of the settings file keeps no access rights, such as a FAT32 or exFAT drive.
+  Use `spork launch claude-code`, which writes no key to a file.
 
 Spork cannot read some forms of a settings file. For these forms, Spork changes nothing and shows the entry to copy by hand:
 

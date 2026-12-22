@@ -176,3 +176,13 @@ func TestUndoAfterAnAccessListChange(t *testing.T) {
 		t.Error("undo left a file that is not owner only")
 	}
 }
+
+// TestVolumeOfTheTemporaryFolder checks that the volume of a folder can be
+// read. It makes no assumption about the file system of the test machine.
+func TestVolumeOfTheTemporaryFolder(t *testing.T) {
+	v, err := systemRights().volume(t.TempDir())
+	mustDo(t, err, "read the volume")
+	if v != rightsKept && v != rightsAbsent {
+		t.Errorf("volume = %d, want kept or absent", v)
+	}
+}

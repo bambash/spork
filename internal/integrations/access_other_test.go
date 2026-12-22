@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
+
+	"github.com/bambash/spork/internal/api/apitypes"
 )
 
 // modeOf returns the permission bits of a file.
@@ -305,6 +307,50 @@ func TestKeyCopyKeepsOwnerOnly(t *testing.T) {
 	}
 	if n := countNotes(res.Notes, rightsClosed); n != 1 {
 		t.Errorf("rights-closed notes = %d, want 1", n)
+	}
+}
+
+// TestVolumeIsNotKnownBeforeAWrite checks that a system without a flag of its
+// volumes reports the rights as unproven, and no error.
+func TestVolumeIsNotKnownBeforeAWrite(t *testing.T) {
+	v, err := systemRights().volume(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v != rightsUnproven {
+		t.Errorf("volume = %d, want unproven", v)
+	}
+}
+
+// TestApplyInAFolderThatRefusesTheCopy checks that a folder that refuses a new
+// file gives the refusal of the proof, and no key. Root writes to any folder,
+// so the test skips for root. The mode of the folder is put back, so that the
+// temporary folder can be removed.
+func TestApplyInAFolderThatRefusesTheCopy(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("the test needs an account that a read-only folder stops; root can write to any folder")
+	}
+	ctx := context.Background()
+	e := newTestEnv(t)
+	e.install(t)
+	writeFile(t, e.settingsPath(), sampleSettings)
+	p, err := e.svc.Preview(ctx, "claude-code")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Dir(e.settingsPath())
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+
+	_, err = e.svc.Apply(ctx, "claude-code", p.Token)
+	want := noProofText + keyRemedy(toolByID(t, "claude-code"))
+	if codeOf(err) != apitypes.CodeIntegrationCannotApply || err.Error() != want {
+		t.Errorf("apply error code %q, want %q with the reason of the proof", codeOf(err), apitypes.CodeIntegrationCannotApply)
+	}
+	if len(e.keys.values) != 0 {
+		t.Errorf("%d keys were created, want none", len(e.keys.values))
 	}
 }
 

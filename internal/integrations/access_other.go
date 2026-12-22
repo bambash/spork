@@ -75,6 +75,9 @@ func systemRights() accessRights {
 			}
 			return both.text(), true
 		},
+		// No flag of a volume says whether it keeps modes. Apply reads the
+		// mode of a new file back before it creates the key.
+		volume: func(string) (volumeRights, error) { return rightsUnproven, nil },
 	}
 }
 

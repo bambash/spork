@@ -29,6 +29,9 @@ type accessRights struct {
 	// common returns the rights that both records give. false says that this
 	// cannot be told.
 	common func(a, b string) (string, bool)
+	// volume says whether the volume of path keeps access rights. The path
+	// must exist. It writes nothing.
+	volume func(path string) (volumeRights, error)
 }
 
 // ownerOnlyRecord is the record of a file that stays owner only. A second
@@ -61,6 +64,19 @@ const rightsNotKnown = "Spork could not check who can open the settings file. Ch
 // The file stays owner only, as the write left it.
 const rightsClosed = "Spork did not put back the old access rights of the settings file. Only your account can open it now."
 
+// closedNote returns note, which says that only the owner can open the file at
+// path, when that is proven. In any other case it returns rightsNotKnown.
+func (s *Service) closedNote(id, path, note string) string {
+	owner, err := s.rights.ownerOnly(path)
+	if err != nil {
+		s.log.Warn("the access rights of an integration file cannot be checked", "integration", id, "path", path, "error", err)
+	}
+	if err != nil || !owner {
+		return rightsNotKnown
+	}
+	return note
+}
+
 // recordRights returns the rights of a file. ok is false when they cannot be
 // read.
 func (s *Service) recordRights(id, path string) (record string, ok bool) {
@@ -73,15 +89,16 @@ func (s *Service) recordRights(id, path string) (record string, ok bool) {
 }
 
 // restoreRights puts rights back on the file that a write made, whose text is
-// content. It returns "", rightsLost or rightsNotKnown. An empty record does
-// nothing.
+// content. It returns "", rightsLost, rightsClosed or rightsNotKnown. An empty
+// record does nothing. A note that says the file is owner only is given only
+// when the file is proven owner only.
 func (s *Service) restoreRights(id, path, record string, content []byte) string {
 	if record == "" {
 		return ""
 	}
 	if record == ownerOnlyRecord {
 		// The write made the file owner only already, so nothing is set.
-		return rightsClosed
+		return s.closedNote(id, path, rightsClosed)
 	}
 	err := s.rights.restore(path, record, content)
 	if err == nil {
@@ -91,7 +108,7 @@ func (s *Service) restoreRights(id, path, record string, content []byte) string 
 	if errors.Is(err, errRightsNotKnown) {
 		return rightsNotKnown
 	}
-	return rightsLost
+	return s.closedNote(id, path, rightsLost)
 }
 
 // undoRecord returns the record that a write keeps for a file: the rights that
