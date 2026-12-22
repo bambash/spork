@@ -46,6 +46,8 @@ export interface RouteEntry {
    * "not found" for an address it does not know.
    */
   readonly nest?: boolean;
+  /** The parameters that the page takes after its path, as a pattern of the router: "/:id?". The page then moves its own focus and scroll position when they change. */
+  readonly params?: string;
 }
 
 /** Every page of the workbench. A page adds one entry. */
@@ -69,6 +71,7 @@ export const routes: readonly RouteEntry[] = [
   {
     id: "chat",
     path: "/chat",
+    params: "/:id?",
     title: "nav.chat",
     strapline: "page.chat.strapline",
     summary: "page.chat.summary",
@@ -170,4 +173,17 @@ export const routes: readonly RouteEntry[] = [
 /** Returns the route with the given id, or undefined. */
 export function routeById(id: string): RouteEntry | undefined {
   return routes.find((route) => route.id === id);
+}
+
+// The route with parameters that an address shows, or undefined.
+function paramPageOf(address: string): RouteEntry | undefined {
+  return routes.find(
+    (route) => route.params !== undefined && (address === route.path || address.startsWith(`${route.path}/`)),
+  );
+}
+
+/** Reports whether both addresses show the same page with other parameters, such as /chat and /chat/c-0123456789abcdef. */
+export function staysOnPage(from: string, to: string): boolean {
+  const page = paramPageOf(from);
+  return page !== undefined && page === paramPageOf(to);
 }

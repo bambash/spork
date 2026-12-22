@@ -5,7 +5,7 @@ import { ApiProvider, useMeta, useSessionState, useSignOut, useStreamStatus, typ
 import { GeneratingProvider, useGenerating } from "./app/generating";
 import { PrefsProvider } from "./app/prefs";
 import { RootBoundary } from "./app/RootBoundary";
-import { routes, type RouteEntry } from "./app/routes";
+import { routes, staysOnPage, type RouteEntry } from "./app/routes";
 import { SessionGate } from "./app/SessionGate";
 import { NotificationButton } from "./notify/NotificationButton";
 import { NotificationsProvider } from "./notify/NotificationsProvider";
@@ -87,8 +87,15 @@ function useFocusOnNavigation(): void {
     if (previous.current === location) {
       return;
     }
+    const from = previous.current;
     previous.current = location;
     address.current = window.location.pathname;
+    // The chat page changes its own address while a reply streams, when the
+    // daemon gives the ID. That is no navigation: the focus stays in the box.
+    if (staysOnPage(from, location)) {
+      throughHistory.current = false;
+      return;
+    }
     if (throughHistory.current) {
       throughHistory.current = false;
     } else {
@@ -146,7 +153,7 @@ function Workbench() {
         <LiveShell>
           <Switch>
             {routes.map((route) => (
-              <Route key={route.id} path={route.path} nest={route.nest ?? false}>
+              <Route key={route.id} path={`${route.path}${route.params ?? ""}`} nest={route.nest ?? false}>
                 <RoutePage route={route} />
               </Route>
             ))}

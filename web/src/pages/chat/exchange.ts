@@ -13,6 +13,8 @@ export interface Exchange {
   /** The text of the reply as it came. It may start with a <think> block. */
   readonly text: string;
   readonly outcome: ChatOutcome | "streaming";
+  /** True for an exchange that was read from the daemon. Its failure has no text, and it is not news. */
+  readonly restored?: true;
 }
 
 /**
@@ -27,7 +29,11 @@ export function historyOf(exchanges: readonly Exchange[], next: string): ChatMes
     if (exchange.outcome === "streaming" || reply.trim() === "") {
       continue;
     }
-    messages.push({ role: "user", content: exchange.prompt }, { role: "assistant", content: reply });
+    // Another client can store a reply without its prompt. Only the reply goes back then.
+    if (exchange.prompt !== "") {
+      messages.push({ role: "user", content: exchange.prompt });
+    }
+    messages.push({ role: "assistant", content: reply });
   }
   messages.push({ role: "user", content: next });
   return messages;
