@@ -16,6 +16,7 @@ import (
 
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/config/configtest"
 	"github.com/bambash/spork/internal/engine"
 	"github.com/bambash/spork/internal/events"
 	"github.com/bambash/spork/internal/fetch"
@@ -256,7 +257,7 @@ func TestPrepFleetBusyCountsOccupied(t *testing.T) {
 // the service after the recovery.
 func TestBuildPrepRecoversBeforeItOffersTheService(t *testing.T) {
 	const jobID = "p-0123456789ab"
-	home := t.TempDir()
+	home := configtest.Home(t)
 	layout := config.Layout{Home: home}
 	if err := layout.Ensure(); err != nil {
 		t.Fatalf("Ensure: %v", err)
