@@ -281,7 +281,7 @@ describe("the chat page with the store", () => {
 
   test("a chosen model survives a reload when its only reply was stopped before its first word", async () => {
     const { daemon, chats } = readyStore();
-    daemon.instances = [...daemon.instances, fakeInstance({ id: "i-two", state: "ready", progress: 1, served_name: "other-model", model_name: "Other Model" })];
+    daemon.instances = [...daemon.instances, fakeInstance({ id: "i-two", state: "ready", progress: 1, model: "other-model", served_name: "other-model", model_name: "Other Model" })];
     // The reply opens and sends nothing, so Stop ends it before its first word.
     daemon.chatHandler = () =>
       new Response(new ReadableStream<Uint8Array>({ start() {} }), {
@@ -304,7 +304,7 @@ describe("the chat page with the store", () => {
 
   test("a chosen model is kept when another conversation is opened and the first one is opened again", async () => {
     const { daemon, chats } = readyStore();
-    daemon.instances = [...daemon.instances, fakeInstance({ id: "i-two", state: "ready", progress: 1, served_name: "other-model", model_name: "Other Model" })];
+    daemon.instances = [...daemon.instances, fakeInstance({ id: "i-two", state: "ready", progress: 1, model: "other-model", served_name: "other-model", model_name: "Other Model" })];
     daemon.chatHandler = () =>
       new Response(new ReadableStream<Uint8Array>({ start() {} }), {
         status: 200,
@@ -438,7 +438,7 @@ describe("the chat page with the store", () => {
     await settleUntil(() => chats.writes().length === 2);
 
     act(() => {
-      daemon.instances = [fakeInstance({ id: "i-other", state: "ready", progress: 1, served_name: "other-model", model_name: "Other Model" })];
+      daemon.instances = [fakeInstance({ id: "i-other", state: "ready", progress: 1, model: "other-model", served_name: "other-model", model_name: "Other Model" })];
       daemon.publish("fleet.instance", daemon.instances[0]);
     });
     await screen.findByText("Other Model");
@@ -895,7 +895,7 @@ describe("the chat page with the store", () => {
 
   test("the model button is off while a reply streams", async () => {
     const { daemon, chats } = readyStore();
-    daemon.instances = [...daemon.instances, fakeInstance({ id: "i-two", state: "ready", progress: 1, served_name: "other-model", model_name: "Other Model" })];
+    daemon.instances = [...daemon.instances, fakeInstance({ id: "i-two", state: "ready", progress: 1, model: "other-model", served_name: "other-model", model_name: "Other Model" })];
     daemon.chatHandler = () => {
       const encoder = new TextEncoder();
       const body = new ReadableStream<Uint8Array>({
@@ -916,7 +916,7 @@ describe("the chat page with the store", () => {
 
   test("another conversation starts without the chosen model", async () => {
     const { daemon, chats } = readyStore();
-    daemon.instances = [...daemon.instances, fakeInstance({ id: "i-two", state: "ready", progress: 1, served_name: "other-model", model_name: "Other Model" })];
+    daemon.instances = [...daemon.instances, fakeInstance({ id: "i-two", state: "ready", progress: 1, model: "other-model", served_name: "other-model", model_name: "Other Model" })];
     const stored = chats.add({ title: "Stored", messages: [{ role: "user", content: "Hi", thinking: "", ended: "" }] });
     await renderAt(daemon, chats, `/chat/${stored.id}`);
     const user = userEvent.setup();
@@ -1008,7 +1008,7 @@ describe("the chat page with the store", () => {
 
   test("the model list changes the model of the next message, and the choice survives a change of the fleet", async () => {
     const { daemon, chats } = readyStore();
-    const second = fakeInstance({ id: "i-two", state: "ready", progress: 1, served_name: "other-model", model_name: "Other Model" });
+    const second = fakeInstance({ id: "i-two", state: "ready", progress: 1, model: "other-model", served_name: "other-model", model_name: "Other Model" });
     daemon.instances = [...daemon.instances, second];
     await renderAt(daemon, chats, "/chat");
     const user = userEvent.setup();
@@ -1028,7 +1028,7 @@ describe("the chat page with the store", () => {
 
   test("when the chosen model unloads, the button names the model that is left, and the next message goes to it", async () => {
     const { daemon, chats } = readyStore();
-    const second = fakeInstance({ id: "i-two", state: "ready", progress: 1, served_name: "other-model", model_name: "Other Model" });
+    const second = fakeInstance({ id: "i-two", state: "ready", progress: 1, model: "other-model", served_name: "other-model", model_name: "Other Model" });
     daemon.instances = [...daemon.instances, second];
     await renderAt(daemon, chats, "/chat");
     const user = userEvent.setup();
@@ -1209,3 +1209,38 @@ function errorResponse(status: number, code: string, message: string): Response 
 function writesTo(chats: FakeChats, id: string, method: string) {
   return chats.writes().filter((request) => request.method === method && request.path === `/api/v1/chats/${id}`);
 }
+
+describe("a message during a load, through the store", () => {
+  // The list beside the page needs a wide window, as in the group above.
+  beforeEach(() => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === LIST_QUERY,
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }));
+  });
+
+  test("New conversation during the wait sends nothing, and keeps the text", async () => {
+    const { daemon, chats } = readyStore();
+    daemon.instances = [
+      ...daemon.instances,
+      fakeInstance({ id: "i-load", state: "loading", model: "demo-chat-2", model_name: "Demo Chat 2B", served_name: "demo-chat-2" }),
+    ];
+    await renderAt(daemon, chats, "/chat");
+    const user = userEvent.setup();
+    await user.type(await screen.findByRole("textbox", { name: "Message" }), "Second{Enter}");
+    expect(await screen.findByText("Demo Chat 2B is loading. Your message goes to it when it is ready.")).toBeInTheDocument();
+
+    const list = await screen.findByRole("navigation", { name: "Conversations" });
+    await user.click(within(list).getByRole("button", { name: "New conversation" }));
+    expect(await screen.findByRole("textbox", { name: "Message" })).toHaveValue("Second");
+
+    act(() => {
+      daemon.updateInstance("i-load", { state: "ready", progress: 1, ready_at: "2026-01-01T00:00:05Z", load_seconds: 3 });
+    });
+    await waitFor(() => expect(screen.queryByText(/is loading/)).not.toBeInTheDocument());
+    expect(daemon.chats).toHaveLength(0);
+    expect(await screen.findByRole("textbox", { name: "Message" })).toHaveValue("Second");
+  });
+});

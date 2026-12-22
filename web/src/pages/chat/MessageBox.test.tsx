@@ -18,6 +18,7 @@ function props(models: readonly ModelRow[]): MessageBoxProps {
     onDraftChange: vi.fn(),
     canSend: true,
     streaming: false,
+    waiting: false,
     onSubmit: vi.fn(),
     onStop: vi.fn(),
     models,

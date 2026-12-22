@@ -6,7 +6,7 @@ import { EmptyState } from "../../ui/EmptyState";
 import { Link } from "../../ui/Link";
 import { Notice } from "../../ui/Notice";
 import { Spinner } from "../../ui/Spinner";
-import { isNotAvailable, loadingInstance } from "../serve/fleet";
+import { isNotAvailable } from "../serve/fleet";
 import { messageOf } from "../serve/Serve";
 import { Button } from "../../ui/Button";
 import styles from "./Chat.module.css";
@@ -48,14 +48,6 @@ export function NoModel({ fleet }: NoModelProps) {
       </Notice>
     );
   }
-  const instances = fleet.data?.instances ?? [];
-  if (loadingInstance(instances)) {
-    return (
-      <EmptyState title={t("chat.loading.title")} action={<Link href="/models">{t("action.openModels")}</Link>}>
-        {t("chat.loading.hint")}
-      </EmptyState>
-    );
-  }
   return (
     <EmptyState title={t("chat.none.title")} action={<Link href="/models">{t("action.openModels")}</Link>}>
       {t("chat.none.hint")}
@@ -72,8 +64,6 @@ export function NoModelLine({ fleet }: NoModelProps) {
   let text: string;
   if (fleet.isError) {
     text = isNotAvailable(fleet.error) ? t("serve.notAvailable.title") : t("chat.fleetFailed");
-  } else if (loadingInstance(fleet.data?.instances ?? [])) {
-    text = t("chat.loading.title");
   } else {
     text = t("chat.none.title");
   }

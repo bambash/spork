@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { type ReactNode } from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
@@ -10,6 +11,7 @@ import { signedInApi, type TestApi } from "../../test/api";
 import { consoleLines } from "../../test/fetchLog";
 import { chatEnd, chatEvent, ChatStream, FakeDaemon, fakeInstance, progressChunk, textChunk } from "../../test/fakeDaemon";
 import type { ClipboardWriter } from "../../ui/useCopy";
+import { ChatDraftProvider } from "./chatDraft";
 import type { LogScroller } from "./followEnd";
 import type * as MarkdownParser from "./markdownParser";
 import { Chat } from "./Chat";
@@ -319,7 +321,7 @@ describe("Chat", () => {
     const loading = new FakeDaemon();
     loading.instances = [fakeInstance({ state: "loading", progress: 0.2 })];
     await renderChat(loading);
-    expect(await screen.findByText("The model is still loading.")).toBeInTheDocument();
+    expect(await screen.findByText("Demo Chat 1B is loading. Your message goes to it when it is ready.")).toBeInTheDocument();
   });
 
   test("writes no prompt and no reply to storage or the console", async () => {
@@ -555,7 +557,7 @@ describe("Chat", () => {
       daemon.instances = [fakeInstance({ state: "loading", progress: 0.5 })];
       daemon.publish("fleet.instance", daemon.instances[0]);
     });
-    expect(await screen.findByText("The model is still loading.")).toBeInTheDocument();
+    expect(await screen.findByText("Demo Chat 1B is loading. Your message goes to it when it is ready.")).toBeInTheDocument();
 
     act(() => {
       daemon.instances = [readyDaemonInstance()];
@@ -1145,6 +1147,254 @@ function readyOther() {
     load_seconds: 3,
   });
 }
+
+/** A daemon with a ready model, and a second model that is still loading. Invented names. */
+function loadingDaemon(): FakeDaemon {
+  const daemon = readyDaemon();
+  daemon.instances = [
+    ...daemon.instances,
+    fakeInstance({
+      id: "i-load",
+      state: "loading",
+      progress: 0.4,
+      model: "demo-chat-2",
+      model_name: "Demo Chat 2B",
+      served_name: "demo-chat-2",
+    }),
+  ];
+  return daemon;
+}
+
+/** The change that makes the loading model ready, as the daemon reports it. */
+const becomesReady = {
+  state: "ready",
+  progress: 1,
+  ready_at: "2026-01-01T00:00:05Z",
+  load_seconds: 3,
+} as const;
+
+/** The line above the box while the second model loads. */
+const LOADING_LINE = "Demo Chat 2B is loading. Your message goes to it when it is ready.";
+
+describe("a message during a load", () => {
+  test("a message to a model that loads waits, then is sent once", async () => {
+    const daemon = loadingDaemon();
+    daemon.chatHandler = () => quickReply("Hi.");
+    const user = userEvent.setup();
+    await renderChat(daemon);
+
+    await user.type(await message(), "Hello{Enter}");
+    expect(await screen.findByText(LOADING_LINE)).toBeInTheDocument();
+    expect(daemon.chats).toHaveLength(0);
+
+    act(() => {
+      daemon.updateInstance("i-load", becomesReady);
+    });
+    await waitFor(() => expect(daemon.chats).toHaveLength(1));
+    // A short wait for a second send, which would come only after the reply ends.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+    expect(daemon.chats).toHaveLength(1);
+    expect(daemon.chats[0]).toMatchObject({ model: "demo-chat-2" });
+    expect(await screen.findByText("Hi.")).toBeInTheDocument();
+  });
+
+  test("the box keeps the text, read-only, until the model is ready", async () => {
+    const daemon = loadingDaemon();
+    daemon.chatHandler = () => quickReply("Hi.");
+    const user = userEvent.setup();
+    await renderChat(daemon);
+
+    await user.type(await message(), "Hello{Enter}");
+    await screen.findByText(LOADING_LINE);
+    expect(await message()).toHaveValue("Hello");
+    expect(await message()).toHaveAttribute("readonly");
+
+    act(() => {
+      daemon.updateInstance("i-load", becomesReady);
+    });
+    await screen.findByText("Hi.");
+    expect(await message()).toHaveValue("");
+    expect(await message()).not.toHaveAttribute("readonly");
+  });
+
+  test("Stop ends the wait, sends no message and no DELETE for a load of another window, and keeps the text", async () => {
+    const daemon = loadingDaemon();
+    const user = userEvent.setup();
+    await renderChat(daemon);
+
+    await user.type(await message(), "Hello{Enter}");
+    await screen.findByText(LOADING_LINE);
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+    expect(await screen.findByText("The load was stopped.")).toBeInTheDocument();
+    expect(await message()).toHaveValue("Hello");
+    expect(await message()).not.toHaveAttribute("readonly");
+
+    act(() => {
+      daemon.updateInstance("i-load", becomesReady);
+    });
+    // The loaded note of a stopped wait shows once the page has read the ready model. Nothing is sent by then.
+    expect(await screen.findByText("Demo Chat 2B is loaded.")).toBeInTheDocument();
+    expect(daemon.chats).toHaveLength(0);
+    expect(daemon.stops).toHaveLength(0);
+    expect(await message()).toHaveValue("Hello");
+  });
+
+  test("Escape stops the wait", async () => {
+    const daemon = loadingDaemon();
+    const user = userEvent.setup();
+    await renderChat(daemon);
+
+    await user.type(await message(), "Hello{Enter}");
+    await screen.findByText(LOADING_LINE);
+    await user.keyboard("{Escape}");
+    expect(await screen.findByText("The load was stopped.")).toBeInTheDocument();
+    expect(daemon.chats).toHaveLength(0);
+    expect(await message()).toHaveValue("Hello");
+  });
+
+  test("a load that fails shows its advice, and the text stays", async () => {
+    const daemon = loadingDaemon();
+    const user = userEvent.setup();
+    await renderChat(daemon);
+
+    await user.type(await message(), "Hello{Enter}");
+    await screen.findByText(LOADING_LINE);
+    act(() => {
+      daemon.updateInstance("i-load", {
+        state: "failed",
+        failure: { class: "crash", code: "crash", message: "Invented engine message.", log_tail: [], advice: null },
+      });
+    });
+    expect(await screen.findByText("The model did not load.")).toBeInTheDocument();
+    expect(screen.getByText("Invented engine message.")).toBeInTheDocument();
+    expect(screen.getAllByRole("link", { name: "Open Models" }).length).toBeGreaterThan(0);
+    expect(daemon.chats).toHaveLength(0);
+    expect(await message()).toHaveValue("Hello");
+  });
+
+  test("a load that another window cancels says what is loaded", async () => {
+    const daemon = loadingDaemon();
+    daemon.instances = [readyDaemonInstance(), ...daemon.instances];
+    const user = userEvent.setup();
+    await renderChat(daemon);
+
+    await user.type(await message(), "Hello{Enter}");
+    await screen.findByText(LOADING_LINE);
+    act(() => {
+      daemon.forgetInstance("i-load");
+    });
+    expect(await screen.findByText("The load was stopped.")).toBeInTheDocument();
+    expect(screen.getByText("Demo Chat 1B is loaded.")).toBeInTheDocument();
+    expect(daemon.chats).toHaveLength(0);
+    expect(await message()).toHaveValue("Hello");
+  });
+
+  test("a daemon that lost the load ends the wait, and says that nothing is loaded", async () => {
+    const daemon = loadingDaemon();
+    daemon.instances = daemon.instances.filter((instance) => instance.id === "i-load");
+    const user = userEvent.setup();
+    await renderChat(daemon);
+
+    await user.type(await message(), "Hello{Enter}");
+    await screen.findByText(LOADING_LINE);
+    act(() => {
+      daemon.forgetInstance("i-load");
+    });
+    expect(await screen.findByText("The load was stopped.")).toBeInTheDocument();
+    expect(screen.getByText("Nothing is loaded.")).toBeInTheDocument();
+    expect(daemon.chats).toHaveLength(0);
+  });
+
+  test("a failed read of the fleet during the wait does not end it", async () => {
+    const daemon = loadingDaemon();
+    const user = userEvent.setup();
+    await renderChat(daemon);
+
+    await user.type(await message(), "Hello{Enter}");
+    await screen.findByText(LOADING_LINE);
+    act(() => {
+      daemon.fleet = "off";
+      daemon.publish("fleet.instance", daemon.instances[0]);
+    });
+    // The read has run when the page still shows the wait: the list is not the reason to end it.
+    await waitFor(() => expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument());
+    expect(screen.getByText(LOADING_LINE)).toBeInTheDocument();
+    expect(await message()).toHaveAttribute("readonly");
+    expect(daemon.chats).toHaveLength(0);
+  });
+
+  test("leaving the page during the wait sends nothing later, and the text is there on the return", async () => {
+    const daemon = loadingDaemon();
+    daemon.chatHandler = () => quickReply("Hi.");
+    const user = userEvent.setup();
+    const signed = await signedInApi(daemon);
+    current = signed;
+    const { hook } = memoryLocation({ path: "/chat" });
+    const tree = (page: ReactNode) => (
+      <Router hook={hook}>
+        <PrefsProvider>
+          <ApiProvider api={signed.api}>
+            <ChatDraftProvider ended={false}>{page}</ChatDraftProvider>
+          </ApiProvider>
+        </PrefsProvider>
+      </Router>
+    );
+    const view = render(tree(<Chat now={() => 0} frame={microtaskFrame} />));
+
+    await user.type(await message(), "Hello{Enter}");
+    await screen.findByText(LOADING_LINE);
+    view.rerender(tree(<p>Elsewhere</p>));
+    act(() => {
+      daemon.updateInstance("i-load", becomesReady);
+    });
+    expect(daemon.chats).toHaveLength(0);
+
+    view.rerender(tree(<Chat now={() => 0} frame={microtaskFrame} />));
+    expect(await message()).toHaveValue("Hello");
+    expect(daemon.chats).toHaveLength(0);
+  });
+
+  test("a page opened during a load shows its line, and a message then waits", async () => {
+    const daemon = loadingDaemon();
+    daemon.chatHandler = () => quickReply("Hi.");
+    const user = userEvent.setup();
+    await renderChat(daemon);
+
+    expect(await screen.findByText(LOADING_LINE)).toBeInTheDocument();
+    expect(await message()).toHaveValue("");
+    await user.type(await message(), "Hello{Enter}");
+    expect(await message()).toHaveAttribute("readonly");
+    expect(daemon.chats).toHaveLength(0);
+  });
+
+  test("an edit waits too, and replaces the exchange when the model is ready", async () => {
+    const daemon = readyDaemon();
+    daemon.chatHandler = () => quickReply("Hi.");
+    const user = userEvent.setup();
+    await renderChat(daemon);
+    await user.type(await message(), "Hello{Enter}");
+    await screen.findByText("Hi.");
+
+    act(() => {
+      daemon.instances = [readyDaemonInstance(), fakeInstance({ id: "i-load", state: "loading", model: "demo-chat-2", model_name: "Demo Chat 2B", served_name: "demo-chat-2" })];
+      daemon.publish("fleet.instance", daemon.instances[0]);
+    });
+    await user.click(await screen.findByRole("button", { name: "Edit and send again" }));
+    // While the edit is open, the box has the name of the edit, so the test takes the only text box.
+    await user.clear(screen.getByRole("textbox"));
+    await user.type(screen.getByRole("textbox"), "Hello again{Enter}");
+    await user.click(await screen.findByRole("button", { name: "Replace and send" }));
+    await screen.findByText(LOADING_LINE);
+    expect(daemon.chats).toHaveLength(1);
+
+    act(() => {
+      daemon.updateInstance("i-load", becomesReady);
+    });
+    await waitFor(() => expect(daemon.chats).toHaveLength(2));
+    expect(daemon.chats[1]).toMatchObject({ model: "demo-chat-2" });
+    expect(await screen.findByText("Hello again")).toBeInTheDocument();
+  });
+});
 
 /** The text that the page could leave in browser storage, the address or the cookies. */
 function storedText(): string {

@@ -1094,6 +1094,16 @@ export class FakeDaemon {
     return updated;
   }
 
+  /** Removes an instance from the list, as a daemon that lost it does, and publishes a fleet event. */
+  forgetInstance(id: string): void {
+    const index = this.instances.findIndex((instance) => instance.id === id);
+    const [gone] = this.instances.splice(index, 1);
+    if (!gone) {
+      throw new Error(`The fake daemon has no instance ${id}.`);
+    }
+    this.publish(TopicFleetInstance, gone);
+  }
+
   /** Adds a vitals sample and publishes its event, as the sampler does. */
   addVitals(sample: Vitals): void {
     this.vitals.push(sample);

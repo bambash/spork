@@ -31,6 +31,8 @@ export interface MessageBoxProps {
   /** False when the box cannot send: no model is ready, or the page cannot write. */
   readonly canSend: boolean;
   readonly streaming: boolean;
+  /** True while a message waits for its model. The text is then read-only, and Stop ends the wait. */
+  readonly waiting: boolean;
   /** Sends the draft. Enter and the send button call it. */
   readonly onSubmit: () => void;
   readonly onStop: () => void;
@@ -73,6 +75,7 @@ export function MessageBox({
   onDraftChange,
   canSend,
   streaming,
+  waiting,
   onSubmit,
   onStop,
   models,
@@ -95,6 +98,8 @@ export function MessageBox({
   // do not read. Every other field shows the settings of the conversation, which can change elsewhere.
   const [edit, setEdit] = useState<Partial<SettingsDraft> | null>(null);
   const current = models.find((row) => row.chosen);
+  // A reply that runs and a message that waits both keep the box in place: Stop is shown, and nothing can change.
+  const busy = streaming || waiting;
   const base = draftOf(settings);
   const shown: SettingsDraft = {
     instructions: edit?.instructions ?? base.instructions,
@@ -105,7 +110,7 @@ export function MessageBox({
   const problem = Object.keys(problems).length > 0;
 
   // The list closes when a reply starts, or when no model can be chosen: the button is then off or gone.
-  if (open === "model" && (streaming || current === undefined)) {
+  if (open === "model" && (busy || current === undefined)) {
     setOpen(null);
   }
 
@@ -200,7 +205,7 @@ export function MessageBox({
   // Escape stops a reply that runs, and it cancels an edit. It works wherever the focus is in the form,
   // also on the button: an open tooltip would take the key first, so the button has none while it streams.
   const onFormKeyDown = (event: KeyboardEvent<HTMLFormElement>): void => {
-    if (event.key === "Escape" && streaming) {
+    if (event.key === "Escape" && busy) {
       event.preventDefault();
       onStop();
     } else if (event.key === "Escape" && editing && !event.nativeEvent.isComposing) {
@@ -231,7 +236,7 @@ export function MessageBox({
         {editing ? (
           <div className={styles.editing}>
             <p>{t("chat.edit.label")}</p>
-            <Button size="small" variant="quiet" onClick={onCancelEdit}>
+            <Button size="small" variant="quiet" disabled={waiting} onClick={onCancelEdit}>
               {t("action.cancel")}
             </Button>
           </div>
@@ -245,6 +250,7 @@ export function MessageBox({
           aria-describedby={hintId}
           rows={1}
           value={draft}
+          readOnly={waiting}
           onChange={(event) => onDraftChange(event.target.value)}
           onKeyDown={onKeyDown}
           bar={
@@ -271,7 +277,7 @@ export function MessageBox({
                     label={t("chat.thinking.switch")}
                     aria-describedby={thinkingHintId}
                     checked={!settings.thinking_off}
-                    disabled={streaming}
+                    disabled={busy}
                     onChange={(event) => onSettings({ ...settings, thinking_off: !event.target.checked })}
                     onKeyDown={(event) => {
                       if (event.key === "Enter") {
@@ -290,7 +296,7 @@ export function MessageBox({
                   size="small"
                   variant="quiet"
                   className={styles.model}
-                  disabled={streaming}
+                  disabled={busy}
                   icon={<IconModel size={16} className={styles.modelIcon} />}
                   title={current.name}
                   aria-label={t("chat.model.button", { name: current.name })}
@@ -305,7 +311,7 @@ export function MessageBox({
               )}
               <div className={styles.send}>
                 {/* One button for both: the focus stays on it from Send to Stop and back. */}
-                {streaming ? (
+                {busy ? (
                   <IconButton label={t("action.stop")} variant="primary" type="button" hideTooltip onClick={onStop}>
                     <IconStop />
                   </IconButton>
