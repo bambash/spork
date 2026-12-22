@@ -464,6 +464,9 @@ retention. There is no database (decision D7).
   same port, as `0.0.0.0` overlaps `127.0.0.1`. Then the daemon closes the old listener
   first, and binds the old address again when the new bind fails. The config file is
   written only after a bind that worked. A loaded model stays loaded.
+- A request body has at most 64 MiB, also on the chat route of the workbench. It gets 30
+  seconds, plus the time that its received bytes take at 64 KiB per second. Then the
+  gateway answers 408 with the code `request_timeout`.
 
 ## 3. Machine layer
 
@@ -740,6 +743,8 @@ The disk limit reads the disk of the models folder and the disk of the home fold
 
 `GET /api/v1/catalog/fit` rates the catalog variants before a download. It uses the machine reading, the proposed settings, and the rules of the library labels, and it treats the files as on the disk. The setup page compares the download size with the free space of the models disk by itself. The setup page shows the label, and a pick that will not fit is not the first pick while another one can be downloaded.
 
+The Discover page shows the label on each card and reads the numbers of a card when a person opens them. A label that the daemon cannot give reads as not known, with the reason. The label covers memory only, and it changes neither the order of the cards nor their download.
+
 `GET /api/v1/catalog/fit/{id}` returns the verdict of one variant with its arithmetic, from the same rule. Both routes can search for an engine copy that is not kept. One search runs at a time, a search that finds none stands for 10 seconds, and a request that waits stops with its context.
 
 ### 5.3 Catalog and rules
@@ -996,7 +1001,7 @@ A write to the settings file of another program goes through an owner-only tempo
 | The pinned `uv` from `github.com/astral-sh`, and the Python and packages that `uv sync` fetches for the lock file of a Basalt release | During a Basalt install | Not used unless the user acts |
 | NVIDIA CUDA redistributables (`developer.download.nvidia.com`): the cuBLAS archive of Basalt | During an install of Basalt that the user starts, only when no known copy has the libraries | Not used unless the user acts |
 | Spork release feed: `api.github.com`, the releases of `bambash/spork` | 2 minutes after the daemon starts and then daily, in a release build only | Yes: `updates.check` turns off the daily check |
-| Catalog refresh | Planned, not built (issue 38) | |
+| Catalog refresh | Planned, not built (issue 63) | |
 
 Every request of Spork sends the user agent `spork/<version>` and nothing about the machine or the
 user. The Hugging Face token goes only to the host of the Hub, never after a redirect to another
@@ -1021,7 +1026,7 @@ and scripts are in the binary. It is the same in the native window and in a brow
 |---|---|
 | Home | The loaded model, the numbers of today, usage by day and by model, the gateway address, the inspection grade; the machine vitals and the memory plate one step away |
 | Models | The library: families, variants, details, load and unload, launch settings, effective command line, engine log, idle unload rules |
-| Discover | The catalog, Hugging Face search, downloads |
+| Discover | The catalog with the memory fit of each model, Hugging Face search, downloads |
 | Chat | Talk to a loaded model, with reasoning and images. A list opens the kept conversations |
 | Bench | Benchmarks, history, comparisons |
 | Engines | Installs, versions, updates, rollback |

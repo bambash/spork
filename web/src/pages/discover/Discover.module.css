@@ -183,6 +183,20 @@
   justify-items: start;
 }
 
+/* The label of a card. Every label word has one size and one weight, so the icon of a status carries the difference. */
+.fitWord {
+  font: var(--type-small);
+  font-weight: var(--weight-medium);
+}
+
+/* The numbers of the memory fit. Long names of limits wrap, so the card never scrolls sideways. */
+.fitBody {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .downloadAction {
   display: flex;
   flex-wrap: wrap;

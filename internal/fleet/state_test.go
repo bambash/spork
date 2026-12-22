@@ -699,3 +699,18 @@ func TestANewFleetRemovesNoFileOutsideTheInstanceFolders(t *testing.T) {
 		t.Errorf("the log holds no warning about the paths:\n%s", h.logs.String())
 	}
 }
+
+func TestAReadOfTheStateFileWaitsForTheSave(t *testing.T) {
+	h := newHarness(t)
+	started := h.start(nil)
+	h.untilState(started.ID, apitypes.InstanceLoading)
+	h.savedState() // The save of loading is over after this read.
+
+	// The save of ready waits for the mutex. The read lets it go on.
+	h.m.saveMu.Lock()
+	release := sync.OnceFunc(h.m.saveMu.Unlock)
+	defer release()
+	h.whileUnsaved = release
+	h.untilState(started.ID, apitypes.InstanceReady)
+	savedReady(h, started.ID)
+}

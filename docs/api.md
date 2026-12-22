@@ -133,6 +133,7 @@ Anthropic paths:
 | `not_found` | 404 | The gateway has no such route. |
 | `model_not_found` | 404 | No loaded model has the name in the `model` field. |
 | `method_not_allowed` | 405 | The route takes another method. The `Allow` header names it. |
+| `request_timeout` | 408 | The body arrived too slowly. A body gets 30 seconds, plus 1 second for each 64 KiB that arrived. |
 | `model_not_on_demand` | 409 | The model is not loaded, and its engine does not load on demand. |
 | `body_too_large` | 413 | The body is larger than 64 MiB. |
 | `unsupported_media_type` | 415 | The body is not sent as `application/json`. |
@@ -193,7 +194,7 @@ where the table says otherwise. The wire types are in
 | Library | `POST /api/v1/library/{id}/delete/preview`, `POST /api/v1/library/{id}/delete`, `GET /api/v1/library/storage` |
 | Engines | `GET /api/v1/engines`, `POST /api/v1/engines/{engine}/default`, `POST /api/v1/engines/{engine}/installations/{id}/check`, `DELETE /api/v1/engines/{engine}/installations/{id}`, `GET /api/v1/engines/{engine}/releases`, `GET` and `POST /api/v1/engines/{engine}/installs`, `DELETE /api/v1/engines/{engine}/installs/{job}`, `GET` and `PUT /api/v1/engines/{engine}/repository` |
 | Fleet | `GET /api/v1/fleet`, `POST /api/v1/fleet/instances`, `DELETE /api/v1/fleet/instances/{id}`, `GET /api/v1/fleet/instances/{id}/log`, `GET` and `PUT /api/v1/fleet/policy` |
-| Chat | `POST /api/v1/chat/completions` (errors in the shape of the OpenAI API); the conversations: `GET`, `POST`, and `DELETE /api/v1/chats`, and `GET`, `PUT`, and `DELETE /api/v1/chats/{id}` (see [the errors of the conversation routes](#errors-of-the-conversation-routes)) |
+| Chat | `POST /api/v1/chat/completions` (errors in the shape of the OpenAI API; the body can have up to 64 MiB, and every other route takes 1 MiB); the conversations: `GET`, `POST`, and `DELETE /api/v1/chats`, and `GET`, `PUT`, and `DELETE /api/v1/chats/{id}` (see [the errors of the conversation routes](#errors-of-the-conversation-routes)) |
 | Gateway | `GET` and `PUT /api/v1/settings/gateway`, `GET` and `POST /api/v1/gateway/keys`, `DELETE /api/v1/gateway/keys/{id}` |
 | Settings | `GET` and `PUT /api/v1/settings/models`, `GET` and `PUT /api/v1/settings/engines`, `GET` and `PUT /api/v1/settings/control`, `GET` and `PUT /api/v1/settings/updates`, `GET` and `PUT /api/v1/settings/chat` |
 | Doctor | `GET /api/v1/doctor`, `POST /api/v1/doctor/fixes/{id}/preview`, `POST /api/v1/doctor/fixes/{id}/apply`, `POST /api/v1/doctor/fixes/{id}/undo` |

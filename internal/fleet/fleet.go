@@ -250,7 +250,9 @@ type Manager struct {
 	// ctx ends when the Manager closes. The watchers run under it.
 	ctx    context.Context
 	cancel context.CancelFunc
-	// work counts the watchers and the starts that are under way.
+	// work counts the watchers, the starts that are under way, the queued loads,
+	// and the saves that SetPolicy and requestStop make in the goroutine of
+	// their caller. Close waits for all of them.
 	work sync.WaitGroup
 	// copySearch runs one search for an engine copy at a time for the fit of
 	// the catalog. It has its own lock and never takes m.mu.
