@@ -8,6 +8,7 @@ import { useApiClient, useSessionState } from "../../api/provider";
 import { queryKeys } from "../../api/queries";
 import {
   CodeLocalSessionRequired,
+  ControlFieldAddresses,
   ControlFieldHost,
   ControlFieldPort,
   type ControlSettings,
@@ -48,14 +49,31 @@ export function passwordProblem(first: string, second: string): "short" | "long"
   return first === second ? null : "mismatch";
 }
 
+/**
+ * Splits the text of the addresses field at commas and white space. Each entry
+ * is trimmed, and an empty entry is left out. The daemon judges each entry; the
+ * page does not.
+ */
+export function splitAddresses(text: string): string[] {
+  return text.split(/[\s,]+/).filter((entry) => entry !== "");
+}
+
+/** Reports whether two lists of addresses hold the same entries in the same order. */
+export function sameAddresses(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((entry, index) => entry === b[index]);
+}
+
 /** Returns the field that an error of the save names, or null. */
-export function controlFieldOf(error: unknown): "host" | "port" | null {
+export function controlFieldOf(error: unknown): "host" | "port" | "addresses" | null {
   if (!(error instanceof ApiError)) {
     return null;
   }
   const field = error.detail["field"];
   if (field === ControlFieldHost) {
     return "host";
+  }
+  if (field === ControlFieldAddresses) {
+    return "addresses";
   }
   return field === ControlFieldPort ? "port" : null;
 }

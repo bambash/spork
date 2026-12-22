@@ -80,16 +80,22 @@ func TestWireForm(t *testing.T) {
 		{
 			"the workbench address on every address",
 			ControlSettings{Host: "0.0.0.0", Port: 7776, LAN: true, BoundAddr: "0.0.0.0:7776",
-				WorkbenchURLs: []string{"http://127.0.0.1:7776/", "http://192.0.2.10:7776/"}, PasswordSet: true, CanChange: true},
-			`{"host":"0.0.0.0","port":7776,"lan":true,"bound_addr":"0.0.0.0:7776","workbench_urls":["http://127.0.0.1:7776/","http://192.0.2.10:7776/"],"certificate":null,"password_set":true,"can_change":true}`,
+				WorkbenchURLs: []string{"http://127.0.0.1:7776/", "http://192.0.2.10:7776/"}, PasswordSet: true, CanChange: true, Addresses: []string{}},
+			`{"host":"0.0.0.0","port":7776,"lan":true,"bound_addr":"0.0.0.0:7776","workbench_urls":["http://127.0.0.1:7776/","http://192.0.2.10:7776/"],"certificate":null,"password_set":true,"can_change":true,"addresses":[]}`,
 		},
 		{
 			"the certificate of the workbench on every address",
 			ControlSettings{Host: "0.0.0.0", Port: 7776, LAN: true, BoundAddr: "0.0.0.0:7776",
 				WorkbenchURLs: []string{"http://127.0.0.1:7776/", "https://192.0.2.10:7776/"}, LANFallbackReason: LANFallbackCertificate,
 				Certificate: &WorkbenchCertificate{Fingerprint: "11:22", AuthorityFingerprint: "AA:BB", AuthorityPEM: "-----BEGIN CERTIFICATE-----\n",
-					NotAfter: at, Addresses: []string{"127.0.0.1", "192.0.2.10"}}, CanChange: true},
-			`{"host":"0.0.0.0","port":7776,"lan":true,"bound_addr":"0.0.0.0:7776","workbench_urls":["http://127.0.0.1:7776/","https://192.0.2.10:7776/"],"lan_fallback_reason":"certificate","certificate":{"fingerprint":"11:22","authority_fingerprint":"AA:BB","authority_pem":"-----BEGIN CERTIFICATE-----\n","not_after":"2031-03-04T05:06:07Z","addresses":["127.0.0.1","192.0.2.10"]},"password_set":false,"can_change":true}`,
+					NotAfter: at, Addresses: []string{"127.0.0.1", "192.0.2.10"}}, CanChange: true, Addresses: []string{}},
+			`{"host":"0.0.0.0","port":7776,"lan":true,"bound_addr":"0.0.0.0:7776","workbench_urls":["http://127.0.0.1:7776/","https://192.0.2.10:7776/"],"lan_fallback_reason":"certificate","certificate":{"fingerprint":"11:22","authority_fingerprint":"AA:BB","authority_pem":"-----BEGIN CERTIFICATE-----\n","not_after":"2031-03-04T05:06:07Z","addresses":["127.0.0.1","192.0.2.10"]},"password_set":false,"can_change":true,"addresses":[]}`,
+		},
+		{
+			"the workbench address with a further address",
+			ControlSettings{Host: "127.0.0.1", Port: 7776, BoundAddr: "127.0.0.1:7776",
+				WorkbenchURLs: []string{"http://127.0.0.1:7776/"}, CanChange: true, Addresses: []string{"192.168.1.20"}},
+			`{"host":"127.0.0.1","port":7776,"lan":false,"bound_addr":"127.0.0.1:7776","workbench_urls":["http://127.0.0.1:7776/"],"certificate":null,"password_set":false,"can_change":true,"addresses":["192.168.1.20"]}`,
 		},
 		{
 			"the meta",

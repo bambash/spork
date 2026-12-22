@@ -1,6 +1,6 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 
-import { LANFallbackCertificate, type ControlSettings } from "../../api/types.gen";
+import { LANFallbackCertificate, type ControlSettings, type ControlSettingsRequest } from "../../api/types.gen";
 import { useT, type StringKey } from "../../strings";
 import { Button } from "../../ui/Button";
 import { Card } from "../../ui/Card";
@@ -17,6 +17,8 @@ import {
   hostOfMode,
   isLocalRefusal,
   modeOfHost,
+  sameAddresses,
+  splitAddresses,
   useControlSettings,
   useSaveControl,
   type WorkbenchMode,
@@ -46,7 +48,10 @@ function WorkbenchForm({ saved }: { readonly saved: ControlSettings }) {
   const save = useSaveControl();
   const [mode, setMode] = useState<WorkbenchMode>(() => modeOfHost(saved.host));
   const [portText, setPortText] = useState(() => String(saved.port));
+  const [addressText, setAddressText] = useState(() => saved.addresses.join(", "));
   const [local, setLocal] = useState<string | null>(null);
+  // The field of further addresses is for a forwarded port. It stays closed for a person who has none.
+  const showAddresses = mode === "all" || saved.addresses.length > 0;
 
   if (!saved.can_change) {
     return (
@@ -77,11 +82,21 @@ function WorkbenchForm({ saved }: { readonly saved: ControlSettings }) {
     setLocal(null);
     // Only a change of the mode changes the host. A saved loopback host such as 127.0.0.2 stays as it is.
     const host = mode === modeOfHost(saved.host) ? saved.host : hostOfMode(mode);
-    save.mutate({ host, port });
+    const body: ControlSettingsRequest = { host, port };
+    // The list goes only when the field shows and its entries differ from the saved list. A form that
+    // leaves the field alone sends no addresses, so the daemon keeps the saved list and no form clears it by accident.
+    if (showAddresses) {
+      const addresses = splitAddresses(addressText);
+      if (!sameAddresses(addresses, saved.addresses)) {
+        body.addresses = addresses;
+      }
+    }
+    save.mutate(body);
   };
 
   const field = save.isError ? controlFieldOf(save.error) : null;
   const portError = local ?? (field === "port" ? messageOf(t, save.error) : undefined);
+  const addressesError = field === "addresses" ? messageOf(t, save.error) : undefined;
 
   return (
     <form className={styles.form} onSubmit={onSubmit} noValidate>
@@ -111,6 +126,21 @@ function WorkbenchForm({ saved }: { readonly saved: ControlSettings }) {
         onChange={(event) => setPortText(event.target.value)}
         className={styles.port}
       />
+      {showAddresses ? (
+        <TextField
+          label={t("settings.workbench.addresses")}
+          hint={t("settings.workbench.addresses.hint")}
+          error={addressesError}
+          mono
+          autoCapitalize="none"
+          autoComplete="off"
+          spellCheck={false}
+          disabled={refused}
+          value={addressText}
+          onChange={(event) => setAddressText(event.target.value)}
+          className={styles.addresses}
+        />
+      ) : null}
       {mode === "all" ? (
         <Notice kind="info" title={t("settings.workbench.https.title")}>
           {t("settings.workbench.https.body")}
@@ -133,7 +163,7 @@ function WorkbenchForm({ saved }: { readonly saved: ControlSettings }) {
           {t("settings.workbench.localOnly.body")}
         </Notice>
       ) : null}
-      {save.isError && !refused && field !== "port" ? (
+      {save.isError && !refused && field !== "port" && field !== "addresses" ? (
         <Notice kind="failure" live title={t("settings.workbench.saveFailed")}>
           {messageOf(t, save.error)}
         </Notice>

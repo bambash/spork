@@ -1763,6 +1763,8 @@ export const table = {
   "settings.workbench.port": "Port",
   "settings.workbench.port.hint": "A number from 1 to 65535. It cannot be the port of the gateway.",
   "settings.workbench.port.notNumber": "Type the port as a whole number, such as 8765.",
+  "settings.workbench.addresses": "Other addresses of this machine (optional)",
+  "settings.workbench.addresses.hint": "For a forwarded port, such as Windows in front of WSL2. Separate addresses with a comma.",
   "settings.workbench.nextStart": "A change takes effect at the next start of Spork.",
   "settings.workbench.https.title": "Other devices use HTTPS",
   "settings.workbench.https.body":
@@ -2237,6 +2239,8 @@ export type StringKey = keyof typeof table;
  * `{name}` marks as the entry of the table.
  */
 export const linuxTable: Readonly<Partial<Record<StringKey, string>>> = {
+  "settings.workbench.addresses.hint":
+    "For a forwarded port, such as a router or a firewall in front of this machine. Separate addresses with a comma.",
   "machine.ram": "RAM",
   "home.plate.gpu": "GPU memory",
   "home.plate.ram": "RAM",

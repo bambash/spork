@@ -21,6 +21,12 @@
   max-width: 12rem;
 }
 
+/* A long list scrolls inside the box. It never widens the card. */
+.addresses {
+  max-width: 100%;
+  min-width: 0;
+}
+
 /* A fingerprint is 95 characters with no break: it wraps anywhere on a narrow screen. */
 .fingerprint {
   overflow-wrap: anywhere;

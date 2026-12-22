@@ -150,6 +150,10 @@ type ControlSettings struct {
 	// password: the admin token, a session of this machine, or a session
 	// made over HTTPS.
 	CanChange bool `json:"can_change"`
+	// Addresses is network.addresses in the config file: the further
+	// addresses at which other devices reach this machine. It is empty when
+	// none is saved, and never null. A change takes effect at the next start.
+	Addresses []string `json:"addresses"`
 }
 
 // The values of ControlSettings.LANFallbackReason.
@@ -192,11 +196,18 @@ type ControlSettingsRequest struct {
 	Host string `json:"host"`
 	// Port is the TCP port, from 1 to 65535.
 	Port int `json:"port"`
+	// Addresses, when present, replaces network.addresses: the further
+	// private IPv4 addresses at which other devices reach this machine, each
+	// once. An empty list removes them. Absent keeps the saved list. A list
+	// that the rules refuse gets 400 with the field addresses, and nothing
+	// is saved.
+	Addresses *[]string `json:"addresses,omitempty" tstype:"string[]"`
 }
 
 // The values of the detail "field" of an error of PUT
 // /api/v1/settings/control.
 const (
-	ControlFieldHost = "host"
-	ControlFieldPort = "port"
+	ControlFieldHost      = "host"
+	ControlFieldPort      = "port"
+	ControlFieldAddresses = "addresses"
 )

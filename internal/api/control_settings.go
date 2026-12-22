@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -19,7 +20,7 @@ func (s *Server) handleControlSettings(w http.ResponseWriter, r *http.Request) {
 		writeControlSettingsError(w, err, "Spork could not read the workbench address.")
 		return
 	}
-	WriteJSON(w, http.StatusOK, s.controlSettingsOf(cfg.Control, callerOf(r)))
+	WriteJSON(w, http.StatusOK, s.controlSettingsOf(cfg, callerOf(r)))
 }
 
 // handleControlSettingsPut saves the workbench address for the next start
@@ -45,6 +46,13 @@ func (s *Server) handleControlSettingsPut(w http.ResponseWriter, r *http.Request
 	saved, err := config.Update(r.Context(), s.configFile, func(c *config.Config) error {
 		same := c.Control.Host == host && c.Control.Port == in.Port && c.Control.LAN == lan
 		c.Control.Host, c.Control.Port, c.Control.LAN = host, in.Port, lan
+		// An absent list keeps the saved one, so a client that does not send
+		// the field never clears it.
+		if in.Addresses != nil {
+			addresses := addressesOf(*in.Addresses)
+			same = same && slices.Equal(c.Network.Addresses, addresses)
+			c.Network.Addresses = addresses
+		}
 		refused = controlProblems(*c, gatewayPort)
 		if refused != nil {
 			return refused
@@ -67,21 +75,28 @@ func (s *Server) handleControlSettingsPut(w http.ResponseWriter, r *http.Request
 		s.log.InfoContext(r.Context(), "the workbench address is saved; the next start of Spork uses it",
 			"host", host, "port", in.Port)
 	}
-	WriteJSON(w, http.StatusOK, s.controlSettingsOf(saved.Control, callerOf(r)))
+	WriteJSON(w, http.StatusOK, s.controlSettingsOf(saved, callerOf(r)))
+}
+
+// addressesOf returns a copy of a list of addresses. It is never nil, so an
+// answer holds [] and not null, and the config file holds an empty list.
+func addressesOf(list []string) []string {
+	return append([]string{}, list...)
 }
 
 // controlSettingsOf is the answer of the two routes for the saved values.
-func (s *Server) controlSettingsOf(saved config.Control, who caller) apitypes.ControlSettings {
+func (s *Server) controlSettingsOf(saved config.Config, who caller) apitypes.ControlSettings {
 	out := apitypes.ControlSettings{
-		Host:              saved.Host,
-		Port:              saved.Port,
-		LAN:               saved.LAN,
+		Host:              saved.Control.Host,
+		Port:              saved.Control.Port,
+		LAN:               saved.Control.LAN,
 		BoundAddr:         net.JoinHostPort(s.controlHost, strconv.Itoa(s.controlPort)),
 		WorkbenchURLs:     s.hosts.workbenchURLs(),
 		LANFallback:       s.controlFallback,
 		LANFallbackReason: s.controlFallbackReason,
 		PasswordSet:       s.auth.passwords.isSet(),
 		CanChange:         who.how == byToken || (who.how == bySession && !who.limited),
+		Addresses:         addressesOf(saved.Network.Addresses),
 	}
 	if s.certs != nil {
 		cert := s.certs.WorkbenchCertificate()
@@ -127,6 +142,8 @@ func controlFieldOf(p config.Problem) string {
 		return apitypes.ControlFieldHost
 	case p.Key == "control.port", p.Code == config.CodePortsEqual:
 		return apitypes.ControlFieldPort
+	case p.Key == "network.addresses":
+		return apitypes.ControlFieldAddresses
 	}
 	return ""
 }

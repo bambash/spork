@@ -8048,6 +8048,12 @@ export interface ControlSettings {
    * made over HTTPS.
    */
   can_change: boolean;
+  /**
+   * Addresses is network.addresses in the config file: the further
+   * addresses at which other devices reach this machine. It is empty when
+   * none is saved, and never null. A change takes effect at the next start.
+   */
+  addresses: string[];
 }
 /**
  * LANFallbackNoPassword: no workbench password was set at the start.
@@ -8106,6 +8112,14 @@ export interface ControlSettingsRequest {
    * Port is the TCP port, from 1 to 65535.
    */
   port: number /* int */;
+  /**
+   * Addresses, when present, replaces network.addresses: the further
+   * private IPv4 addresses at which other devices reach this machine, each
+   * once. An empty list removes them. Absent keeps the saved list. A list
+   * that the rules refuse gets 400 with the field addresses, and nothing
+   * is saved.
+   */
+  addresses?: string[];
 }
 /**
  * The values of the detail "field" of an error of PUT
@@ -8117,6 +8131,11 @@ export const ControlFieldHost = "host";
  * /api/v1/settings/control.
  */
 export const ControlFieldPort = "port";
+/**
+ * The values of the detail "field" of an error of PUT
+ * /api/v1/settings/control.
+ */
+export const ControlFieldAddresses = "addresses";
 
 //////////
 // source: setup.go
