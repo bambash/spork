@@ -225,6 +225,21 @@ func TestFitCatalogAgreesWithTheLibrary(t *testing.T) {
 			want:    "streams_from_disk",
 		},
 		{
+			name:    "a GGUF on a Linux machine with a 16 GiB card",
+			engine:  engine.LlamaCpp,
+			variant: testVariant("demo-gguf-4b-linux", engine.LlamaCpp, "gguf", 4*fitGiBTest),
+			library: fitEntry(engine.LlamaCpp, "demo-gguf-4b-linux"),
+			sample: func(at time.Time) apitypes.Vitals {
+				// Linux enforces no commit limit, so the commit numbers are not read.
+				s := fitSample(at, 16*fitGiBTest)
+				s.Memory.System = apitypes.MemorySystemLinux
+				s.Memory.CommitChargeBytes = nil
+				s.Memory.CommitLimitBytes = nil
+				return s
+			},
+			want: "fits",
+		},
+		{
 			name:    "a Basalt pack over the commit limit",
 			engine:  engine.Basalt,
 			variant: qwen38V,

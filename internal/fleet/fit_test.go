@@ -234,6 +234,36 @@ func TestFitListLabelsAModelOnAnIdleMachine(t *testing.T) {
 	}
 }
 
+// TestFitOnLinuxShowsNoPageFileStep checks that a Basalt load on a Linux sample
+// never shows the larger page file step, and that its verdict holds no commit
+// limit, because Linux enforces none here.
+func TestFitOnLinuxShowsNoPageFileStep(t *testing.T) {
+	_, entry := basaltPackPair("demo-pack-linux", "NVFP4", 20*fitGiBTest, 8192,
+		fit.Geometry{Layers: 40, KVLayers: 10, KVHeads: 2, KeyDim: 256, ValueDim: 256})
+	h, samples := fitHarness(t, []engine.ID{engine.Basalt}, []ModelEntry{entry}, keptCopy(t, engine.Basalt))
+	s := fitSample(h.clock.Now(), 16*fitGiBTest)
+	s.Memory.System = apitypes.MemorySystemLinux
+	s.Memory.CommitChargeBytes = nil
+	s.Memory.CommitLimitBytes = nil
+	*samples = append(*samples, s)
+
+	answer, err := h.m.Fit(t.Context(), entry.Ref.ID, nil)
+	if err != nil {
+		t.Fatalf("Fit: %v", err)
+	}
+	if answer.Verdict == nil {
+		t.Fatalf("no verdict: %v", answer.Unavailable)
+	}
+	if answer.Shown != nil && answer.Shown.NextStep != nil && *answer.Shown.NextStep == apitypes.FitNextStepLargerPageFile {
+		t.Errorf("shown step %q on Linux", *answer.Shown.NextStep)
+	}
+	for _, l := range answer.Verdict.Limits {
+		if l.Code == apitypes.FitLimitCommit {
+			t.Errorf("commit limit listed on Linux with no commit limit")
+		}
+	}
+}
+
 // listOf returns the list of the fit route, and fails the test on an error.
 func listOf(t *testing.T, h *harness) apitypes.FitListResponse {
 	t.Helper()

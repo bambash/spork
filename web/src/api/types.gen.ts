@@ -2938,8 +2938,10 @@ export interface FitVerdict {
    */
   binding: FitLimitCode | null;
   /**
-   * Limits holds the five limits in the order gpu_memory, windows_ram,
-   * locked_ram, commit_limit and disk. It is never null.
+   * Limits holds the limits that apply, in the order gpu_memory, windows_ram,
+   * locked_ram, commit_limit and disk. Windows has all five. Linux leaves out
+   * locked_ram when nothing is locked, and commit_limit when it is not enforced.
+   * It is never null.
    */
   limits: FitLimit[];
   /**
