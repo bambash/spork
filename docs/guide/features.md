@@ -8,13 +8,13 @@ steps.
 Name a model in a request, and Spork loads it.
 
 - **Load:** A request for a model that isn't loaded starts the load. The request waits.
-- **Swap:** When another model is loaded, Spork waits for its replies, unloads it, and loads
-  the model that the request names. A pinned model is never swapped out. To switch models
+- **Swap:** When another model is loaded and its replies end within 30 seconds, Spork unloads it
+  and loads the model that the request names. A pinned model is never swapped out. To switch models
   from a coding agent, change the model name.
 - **Idle unload:** An idle model unloads after the idle time that you set.
 - **One gateway:** The gateway serves the OpenAI API and the Anthropic API at one local
-  address. Once an API key exists, every request needs a key. A key needs the scope
-  `inference+models` to start a load.
+  address. Once an API key exists, every request except the health check needs a key. A key needs
+  the scope `inference+models` to start a load.
 
 Load on demand is on by default for Basalt models. To add other engines, set
 `gateway.on_demand_engines`.

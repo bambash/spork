@@ -12,8 +12,8 @@ including under WSL2.
 Spork does the following:
 
 - **Load on demand:** Loads a Basalt model when a request names it.
-- **Swap:** Unloads the loaded model to make room for the one that a request names. A pinned
-  model stays loaded.
+- **Swap:** Unloads the loaded model, when its replies end within 30 seconds, to make room for the
+  one that a request names. A pinned model stays loaded.
 - **Engines:** Installs and updates Basalt. On RTX Spark, Spork also runs
   [llama.cpp](https://github.com/ggml-org/llama.cpp) and
   [vLLM](https://github.com/devjeonghwan/vllm-for-rtx-spark).
@@ -49,11 +49,13 @@ The rows use different quantizations. For every measurement and its conditions, 
 
 ## Install
 
+Spork has these requirements on each system:
+
 | | RTX Spark | RTX Blackwell GPU, Linux x86-64 |
 |---|---|---|
 | System | Windows 11 on Arm | Linux x86-64, including under WSL2 |
 | NVIDIA driver | Branch R616 or newer | Branch R580 or newer |
-| System libraries | None to install | glibc 2.38 or newer, `GLIBCXX_3.4.32`, and the CUDA 13 cuBLAS libraries |
+| System libraries | The Visual C++ runtime for Arm64, if Doctor reports that it is missing | glibc 2.38 or newer, `GLIBCXX_3.4.32`, and the CUDA 13 cuBLAS libraries |
 | Engines | Basalt, llama.cpp, and vLLM | Basalt |
 | Program | Release zip file | Source build |
 | Tested on | ASUS ProArt P16 (H7607BA) | NVIDIA GeForce RTX 5080, under WSL2 |
@@ -61,6 +63,7 @@ The rows use different quantizations. For every measurement and its conditions, 
 To add your device to the list of tested devices, see [Devices](docs/devices.md).
 
 No release of Spork is built for Linux. To build Spork there, see
+[Build from source](docs/guide/install.md#build-from-source). For the requirements, see
 [Linux and WSL2](docs/guide/install.md#linux-and-wsl2).
 
 To install a release on RTX Spark:

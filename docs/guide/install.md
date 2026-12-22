@@ -18,8 +18,8 @@ This table is for RTX Spark. For Linux x86-64 with an RTX Blackwell GPU, see
 | Account | None. |
 
 [Field notes](../field-notes.md) FN-06, FN-07, and FN-32 explain the memory and driver rules.
-[Devices](../devices.md) lists the devices that Spork was tried on. Spork also starts on other
-machines, but makes no promise there.
+[Devices](../devices.md) lists the devices that Spork was tried on. Spork also starts on machines
+that are neither of these two targets, but makes no promise there.
 
 ## Get Spork
 
