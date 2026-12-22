@@ -227,5 +227,7 @@ The conversation routes answer these codes. A route that changes a conversation 
 | `chat_store_full` | 409 | The store holds 500 conversations. Spork never deletes one by itself. The detail `limit` holds 500. |
 | `chat_too_large` | 413 | The conversation is too large. The detail holds `limit_bytes` (983040) or `limit_messages` (1000). |
 | `chat_title_too_long` | 400 | The title has more than 200 characters. The detail holds `field` and `limit`. |
-| `invalid_request` | 400 | A field breaks a rule, such as an empty title or a reply without an end. The detail holds `field`, and `index` for a message. |
+| `invalid_request` | 400 | A field breaks a rule, such as an empty title or a reply without an end. The detail holds `field`, and `index` for a message. A setting is named by `settings.instructions`, `settings.temperature`, or `settings.max_tokens`. |
 | `body_too_large` | 413 | The body is larger than 1 MiB. |
+
+`settings` holds `instructions` (at most 20,000 characters), `temperature` (0 to 2, or null), and `max_tokens` (1 to 4194304, or null). A `PUT` without `settings` keeps the stored ones.
