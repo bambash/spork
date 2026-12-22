@@ -228,6 +228,22 @@ func TestTheRequestLogHoldsNoConversationText(t *testing.T) {
 		withJSON(`{"revision":0,"title":"`+marker+`","model":"","messages":[]}`)))
 	h.serve(request(http.MethodPost, "/api/v1/chats", withBearer(h.token), withHost(h.host),
 		withJSON(`{"title":"`+marker+`\n","model":"","messages":[]}`)))
+
+	// A damaged file answers 500. The text of the file reaches neither the
+	// response nor the log, only the reason does.
+	damaged := `{"version":1,"id":"` + sum.ID + `","title":"` + marker + `","model":"",` +
+		`"created_at":"` + marker + `","updated_at":"2026-12-21T09:00:00Z","revision":2,"messages":[]}`
+	if err := os.WriteFile(filepath.Join(h.layout.ChatsDir(), sum.ID+".json"), []byte(damaged), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rec := h.serve(request(http.MethodGet, "/api/v1/chats/"+sum.ID, withBearer(h.token), withHost(h.host)))
+	wantError(t, rec, http.StatusInternalServerError, apitypes.CodeInternalError)
+	if strings.Contains(rec.Body.String(), marker) {
+		t.Errorf("the response holds the text of a damaged conversation: %s", rec.Body.String())
+	}
+	if !strings.Contains(h.logs.String(), "the conversation file is not JSON") {
+		t.Errorf("the request log lacks the reason of the damaged file:\n%s", h.logs.String())
+	}
 	if strings.Contains(h.logs.String(), marker) {
 		t.Errorf("the request log holds the text of a conversation:\n%s", h.logs.String())
 	}

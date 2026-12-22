@@ -6,12 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/bambash/spork/internal/api/apitypes"
@@ -315,13 +317,35 @@ func TestEachLimitRefusesAndChangesNothing(t *testing.T) {
 	f := newFixture(t)
 	sum := f.create("base")
 
+	// refused runs a call that must fail with the code, and checks that the
+	// count and the events stay the same.
+	refused := func(t *testing.T, code string, call func() error) error {
+		t.Helper()
+		stored, err := f.store.Stored(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		events := f.evs.count()
+		refusal := call()
+		expectCode(t, refusal, code)
+		if got, err := f.store.Stored(ctx); err != nil || got != stored {
+			t.Errorf("Stored after the refusal = %d, %v; want %d", got, err, stored)
+		}
+		if got := f.evs.count(); got != events {
+			t.Errorf("events after the refusal = %d, want %d", got, events)
+		}
+		return refusal
+	}
+
 	t.Run("title of 200 runes is accepted and 201 is refused", func(t *testing.T) {
 		ok := strings.Repeat("é", MaxTitleRunes)
 		if _, err := f.store.Create(ctx, apitypes.ConversationCreateRequest{Title: ok, Messages: []apitypes.ConversationMessage{}}); err != nil {
 			t.Fatalf("title of %d runes: %v", MaxTitleRunes, err)
 		}
-		_, err := f.store.Create(ctx, apitypes.ConversationCreateRequest{Title: ok + "é", Messages: []apitypes.ConversationMessage{}})
-		expectCode(t, err, apitypes.CodeChatTitleTooLong)
+		err := refused(t, apitypes.CodeChatTitleTooLong, func() error {
+			_, err := f.store.Create(ctx, apitypes.ConversationCreateRequest{Title: ok + "é", Messages: []apitypes.ConversationMessage{}})
+			return err
+		})
 		if got := errDetail(t, err, "limit"); got != MaxTitleRunes {
 			t.Errorf("limit = %v, want %d", got, MaxTitleRunes)
 		}
@@ -332,8 +356,10 @@ func TestEachLimitRefusesAndChangesNothing(t *testing.T) {
 		if _, err := f.store.Replace(ctx, sum.ID, apitypes.ConversationSaveRequest{Revision: 1, Title: "t", Model: model, Messages: []apitypes.ConversationMessage{}}); err != nil {
 			t.Fatalf("model of %d bytes: %v", maxModelBytes, err)
 		}
-		_, err := f.store.Replace(ctx, sum.ID, apitypes.ConversationSaveRequest{Revision: 2, Title: "t", Model: model + "m", Messages: []apitypes.ConversationMessage{}})
-		expectCode(t, err, apitypes.CodeInvalidRequest)
+		refused(t, apitypes.CodeInvalidRequest, func() error {
+			_, err := f.store.Replace(ctx, sum.ID, apitypes.ConversationSaveRequest{Revision: 2, Title: "t", Model: model + "m", Messages: []apitypes.ConversationMessage{}})
+			return err
+		})
 	})
 
 	t.Run("size at the limit is accepted and one byte over is refused", func(t *testing.T) {
@@ -345,8 +371,10 @@ func TestEachLimitRefusesAndChangesNothing(t *testing.T) {
 		if _, err := f.store.Create(ctx, apitypes.ConversationCreateRequest{Title: "t", Model: "m", Messages: msgs(fit)}); err != nil {
 			t.Fatalf("size at the limit: %v", err)
 		}
-		_, err := f.store.Create(ctx, apitypes.ConversationCreateRequest{Title: "t", Model: "m", Messages: msgs(fit + 1)})
-		expectCode(t, err, apitypes.CodeChatTooLarge)
+		err := refused(t, apitypes.CodeChatTooLarge, func() error {
+			_, err := f.store.Create(ctx, apitypes.ConversationCreateRequest{Title: "t", Model: "m", Messages: msgs(fit + 1)})
+			return err
+		})
 		if got := errDetail(t, err, "limit_bytes"); got != MaxConversationBytes {
 			t.Errorf("limit_bytes = %v, want %d", got, MaxConversationBytes)
 		}
@@ -363,8 +391,10 @@ func TestEachLimitRefusesAndChangesNothing(t *testing.T) {
 		if _, err := f.store.Create(ctx, apitypes.ConversationCreateRequest{Title: "t", Messages: many(MaxMessages)}); err != nil {
 			t.Fatalf("%d messages: %v", MaxMessages, err)
 		}
-		_, err := f.store.Create(ctx, apitypes.ConversationCreateRequest{Title: "t", Messages: many(MaxMessages + 1)})
-		expectCode(t, err, apitypes.CodeChatTooLarge)
+		err := refused(t, apitypes.CodeChatTooLarge, func() error {
+			_, err := f.store.Create(ctx, apitypes.ConversationCreateRequest{Title: "t", Messages: many(MaxMessages + 1)})
+			return err
+		})
 		if got := errDetail(t, err, "limit_messages"); got != MaxMessages {
 			t.Errorf("limit_messages = %v, want %d", got, MaxMessages)
 		}
@@ -388,6 +418,7 @@ func TestTheStoreRefusesAtTheCountAndStillTakesASave(t *testing.T) {
 	if err != nil || stored != MaxConversations {
 		t.Fatalf("Stored = %d, %v; want %d", stored, err, MaxConversations)
 	}
+	events := f.evs.count()
 	_, err = f.store.Create(ctx, apitypes.ConversationCreateRequest{Title: "one more", Messages: []apitypes.ConversationMessage{}})
 	expectCode(t, err, apitypes.CodeChatStoreFull)
 	if got := errDetail(t, err, "limit"); got != MaxConversations {
@@ -396,6 +427,9 @@ func TestTheStoreRefusesAtTheCountAndStillTakesASave(t *testing.T) {
 	stored, _ = f.store.Stored(ctx)
 	if stored != MaxConversations {
 		t.Errorf("a refused create changed the count to %d", stored)
+	}
+	if f.evs.count() != events {
+		t.Error("a refused create sent an event")
 	}
 	if _, err := f.store.Replace(ctx, first.ID, apitypes.ConversationSaveRequest{Revision: 1, Title: "still", Messages: []apitypes.ConversationMessage{}}); err != nil {
 		t.Errorf("a full store refused a save: %v", err)
@@ -566,6 +600,16 @@ func TestDeleteAndDeleteAll(t *testing.T) {
 		t.Errorf("event of Delete = %+v, want the ID", got)
 	}
 
+	// A temporary file of an interrupted save holds text. DeleteAll removes it
+	// at once, so its age must be past the zero age that DeleteAll uses.
+	temp := filepath.Join(f.dir, damaged+".json.spork-123.tmp")
+	if err := os.WriteFile(temp, []byte("text of a save"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(temp, time.Now().Add(-time.Minute), time.Now().Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+
 	if err := f.store.DeleteAll(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -578,6 +622,9 @@ func TestDeleteAndDeleteAll(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(f.dir, damaged+".json")); !os.IsNotExist(err) {
 		t.Error("DeleteAll kept a damaged conversation file")
+	}
+	if _, err := os.Stat(temp); !os.IsNotExist(err) {
+		t.Error("DeleteAll kept a temporary file of a conversation")
 	}
 	if got, err := os.ReadFile(filepath.Join(f.dir, "notes.txt")); err != nil || string(got) != "stays" {
 		t.Errorf("notes.txt = %q, %v; want it kept", got, err)
@@ -685,20 +732,60 @@ func TestNoEventAndNoLogHoldsAText(t *testing.T) {
 		}
 	}
 
-	// A write that fails: the folder is a file, so the folder cannot be made.
+	// clean fails when the text holds a marker. Each check names the place
+	// that it reads.
+	clean := func(where, text string) {
+		t.Helper()
+		if strings.Contains(text, "marker") {
+			t.Errorf("%s holds a marker: %q", where, text)
+		}
+	}
+
+	// A write that fails. The index loads first, so the failure is at the
+	// write and not at the load: the folder is a file when the create runs.
 	blocked := filepath.Join(t.TempDir(), "chats")
+	bad := f.open(blocked)
+	if _, err := bad.List(ctx); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(blocked, []byte("a file"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	bad := Open(Options{Dir: blocked, Logger: slog.New(slog.NewTextHandler(f.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))})
-	if _, err := bad.Create(ctx, apitypes.ConversationCreateRequest{Title: markers[0], Messages: []apitypes.ConversationMessage{{Role: apitypes.ConversationRoleUser, Content: markers[1]}}}); err == nil {
+	_, err = bad.Create(ctx, apitypes.ConversationCreateRequest{Title: markers[0], Messages: []apitypes.ConversationMessage{{Role: apitypes.ConversationRoleUser, Content: markers[1]}}})
+	if err == nil {
 		t.Fatal("a create into a file gave no error")
 	}
-	for _, m := range markers {
-		if strings.Contains(f.logs.String(), m) {
-			t.Errorf("the log holds %q", m)
-		}
+	if errCode(err) != "" {
+		t.Errorf("a failed write is a refusal with code %q", errCode(err))
 	}
+	clean("the error of a failed write", err.Error())
+
+	// A damaged file whose header has a marker in a time field. A raw time
+	// error would quote the marker.
+	d, err := f.store.Create(ctx, apitypes.ConversationCreateRequest{Title: "damaged", Messages: []apitypes.ConversationMessage{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	damaged := fmt.Sprintf(`{"version":1,"id":%q,"title":%q,"model":"","created_at":%q,"updated_at":"2026-12-21T09:00:00Z","revision":1,"messages":[{"role":"user","content":%q}]}`,
+		d.ID, markers[0], markers[1], markers[2])
+	if err := os.WriteFile(f.path(d.ID), []byte(damaged), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.store.Get(ctx, d.ID)
+	if err == nil || errCode(err) != "" {
+		t.Fatalf("Get of a damaged file = %v, want an error that is not a refusal", err)
+	}
+	clean("the error of a damaged file", err.Error())
+
+	// The log of a damaged file is written. The line proves that the log has
+	// something to check.
+	if _, err := f.open(f.dir).List(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(f.logs.String(), "is not listed and stays on the disk") {
+		t.Fatalf("the log lacks the line of the damaged file:\n%s", f.logs.String())
+	}
+	clean("the log", f.logs.String())
 }
 
 func TestConcurrentSavesKeepOneWinner(t *testing.T) {
@@ -728,5 +815,271 @@ func TestConcurrentSavesKeepOneWinner(t *testing.T) {
 	wg.Wait()
 	if wins != 1 || stale != 19 {
 		t.Errorf("wins = %d, stale = %d; want 1 and 19", wins, stale)
+	}
+}
+
+// heldFile is the opener of a store that cannot read one file while held is
+// true. It counts the opens of that file.
+type heldFile struct {
+	path    string
+	held    bool
+	failure func() (io.ReadCloser, error)
+	opens   int
+}
+
+func (h *heldFile) open(path string) (io.ReadCloser, error) {
+	if path == h.path {
+		h.opens++
+		if h.held {
+			return h.failure()
+		}
+	}
+	return openDisk(path)
+}
+
+// heldFailures are the two ways that a file can be held: the open fails, or
+// the read fails.
+var heldFailures = []struct {
+	name    string
+	failure func() (io.ReadCloser, error)
+}{
+	{"cannot be opened", func() (io.ReadCloser, error) { return nil, errors.New("held") }},
+	{"cannot be read", func() (io.ReadCloser, error) { return io.NopCloser(iotest.ErrReader(errors.New("held"))), nil }},
+}
+
+// holdFile returns a second store on the folder of f. Its opens of path fail
+// while the file is held, and the file is held at the start.
+func holdFile(f *fixture, path string, failure func() (io.ReadCloser, error)) (*Store, *heldFile) {
+	h := &heldFile{path: path, held: true, failure: failure}
+	second := f.open(f.dir)
+	second.open = h.open
+	return second, h
+}
+
+func TestDeleteAllDropsEntriesWhoseFilesAreGone(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		name   string
+		remove func(f *fixture, a, b apitypes.ConversationSummary) error
+	}{
+		{"one of two files", func(f *fixture, a, _ apitypes.ConversationSummary) error {
+			return os.Remove(f.path(a.ID))
+		}},
+		{"both files", func(f *fixture, a, b apitypes.ConversationSummary) error {
+			if err := os.Remove(f.path(a.ID)); err != nil {
+				return err
+			}
+			return os.Remove(f.path(b.ID))
+		}},
+		{"the folder", func(f *fixture, _, _ apitypes.ConversationSummary) error {
+			return os.RemoveAll(f.dir)
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			a := f.create("a")
+			b := f.create("b")
+			if err := tc.remove(f, a, b); err != nil {
+				t.Fatal(err)
+			}
+			events := f.evs.count()
+
+			if err := f.store.DeleteAll(ctx); err != nil {
+				t.Fatalf("DeleteAll: %v", err)
+			}
+			if f.evs.count() != events+1 {
+				t.Fatalf("events after DeleteAll = %d, want %d", f.evs.count(), events+1)
+			}
+			if got := f.evs.events[len(f.evs.events)-1]; got.ID != "" {
+				t.Errorf("event of DeleteAll = %+v, want an empty ID", got)
+			}
+			list, err := f.store.List(ctx)
+			if err != nil || len(list.Chats) != 0 {
+				t.Errorf("List after DeleteAll = %d chats, %v; want none", len(list.Chats), err)
+			}
+			if got, err := f.store.Stored(ctx); err != nil || got != 0 {
+				t.Errorf("Stored after DeleteAll = %d, %v; want 0", got, err)
+			}
+
+			if err := f.store.DeleteAll(ctx); err != nil {
+				t.Errorf("second DeleteAll: %v", err)
+			}
+			if f.evs.count() != events+1 {
+				t.Errorf("a second DeleteAll sent an event")
+			}
+		})
+	}
+}
+
+func TestAHeldFileIsListedOnceItCanBeRead(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range heldFailures {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			a := f.create("a")
+			b := f.create("b")
+			events := f.evs.count()
+			second, h := holdFile(f, f.path(a.ID), tc.failure)
+
+			list, err := second.List(ctx)
+			if err != nil || len(list.Chats) != 1 || list.Chats[0].ID != b.ID {
+				t.Fatalf("first List = %+v, %v; want only %s", list.Chats, err, b.ID)
+			}
+			if got, err := second.Stored(ctx); err != nil || got != 1 {
+				t.Errorf("Stored with a held file = %d, %v; want 1", got, err)
+			}
+			list, err = second.List(ctx)
+			if err != nil || len(list.Chats) != 1 || list.Chats[0].ID != b.ID {
+				t.Errorf("second List = %+v, %v; want only %s", list.Chats, err, b.ID)
+			}
+			if n := strings.Count(f.logs.String(), "is not listed until it can be read"); n != 1 {
+				t.Errorf("warnings about the held file = %d, want 1", n)
+			}
+
+			h.held = false
+			list, err = second.List(ctx)
+			if err != nil || len(list.Chats) != 2 {
+				t.Fatalf("List after the file can be read = %d chats, %v; want 2", len(list.Chats), err)
+			}
+			if got, err := second.Stored(ctx); err != nil || got != 2 {
+				t.Errorf("Stored after the file can be read = %d, %v; want 2", got, err)
+			}
+			got, err := second.Get(ctx, a.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sameConversation(t, got, apitypes.Conversation{
+				ID: a.ID, Title: "a", Model: "model-a", CreatedAt: t0, UpdatedAt: t0, Revision: 1,
+				Messages: sampleMessages(),
+			})
+
+			// A file that was read is not tried again.
+			opens := h.opens
+			if _, err := second.List(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if h.opens != opens {
+				t.Errorf("a listed file was opened again: %d opens, want %d", h.opens, opens)
+			}
+			if f.evs.count() != events {
+				t.Errorf("reads sent %d events, want none", f.evs.count()-events)
+			}
+		})
+	}
+}
+
+func TestAHeldFileThatTurnsOutBadIsPassedOver(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	a := f.create("a")
+	second, h := holdFile(f, f.path(a.ID), heldFailures[0].failure)
+	if list, err := second.List(ctx); err != nil || len(list.Chats) != 0 {
+		t.Fatalf("List with the file held = %d chats, %v; want none", len(list.Chats), err)
+	}
+
+	good := f.read(a.ID + ".json")
+	if err := os.WriteFile(f.path(a.ID), []byte("not JSON"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.held = false
+	if list, err := second.List(ctx); err != nil || len(list.Chats) != 0 {
+		t.Fatalf("List of a file with bad content = %d chats, %v; want none", len(list.Chats), err)
+	}
+	if !strings.Contains(f.logs.String(), "is not listed and stays on the disk") {
+		t.Errorf("the log lacks the line of the file with bad content:\n%s", f.logs.String())
+	}
+
+	// The file is passed over for good: even with good bytes, it is not tried.
+	opens := h.opens
+	if err := os.WriteFile(f.path(a.ID), good, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := second.List(ctx); err != nil || len(list.Chats) != 0 {
+		t.Errorf("List after the good bytes are back = %d chats, %v; want none", len(list.Chats), err)
+	}
+	if h.opens != opens {
+		t.Errorf("a file with bad content was opened again: %d opens, want %d", h.opens, opens)
+	}
+}
+
+func TestAHeldFileThatIsGoneIsForgotten(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("removed outside", func(t *testing.T) {
+		f := newFixture(t)
+		a := f.create("a")
+		second, h := holdFile(f, f.path(a.ID), heldFailures[0].failure)
+		if _, err := second.List(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(f.path(a.ID)); err != nil {
+			t.Fatal(err)
+		}
+		h.held = false
+
+		list, err := second.List(ctx)
+		if err != nil || len(list.Chats) != 0 {
+			t.Errorf("List after the file is gone = %d chats, %v; want none", len(list.Chats), err)
+		}
+		if len(second.unread) != 0 {
+			t.Errorf("unread after the file is gone = %d, want 0", len(second.unread))
+		}
+		if strings.Contains(f.logs.String(), "stays on the disk") {
+			t.Error("a file that is gone was logged as a damaged file")
+		}
+	})
+
+	t.Run("removed by delete all", func(t *testing.T) {
+		f := newFixture(t)
+		a := f.create("a")
+		second, h := holdFile(f, f.path(a.ID), heldFailures[0].failure)
+		if _, err := second.List(ctx); err != nil {
+			t.Fatal(err)
+		}
+		events := f.evs.count()
+		if err := second.DeleteAll(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if f.evs.count() != events+1 || f.evs.events[len(f.evs.events)-1].ID != "" {
+			t.Errorf("DeleteAll with a held file sent no event with an empty ID")
+		}
+		h.held = false
+
+		list, err := second.List(ctx)
+		if err != nil || len(list.Chats) != 0 {
+			t.Errorf("List after DeleteAll = %d chats, %v; want none", len(list.Chats), err)
+		}
+		if len(second.unread) != 0 {
+			t.Errorf("unread after DeleteAll = %d, want 0", len(second.unread))
+		}
+		if strings.Contains(f.logs.String(), "stays on the disk") {
+			t.Error("a file that was deleted was logged as a damaged file")
+		}
+	})
+}
+
+func TestAHeldFileCountsAtTheLimit(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	a := f.create("a")
+	second, _ := holdFile(f, f.path(a.ID), heldFailures[0].failure)
+	if _, err := second.List(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// The index holds MaxConversations-1 conversations and the held file is
+	// one more. The store is full.
+	key := func(i int) string { return fmt.Sprintf("c-%016x", 1000+i) }
+	for i := range MaxConversations - 1 {
+		second.entries[key(i)] = entry{}
+	}
+	_, err := second.Create(ctx, apitypes.ConversationCreateRequest{Title: "one more", Messages: []apitypes.ConversationMessage{}})
+	expectCode(t, err, apitypes.CodeChatStoreFull)
+
+	// One entry less makes room for the create.
+	delete(second.entries, key(0))
+	if _, err := second.Create(ctx, apitypes.ConversationCreateRequest{Title: "fits", Messages: []apitypes.ConversationMessage{}}); err != nil {
+		t.Fatalf("Create with room for one more: %v", err)
 	}
 }
