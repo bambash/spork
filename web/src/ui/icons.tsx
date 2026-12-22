@@ -126,6 +126,12 @@ export const IconUnload = createIcon(
 /** Settings: the sliders of a model's launch settings. */
 export const IconSliders = createIcon("sliders", <path d="M4.5 6h11M4.5 14h11M7.5 4.5v3M12.5 12.5v3" />);
 
+/** Favorite: a star. A pressed star is filled by the CSS of its button, not by the icon. */
+export const IconStar = createIcon(
+  "star",
+  <path d="M10 3.75 11.53 7.9 15.94 8.07 12.47 10.8 13.67 15.06 10 12.6 6.33 15.06 7.53 10.8 4.06 8.07 8.47 7.9Z" />,
+);
+
 /** A square: stop what is running. */
 export const IconStop = createIcon("stop", <rect x="5" y="5" width="10" height="10" rx="1.5" />);
 

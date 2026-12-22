@@ -106,7 +106,7 @@ model on **Models**, and set up a client on **Integrations**.
 | Part | What it shows |
 |---|---|
 | **Now serving** | The loaded model, its engine, its context length, the time since the load, and the GPU memory in use on the machine. |
-| **Today** | The requests, the output tokens, and the cache hits since midnight in the time zone of your browser. |
+| **Today** | The requests, the output tokens, the cache hits, and the reply speed since midnight in the time zone of your browser. |
 | **Usage** | The output tokens for each day and the usage by model, for 7, 30, or 90 days. |
 | **Connect a tool** | The address of the gateway. |
 | **Doctor** | The grade of the last run and the number of findings that need a look. |

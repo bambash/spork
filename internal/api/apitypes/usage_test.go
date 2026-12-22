@@ -28,6 +28,22 @@ func TestUsageWireForm(t *testing.T) {
 	}
 }
 
+func TestUsageHourWireForm(t *testing.T) {
+	hour := time.Date(2031, 3, 4, 5, 0, 0, 0, time.UTC)
+	row, err := json.Marshal(UsageHour{Hour: hour, Model: "mirepoix-9b", Requests: 4, Errors: 1,
+		PromptTokens: 480, CachedTokens: 240, OutputTokens: 120, Seconds: 9.6,
+		UncountedRequests: 1, DecodeRequests: 2, DecodeTokens: 98, DecodeSeconds: 2.45})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"hour":"2031-03-04T05:00:00Z","model":"mirepoix-9b","requests":4,"errors":1,"prompt_tokens":480,` +
+		`"cached_tokens":240,"output_tokens":120,"seconds":9.6,"uncounted_requests":1,"decode_requests":2,` +
+		`"decode_tokens":98,"decode_seconds":2.45}`
+	if string(row) != want {
+		t.Errorf("hour:\n got %s\nwant %s", row, want)
+	}
+}
+
 func TestUsageParameterNames(t *testing.T) {
 	if UsageFromParameter != "from" || UsageToParameter != "to" {
 		t.Errorf("parameters are %q and %q, want \"from\" and \"to\"", UsageFromParameter, UsageToParameter)

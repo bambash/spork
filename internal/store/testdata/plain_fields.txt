@@ -138,6 +138,9 @@ internal/api/apitypes.SetupState.Replied bool
 internal/api/apitypes.SetupState.Skipped []SetupStep
 internal/api/apitypes.SetupState.UpdatedAt *string
 internal/api/apitypes.UsageHour.CachedTokens int64
+internal/api/apitypes.UsageHour.DecodeRequests int64
+internal/api/apitypes.UsageHour.DecodeSeconds float64
+internal/api/apitypes.UsageHour.DecodeTokens int64
 internal/api/apitypes.UsageHour.Errors int64
 internal/api/apitypes.UsageHour.Hour time.Time
 internal/api/apitypes.UsageHour.Model string
@@ -145,6 +148,7 @@ internal/api/apitypes.UsageHour.OutputTokens int64
 internal/api/apitypes.UsageHour.PromptTokens int64
 internal/api/apitypes.UsageHour.Requests int64
 internal/api/apitypes.UsageHour.Seconds float64
+internal/api/apitypes.UsageHour.UncountedRequests int64
 internal/api/client.RunInfo.Boot string
 internal/api/client.RunInfo.ControlAddr string
 internal/api/client.RunInfo.Created int64

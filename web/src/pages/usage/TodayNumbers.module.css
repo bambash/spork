@@ -1,20 +1,36 @@
-/* The three numbers of today: each tile is a figure with a note under it.
-   Two tiles share a row at 360 pixels, and the grid wraps by itself. */
+/* The four numbers of today: each tile is a figure with a note under it.
+   The grid follows the width of the strip, not of the page: one column in a
+   narrow card, two columns from 19rem, and one row of four from 36rem. Four
+   tiles then never leave a cell empty. */
 /* The strip has one frame: the border of its card. Each tile draws only its
    right and bottom line, so every line is a divider between two tiles, and no
    tile draws an edge. The grid runs one line past the right and bottom of the
    strip, and the strip clips that line, so the outer edges show no line. A
    cell with no tile stays blank, and its edges come from the tiles beside and
-   above it. */
+   above it. A tile has no background: the card's own surface shows through, so
+   the rounded corners of the card stay whole. */
 .strip {
+  container: today / inline-size;
   overflow: hidden;
   margin: calc(-1 * var(--space-4));
 }
 
 .tiles {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr));
+  grid-template-columns: minmax(0, 1fr);
   margin: 0 calc(-1 * var(--line)) calc(-1 * var(--line)) 0;
+}
+
+@container today (min-width: 19rem) {
+  .tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container today (min-width: 36rem) {
+  .tiles {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 }
 
 .tile {
@@ -25,7 +41,6 @@
   padding: var(--space-3) var(--space-4);
   border-right: var(--line) solid var(--rule);
   border-bottom: var(--line) solid var(--rule);
-  background: var(--surface);
 }
 
 .tile dt {

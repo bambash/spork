@@ -1,18 +1,19 @@
-import { Fragment, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, type ReactNode } from "react";
 
-import type { Instance, Model } from "../../api/types.gen";
+import type { HubDownload, Instance, Model } from "../../api/types.gen";
 import { useT, type Translate } from "../../strings";
 import { Badge, Status, type StatusTone } from "../../ui/Badge";
 import { Button, IconButton } from "../../ui/Button";
 import { cx } from "../../ui/cx";
 import { formatAmount, sizeText } from "../../ui/format";
-import { IconLoad, IconSliders, IconUnload } from "../../ui/icons";
+import { IconLoad, IconSliders, IconStar, IconUnload } from "../../ui/icons";
 import { Menu, type MenuItem } from "../../ui/Menu";
 import { Table, TBody, TD, TH, THead, TR } from "../../ui/Table";
 import { labelWord } from "../serve/fit";
 import { canLoad, isActive, isDraft, isOther } from "../serve/fleet";
 import { stateView } from "../serve/InstanceTicket";
 import type { LoadInput, ModelLoad } from "../serve/swap";
+import { DownloadRow } from "./DownloadRow";
 import { RowProgress } from "./RowProgress";
 import { rowFacts, rowStateOf, type RowState } from "./rows";
 import styles from "./ModelTable.module.css";
@@ -44,6 +45,14 @@ export interface ModelTableProps {
   readonly onPanel: (model: Model, view: PanelView) => void;
   /** Opens the delete of a model. */
   readonly onDelete: (model: Model) => void;
+  /** The IDs of the favorite models. */
+  readonly favorites: ReadonlySet<string>;
+  /** Adds or removes a model from the favorites. */
+  readonly onFavorite: (id: string) => void;
+  /** The downloads that show as rows, after the models. */
+  readonly downloads: readonly HubDownload[];
+  /** Asks to cancel a download. The page asks the person first, outside the table. */
+  readonly onCancelDownload: (job: HubDownload) => void;
 }
 
 // The button of a load is primary, unless the model will not fit. While a model is loaded, the Load of the
@@ -108,9 +117,12 @@ interface ModelRowProps {
   readonly onPanel: (model: Model, view: PanelView) => void;
   readonly onDelete: (model: Model) => void;
   readonly onCancel: () => void;
+  readonly favorite: boolean;
+  /** Toggles the favorite. focused says whether the star had the focus when it was pressed. */
+  readonly onFavorite: (id: string, focused: boolean) => void;
 }
 
-// One model: its name and facts, its state, fit, size, engine and actions.
+// One model: its star, its name and facts, its state, fit, size, engine and actions.
 function ModelRow({
   model,
   instances,
@@ -124,6 +136,8 @@ function ModelRow({
   onPanel,
   onDelete,
   onCancel,
+  favorite,
+  onFavorite,
 }: ModelRowProps) {
   const t = useT();
   const state = rowStateOf(model, instances, pending);
@@ -185,6 +199,19 @@ function ModelRow({
 
   return (
     <TR data-model={model.id} className={cx(styles.row, state.kind === "loaded" && styles.loaded)}>
+      <TD className={styles.favorite}>
+        <IconButton
+          label={t("models.favorite.named", { model: model.name })}
+          variant="quiet"
+          size="small"
+          aria-pressed={favorite}
+          data-favorite={model.id}
+          className={cx(styles.star, favorite && styles.starOn)}
+          onClick={(event) => onFavorite(model.id, document.activeElement === event.currentTarget)}
+        >
+          <IconStar size={18} />
+        </IconButton>
+      </TD>
       <TH scope="row" className={styles.name}>
         <span className={styles.nameText}>{model.name}</span>
         <span className={styles.facts}>
@@ -228,7 +255,9 @@ function ModelRow({
         ) : null}
       </TD>
       <TD className={styles.fit}>{fit === null ? "" : labelWord(t, fit)}</TD>
-      <TD numeric>{sizeText(t, model.size_bytes) ?? t("reading.none")}</TD>
+      <TD numeric>
+        {sizeText(t, model.size_bytes) ?? t("reading.none")}
+      </TD>
       <TD className={styles.engine}>{engine}</TD>
       <TD className={styles.actions}>
         <div className={styles.actionRow}>
@@ -277,12 +306,33 @@ export function ModelTable({
   onUnload,
   onPanel,
   onDelete,
+  favorites,
+  onFavorite,
+  downloads,
+  onCancelDownload,
 }: ModelTableProps) {
   const t = useT();
+  // A star that the person pressed keeps the focus. The row moves with its favorite, so the focus
+  // goes back to the star of that model once the list is drawn in its new place.
+  const starFocus = useRef<string | null>(null);
+  useEffect(() => {
+    const id = starFocus.current;
+    if (id === null) {
+      return;
+    }
+    starFocus.current = null;
+    const stars = Array.from(document.querySelectorAll<HTMLButtonElement>("button[data-favorite]"));
+    stars.find((star) => star.dataset["favorite"] === id)?.focus();
+  });
+  const onStar = (id: string, focused: boolean): void => {
+    starFocus.current = focused ? id : null;
+    onFavorite(id);
+  };
   return (
     <Table caption={t("models.list.caption")} stack className={styles.table}>
       <THead>
         <TR>
+          <TH>{t("models.col.favorite")}</TH>
           <TH>{t("models.col.name")}</TH>
           <TH>{t("models.col.state")}</TH>
           <TH>{t("models.col.fit")}</TH>
@@ -307,7 +357,12 @@ export function ModelTable({
             onPanel={onPanel}
             onDelete={onDelete}
             onCancel={load.cancel}
+            favorite={favorites.has(model.id)}
+            onFavorite={onStar}
           />
+        ))}
+        {downloads.map((job) => (
+          <DownloadRow key={job.id} job={job} onCancel={onCancelDownload} />
         ))}
       </TBody>
     </Table>

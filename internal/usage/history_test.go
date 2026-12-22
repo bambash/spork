@@ -1,6 +1,7 @@
 package usage_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -243,8 +244,151 @@ func TestClearRemovesTheLogAndTheHistory(t *testing.T) {
 	}
 }
 
+// TestHourlyDecodeTotals checks the decode fields of the hours against the
+// rule of Record.Speed: only a streamed reply with a usage object, at least
+// two output tokens and a time after its first byte counts.
+func TestHourlyDecodeTotals(t *testing.T) {
+	dir := t.TempDir()
+	c := &clock{now: base}
+	rec := newRecorder(t, dir, true, 400, c)
+	add := func(r usage.Record) {
+		r.Time, r.Route, r.Status = base, "/v1/chat/completions", 200
+		rec.Add(r)
+	}
+	add(usage.Record{Model: "m1", Stream: true, TokensKnown: true, OutputTokens: 11, FirstByte: time.Second, Total: 3 * time.Second})
+	add(usage.Record{Model: "m1", Stream: false, TokensKnown: true, OutputTokens: 11, FirstByte: time.Second, Total: 3 * time.Second})
+	add(usage.Record{Model: "m1", Stream: true, TokensKnown: true, OutputTokens: 1, FirstByte: time.Second, Total: 3 * time.Second})
+	add(usage.Record{Model: "m1", Stream: true, TokensKnown: false, FirstByte: time.Second, Total: 3 * time.Second})
+	add(usage.Record{Model: "m2", Stream: true, TokensKnown: true, OutputTokens: 5, FirstByte: time.Second, Total: 2 * time.Second})
+
+	check := func(name string, rec *usage.Recorder) {
+		t.Helper()
+		h, err := rec.History(base.Add(-time.Hour), base.Add(time.Hour))
+		if err != nil {
+			t.Fatalf("%s: History: %v", name, err)
+		}
+		got := map[string]apitypes.UsageHour{}
+		for _, row := range h.Hours {
+			got[row.Model] = row
+		}
+		m1, m2 := got["m1"], got["m2"]
+		if m1.DecodeRequests != 1 || m1.DecodeTokens != 10 || m1.DecodeSeconds != 2 {
+			t.Errorf("%s: m1 decode = %d replies, %d tokens, %v seconds; want 1, 10, 2", name, m1.DecodeRequests, m1.DecodeTokens, m1.DecodeSeconds)
+		}
+		if m2.DecodeRequests != 1 || m2.DecodeTokens != 4 || m2.DecodeSeconds != 1 {
+			t.Errorf("%s: m2 decode = %d replies, %d tokens, %v seconds; want 1, 4, 1", name, m2.DecodeRequests, m2.DecodeTokens, m2.DecodeSeconds)
+		}
+		if m1.Requests != 4 || m1.OutputTokens != 23 {
+			t.Errorf("%s: m1 requests %d and output %d, want 4 and 23", name, m1.Requests, m1.OutputTokens)
+		}
+	}
+	check("from memory", rec)
+
+	// The totals come back from the file, after a close and a new recorder.
+	if err := rec.Close(context.Background()); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	check("from the file", newRecorder(t, dir, true, 400, c))
+}
+
+// TestUncountedRequests checks that a reply below 400 with no usage object
+// counts as uncounted, and a failed reply does not.
+func TestUncountedRequests(t *testing.T) {
+	c := &clock{now: base}
+	rec := newRecorder(t, t.TempDir(), true, 400, c)
+	rec.Add(usage.Record{Time: base, Model: "m1", Route: "/v1/chat/completions", Status: 200})
+	rec.Add(usage.Record{Time: base, Model: "m1", Route: "/v1/chat/completions", Status: 500})
+	rec.Add(usage.Record{Time: base, Model: "m1", Route: "/v1/chat/completions", Status: 200, TokensKnown: true, OutputTokens: 3})
+	// A count of tokens answers 200 with no usage object, by design: it is no reply without counts.
+	rec.Add(usage.Record{Time: base, Model: "m1", Route: usage.CountTokensRoute, Status: 200})
+	rec.Add(usage.Record{Time: base, Model: "m1", Route: usage.CountTokensRoute, Status: 200})
+	h, err := rec.History(base.Add(-time.Hour), base.Add(time.Hour))
+	if err != nil {
+		t.Fatalf("History: %v", err)
+	}
+	if len(h.Hours) != 1 {
+		t.Fatalf("hours = %+v, want one row", h.Hours)
+	}
+	if got := h.Hours[0].UncountedRequests; got != 1 {
+		t.Errorf("uncounted = %d, want 1: the 200 without counts, not the 500 and not the two counts of tokens", got)
+	}
+	if got := h.Hours[0].Requests; got != 5 {
+		t.Errorf("requests = %d, want 5", got)
+	}
+}
+
+// TestReadsTheLinesOfAnOlderBuild checks that a file without the four
+// decode and uncounted keys reads as 0, and that a new request adds to it.
+func TestReadsTheLinesOfAnOlderBuild(t *testing.T) {
+	dir := t.TempDir()
+	old := `{"hour":"2031-03-04T22:00:00Z","model":"m1","requests":4,"errors":1,"prompt_tokens":40,"cached_tokens":8,"output_tokens":30,"seconds":9.5}` + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "usage-2031-03-04.jsonl"), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := &clock{now: base}
+	rec := newRecorder(t, dir, true, 400, c)
+	h, err := rec.History(base.Add(-time.Hour), base.Add(time.Hour))
+	if err != nil {
+		t.Fatalf("History: %v", err)
+	}
+	if len(h.Hours) != 1 {
+		t.Fatalf("hours = %+v, want one row", h.Hours)
+	}
+	if row := h.Hours[0]; row.UncountedRequests != 0 || row.DecodeRequests != 0 || row.DecodeTokens != 0 || row.DecodeSeconds != 0 {
+		t.Errorf("old row = %+v, want the new fields at 0", row)
+	}
+
+	rec.Add(usage.Record{Time: base, Model: "m1", Route: "/v1/chat/completions", Status: 200, Stream: true,
+		TokensKnown: true, OutputTokens: 5, FirstByte: time.Second, Total: 3 * time.Second})
+	h, err = rec.History(base.Add(-time.Hour), base.Add(time.Hour))
+	if err != nil {
+		t.Fatalf("History: %v", err)
+	}
+	row := h.Hours[0]
+	if row.Requests != 5 || row.OutputTokens != 35 {
+		t.Errorf("requests %d and output %d, want 5 and 35", row.Requests, row.OutputTokens)
+	}
+	if row.DecodeRequests != 1 || row.DecodeTokens != 4 || row.DecodeSeconds != 2 {
+		t.Errorf("decode = %d, %d, %v; want 1, 4, 2", row.DecodeRequests, row.DecodeTokens, row.DecodeSeconds)
+	}
+}
+
+// TestAnOlderBuildReadsTheNewLines checks that a line with the new keys
+// still decodes into the eight fields that an older build knows.
+func TestAnOlderBuildReadsTheNewLines(t *testing.T) {
+	dir := t.TempDir()
+	c := &clock{now: base}
+	rec := newRecorder(t, dir, true, 400, c)
+	rec.Add(usage.Record{Time: base, Model: "m1", Route: "/v1/chat/completions", Status: 200, Stream: true,
+		TokensKnown: true, PromptTokens: 3, OutputTokens: 5, FirstByte: time.Second, Total: 3 * time.Second})
+	if err := rec.Close(context.Background()); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "usage-2031-03-04.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	type oldRow struct {
+		Hour         time.Time `json:"hour"`
+		Model        string    `json:"model"`
+		Requests     int64     `json:"requests"`
+		Errors       int64     `json:"errors"`
+		PromptTokens int64     `json:"prompt_tokens"`
+		CachedTokens int64     `json:"cached_tokens"`
+		OutputTokens int64     `json:"output_tokens"`
+		Seconds      float64   `json:"seconds"`
+	}
+	var row oldRow
+	if err := json.Unmarshal(bytes.TrimSpace(data), &row); err != nil {
+		t.Fatalf("old struct does not read the new line: %v", err)
+	}
+	if row.Model != "m1" || row.Requests != 1 || row.OutputTokens != 5 {
+		t.Errorf("old struct read %+v", row)
+	}
+}
+
 // TestHistoryFilesHoldOnlyCounts is the privacy check of the files: each
-// line has the eight counts and names, and nothing else.
+// line has the twelve counts and names, and nothing else.
 func TestHistoryFilesHoldOnlyCounts(t *testing.T) {
 	dir := t.TempDir()
 	c := &clock{now: base}
@@ -257,7 +401,10 @@ func TestHistoryFilesHoldOnlyCounts(t *testing.T) {
 		t.Fatalf("Close: %v", err)
 	}
 
-	want := []string{"errors", "hour", "model", "output_tokens", "prompt_tokens", "cached_tokens", "requests", "seconds"}
+	want := []string{
+		"errors", "hour", "model", "output_tokens", "prompt_tokens", "cached_tokens", "requests", "seconds",
+		"uncounted_requests", "decode_requests", "decode_tokens", "decode_seconds",
+	}
 	slices.Sort(want)
 	for _, name := range fileNames(t, dir) {
 		data, err := os.ReadFile(filepath.Join(dir, name))
