@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strconv"
 	"strings"
@@ -987,28 +988,99 @@ func TestRestoreAccessPutsAnOpenFolderBack(t *testing.T) {
 			t.Errorf("entry %d: list after the restore = %s, want %s", index, listText(after), listText(before[index]))
 		}
 	}
+	// The text of the folder is the recorded one. It is never printed.
+	again, err := AccessText(open)
+	if err != nil {
+		t.Fatalf("AccessText after the restore: %s", withoutFolder(err, folder))
+	}
+	if again != text {
+		t.Error("AccessText after the restore differs from the recorded text")
+	}
 }
 
-// A protected folder with a deny entry first keeps the flag and the order.
+// setDenyFirstList gives a folder that exists a protected list. The first
+// entry denies the users group, and the owner-only entries follow it, so the
+// order decides who gets in. The SIDs are pinned until the list is built, and
+// no text of the list is ever printed.
+func setDenyFirstList(t *testing.T, folder, path string) {
+	t.Helper()
+	who, err := readTrustees()
+	if err != nil {
+		t.Fatalf("readTrustees: %s", withoutFolder(err, folder))
+	}
+	users, err := windows.CreateWellKnownSid(windows.WinBuiltinUsersSid)
+	if err != nil {
+		t.Fatalf("CreateWellKnownSid for the users group: %v", err)
+	}
+	var pinner runtime.Pinner
+	defer pinner.Unpin()
+	sids := []*windows.SID{users, who.user, who.system, who.administrators}
+	for _, sid := range sids {
+		pinner.Pin(sid)
+	}
+	inherit := uint32(windows.SUB_CONTAINERS_AND_OBJECTS_INHERIT)
+	entry := func(sid *windows.SID, mode windows.ACCESS_MODE) windows.EXPLICIT_ACCESS {
+		return windows.EXPLICIT_ACCESS{
+			AccessPermissions: fileAllAccess,
+			AccessMode:        mode,
+			Inheritance:       inherit,
+			Trustee: windows.TRUSTEE{
+				TrusteeForm:  windows.TRUSTEE_IS_SID,
+				TrusteeValue: windows.TrusteeValueFromSID(sid),
+			},
+		}
+	}
+	list, err := windows.ACLFromEntries([]windows.EXPLICIT_ACCESS{
+		entry(users, windows.DENY_ACCESS),
+		entry(who.user, windows.GRANT_ACCESS),
+		entry(who.system, windows.GRANT_ACCESS),
+		entry(who.administrators, windows.GRANT_ACCESS),
+	}, nil)
+	if err != nil {
+		t.Fatalf("SetEntriesInAclW: %v", err)
+	}
+	err = windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, list, nil)
+	if err != nil {
+		t.Fatalf("SetNamedSecurityInfoW: %s", withoutFolder(err, folder))
+	}
+	runtime.KeepAlive(list)
+}
+
+// A protected folder with a deny entry for the users group first keeps the
+// flag, the order of its entries and its text. The change between the record
+// and the restore is ProtectOwnerOnly, which rebuilds the list.
 func TestRestoreAccessOfAProtectedFolder(t *testing.T) {
 	folder := accessListFolder(t)
 	protected := filepath.Join(folder, "protected")
 	makeTestFolder(t, folder, protected)
-	if err := ProtectOwnerOnly(protected); err != nil {
-		t.Fatalf("ProtectOwnerOnly: %s", withoutFolder(err, folder))
-	}
+	setDenyFirstList(t, folder, protected)
 	before := readAccess(t, folder, protected)
+	if !before.Protected || len(before.Entries) < 2 || before.Entries[0].Allow {
+		t.Fatalf("the test list does not start with a deny entry: %s", listText(before))
+	}
 	text, err := AccessText(protected)
 	if err != nil {
 		t.Fatalf("AccessText: %s", withoutFolder(err, folder))
 	}
-	setUsersEntry(t, folder, protected, windows.SET_ACCESS, fileAllAccess, windows.SUB_CONTAINERS_AND_OBJECTS_INHERIT)
+	if err := ProtectOwnerOnly(protected); err != nil {
+		t.Fatalf("ProtectOwnerOnly: %s", withoutFolder(err, folder))
+	}
 	if err := RestoreAccess(protected, text); err != nil {
 		t.Fatalf("RestoreAccess: %s", withoutFolder(err, folder))
 	}
 	after := readAccess(t, folder, protected)
-	if !after.Protected || listText(after) != listText(before) {
-		t.Errorf("list after the restore = %s, want %s", listText(after), listText(before))
+	if !after.Protected {
+		t.Errorf("the list after the restore is not protected: %s", listText(after))
+	}
+	if !reflect.DeepEqual(after, before) {
+		t.Errorf("list after the restore = %s, want %s (the order or the entries differ)", listText(after), listText(before))
+	}
+	again, err := AccessText(protected)
+	if err != nil {
+		t.Fatalf("AccessText after the restore: %s", withoutFolder(err, folder))
+	}
+	if again != text {
+		t.Error("AccessText after the restore differs from the recorded text")
 	}
 }
 
@@ -1052,14 +1124,17 @@ func TestRestoreAccessRefusesTextThatIsNoList(t *testing.T) {
 	folder := accessListFolder(t)
 	target := openFolder(t, folder, "refuses-folder")
 	before := readAccess(t, folder, target)
-	for _, text := range []string{"", "x", "D:NO_ACCESS_CONTROL"} {
+	// The marker is in no path: a path that holds it would make the check
+	// below fail for a reason that has nothing to do with the error.
+	const marker = "D:(spork-bad-record)"
+	for _, text := range []string{"", marker, "D:NO_ACCESS_CONTROL"} {
 		err := RestoreAccess(target, text)
 		if err == nil {
-			t.Errorf("RestoreAccess(%q): no error", text)
+			t.Errorf("RestoreAccess of a text that is no list: no error")
 			continue
 		}
-		if text != "" && strings.Contains(err.Error(), text) {
-			t.Errorf("RestoreAccess(%q): the error holds the text: %s", text, withoutFolder(err, folder))
+		if text != "" && strings.Contains(err.Error(), marker) {
+			t.Errorf("RestoreAccess of the marker text: the error holds the text: %s", withoutFolder(err, folder))
 		}
 	}
 	if after := readAccess(t, folder, target); listText(after) != listText(before) {

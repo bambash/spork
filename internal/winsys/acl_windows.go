@@ -299,6 +299,14 @@ func AccessText(path string) (string, error) {
 	return text, nil
 }
 
+// The errors of RestoreAccess that name no path. A caller that shows an error
+// to a person shows the innermost error, so these hold the reason and nothing
+// that identifies the folder.
+var (
+	errRecordHasNoList = errors.New("the record holds no access list")
+	errListDiffers     = errors.New("the access list differs from the record")
+)
+
 // RestoreAccess puts back the access list that AccessText recorded. The
 // protected flag and the own entries come back exactly. The entries that the
 // folder above passes on come again from that folder, as it is at the time of
@@ -308,8 +316,9 @@ func AccessText(path string) (string, error) {
 // entries of a list it is given, so they are deleted first. The result is read
 // again and compared with the record, and a difference is an error.
 //
-// The text holds SIDs. An error never holds the text: it holds only the
-// Windows error.
+// The text holds SIDs. An error never holds the text. The innermost error of
+// each failure is a Windows error or one of the sentinels above, so a caller
+// that shows the innermost error shows no path either.
 func RestoreAccess(path, text string) error {
 	want, err := windows.SecurityDescriptorFromString(text)
 	if err != nil {
@@ -321,14 +330,14 @@ func RestoreAccess(path, text string) error {
 		return fmt.Errorf("restore access list of %q: GetSecurityDescriptorControl: %w", path, err)
 	}
 	if control&windows.SE_DACL_PRESENT == 0 {
-		return fmt.Errorf("restore access list of %q: the record holds no list", path)
+		return fmt.Errorf("restore access list: %w", errRecordHasNoList)
 	}
 	list, _, err := want.DACL()
 	if err != nil {
 		return fmt.Errorf("restore access list of %q: GetSecurityDescriptorDacl: %w", path, err)
 	}
 	if list == nil {
-		return fmt.Errorf("restore access list of %q: the record holds no list", path)
+		return fmt.Errorf("restore access list: %w", errRecordHasNoList)
 	}
 	protected := control&windows.SE_DACL_PROTECTED != 0
 	if !protected {
@@ -355,7 +364,7 @@ func RestoreAccess(path, text string) error {
 		return fmt.Errorf("restore access list of %q: compare it: %w", path, err)
 	}
 	if !same {
-		return fmt.Errorf("restore access list of %q: the list differs from the record", path)
+		return fmt.Errorf("restore access list: %w", errListDiffers)
 	}
 	return nil
 }
