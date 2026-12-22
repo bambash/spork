@@ -12,7 +12,8 @@
 // through Options.Keep, so it does not import package config.
 //
 // The package keeps the text of a conversation in its files only. An error,
-// a log line and an event hold no title, prompt, reply or thinking.
+// a log line and an event hold no title, prompt, reply, thinking or
+// instructions.
 //
 // The package imports store, events and api/apitypes, and nothing else from
 // Spork.
@@ -173,6 +174,7 @@ func (s *Store) Get(ctx context.Context, id string) (apitypes.Conversation, erro
 		CreatedAt: f.CreatedAt,
 		UpdatedAt: f.UpdatedAt,
 		Revision:  f.Revision,
+		Settings:  f.Settings,
 		Messages:  copyMessages(f.Messages),
 	}, nil
 }
@@ -185,7 +187,7 @@ func (s *Store) Create(ctx context.Context, req apitypes.ConversationCreateReque
 	if err := s.writable(); err != nil {
 		return apitypes.ConversationSummary{}, err
 	}
-	if err := checkRequest(req.Title, req.Model, req.Messages); err != nil {
+	if err := checkRequest(req.Title, req.Model, req.Settings, req.Messages); err != nil {
 		return apitypes.ConversationSummary{}, err
 	}
 	s.mu.Lock()
@@ -198,10 +200,11 @@ func (s *Store) Create(ctx context.Context, req apitypes.ConversationCreateReque
 	return sum, nil
 }
 
-// Replace replaces the title, the model and the messages of a conversation.
-// The revision of req must be the current one, or the error is chat_revision_stale
-// with the current revision in its detail. A file that is gone is not made
-// again: the answer is chat_not_found.
+// Replace replaces the title, the model, the settings and the messages of a
+// conversation. Null settings keep the stored ones. The revision of req must
+// be the current one, or the error is chat_revision_stale with the current
+// revision in its detail. A file that is gone is not made again: the answer
+// is chat_not_found.
 func (s *Store) Replace(ctx context.Context, id string, req apitypes.ConversationSaveRequest) (apitypes.ConversationSummary, error) {
 	if err := s.writable(); err != nil {
 		return apitypes.ConversationSummary{}, err
@@ -328,6 +331,7 @@ func (s *Store) createLocked(ctx context.Context, req apitypes.ConversationCreat
 			UpdatedAt: now,
 			Revision:  1,
 		},
+		Settings: settingsOf(req.Settings),
 		Messages: copyMessages(req.Messages),
 	}
 	if err := s.writeLocked(f); err != nil {
@@ -347,7 +351,7 @@ func (s *Store) replaceLocked(ctx context.Context, id string, req apitypes.Conve
 	if !ok {
 		return apitypes.ConversationSummary{}, notFound()
 	}
-	if err := checkRequest(req.Title, req.Model, req.Messages); err != nil {
+	if err := checkRequest(req.Title, req.Model, req.Settings, req.Messages); err != nil {
 		return apitypes.ConversationSummary{}, err
 	}
 	if req.Revision != e.revision {
@@ -363,6 +367,10 @@ func (s *Store) replaceLocked(ctx context.Context, id string, req apitypes.Conve
 		delete(s.entries, id)
 		return apitypes.ConversationSummary{}, notFound()
 	}
+	settings, err := s.settingsForSaveLocked(id, req.Settings)
+	if err != nil {
+		return apitypes.ConversationSummary{}, err
+	}
 	now := s.now().UTC().Round(0)
 	f := fileForm{
 		header: header{
@@ -374,6 +382,7 @@ func (s *Store) replaceLocked(ctx context.Context, id string, req apitypes.Conve
 			UpdatedAt: now,
 			Revision:  e.revision + 1,
 		},
+		Settings: settings,
 		Messages: copyMessages(req.Messages),
 	}
 	if err := s.writeLocked(f); err != nil {
@@ -382,6 +391,32 @@ func (s *Store) replaceLocked(ctx context.Context, id string, req apitypes.Conve
 	next := entryOf(f)
 	s.entries[id] = next
 	return summaryOf(id, next), nil
+}
+
+// settingsForSaveLocked returns the settings that a save writes. Null settings
+// keep the stored ones, which it reads from the file. The caller holds s.mu
+// and has checked the entry.
+func (s *Store) settingsForSaveLocked(id string, in *apitypes.ConversationSettings) (apitypes.ConversationSettings, error) {
+	if in != nil {
+		return *in, nil
+	}
+	f, err := readFile(s.open, s.pathOf(id), id, true)
+	if errors.Is(err, fs.ErrNotExist) {
+		delete(s.entries, id)
+		return apitypes.ConversationSettings{}, notFound()
+	}
+	if err != nil {
+		return apitypes.ConversationSettings{}, fmt.Errorf("read conversation %s: %w", id, err)
+	}
+	return f.Settings, nil
+}
+
+// settingsOf returns the settings of a request, or empty settings for null.
+func settingsOf(in *apitypes.ConversationSettings) apitypes.ConversationSettings {
+	if in == nil {
+		return apitypes.ConversationSettings{}
+	}
+	return *in
 }
 
 // deleteLocked removes one conversation file and its index entry. The caller

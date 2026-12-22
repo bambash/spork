@@ -218,9 +218,69 @@ func TestAChatIDThatSporkDidNotMakeAnswers404(t *testing.T) {
 	}
 }
 
+// TestTheSettingsOfAConversationTravel checks that the settings go in with a
+// create, come back on a read, stay on a save without them, and that a
+// refused value names its field.
+func TestTheSettingsOfAConversationTravel(t *testing.T) {
+	h, _ := newChatsHarness(t)
+	auth := func(r *http.Request) { withBearer(h.token)(r); withHost(h.host)(r) }
+
+	rec := h.serve(request(http.MethodPost, "/api/v1/chats", auth, withJSON(
+		`{"title":"soup","model":"Demo Chat 1B","settings":{"instructions":"Answer in two sentences.","temperature":0.7,"max_tokens":null},"messages":[]}`)))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("POST = %d: %s", rec.Code, rec.Body.String())
+	}
+	var sum apitypes.ConversationSummary
+	if err := json.Unmarshal(rec.Body.Bytes(), &sum); err != nil {
+		t.Fatal(err)
+	}
+
+	read := func() apitypes.ConversationSettings {
+		t.Helper()
+		rec := h.serve(request(http.MethodGet, "/api/v1/chats/"+sum.ID, auth))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET = %d: %s", rec.Code, rec.Body.String())
+		}
+		var conv apitypes.Conversation
+		if err := json.Unmarshal(rec.Body.Bytes(), &conv); err != nil {
+			t.Fatal(err)
+		}
+		return conv.Settings
+	}
+	got := read()
+	if got.Instructions != "Answer in two sentences." || got.Temperature == nil || *got.Temperature != 0.7 || got.MaxTokens != nil {
+		t.Fatalf("settings after the create = %+v", got)
+	}
+
+	// A save without settings keeps the stored ones.
+	if rec := h.serve(request(http.MethodPut, "/api/v1/chats/"+sum.ID, auth, withJSON(chatBody(1, "renamed")))); rec.Code != http.StatusOK {
+		t.Fatalf("PUT without settings = %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := read(); got.Instructions != "Answer in two sentences." || got.Temperature == nil || *got.Temperature != 0.7 {
+		t.Fatalf("settings after a save without them = %+v", got)
+	}
+
+	// A temperature of 3 is refused, and the detail names the field only.
+	rec = h.serve(request(http.MethodPut, "/api/v1/chats/"+sum.ID, auth, withJSON(
+		`{"revision":2,"title":"renamed","model":"","settings":{"instructions":"x","temperature":3,"max_tokens":null},"messages":[]}`)))
+	info := wantError(t, rec, http.StatusBadRequest, apitypes.CodeInvalidRequest)
+	if info.Detail["field"] != "settings.temperature" {
+		t.Errorf("detail = %v, want the field settings.temperature", info.Detail)
+	}
+	if strings.Contains(rec.Body.String(), "Answer in two sentences.") {
+		t.Errorf("the refusal holds the instructions: %s", rec.Body.String())
+	}
+}
+
 func TestTheRequestLogHoldsNoConversationText(t *testing.T) {
 	h, _ := newChatsHarness(t)
 	const marker = "marker-chat-9241"
+	const instructions = "marker-instructions-7735"
+	// The instructions are text of the person: no log line may hold them.
+	h.serve(request(http.MethodPost, "/api/v1/chats", withBearer(h.token), withHost(h.host),
+		withJSON(`{"title":"`+marker+`","model":"","settings":{"instructions":"`+instructions+`","temperature":null,"max_tokens":null},"messages":[]}`)))
+	h.serve(request(http.MethodPost, "/api/v1/chats", withBearer(h.token), withHost(h.host),
+		withJSON(`{"title":"refused","model":"","settings":{"instructions":"`+instructions+`","temperature":3,"max_tokens":null},"messages":[]}`)))
 	sum := createChat(t, h, marker)
 	h.serve(request(http.MethodPut, "/api/v1/chats/"+sum.ID, withBearer(h.token), withHost(h.host),
 		withJSON(`{"revision":1,"title":"`+marker+`","model":"","messages":[{"role":"user","content":"`+marker+`"}]}`)))
@@ -232,7 +292,8 @@ func TestTheRequestLogHoldsNoConversationText(t *testing.T) {
 	// A damaged file answers 500. The text of the file reaches neither the
 	// response nor the log, only the reason does.
 	damaged := `{"version":1,"id":"` + sum.ID + `","title":"` + marker + `","model":"",` +
-		`"created_at":"` + marker + `","updated_at":"2026-12-21T09:00:00Z","revision":2,"messages":[]}`
+		`"created_at":"` + marker + `","updated_at":"2026-12-21T09:00:00Z","revision":2,` +
+		`"settings":{"instructions":"` + instructions + `"},"messages":[]}`
 	if err := os.WriteFile(filepath.Join(h.layout.ChatsDir(), sum.ID+".json"), []byte(damaged), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -244,7 +305,7 @@ func TestTheRequestLogHoldsNoConversationText(t *testing.T) {
 	if !strings.Contains(h.logs.String(), "the conversation file is not JSON") {
 		t.Errorf("the request log lacks the reason of the damaged file:\n%s", h.logs.String())
 	}
-	if strings.Contains(h.logs.String(), marker) {
+	if strings.Contains(h.logs.String(), marker) || strings.Contains(h.logs.String(), instructions) {
 		t.Errorf("the request log holds the text of a conversation:\n%s", h.logs.String())
 	}
 }

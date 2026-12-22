@@ -24,9 +24,11 @@ type header struct {
 }
 
 // fileForm is the content of a conversation file. The keys are in this
-// order: the header, then the messages.
+// order: the header, the settings, then the messages. A file without the
+// settings key loads with empty settings.
 type fileForm struct {
 	header
+	Settings apitypes.ConversationSettings  `json:"settings"`
 	Messages []apitypes.ConversationMessage `json:"messages"`
 }
 

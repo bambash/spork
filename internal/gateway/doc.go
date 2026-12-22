@@ -13,6 +13,7 @@
 //     answers every other request itself.
 //   - A header that belongs to one connection is not forwarded, in either
 //     direction.
+//   - No Access-Control header of an engine reaches the caller.
 //   - A stream is passed on as it arrives, one whole event at a time. It
 //     ends when either side ends, or when the stop of Spork cuts it: then
 //     its last event is an error with the code gateway_stopping.

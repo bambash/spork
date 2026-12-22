@@ -616,3 +616,100 @@ describe("ChatSession renames", () => {
     expect(chats.writes().filter((request) => request.method === "POST")).toHaveLength(1);
   });
 });
+
+describe("ChatSession settings", () => {
+  test("the first save holds the settings that were set before it, and setting them sends nothing", async () => {
+    const daemon = new FakeDaemon();
+    const chats = new FakeChats(daemon);
+    const made = await signedIn(daemon, chats);
+    reply(daemon, "Hi");
+    const session = sessionOf(made);
+
+    session.setSettings({ instructions: "Be brief.", temperature: 0.5, max_tokens: 20 });
+    expect(chats.writes()).toEqual([]);
+
+    await session.send("Hello", target);
+    await session.close();
+    expect(chats.writes()[0]?.body).toMatchObject({
+      settings: { instructions: "Be brief.", temperature: 0.5, max_tokens: 20 },
+    });
+  });
+
+  test("a change of the settings of a stored conversation saves once, and the same values save nothing", async () => {
+    const daemon = new FakeDaemon();
+    const chats = new FakeChats(daemon);
+    const made = await signedIn(daemon, chats);
+    const stored = chats.add({ title: "Stored", revision: 1 });
+    const session = sessionOf(made, stored.id);
+    await session.load();
+
+    const next = { instructions: "Two words.", temperature: 0, max_tokens: null };
+    session.setSettings(next);
+    await session.close();
+    expect(chats.writes()).toHaveLength(1);
+    expect(chats.conversations.get(stored.id)?.settings).toEqual(next);
+
+    session.setSettings({ ...next });
+    await session.close();
+    expect(chats.writes()).toHaveLength(1);
+  });
+
+  test("a rename keeps the settings", async () => {
+    const daemon = new FakeDaemon();
+    const chats = new FakeChats(daemon);
+    const made = await signedIn(daemon, chats);
+    const settings = { instructions: "Keep me.", temperature: 1, max_tokens: 9 };
+    const stored = chats.add({ title: "Stored", revision: 1, settings });
+    const session = sessionOf(made, stored.id);
+    await session.load();
+
+    await session.rename("Renamed");
+    expect(chats.conversations.get(stored.id)).toMatchObject({ title: "Renamed", settings });
+  });
+
+  test("a load brings the settings back into the next request", async () => {
+    const daemon = new FakeDaemon();
+    const chats = new FakeChats(daemon);
+    const made = await signedIn(daemon, chats);
+    const stored = chats.add({
+      title: "Stored",
+      revision: 1,
+      settings: { instructions: "Stored.", temperature: 0.2, max_tokens: null },
+    });
+    reply(daemon, "Fine.");
+    const session = sessionOf(made, stored.id);
+    await session.load();
+
+    await session.send("Next", target);
+    await session.close();
+    expect(daemon.chats.at(-1)).toMatchObject({
+      temperature: 0.2,
+      messages: [{ role: "system", content: "Stored." }, { role: "user", content: "Next" }],
+    });
+    expect(daemon.chats.at(-1)).not.toHaveProperty("max_tokens");
+  });
+});
+
+describe("ChatSession settings during the first write", () => {
+  test("a change made while the first POST is in flight is saved once that POST ends", async () => {
+    const daemon = new FakeDaemon();
+    const chats = new FakeChats(daemon);
+    const made = await signedIn(daemon, chats);
+    reply(daemon, "Hi");
+    const session = sessionOf(made);
+    let release = (): void => undefined;
+    chats.writeHold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    // The reply ends while the first POST waits, so the reply's own save is already counted.
+    const sending = session.send("Hello", target);
+    await sending;
+    session.setSettings({ instructions: "Be brief.", temperature: null, max_tokens: null });
+    release();
+    await session.close();
+
+    expect(chats.writes().map((request) => request.method)).toEqual(["POST", "PUT"]);
+    expect(chats.writes().at(-1)?.body).toMatchObject({ settings: { instructions: "Be brief." } });
+  });
+});

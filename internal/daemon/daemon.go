@@ -119,6 +119,9 @@ type system struct {
 	checkUpdates bool
 	// self returns the identity of this process for the run file.
 	self func() (proc.Identity, error)
+	// boot returns the boot ID for the run file. It is empty on a system that
+	// needs none.
+	boot func() (string, error)
 	// alive reports whether the process with an identity runs.
 	alive func(proc.Identity) bool
 	// ensure makes the folders of the layout.
@@ -138,6 +141,7 @@ func realSystem() system {
 		clock:        realClock{},
 		checkUpdates: true,
 		self:         procs.Self,
+		boot:         proc.BootID,
 		alive:        procs.Alive,
 		ensure:       config.Layout.Ensure,
 		listen:       listenExclusive,
@@ -289,6 +293,11 @@ func run(ctx context.Context, opts Options, sys system) error {
 	} else {
 		info.PID = os.Getpid()
 		log.WarnContext(ctx, "the creation stamp of the daemon process is not known", "error", err)
+	}
+	if boot, err := sys.boot(); err == nil {
+		info.Boot = boot
+	} else {
+		log.WarnContext(ctx, "the boot ID of the system is not known; the run file has none", "error", err)
 	}
 	w.pid = info.PID
 	runErr := client.WriteRunInfo(layout, info)

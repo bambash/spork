@@ -201,7 +201,7 @@ Spork keeps each conversation that a client saves through `/api/v1/chats`. This 
 
 | Question | Answer |
 |---|---|
-| What | The title, the messages, the replies, the thinking, and the model name of each saved conversation. Not the requests of gateway clients. |
+| What | The title, the instructions and the other settings, the messages, the replies, the thinking, and the model name of each saved conversation. Not the requests of gateway clients. |
 | Where | `history\chats\` in the home folder, one file for each conversation. Only your account, SYSTEM, and Administrators can read a file. |
 | Who sees them | Every workbench session, also one from another device. The holder of the admin token can read them too. |
 | How long | Until you delete them. At most 500. Then Spork refuses a new one. |

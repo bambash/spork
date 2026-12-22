@@ -5,6 +5,7 @@ import { signedInApi, type TestApi } from "../../test/api";
 import { chatEnd, chatEvent, ChatStream, FakeDaemon, textChunk } from "../../test/fakeDaemon";
 import { settleUntil } from "../../test/sessionEnv";
 import { chatRequest, readChunk, speedOf, splitThinking, streamChat, type ChatOutcome } from "./chatStream";
+import { NO_SETTINGS } from "./chatSettings";
 
 let current: TestApi | null = null;
 
@@ -82,8 +83,18 @@ describe("speedOf", () => {
 });
 
 describe("chatRequest", () => {
+  test("leaves out a setting that has no value, and sends a temperature of 0", () => {
+    const none = chatRequest("demo-chat", [], NO_SETTINGS);
+    expect(none).not.toHaveProperty("temperature");
+    expect(none).not.toHaveProperty("max_tokens");
+    expect(chatRequest("demo-chat", [], { instructions: "", temperature: 0, max_tokens: 64 })).toMatchObject({
+      temperature: 0,
+      max_tokens: 64,
+    });
+  });
+
   test("asks for a stream with the usage", () => {
-    expect(chatRequest("demo-chat", [{ role: "user", content: "Hello" }])).toEqual({
+    expect(chatRequest("demo-chat", [{ role: "user", content: "Hello" }], NO_SETTINGS)).toEqual({
       model: "demo-chat",
       messages: [{ role: "user", content: "Hello" }],
       stream: true,
@@ -122,7 +133,7 @@ describe("streamChat", () => {
     const abort = new AbortController();
     const pending = streamChat({
       client,
-      request: chatRequest("demo-chat", [{ role: "user", content: "Hi" }]),
+      request: chatRequest("demo-chat", [{ role: "user", content: "Hi" }], NO_SETTINGS),
       signal: abort.signal,
       onText: (text) => texts.push(text),
       now: () => clock,
@@ -151,7 +162,7 @@ describe("streamChat", () => {
     let clock = 0;
     const pending = streamChat({
       client,
-      request: chatRequest("demo-chat", [{ role: "user", content: "Hi" }]),
+      request: chatRequest("demo-chat", [{ role: "user", content: "Hi" }], NO_SETTINGS),
       signal: new AbortController().signal,
       onText: (text) => texts.push(text),
       onThinking: (text) => thinking.push(text),
@@ -180,7 +191,7 @@ describe("streamChat", () => {
     const { client } = await setup(daemon);
     const pending = streamChat({
       client,
-      request: chatRequest("demo-chat", []),
+      request: chatRequest("demo-chat", [], NO_SETTINGS),
       signal: new AbortController().signal,
       onText: () => {},
       now: () => 0,
@@ -198,7 +209,7 @@ describe("streamChat", () => {
     const { client } = await setup(daemon);
     const pending = streamChat({
       client,
-      request: chatRequest("demo-chat", []),
+      request: chatRequest("demo-chat", [], NO_SETTINGS),
       signal: new AbortController().signal,
       onText: () => {},
       now: () => 0,
@@ -217,7 +228,7 @@ describe("streamChat", () => {
     const abort = new AbortController();
     const pending = streamChat({
       client,
-      request: chatRequest("demo-chat", []),
+      request: chatRequest("demo-chat", [], NO_SETTINGS),
       signal: abort.signal,
       onText: (text) => texts.push(text),
       now: () => 0,
@@ -240,7 +251,7 @@ describe("streamChat", () => {
     const { client } = await setup(daemon);
     const outcome = await streamChat({
       client,
-      request: chatRequest("demo-chat", []),
+      request: chatRequest("demo-chat", [], NO_SETTINGS),
       signal: new AbortController().signal,
       onText: () => {},
       now: () => 0,
@@ -258,7 +269,7 @@ describe("streamChat", () => {
     const { client } = await setup(daemon);
     const outcome = await streamChat({
       client,
-      request: chatRequest("demo-chat", []),
+      request: chatRequest("demo-chat", [], NO_SETTINGS),
       signal: new AbortController().signal,
       onText: () => {},
       now: () => 0,

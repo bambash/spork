@@ -17,6 +17,7 @@ function conversation(messages: Conversation["messages"], model = "Demo Chat"): 
     created_at: "2026-01-01T00:00:00Z",
     updated_at: "2026-01-01T00:00:00Z",
     revision: 1,
+    settings: { instructions: "", temperature: null, max_tokens: null },
     messages,
   };
 }
