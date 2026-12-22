@@ -362,9 +362,33 @@ func TestRegistryHasNoPowerCheck(t *testing.T) {
 		if strings.HasPrefix(c.ID, "power.") || c.Group == "power" {
 			t.Errorf("the registry has the check %s in the group %s; Doctor does not report on power settings", c.ID, c.Group)
 		}
-		if c.Fix != nil {
-			t.Errorf("the check %s offers the fix %s; no built-in check offers a fix", c.ID, c.Fix.ID)
+		// The one fix is the privacy fix of the home folder, on its own check.
+		if c.Fix != nil && (c.ID != "home-access" || c.Fix.ID != fixHomePrivate) {
+			t.Errorf("the check %s offers the fix %s; only home-access offers %s", c.ID, c.Fix.ID, fixHomePrivate)
 		}
+	}
+}
+
+func TestRegistryChecksTheEngineDirsOnlyWhenSet(t *testing.T) {
+	has := func(checks []Check) bool {
+		for _, c := range checks {
+			if c.ID == "engine-dirs-access" {
+				return true
+			}
+		}
+		return false
+	}
+	deps := testDeps(t)
+	if has(Registry(deps)) {
+		t.Error("the engine folders check runs without engines.dirs")
+	}
+	deps.Config.Engines.Dirs = []string{"  ", ""}
+	if has(Registry(deps)) {
+		t.Error("the engine folders check runs for blank entries only")
+	}
+	deps.Config.Engines.Dirs = []string{t.TempDir()}
+	if !has(Registry(deps)) {
+		t.Error("the engine folders check is missing with engines.dirs set")
 	}
 }
 

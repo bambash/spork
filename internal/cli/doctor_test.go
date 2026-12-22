@@ -3,8 +3,11 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -299,13 +302,71 @@ func TestRunningDaemonPorts(t *testing.T) {
 	}
 }
 
-func TestDoctorHelpSaysThatNoFixIsOffered(t *testing.T) {
+func TestDoctorHelpNamesTheHomeFix(t *testing.T) {
 	_, out, _ := run(t, "doctor", "--help")
-	if !strings.Contains(out, "Doctor offers no fix today.") {
-		t.Errorf("the help of doctor does not say that no fix is offered:\n%s", out)
+	if !strings.Contains(out, "home-private") {
+		t.Errorf("the help of doctor does not name the home fix:\n%s", out)
 	}
-	if strings.Contains(out, "fix what can be fixed") {
-		t.Errorf("the help of doctor still offers fixes:\n%s", out)
+	if strings.Contains(out, "Doctor offers no fix today") {
+		t.Errorf("the help of doctor still says that no fix is offered:\n%s", out)
+	}
+}
+
+// TestDoctorFixWorksOnAnOpenHome runs the real command on an open temporary
+// home: "n" changes nothing and writes no journal, "y" makes the home private,
+// and --undo puts the mode back.
+func TestDoctorFixWorksOnAnOpenHome(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the mode of a folder is read on Linux; the Windows fix test runs with the hardware tests")
+	}
+	home := filepath.Join(t.TempDir(), "spork")
+	if err := os.Mkdir(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"run", "state", "recipes", "engines", "tools", "logs", "cache", "history"} {
+		if err := os.Mkdir(filepath.Join(home, name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(home, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	mode := func() os.FileMode {
+		info, err := os.Stat(home)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info.Mode().Perm()
+	}
+	deps := &doctorDeps{newDoctor: func() (doctorService, error) {
+		return doctor.New(doctor.Deps{Layout: config.Layout{Home: home}})
+	}}
+
+	if code, _, stderr := runDoctorCmd(t, deps, "n\n", "doctor", "--fix", "home-private"); code != 0 {
+		t.Fatalf("fix with no: exit code %d, stderr %q", code, stderr)
+	}
+	if mode() != 0o777 {
+		t.Errorf("mode after no = %v, want 0777", mode())
+	}
+	if _, err := os.Stat(filepath.Join(home, "state", "doctor-journal.json")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the journal exists after no: %v", err)
+	}
+
+	if code, out, stderr := runDoctorCmd(t, deps, "y\n", "doctor", "--fix", "home-private"); code != 0 {
+		t.Fatalf("fix with yes: exit code %d, stderr %q, output %q", code, stderr, out)
+	}
+	if mode() != 0o700 {
+		t.Errorf("mode after yes = %v, want 0700", mode())
+	}
+
+	if code, _, stderr := runDoctorCmd(t, deps, "", "doctor", "--undo", "home-private"); code != 0 {
+		t.Fatalf("undo: exit code %d, stderr %q", code, stderr)
+	}
+	if mode() != 0o777 {
+		t.Errorf("mode after undo = %v, want 0777", mode())
 	}
 }
 

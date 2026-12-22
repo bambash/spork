@@ -1,6 +1,7 @@
 package winsys
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -247,8 +248,244 @@ func KeepsAccessLists(path string) (bool, error) {
 	return flags&windows.FILE_PERSISTENT_ACLS != 0, nil
 }
 
+// AccessText records the access list of a file or a folder as text, in the
+// form of a security descriptor string (SDDL). The text holds SIDs, so a caller
+// stores it in a private file and never shows or logs it. RestoreAccess reads
+// it back.
+//
+// The text keeps the own entries of the list, in their order, and the flag
+// that says whether the list takes entries from the folder above. It does not
+// keep the entries that come from the folder above. A file or folder without
+// a list, or whose text does not read back the same, gives ErrAccessNotRecorded.
+func AccessText(path string) (string, error) {
+	descriptor, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		return "", fmt.Errorf("record access list of %q: GetNamedSecurityInfoW: %w", path, err)
+	}
+	defer runtime.KeepAlive(descriptor)
+	if descriptor == nil {
+		return "", ErrAccessNotRecorded
+	}
+	control, _, err := descriptor.Control()
+	if err != nil {
+		return "", fmt.Errorf("record access list of %q: GetSecurityDescriptorControl: %w", path, err)
+	}
+	if control&windows.SE_DACL_PRESENT == 0 {
+		return "", ErrAccessNotRecorded
+	}
+	list, _, err := descriptor.DACL()
+	if err != nil {
+		return "", fmt.Errorf("record access list of %q: GetSecurityDescriptorDacl: %w", path, err)
+	}
+	if list == nil {
+		return "", ErrAccessNotRecorded
+	}
+	text := descriptor.String()
+	if text == "" {
+		return "", ErrAccessNotRecorded
+	}
+	parsed, err := windows.SecurityDescriptorFromString(text)
+	if err != nil {
+		return "", fmt.Errorf("record access list of %q: read the text back: %w", path, err)
+	}
+	defer runtime.KeepAlive(parsed)
+	same, err := sameOwnRules(descriptor, parsed)
+	if err != nil {
+		return "", fmt.Errorf("record access list of %q: compare the text: %w", path, err)
+	}
+	if !same {
+		return "", ErrAccessNotRecorded
+	}
+	return text, nil
+}
+
+// The errors of RestoreAccess that name no path. A caller that shows an error
+// to a person shows the innermost error, so these hold the reason and nothing
+// that identifies the folder.
+var (
+	errRecordHasNoList = errors.New("the record holds no access list")
+	errListDiffers     = errors.New("the access list differs from the record")
+)
+
+// RestoreAccess puts back the access list that AccessText recorded. The
+// protected flag and the own entries come back exactly. The entries that the
+// folder above passes on come again from that folder, as it is at the time of
+// the call. The owner and the group do not change.
+//
+// Windows does not document that SetNamedSecurityInfoW drops the inherited
+// entries of a list it is given, so they are deleted first. The result is read
+// again and compared with the record, and a difference is an error.
+//
+// The text holds SIDs. An error never holds the text. The innermost error of
+// each failure is a Windows error or one of the sentinels above, so a caller
+// that shows the innermost error shows no path either.
+func RestoreAccess(path, text string) error {
+	want, err := windows.SecurityDescriptorFromString(text)
+	if err != nil {
+		return fmt.Errorf("restore access list of %q: read the record: %w", path, err)
+	}
+	defer runtime.KeepAlive(want)
+	control, _, err := want.Control()
+	if err != nil {
+		return fmt.Errorf("restore access list of %q: GetSecurityDescriptorControl: %w", path, err)
+	}
+	if control&windows.SE_DACL_PRESENT == 0 {
+		return fmt.Errorf("restore access list: %w", errRecordHasNoList)
+	}
+	list, _, err := want.DACL()
+	if err != nil {
+		return fmt.Errorf("restore access list of %q: GetSecurityDescriptorDacl: %w", path, err)
+	}
+	if list == nil {
+		return fmt.Errorf("restore access list: %w", errRecordHasNoList)
+	}
+	protected := control&windows.SE_DACL_PROTECTED != 0
+	if !protected {
+		if err := deleteInherited(list); err != nil {
+			return fmt.Errorf("restore access list of %q: %w", path, err)
+		}
+	}
+	information := windows.SECURITY_INFORMATION(windows.DACL_SECURITY_INFORMATION | windows.UNPROTECTED_DACL_SECURITY_INFORMATION)
+	if protected {
+		information = windows.DACL_SECURITY_INFORMATION | windows.PROTECTED_DACL_SECURITY_INFORMATION
+	}
+	if err := windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, information, nil, nil, list, nil); err != nil {
+		return fmt.Errorf("restore access list of %q: SetNamedSecurityInfoW: %w", path, err)
+	}
+	runtime.KeepAlive(list)
+
+	now, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		return fmt.Errorf("restore access list of %q: read it back: GetNamedSecurityInfoW: %w", path, err)
+	}
+	defer runtime.KeepAlive(now)
+	same, err := sameOwnRules(now, want)
+	if err != nil {
+		return fmt.Errorf("restore access list of %q: compare it: %w", path, err)
+	}
+	if !same {
+		return fmt.Errorf("restore access list: %w", errListDiffers)
+	}
+	return nil
+}
+
+// deleteInherited deletes each entry of the list that has the inherited flag,
+// from the last to the first, so that the indexes of the others do not move.
+func deleteInherited(list *windows.ACL) error {
+	for index := int(list.AceCount) - 1; index >= 0; index-- {
+		var ace *windows.ACCESS_ALLOWED_ACE
+		if err := windows.GetAce(list, uint32(index), &ace); err != nil {
+			return fmt.Errorf("GetAce: %w", err)
+		}
+		if ace == nil {
+			return errors.New("GetAce: Windows returned no entry")
+		}
+		if ace.Header.AceFlags&windows.INHERITED_ACE == 0 {
+			continue
+		}
+		if err := deleteAce(list, uint32(index)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ownEntries returns the bytes of each entry of the list that is not
+// inherited, in order. The bytes are a copy, so they outlive the list.
+func ownEntries(list *windows.ACL) ([][]byte, error) {
+	if list == nil {
+		return nil, nil
+	}
+	var entries [][]byte
+	for index := range uint32(list.AceCount) {
+		var ace *windows.ACCESS_ALLOWED_ACE
+		if err := windows.GetAce(list, index, &ace); err != nil {
+			return nil, fmt.Errorf("GetAce: %w", err)
+		}
+		if ace == nil {
+			return nil, errors.New("GetAce: Windows returned no entry")
+		}
+		if ace.Header.AceFlags&windows.INHERITED_ACE != 0 {
+			continue
+		}
+		raw := unsafe.Slice((*byte)(unsafe.Pointer(ace)), ace.Header.AceSize)
+		entries = append(entries, append([]byte(nil), raw...))
+	}
+	return entries, nil
+}
+
+// sameOwnRules compares the protected flag and the own entries of two
+// descriptors. The entries that come from the folder above do not count,
+// because they depend on that folder.
+func sameOwnRules(a, b *windows.SECURITY_DESCRIPTOR) (bool, error) {
+	protectedA, listA, err := protectionAndList(a)
+	if err != nil {
+		return false, err
+	}
+	protectedB, listB, err := protectionAndList(b)
+	if err != nil {
+		return false, err
+	}
+	if protectedA != protectedB {
+		return false, nil
+	}
+	ownA, err := ownEntries(listA)
+	if err != nil {
+		return false, err
+	}
+	ownB, err := ownEntries(listB)
+	if err != nil {
+		return false, err
+	}
+	if len(ownA) != len(ownB) {
+		return false, nil
+	}
+	for index := range ownA {
+		if !bytes.Equal(ownA[index], ownB[index]) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// protectionAndList returns the protected flag and the list of a descriptor.
+// The list is nil when the descriptor has none.
+func protectionAndList(sd *windows.SECURITY_DESCRIPTOR) (bool, *windows.ACL, error) {
+	control, _, err := sd.Control()
+	if err != nil {
+		return false, nil, fmt.Errorf("GetSecurityDescriptorControl: %w", err)
+	}
+	if control&windows.SE_DACL_PRESENT == 0 {
+		return control&windows.SE_DACL_PROTECTED != 0, nil, nil
+	}
+	list, _, err := sd.DACL()
+	if err != nil {
+		return false, nil, fmt.Errorf("GetSecurityDescriptorDacl: %w", err)
+	}
+	return control&windows.SE_DACL_PROTECTED != 0, list, nil
+}
+
+// advapi32 holds DeleteAce, which x/sys does not bind.
+var advapi32 = windows.NewLazySystemDLL("advapi32.dll")
+
+var procDeleteAce = advapi32.NewProc("DeleteAce")
+
+// deleteAce deletes the entry at the index of the list.
+func deleteAce(list *windows.ACL, index uint32) error {
+	if err := findProcs(procDeleteAce); err != nil {
+		return fmt.Errorf("DeleteAce: %w", err)
+	}
+	result, _, callErr := procDeleteAce.Call(uintptr(unsafe.Pointer(list)), uintptr(index))
+	runtime.KeepAlive(list)
+	if !succeeded(result) {
+		return fmt.Errorf("DeleteAce: %w", lastError(callErr))
+	}
+	return nil
+}
+
 // trustees holds the SIDs of the three trustees of an owner-only access list.
-// A SID never leaves this file: no code turns one into text or into a name.
+// Only AccessText turns SIDs into text, for the undo record. A SID never leaves
+// this file in any other form: no code turns one into a name.
 type trustees struct {
 	user           *windows.SID
 	system         *windows.SID

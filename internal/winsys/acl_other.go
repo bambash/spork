@@ -31,6 +31,16 @@ func KeepsAccessLists(path string) (bool, error) {
 	return false, ErrUnsupported
 }
 
+// AccessText returns ErrUnsupported.
+func AccessText(path string) (string, error) {
+	return "", ErrUnsupported
+}
+
+// RestoreAccess returns ErrUnsupported.
+func RestoreAccess(path, text string) error {
+	return ErrUnsupported
+}
+
 // IsReparsePoint returns ErrUnsupported.
 func IsReparsePoint(path string) (bool, error) {
 	return false, ErrUnsupported

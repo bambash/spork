@@ -155,8 +155,16 @@ Spork runs engines and tools from its home folder. At each start, Spork checks w
 
 - On Linux, the folder is open when a user other than you or `root` owns it, or when its mode has a group or other write bit.
 - The `run` folder holds the secrets. It admits your account, SYSTEM, and Administrators only, wherever the home folder is.
-- A home folder that Spork creates passes the check. Spork never changes the access rules of a folder that you made.
-- To fix a refused home, set `SPORK_HOME` to a folder that does not exist yet. Spork creates it with access for your account only. Install the engines again in the new home.
+- A home folder that Spork creates passes the check. Spork never changes the access rules of a folder that you made, unless you confirm the fix below.
+- To fix a refused home, run `spork doctor --fix home-private`, or set `SPORK_HOME` to a folder that does not exist yet and install the engines again.
+
+### The fix for an open home
+
+- The fix changes the home folder only. On Windows, your account, SYSTEM, and Administrators keep access, and files that inherit their access follow. On Linux, the mode becomes `0700`.
+- The fix refuses a link, a folder that another account owns, a volume that keeps no access rights, and a folder that holds files of another program.
+- Spork records the old access rights in `state\doctor-journal.json`. `spork doctor --undo home-private` puts them back, and Spork does not start from a home that other accounts can change.
+- On Windows, the undo takes inherited rights from the parent folder as it is at that time.
+- Spork cannot tell whether another account changed a file before the fix. If you do not trust the other accounts, install the engines again.
 
 ## What Spork sends out of the machine
 

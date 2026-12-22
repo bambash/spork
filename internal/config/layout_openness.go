@@ -232,16 +232,28 @@ func checkHomeAccess(l Layout, ops folderOps) (HomeAccess, error) {
 	}
 	var out HomeAccess
 	for _, r := range roles {
-		open, err := folderOpenness(r.path, ops)
-		folder := FolderAccess{Role: r.role, Open: open, Err: err}
-		if err == nil && ops.keeps != nil {
-			if keeps, kerr := ops.keeps(r.path); kerr == nil && !keeps {
-				folder.NoAccessLists = true
-			}
-		}
-		out.Folders = append(out.Folders, folder)
+		out.Folders = append(out.Folders, folderAccess(r.role, r.path, ops))
 	}
 	return out, nil
+}
+
+// CheckFolderAccess applies the rule to one folder that is not in the home.
+// Role is empty. It never changes the folder.
+func CheckFolderAccess(path string) FolderAccess {
+	return folderAccess("", path, systemFolderOps())
+}
+
+// folderAccess applies the rule to one folder, with the steps of the system
+// given.
+func folderAccess(role, path string, ops folderOps) FolderAccess {
+	open, err := folderOpenness(path, ops)
+	folder := FolderAccess{Role: role, Open: open, Err: err}
+	if err == nil && ops.keeps != nil {
+		if keeps, kerr := ops.keeps(path); kerr == nil && !keeps {
+			folder.NoAccessLists = true
+		}
+	}
+	return folder
 }
 
 // folderOpenness reads a folder and the folder that a link leads to. A link
