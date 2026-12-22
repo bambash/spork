@@ -278,13 +278,41 @@ func TestReplyPassesThroughUnchanged(t *testing.T) {
 	}
 }
 
-// The query goes on with the request.
-func TestQueryReachesTheEngine(t *testing.T) {
-	r, e := oneEngine(t)
-	r.send(http.MethodPost, "/v1/messages?beta=true", messagesBody(model, false, 4))
-	reqs := e.Requests()
-	if len(reqs) != 1 || reqs[0].Query != "beta=true" {
-		t.Fatalf("the engine saw %+v, want the query beta=true", reqs)
+// Only the query names on the list reach the engine. The other names are
+// dropped, and the request gets its answer. The mark stands for a key that a
+// client might put in the address.
+func TestOnlyKnownQueryNamesReachTheEngine(t *testing.T) {
+	for _, tt := range []struct {
+		name, query, want string
+	}{
+		{"beta", "?beta=true", "beta=true"},
+		{"beta and other names", "?beta=true&key=QUERYMARK&api_key=QUERYMARK", "beta=true"},
+		{"every value of a repeated beta", "?beta=true&beta=false", "beta=true&beta=false"},
+		{"no known name", "?api-version=1", ""},
+		{"an empty query", "?", ""},
+		{"a query that does not parse", "?%zz", ""},
+		{"a bad pair beside beta", "?%zz&beta=true", "beta=true"},
+		{"a pair with a semicolon", "?beta=true;x=1", ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r, e := oneEngine(t)
+			resp, body := r.send(http.MethodPost, "/v1/messages"+tt.query, messagesBody(model, false, 4))
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("status = %d, want 200: %s", resp.StatusCode, body)
+			}
+			reqs := e.Requests()
+			if len(reqs) != 1 || reqs[0].Query != tt.want {
+				t.Fatalf("the engine saw %+v, want the query %q", reqs, tt.want)
+			}
+			// The log line of the request is written after the reply. Wait for
+			// it, then check that it holds no query.
+			gatewaytest.Eventually(t, "the log has the line of the messages request", func() bool {
+				return strings.Contains(r.logs.String(), "path=/v1/messages")
+			})
+			if strings.Contains(r.logs.String(), "QUERYMARK") {
+				t.Error("the log holds the query of the request")
+			}
+		})
 	}
 }
 

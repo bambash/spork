@@ -13,45 +13,52 @@ import (
 // and the table tests compare the scan with it, so the two accept and refuse
 // the same bodies with the same model and the same stream flag.
 
-// referenceFindModel is the model reader of the gateway before the scan.
-func referenceFindModel(body []byte) (name string, named bool, err error) {
+// referenceFindModel is the model reader of the gateway before the scan. It
+// also returns the raw length of the last model text, with its quotes and
+// escapes, which the scan must match against maxRawModel.
+func referenceFindModel(body []byte) (name string, named bool, rawLen int, err error) {
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.UseNumber()
 	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
-		return "", false, errNotJSONObject
+		return "", false, 0, errNotJSONObject
 	}
 	for dec.More() {
 		tok, err := dec.Token()
 		if err != nil {
-			return "", false, errNotJSONObject
+			return "", false, 0, errNotJSONObject
 		}
 		key, _ := tok.(string)
 		if key != "model" {
 			if err := referenceSkipValue(dec); err != nil {
 				if errors.Is(err, errTooDeep) {
-					return "", false, err
+					return "", false, 0, err
 				}
-				return "", false, errNotJSONObject
+				return "", false, 0, errNotJSONObject
 			}
 			continue
 		}
+		// The offset after the key. The value starts at its first quote, and
+		// only a colon and white space come before it.
+		before := int(dec.InputOffset())
 		vtok, err := dec.Token()
 		if err != nil {
-			return "", false, errNotJSONObject
+			return "", false, 0, errNotJSONObject
 		}
 		text, isText := vtok.(string)
 		if !isText {
-			return "", false, errModelNotText
+			return "", false, 0, errModelNotText
 		}
-		name, named = text, true
+		after := int(dec.InputOffset())
+		start := before + bytes.IndexByte(body[before:after], '"')
+		name, named, rawLen = text, true, after-start
 	}
 	if tok, err := dec.Token(); err != nil || tok != json.Delim('}') {
-		return "", false, errNotJSONObject
+		return "", false, 0, errNotJSONObject
 	}
 	if _, err := dec.Token(); err != io.EOF {
-		return "", false, errNotJSONObject
+		return "", false, 0, errNotJSONObject
 	}
-	return name, named, nil
+	return name, named, rawLen, nil
 }
 
 // referenceSkipValue is the value reader of the gateway before the scan.
@@ -108,11 +115,11 @@ func sameClass(got, want error) bool {
 }
 
 // checkAgainstReference runs the scan over body in the given chunks and compares
-// it with the reference. A text longer than maxRawModel is the one case in
-// which the name differs: the scan keeps no such name.
+// it with the reference. A model text whose raw form is longer than
+// maxRawModel gives longModel, and every other model text gives its name.
 func checkAgainstReference(t *testing.T, body []byte, chunks [][]byte) {
 	t.Helper()
-	refName, refNamed, refErr := referenceFindModel(body)
+	refName, refNamed, refRaw, refErr := referenceFindModel(body)
 	got, err := scanBody(chunks)
 	if !sameClass(err, refErr) {
 		t.Fatalf("body %q: error = %v, reference error = %v", body, err, refErr)
@@ -126,11 +133,9 @@ func checkAgainstReference(t *testing.T, body []byte, chunks [][]byte) {
 	if got.named != refNamed {
 		t.Fatalf("body %q: named = %v, reference %v", body, got.named, refNamed)
 	}
-	if got.model == longModel {
-		// The scan keeps no text longer than maxRawModel, so it can only give
-		// the marker for such a body and such a name.
-		if len(body) <= maxRawModel || len(refName) <= maxRawModel {
-			t.Fatalf("body %q: the scan keeps no model, reference %q", body, refName)
+	if refRaw > maxRawModel {
+		if got.model != longModel {
+			t.Fatalf("body %q: model = %q, want longModel for a raw text of %d bytes", body, got.model, refRaw)
 		}
 	} else if got.model != refName {
 		t.Fatalf("body %q: model = %q, reference %q", body, got.model, refName)
@@ -258,6 +263,17 @@ func TestScanBodyLongModel(t *testing.T) {
 	if _, err := scanBody([][]byte{[]byte(`{"model":"` + long + `"} x`)}); err == nil {
 		t.Fatal("a body with a long model and a broken end is accepted")
 	}
+	// An escape counts as its raw bytes. 700 times \u0061 is 4,202 raw bytes
+	// with the quotes, and it decodes to 700 bytes. The scan keeps no raw
+	// text of that size, so it gives the marker.
+	escaped := strings.Repeat(`\u0061`, 700)
+	body := []byte(`{"model":"` + escaped + `"}`)
+	got, err = scanBody([][]byte{body})
+	if err != nil || got.model != longModel || !got.named {
+		t.Fatalf("700 escaped bytes: facts %+v, err %v", got, err)
+	}
+	checkAgainstReference(t, body, [][]byte{body})
+	checkAgainstReference(t, body, oneByteChunks(body))
 }
 
 // TestScanBodyRefusesDeepNesting checks the depth limit that findModel had.
@@ -338,12 +354,19 @@ func FuzzScanBody(f *testing.F) {
 func TestScanBodyAllocatesNoBufferForEachKey(t *testing.T) {
 	repeated := []byte(`{` + strings.Repeat(`"model":"m",`, 100000) + `"x":1}`)
 	others := []byte(`{` + strings.Repeat(`"k":1,`, 100000) + `"model":"m"}`)
+	// Nested keys and long texts that come before the model are skipped. Each
+	// skipped text must not get a buffer of its own.
+	nested := []byte(`{"list":[` + strings.Repeat(`{"k":1},`, 100000) + `{"k":1}],"model":"m"}`)
+	longTexts := []byte(`{"list":[` + strings.Repeat(`"`+strings.Repeat("x", 5000)+`",`, 999) +
+		`"` + strings.Repeat("x", 5000) + `"],"model":"m"}`)
 	for _, tt := range []struct {
 		name string
 		body []byte
 	}{
 		{"a repeated model key", repeated},
 		{"100,000 other short keys", others},
+		{"100,000 repeated nested keys", nested},
+		{"1,000 long string values", longTexts},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			allocs := testing.AllocsPerRun(3, func() {
