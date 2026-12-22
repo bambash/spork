@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1889,4 +1890,212 @@ func TestAFileOfAnUnknownTypeFitsNoCommand(t *testing.T) {
 			t.Errorf("stopped = %q, want the loaded model i-1", f.stopped)
 		}
 	})
+}
+
+// unconfirmedText is the message of the daemon for an unload that Spork cannot
+// confirm. It names no process, so the test needs no process table.
+const unconfirmedText = "Spork could not confirm that the engine has ended: the pretend stop failed. " +
+	"No process that Spork recorded for it runs now. Unload the model again."
+
+// unconfirmedInst is an instance that ended, and whose end Spork cannot
+// confirm. A failed instance keeps its own failure. retrying says whether a try
+// runs now.
+func unconfirmedInst(id, model string, state apitypes.InstanceState, retrying bool) apitypes.Instance {
+	in := fleetInst(id, model, state)
+	if state == apitypes.InstanceFailed {
+		in.Failure = &apitypes.InstanceFailure{Class: "unknown", Code: apitypes.FailureLoadFailed,
+			Message: "The engine reported that the load failed.", LogTail: []string{}}
+	}
+	in.StopUnconfirmed = &apitypes.InstanceStopUnconfirmed{Retrying: retrying, Message: unconfirmedText}
+	return in
+}
+
+// TestLoadBusyNamesAnUnconfirmedUnload: a refused load whose earlier unload is
+// not confirmed names that unload. It does not say that another model is
+// loaded, and it offers no --replace.
+func TestLoadBusyNamesAnUnconfirmedUnload(t *testing.T) {
+	refused := func(detail map[string]any) *client.Error {
+		return &client.Error{Status: http.StatusConflict, Code: apitypes.CodeBusy,
+			Message: "Spork could not confirm that the engine of an earlier model has ended.", Detail: detail}
+	}
+	stuck := unconfirmedInst("i-7", "demo-brioche-27b", apitypes.InstanceStopped, false)
+	tests := []struct {
+		name  string
+		err   *client.Error
+		steps []fleetStep
+		want  string
+	}{
+		{name: "the named instance is stuck",
+			err:   refused(map[string]any{"instance": "i-7", "reason": apitypes.BusyReasonStopUnconfirmed}),
+			steps: []fleetStep{{}, {insts: []apitypes.Instance{stuck}}},
+			want:  "Spork could not confirm that Brioche 27B was unloaded, so it loads no model. Try the unload again with spork unload demo-brioche-27b. [busy]"},
+		{name: "the named instance is not readable",
+			err:   refused(map[string]any{"reason": apitypes.BusyReasonStopUnconfirmed}),
+			steps: []fleetStep{{}},
+			want:  "Spork could not confirm that a model was unloaded, so it loads no model. Try the unload again with spork unload --all. [busy]"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := &fakeFleet{models: demoModels(), startErr: tt.err, steps: tt.steps}
+			got := runCmd(t, newLoadCmd(fakeServeDeps(f)), "demo-mirepoix-9b")
+			got.wantCode(t, exitRefused)
+			if !strings.Contains(got.stderr, tt.want) {
+				t.Errorf("stderr = %q, want %q", got.stderr, tt.want)
+			}
+			for _, not := range []string{"Another model is loaded", "--replace"} {
+				if strings.Contains(got.stderr, not) {
+					t.Errorf("stderr = %q, want no %q", got.stderr, not)
+				}
+			}
+		})
+	}
+}
+
+// TestUnloadTriesAnUnconfirmedUnloadAgain: spork unload names an instance whose
+// end is not confirmed, and tries the unload again. A try that works ends the
+// command as done. A try that fails again ends it as a failure with the message
+// of the daemon.
+func TestUnloadTriesAnUnconfirmedUnloadAgain(t *testing.T) {
+	const model = "demo-mirepoix-9b"
+	clean := func(state apitypes.InstanceState) apitypes.Instance {
+		if state == apitypes.InstanceFailed {
+			return failedInst("i-1", model, &apitypes.InstanceFailure{Class: "unknown", Code: apitypes.FailureLoadFailed,
+				Message: "The engine reported that the load failed.", LogTail: []string{}})
+		}
+		return fleetInst("i-1", model, state)
+	}
+	tests := []struct {
+		name     string
+		args     []string
+		state    apitypes.InstanceState
+		steps    []fleetStep
+		wantCode int
+		wantOut  string
+		wantErr  []string
+	}{
+		{name: "by name, stopped, the try works", args: []string{model}, state: apitypes.InstanceStopped,
+			steps: []fleetStep{
+				{insts: []apitypes.Instance{unconfirmedInst("i-1", model, apitypes.InstanceStopped, false)}},
+				{insts: []apitypes.Instance{unconfirmedInst("i-1", model, apitypes.InstanceStopped, true)}},
+				{insts: []apitypes.Instance{clean(apitypes.InstanceStopped)}},
+			},
+			wantCode: ExitOK, wantOut: "Unloaded Mirepoix 9B.\n"},
+		{name: "all, failed, the try works", args: []string{"--all"}, state: apitypes.InstanceFailed,
+			steps: []fleetStep{
+				{insts: []apitypes.Instance{unconfirmedInst("i-1", model, apitypes.InstanceFailed, false)}},
+				{insts: []apitypes.Instance{unconfirmedInst("i-1", model, apitypes.InstanceFailed, true)}},
+				{insts: []apitypes.Instance{clean(apitypes.InstanceFailed)}},
+			},
+			wantCode: ExitOK, wantOut: "Unloaded Mirepoix 9B.\n"},
+		{name: "by name, stopped, the try fails again", args: []string{model}, state: apitypes.InstanceStopped,
+			steps: []fleetStep{
+				{insts: []apitypes.Instance{unconfirmedInst("i-1", model, apitypes.InstanceStopped, false)}},
+				{insts: []apitypes.Instance{unconfirmedInst("i-1", model, apitypes.InstanceStopped, true)}},
+				{insts: []apitypes.Instance{unconfirmedInst("i-1", model, apitypes.InstanceStopped, false)}},
+			},
+			wantCode: exitFailed, wantErr: []string{"Spork could not confirm that Mirepoix 9B unloaded.", unconfirmedText, "[stop_failed]"}},
+		{name: "all, failed, the try fails again", args: []string{"--all"}, state: apitypes.InstanceFailed,
+			steps: []fleetStep{
+				{insts: []apitypes.Instance{unconfirmedInst("i-1", model, apitypes.InstanceFailed, false)}},
+				{insts: []apitypes.Instance{unconfirmedInst("i-1", model, apitypes.InstanceFailed, false)}},
+			},
+			wantCode: exitFailed, wantErr: []string{"Spork could not confirm that Mirepoix 9B unloaded.", "[stop_failed]"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := &fakeFleet{models: demoModels(), steps: tt.steps}
+			got := runCmd(t, newUnloadCmd(fakeServeDeps(f)), tt.args...)
+			got.wantCode(t, tt.wantCode)
+			if got.stdout != tt.wantOut {
+				t.Errorf("stdout = %q, want %q", got.stdout, tt.wantOut)
+			}
+			for _, want := range tt.wantErr {
+				if !strings.Contains(got.stderr, want) {
+					t.Errorf("stderr = %q, want %q", got.stderr, want)
+				}
+			}
+			if _, stopped, _ := f.calls(); len(stopped) != 1 {
+				t.Errorf("stops = %v, want one try", stopped)
+			}
+		})
+	}
+}
+
+// TestUnloadDoesNotReportAnUnconfirmedUnloadAsDone: an unload that ends as
+// stopped with the field of an unconfirmed stop is not an unload. It prints no
+// "Unloaded".
+func TestUnloadDoesNotReportAnUnconfirmedUnloadAsDone(t *testing.T) {
+	const model = "demo-mirepoix-9b"
+	f := &fakeFleet{models: demoModels(), steps: []fleetStep{
+		{insts: []apitypes.Instance{readyInst("i-1", model)}},
+		{insts: []apitypes.Instance{unconfirmedInst("i-1", model, apitypes.InstanceStopped, false)}},
+	}}
+	got := runCmd(t, newUnloadCmd(fakeServeDeps(f)), model)
+	got.wantCode(t, exitFailed)
+	if strings.Contains(got.stdout, "Unloaded") {
+		t.Errorf("stdout = %q, want no Unloaded", got.stdout)
+	}
+	if !strings.Contains(got.stderr, "Spork could not confirm that Mirepoix 9B unloaded.") {
+		t.Errorf("stderr = %q, want the unconfirmed unload", got.stderr)
+	}
+}
+
+// TestPsListsAnUnconfirmedUnload: spork ps lists an instance whose unload is not
+// confirmed without --all, with its state and its message. A cleanly stopped
+// instance stays hidden.
+func TestPsListsAnUnconfirmedUnload(t *testing.T) {
+	const model = "demo-mirepoix-9b"
+	stuck := unconfirmedInst("i-1", model, apitypes.InstanceStopped, false)
+	clean := fleetInst("i-2", "demo-brioche-27b", apitypes.InstanceStopped)
+
+	f := &fakeFleet{models: demoModels(), steps: []fleetStep{{insts: []apitypes.Instance{stuck, clean}}}}
+	got := runCmd(t, newPsCmd(fakeServeDeps(f)))
+	got.wantCode(t, ExitOK)
+	for _, want := range []string{"stopped (unload not confirmed)", "Mirepoix 9B: " + unconfirmedText + "\n"} {
+		if !strings.Contains(got.stdout, want) {
+			t.Errorf("stdout = %q, want %q", got.stdout, want)
+		}
+	}
+	if strings.Contains(got.stdout, "i-2") {
+		t.Errorf("stdout = %q, want the clean stopped instance hidden", got.stdout)
+	}
+
+	f = &fakeFleet{models: demoModels(), steps: []fleetStep{{insts: []apitypes.Instance{stuck, clean}}}}
+	got = runCmd(t, newPsCmd(fakeServeDeps(f)), "--json")
+	got.wantCode(t, ExitOK)
+	var obj struct {
+		Instances []map[string]any `json:"instances"`
+	}
+	if err := json.Unmarshal([]byte(got.stdout), &obj); err != nil {
+		t.Fatalf("stdout is not JSON: %v\n%s", err, got.stdout)
+	}
+	if len(obj.Instances) != 1 || obj.Instances[0]["instance"] != "i-1" {
+		t.Fatalf("instances = %v, want only i-1", obj.Instances)
+	}
+	field, ok := obj.Instances[0]["stop_unconfirmed"].(map[string]any)
+	if !ok || field["retrying"] != false || field["message"] != unconfirmedText {
+		t.Errorf("stop_unconfirmed = %v, want the message with retrying false", obj.Instances[0]["stop_unconfirmed"])
+	}
+}
+
+// TestUnloadCompletesAnUnconfirmedUnload: the completion of spork unload offers
+// the model of an instance whose unload is not confirmed, and of no instance
+// that ended cleanly.
+func TestUnloadCompletesAnUnconfirmedUnload(t *testing.T) {
+	f := &fakeFleet{models: demoModels(), steps: []fleetStep{{insts: []apitypes.Instance{
+		unconfirmedInst("i-1", "demo-mirepoix-9b", apitypes.InstanceStopped, false),
+		fleetInst("i-2", "demo-brioche-27b", apitypes.InstanceStopped),
+		readyInst("i-3", "demo-garnish-2b-vision"),
+	}}}}
+	refs, err := unloadRefs()(t.Context(), f)
+	if err != nil {
+		t.Fatalf("unloadRefs: %v", err)
+	}
+	var ids []string
+	for _, ref := range refs {
+		ids = append(ids, ref.ID)
+	}
+	if want := []string{"demo-mirepoix-9b", "demo-garnish-2b-vision"}; !slices.Equal(ids, want) {
+		t.Errorf("completions = %v, want %v", ids, want)
+	}
 }

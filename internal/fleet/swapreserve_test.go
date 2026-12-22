@@ -97,10 +97,9 @@ func TestSwapGivesBackItsPlaceWhenTheStopFails(t *testing.T) {
 	if err == nil {
 		t.Fatal("Swap succeeded, want the stop failure")
 	}
-	var failed *LoadError
-	if errors.As(err, &failed) {
-		t.Errorf("Swap error = %v, want a stop failure that is not a *LoadError", err)
-	}
+	// The end of the old engine is not confirmed, so the refusal names that
+	// (see TestASwapWhoseStopFailsNamesTheReason).
+	wantStuckLoad(t, err, otherModel)
 	if n := len(h.procs.specs()); n != 1 {
 		t.Errorf("%d engine processes started, want 1: no new engine after a failed stop", n)
 	}

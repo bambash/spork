@@ -57,6 +57,12 @@ const (
 	// list shows which one is loaded.
 	pinnedText = "The loaded model is pinned, so Spork does not unload it to load the model in the model field. " +
 		"Unpin or unload the loaded model on the Models page, then send the request again."
+	// unconfirmedClass is the class of a load that is refused while the end of
+	// an earlier engine is not confirmed. No load ran.
+	unconfirmedClass = "stop_unconfirmed"
+	// unconfirmedText is the message of that refusal. It names no model.
+	unconfirmedText = "Spork could not confirm that the engine of an earlier model has ended, so it loads no model now. " +
+		"Unload that model again, then send the request again."
 	// prepRunningText is the message of a load that a model conversion refuses.
 	// It names no path, no log and no prompt.
 	prepRunningText = "A model conversion is running, and Spork loads no model while it runs. Send the request again after the conversion ends. The Spork workbench shows the conversion."
@@ -604,10 +610,14 @@ func (d *Demand) run(l *load) {
 	err := d.swap(l.model)
 	if err != nil {
 		var failed *LoadFailure
-		if errors.As(err, &failed) && failed.Class == pinnedClass {
+		switch {
+		case errors.As(err, &failed) && failed.Class == pinnedClass:
 			// No load ran and nothing was unloaded, so this is no failure.
 			d.log.Info("a load on demand was refused: the loaded model is pinned", "model", l.model, "error", err.Error())
-		} else {
+		case errors.As(err, &failed) && failed.Class == unconfirmedClass:
+			// No load ran. The same answer comes until an unload works.
+			d.log.Info("a load on demand was refused: the end of an earlier engine is not confirmed", "model", l.model, "error", err.Error())
+		default:
 			d.log.Warn("a load on demand failed", "model", l.model, "error", err.Error())
 		}
 	}
@@ -921,6 +931,9 @@ func failedLoadProblem(f *LoadFailure) problem {
 	}
 	if f.Class == pinnedClass {
 		return problem{http.StatusServiceUnavailable, codeLoadFailed, pinnedText}
+	}
+	if f.Class == unconfirmedClass {
+		return problem{http.StatusServiceUnavailable, codeLoadFailed, unconfirmedText}
 	}
 	if f.Class == unsupportedClass {
 		return problem{http.StatusServiceUnavailable, codeLoadFailed,

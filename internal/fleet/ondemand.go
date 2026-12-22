@@ -69,9 +69,15 @@ func (m *Manager) Swap(ctx context.Context, modelID, replace string) (apitypes.I
 		pinned = m.pinnedLocked(in.snap.Model)
 	}
 	_, prepBusy := m.prepRunningLocked()
+	stuck := m.stuckLocked()
 	m.mu.Unlock()
 	if found && active.Model == modelID && active.State != apitypes.InstanceStopping {
 		return active, nil
+	}
+	// An earlier engine that is not confirmed ended refuses the load before
+	// anything stops, whatever the model and the prep job.
+	if stuck {
+		return apitypes.Instance{}, unconfirmedLoadError(modelID)
 	}
 	// A prep job refuses the load before anything stops. A job that starts
 	// after this check makes the reservation fail, and nothing stops then
@@ -114,6 +120,11 @@ func (m *Manager) Swap(ctx context.Context, modelID, replace string) (apitypes.I
 			// so no watcher brings the evicted model back.
 			m.bringBack(note.comeback, seq)
 		}
+		if isUnconfirmed(err) {
+			// The refusal of the start names the instance of the stop that is
+			// not confirmed. The load on demand names the model instead.
+			return apitypes.Instance{}, unconfirmedLoadError(modelID)
+		}
 	}
 	return snap, err
 }
@@ -134,6 +145,18 @@ func (m *Manager) checkPin(modelID string) error {
 		return nil
 	}
 	return errPinned(in.snap.ID, in.snap.Model)
+}
+
+// stuckLocked reports whether the end of an instance is not confirmed: a stop
+// of it failed, so its engine may still hold memory. A load on demand is
+// refused while it does. The caller holds the mutex.
+func (m *Manager) stuckLocked() bool {
+	for _, in := range m.list {
+		if in.stopErr != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // Ready reports whether the instance is in the state ready. It fails when

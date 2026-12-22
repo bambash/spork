@@ -174,10 +174,27 @@ Other answers:
   - While nothing changes, Spork answers this at once for 15 minutes and does not try again.
   - Load the model on the **Models** page: a load that a person starts always tries.
 - **`model_load_failed`** with the class `model_pinned` from the gateway: no load ran, because the loaded model is pinned. Unpin or unload it on the **Models** page.
+- **`model_load_failed`** with the class `stop_unconfirmed` from the gateway: no load ran. See
+  [An unload is not confirmed](#an-unload-is-not-confirmed).
 - **`model_not_on_demand`** from the gateway: the model belongs to an engine that does not load on
   demand. Load it on the **Models** page, or add its engine under **Load on demand**. That control is in **Gateway and network settings** on the **Settings** page, so open that section first.
 - **`key_scope`** from the gateway: the key has the scope `inference` and cannot start a load. Load
   the model first, or use a key with the scope `inference+models`.
+
+## An unload is not confirmed
+
+**Cause.** Spork stopped a model but could not confirm that its engine ended. The engine can still
+hold GPU memory, so Spork loads no model.
+
+**What to do.**
+
+1. Unload the model again with `spork unload MODEL`, or with `spork unload --all`.
+2. If that fails, read the message. `spork ps` shows the process IDs that may still run.
+3. Check that each process is the engine, and end it, as
+   [A process was left running](#a-process-was-left-running) says.
+4. Unload the model again. Spork then confirms that the engine ended, and loads work.
+
+Spork ends only a process that it can prove is its own.
 
 ## A process was left running
 

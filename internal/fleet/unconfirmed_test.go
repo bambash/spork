@@ -595,3 +595,85 @@ func TestTheWireFollowsEveryWriter(t *testing.T) {
 		}
 	})
 }
+
+// wantStuckLoad checks the error of a load on demand that the fleet refuses
+// while a stop is not confirmed: the class, the code, the mark, and no time,
+// because no load ran.
+func wantStuckLoad(t *testing.T, err error, model string) {
+	t.Helper()
+	var le *LoadError
+	if !errors.As(err, &le) {
+		t.Fatalf("error = %v, want a *LoadError", err)
+	}
+	if le.Model != model || le.Class != unconfirmedLoadClass || le.Code != apitypes.FailureStopFailed ||
+		!le.Marked || !le.FailedAt.IsZero() {
+		t.Errorf("LoadError = %+v, want the model %s, the class stop_unconfirmed, the code stop_failed, marked, and no time", le, model)
+	}
+}
+
+func TestALoadOnDemandIsRefusedWhileAStopIsNotConfirmed(t *testing.T) {
+	cause := errors.New("the pretend system cannot say whether the process runs")
+	h := newHarness(t)
+	started := h.start(nil)
+	h.untilState(started.ID, apitypes.InstanceReady)
+	h.procs.set(func(p *fakeProcs) { p.stopErr = cause })
+	if err := h.m.Stop(t.Context(), started.ID); !errors.Is(err, cause) {
+		t.Fatalf("Stop = %v, want the cause", err)
+	}
+	before := len(h.procs.specs())
+
+	// The same model and another one are refused alike, with and without the
+	// instance that a swap would replace.
+	for _, model := range []string{demoModel, thirdModel} {
+		wantStuckLoad(t, h.m.CheckLoad(t.Context(), model), model)
+		_, err := h.m.Swap(t.Context(), model, "")
+		wantStuckLoad(t, err, model)
+		_, err = h.m.Swap(t.Context(), model, started.ID)
+		wantStuckLoad(t, err, model)
+	}
+	if got := len(h.procs.specs()) - before; got != 0 {
+		t.Errorf("%d engines started, want none", got)
+	}
+	wantWireFollows(t, h)
+}
+
+func TestASwapWhoseStopFailsNamesTheReason(t *testing.T) {
+	cause := errors.New("the pretend system cannot say whether the process runs")
+	h := newHarness(t)
+	started := h.start(nil)
+	h.untilState(started.ID, apitypes.InstanceReady)
+	h.procs.set(func(p *fakeProcs) { p.stopErr = cause })
+
+	// The swap stops the ready instance, and that stop is not confirmed.
+	_, err := h.m.Swap(t.Context(), thirdModel, started.ID)
+	wantStuckLoad(t, err, thirdModel)
+	if got := h.get(started.ID); got.StopUnconfirmed == nil {
+		t.Errorf("the replaced instance is in the state %s without the field of an unconfirmed stop", got.State)
+	}
+	wantWireFollows(t, h)
+}
+
+func TestALoadOnDemandWorksAfterTheStopIsConfirmed(t *testing.T) {
+	cause := errors.New("the pretend system cannot say whether the process runs")
+	h := newHarness(t)
+	started := h.start(nil)
+	h.untilState(started.ID, apitypes.InstanceReady)
+	h.procs.set(func(p *fakeProcs) { p.stopErr = cause })
+	if err := h.m.Stop(t.Context(), started.ID); !errors.Is(err, cause) {
+		t.Fatalf("Stop = %v, want the cause", err)
+	}
+	wantStuckLoad(t, h.m.CheckLoad(t.Context(), thirdModel), thirdModel)
+
+	h.procs.set(func(p *fakeProcs) { p.stopErr = nil })
+	if _, err := h.m.RequestStop(started.ID); err != nil {
+		t.Fatalf("RequestStop: %v", err)
+	}
+	h.eventually("the stop that works", func() bool {
+		set, _ := tryState(h.get(started.ID))
+		return !set
+	})
+	if err := h.m.CheckLoad(t.Context(), thirdModel); err != nil {
+		t.Fatalf("CheckLoad = %v, want nil after the stop worked", err)
+	}
+	wantWireFollows(t, h)
+}
