@@ -61,6 +61,8 @@ numbers, select **How Spork checked** in the panel.
 
 - While a model is loaded, Spork uses the memory readings from before that load.
 
+On Linux, Spork leaves out a limit that the system does not have. It checks the commit limit only when the system enforces it.
+
 ## API keys
 
 While no API key exists, a program on this machine can use the gateway without a key. Once a key

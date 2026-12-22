@@ -94,6 +94,7 @@ func newPair(t *testing.T) *pair {
 	opts.Converters = pairConverters{script: filepath.Join(root, "convert.py")}
 	opts.Procs = p.converter
 	opts.Memory = idleMemory{}
+	opts.System = idleSystem
 	opts.FreeSpace = func(string) (uint64, error) { return 1 << 40, nil }
 	opts.OnEnd = func(job apitypes.PrepJob) {
 		p.mu.Lock()

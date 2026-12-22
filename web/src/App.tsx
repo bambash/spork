@@ -22,6 +22,7 @@ import { Shell } from "./shell/Shell";
 import { useT, type StringKey } from "./strings";
 import { Status } from "./ui/Badge";
 import { Notice } from "./ui/Notice";
+import { LinuxWords } from "./vitals/LinuxWords";
 
 interface TitledPageProps {
   readonly title: StringKey;
@@ -200,11 +201,13 @@ export function App({ api }: AppProps) {
     <RootBoundary>
       <PrefsProvider>
         <ApiProvider api={api}>
-          <DraftScope>
-            <SessionGate>
-              <Workbench />
-            </SessionGate>
-          </DraftScope>
+          <LinuxWords>
+            <DraftScope>
+              <SessionGate>
+                <Workbench />
+              </SessionGate>
+            </DraftScope>
+          </LinuxWords>
         </ApiProvider>
       </PrefsProvider>
     </RootBoundary>
