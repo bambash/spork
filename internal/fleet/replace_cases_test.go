@@ -705,9 +705,11 @@ func TestCancelLoadDuringAnUnloadThatIsNotConfirmed(t *testing.T) {
 }
 
 // TestCancelLoadAgainstTheUnloadLeavesAModelLoaded: the cancel and the release
-// of the count run at the same time, in either order. The answer decides what
-// must hold. A stopping answer keeps the old model ready. Any other answer
-// loads the new model. Neither order leaves no model loaded.
+// of the count start together, 10 times. The race detector sees the two
+// critical sections in the cancel-first order, which the runs reach. The
+// answer decides what must hold: a stopping answer keeps the old model ready,
+// and any other answer loads the new model. The step tests pin the rule for
+// each step of the unload.
 func TestCancelLoadAgainstTheUnloadLeavesAModelLoaded(t *testing.T) {
 	for i := range 10 {
 		t.Run(fmt.Sprint("run ", i), func(t *testing.T) {

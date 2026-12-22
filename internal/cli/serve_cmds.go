@@ -491,7 +491,8 @@ func newLoadCmd(deps *serveDeps) *cobra.Command {
 			"time: pass --replace to unload the loaded model first, after its replies end.\n\n" +
 			"Ctrl+C ends the wait only, and Spork goes on loading the model. The one exception: " +
 			"Ctrl+C during the wait of a load that this command sent with --replace cancels that " +
-			"load, before Spork unloads the loaded model.",
+			"load, before Spork unloads the loaded model. After Spork has begun to unload the " +
+			"loaded model, Ctrl+C cancels nothing, and Spork goes on loading the new model.",
 		Args:              usageArgs(1, 1),
 		ValidArgsFunction: completeModels(deps, libraryRefs),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -869,7 +870,7 @@ func pastCancel(in apitypes.Instance) error {
 			return nil
 		}
 		return serveError{exit: exitInterrupted, code: codeInterrupted,
-			message: fmt.Sprintf("Stopped waiting. Spork had begun to unload %s, so it goes on loading %s. Stop it with spork unload %s.",
+			message: fmt.Sprintf("Stopped waiting. Spork had begun to unload %s, so it goes on loading %s. Stop it with spork unload %s. Then no model is loaded.",
 				plain(r.ModelName), displayName(in), plain(in.Model))}
 	case apitypes.InstanceStarting, apitypes.InstanceLoading:
 		return interruptedLoad(in)

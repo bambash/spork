@@ -150,7 +150,7 @@ func TestLoadReplaceInterruptAfterTheUnloadStarted(t *testing.T) {
 // model began. The text says that the load goes on, and it claims no cancel.
 func wantGoesOnText(t *testing.T, stderr string) {
 	t.Helper()
-	want := "Stopped waiting. Spork had begun to unload Brioche 27B, so it goes on loading Mirepoix 9B. Stop it with spork unload demo-mirepoix-9b."
+	want := "Stopped waiting. Spork had begun to unload Brioche 27B, so it goes on loading Mirepoix 9B. Stop it with spork unload demo-mirepoix-9b. Then no model is loaded."
 	if !strings.Contains(stderr, want) {
 		t.Errorf("stderr = %q, want %q", stderr, want)
 	}
