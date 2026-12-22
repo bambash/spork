@@ -17,7 +17,8 @@
 |---|---|
 | [CONTRIBUTING.md](../CONTRIBUTING.md) | How to build, test, and send a change |
 | [AGENTS.md](../AGENTS.md) | The full rules for contributors, people and agents |
-| [Design](design.md) | Product definition, architecture, security model, and decision log |
+| [Design](design.md) | Product definition, architecture, and security model |
+| [Decisions](decisions/README.md) | Each design decision with its reason, one file each |
 | [Roadmap](roadmap.md) | Milestones, issues, and order of work |
 | [Field notes](field-notes.md) | What RTX Spark machines taught us |
 | [Brand](brand.md) | Look and voice |

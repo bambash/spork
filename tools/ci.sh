@@ -18,7 +18,9 @@
 #                                   check, accessibility check (needs Edge
 #                                   or Chrome)
 #   bash tools/ci.sh docs           the tests of tools/check_links.py, then
-#                                   the links of every tracked Markdown file;
+#                                   the links of every tracked Markdown file
+#                                   and the decision numbers in them and in
+#                                   the comments of the Go files;
 #                                   then the tests of tools/check_prose.py,
 #                                   then the prose rules of the user documents
 #   bash tools/ci.sh go-prepare     download the Go modules
@@ -122,7 +124,7 @@ step_docs() {
     python3 --version
     python3 -m unittest discover -s tools -p 'test_check_links.py'
     # The check makes no network request: it reads the files of the checkout.
-    git ls-files -z '*.md' | xargs -0 python3 tools/check_links.py
+    git ls-files -z '*.md' '*.go' | xargs -0 python3 tools/check_links.py
     # The prose rules that a program can test. The limits are in tools/prose-rules.json.
     python3 -m unittest discover -s tools -p 'test_check_prose.py'
     python3 tools/check_prose.py

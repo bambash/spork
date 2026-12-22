@@ -34,6 +34,8 @@ export interface MessageBoxProps {
   readonly streaming: boolean;
   /** True while a message waits for its model. The text is then read-only, and Stop ends the wait. */
   readonly waiting: boolean;
+  /** True while a question covers the box. The time of the guard on Stop starts when it closes. */
+  readonly asking: boolean;
   /** Sends the draft. Enter and the send button call it. */
   readonly onSubmit: () => void;
   readonly onStop: () => void;
@@ -112,6 +114,7 @@ export function MessageBox({
   canSend,
   streaming,
   waiting,
+  asking,
   onSubmit,
   onStop,
   picker,
@@ -133,18 +136,20 @@ export function MessageBox({
   const settingsButton = useRef<HTMLButtonElement>(null);
   // When the last Stop was pressed, from Date.now(), or null. A Send click soon after it may be a double click.
   const stoppedAt = useRef<number | null>(null);
-  // When the last message was sent, from Date.now(), or null. A Stop soon after it is the second click of a double click on Send.
+  // When the button became Stop, or when the question over it closed, from Date.now(), or null.
   const sentAt = useRef<number | null>(null);
-  const submitNow = (): void => {
-    sentAt.current = Date.now();
-    onSubmit();
-  };
   const [open, setOpen] = useState<OpenPanel>(null);
   // The text that the panel keeps: all fields while it is open, and after a close only the fields that
   // do not read. Every other field shows the settings of the conversation, which can change elsewhere.
   const [edit, setEdit] = useState<Partial<SettingsDraft> | null>(null);
   // A reply that runs and a message that waits both keep the box in place: Stop is shown, and nothing can change.
   const busy = streaming || waiting;
+  // The second press of a fast pair lands on Stop: after a press on Send, and after the button of a question.
+  useLayoutEffect(() => {
+    if (busy && !asking) {
+      sentAt.current = Date.now();
+    }
+  }, [busy, asking]);
   const base = draftOf(settings);
   const shown: SettingsDraft = {
     instructions: edit?.instructions ?? base.instructions,
@@ -237,12 +242,12 @@ export function MessageBox({
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
-      submitNow();
+      onSubmit();
     }
   };
 
   // Escape stops a reply that runs, and it cancels an edit. It works wherever the focus is in the form,
-  // also on the button: an open tooltip would take the key first, so the button has none while it streams.
+  // also on the button: an open tooltip would take the key first, so the button has none.
   const onFormKeyDown = (event: KeyboardEvent<HTMLFormElement>): void => {
     if (event.key === "Escape" && busy) {
       event.preventDefault();
@@ -255,7 +260,7 @@ export function MessageBox({
 
   const onFormSubmit = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
-    submitNow();
+    onSubmit();
   };
 
   return (
@@ -389,7 +394,7 @@ export function MessageBox({
                     variant="primary"
                     type="submit"
                     disabled={!canSend}
-                    hideTooltip={editing}
+                    hideTooltip
                     onClick={(event) => {
                       // The second click of a double click on Stop lands on Send. A pointer click (detail is 0 for
                       // Enter and Space) within the double-click time of a Stop does not send.

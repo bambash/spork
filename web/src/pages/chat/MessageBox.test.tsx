@@ -26,6 +26,7 @@ function props(models: readonly ModelRow[]): MessageBoxProps {
     canSend: true,
     streaming: false,
     waiting: false,
+    asking: false,
     onSubmit: vi.fn(),
     onStop: vi.fn(),
     picker: (onChoose) => <ModelList rows={models} line={null} onChoose={onChoose} />,
@@ -300,14 +301,14 @@ describe("MessageBox thinking", () => {
   test("Stop cancels the default action of its click, so the form is not submitted", () => {
     const streamingProps = { ...props([alpha]), streaming: true };
     const { unmount } = render(<MessageBox {...streamingProps} />);
-    expect(fireEvent.click(screen.getByRole("button", { name: "Stop" }))).toBe(false);
+    expect(fireEvent.click(screen.getByRole("button", { name: "Stop" }), { detail: 1 })).toBe(false);
     expect(streamingProps.onStop).toHaveBeenCalledTimes(1);
     expect(streamingProps.onSubmit).not.toHaveBeenCalled();
     unmount();
 
     const waitingProps = { ...props([alpha]), waiting: true };
     render(<MessageBox {...waitingProps} />);
-    expect(fireEvent.click(screen.getByRole("button", { name: "Stop" }))).toBe(false);
+    expect(fireEvent.click(screen.getByRole("button", { name: "Stop" }), { detail: 1 })).toBe(false);
     expect(waitingProps.onStop).toHaveBeenCalledTimes(1);
     expect(waitingProps.onSubmit).not.toHaveBeenCalled();
   });
@@ -325,12 +326,12 @@ describe("MessageBox thinking", () => {
   test("a waiting box is described by the line above it, not by the key hint", () => {
     render(
       <>
-        <p id="line-test">Loading 2B is loading. Your message goes to it when it is ready.</p>
+        <p id="line-test">Your message goes to Loading 2B when it is ready.</p>
         <MessageBox {...props([alpha])} waiting />
       </>,
     );
     const box = screen.getByRole("textbox", { name: "Message" });
     expect(box).toHaveAttribute("readonly");
-    expect(box).toHaveAccessibleDescription("Loading 2B is loading. Your message goes to it when it is ready.");
+    expect(box).toHaveAccessibleDescription("Your message goes to Loading 2B when it is ready.");
   });
 });

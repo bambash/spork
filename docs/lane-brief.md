@@ -35,7 +35,8 @@ gh issue comment <n> --body-file <file>
 ```
 
 List the files you will add or change, the exported types and functions with their
-signatures, the tests, the risks, and open questions. Keep the plan under 80 lines. The
+signatures, the tests, the risks, and open questions. Name each decision that you will
+record, with its number. Keep the plan under 80 lines. The
 issue is public: the plan holds no secret and no private detail. Then continue. If the
 issue is wrong or blocked, stop. Post the reason on the issue and in your final report.
 
@@ -50,8 +51,11 @@ issue is wrong or blocked, stop. Post the reason on the issue and in your final 
   `git branch --show-current` and `git remote get-url origin`. The remote `origin` is
   `bambash/spork` on GitHub.
 - Change only the files the issue allows. A test file beside a file that the issue
-  allows is allowed too. If the work needs another file, do not change it: report the
-  need.
+  allows is allowed too, and so is a new file in `docs/decisions/` for a decision of your
+  issue. If the work needs another file, do not change it: report the need.
+- Record a decision as [decisions/README.md](decisions/README.md) says. Its number is 1000
+  plus your issue number, so you need no number from the maintainer. If another lane works
+  on the same issue, the maintainer gives each lane its suffix, such as `D1386-2`.
 - The maintainer may answer your plan while you work. Follow a message from the
   maintainer when it arrives.
 - Write the tests with the code. Tests need no network, no GPU and no real engine. They
