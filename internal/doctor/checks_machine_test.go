@@ -377,7 +377,10 @@ func TestRTXLinuxGetsGradeA(t *testing.T) {
 			rec := engRecord(t, engine.Basalt, "basalt", engine.HealthOK, "0.10.0")
 			rec.Managed = &enginemgr.Managed{Check: "passed", CheckAt: exampleTime}
 			deps.Engines = engSource(map[engine.ID][]enginemgr.Record{engine.Basalt: {rec}}, nil)
-			d, err := NewWith(deps, Registry(deps)...)
+			// The Spork group reads the real folders of the home, which the runner
+			// sets (their modes and owners). This test checks the machine and the
+			// engine checks, which read only the fakes.
+			d, err := NewWith(deps, machineChecks(deps)...)
 			if err != nil {
 				t.Fatal(err)
 			}
