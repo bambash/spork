@@ -52,6 +52,9 @@ type processFD interface {
 	// signal sends a signal to the process. The error is ESRCH when the
 	// process has ended.
 	signal(sig syscall.Signal) error
+	// signalGroup sends a signal to the process group that the process
+	// leads. The error is EINVAL on a kernel older than 6.9.
+	signalGroup(sig syscall.Signal) error
 	close()
 }
 
@@ -71,6 +74,10 @@ func openPidfd(pid int) (processFD, error) {
 
 func (fd pidfd) signal(sig syscall.Signal) error {
 	return unix.PidfdSendSignal(int(fd), sig, nil, 0)
+}
+
+func (fd pidfd) signalGroup(sig syscall.Signal) error {
+	return unix.PidfdSendSignal(int(fd), sig, nil, unix.PIDFD_SIGNAL_PROCESS_GROUP)
 }
 
 func (fd pidfd) close() { _ = unix.Close(int(fd)) }
@@ -288,6 +295,59 @@ func (s linuxSystem) signalOne(id Identity, sig syscall.Signal) error {
 	return err
 }
 
+// signalGroup sends a signal to the process group that id leads. proves reads
+// the entry of id again and says whether the group is the one of id. When it
+// is not, nothing gets a signal and the result is nil.
+func (s linuxSystem) signalGroup(id Identity, sig syscall.Signal, proves func(procStat) bool) error {
+	// A target that is not a process gets no signal, and no descriptor.
+	if id.PID <= 0 {
+		return nil
+	}
+	if err := s.allowed(-id.PID); err != nil {
+		return err
+	}
+	// The descriptor is opened first. It names the process that has the ID
+	// now, and the checks below read that process.
+	fd, openErr := s.open(id.PID)
+	switch {
+	case openErr == nil:
+		defer fd.close()
+	case errors.Is(openErr, syscall.ESRCH):
+		return nil
+	case !errors.Is(openErr, syscall.ENOSYS):
+		return fmt.Errorf("open process %d: %w", id.PID, openErr)
+	}
+	st, err := s.stat(id.PID)
+	if errors.Is(err, errGone) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if st.start != id.Created || !s.leads(id, st) || !proves(st) {
+		return nil
+	}
+	// With a descriptor, the signal goes to the group of the process that
+	// the descriptor names. A kernel older than 6.9 refuses the group call
+	// with EINVAL, and a kernel with no process descriptors fails the open
+	// with ENOSYS. Both take the two steps below. Any other failed open
+	// returned its error above, and nothing was signalled.
+	if openErr == nil {
+		err = fd.signalGroup(sig)
+		switch {
+		case err == nil, errors.Is(err, syscall.ESRCH):
+			return nil
+		case errors.Is(err, syscall.EINVAL), errors.Is(err, syscall.ENOSYS):
+		default:
+			return err
+		}
+	}
+	// The older kernel keeps a gap between the check and the signal. The
+	// kernel keeps the ID while the group has a member, so only the end of
+	// the whole group opens it.
+	return s.send(-id.PID, sig)
+}
+
 // ask sends the terminate signal to the process group of id, or to id alone
 // when it leads no group. The helper command is for Windows only.
 func (s linuxSystem) ask(_ context.Context, id Identity, _ []string) error {
@@ -299,7 +359,7 @@ func (s linuxSystem) ask(_ context.Context, id Identity, _ []string) error {
 		return err
 	}
 	if s.leads(id, st) {
-		return s.send(-id.PID, syscall.SIGTERM)
+		return s.signalGroup(id, syscall.SIGTERM, func(st procStat) bool { return !st.ended() })
 	}
 	return s.signalOne(id, syscall.SIGTERM)
 }
@@ -311,20 +371,10 @@ func (s linuxSystem) kill(id Identity) error {
 // killGroup ends every process of the group that id leads. This reaches the
 // processes that have left the tree by a second fork but not the group.
 func (s linuxSystem) killGroup(id Identity) error {
-	st, err := s.stat(id.PID)
-	if errors.Is(err, errGone) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
 	// A leader that has ended but is not collected yet still holds its ID,
 	// so the group is still its group. Once the entry of the leader is
 	// gone, a new process can lead a new group with the same ID.
-	if st.start != id.Created || !s.leads(id, st) {
-		return nil
-	}
-	return s.send(-id.PID, syscall.SIGKILL)
+	return s.signalGroup(id, syscall.SIGKILL, func(procStat) bool { return true })
 }
 
 // wait looks at the process until it is gone. Linux gives the exit code of a

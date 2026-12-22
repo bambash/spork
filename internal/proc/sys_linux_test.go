@@ -159,6 +159,16 @@ type signalRecorder struct {
 	// pinned holds the signals that went through a process file
 	// descriptor.
 	pinned []sentSignal
+	// pinnedGroup holds the group signals that went through a process file
+	// descriptor, with the process ID of the descriptor. A call that the
+	// kernel refuses is recorded too.
+	pinnedGroup []sentSignal
+	// noGroupCall makes the group call of every descriptor fail with EINVAL,
+	// as a kernel older than 6.9 does.
+	noGroupCall bool
+	// groupErr, when set, is the result of every group call through a
+	// descriptor. It is checked before noGroupCall.
+	groupErr error
 	// err is the result of every signal.
 	err error
 	// openErr is the result of every open of a descriptor.
@@ -200,16 +210,30 @@ func (fd *recordedFD) signal(sig syscall.Signal) error {
 	return fd.rec.err
 }
 
+func (fd *recordedFD) signalGroup(sig syscall.Signal) error {
+	fd.rec.pinnedGroup = append(fd.rec.pinnedGroup, sentSignal{fd.pid, sig})
+	if fd.rec.groupErr != nil {
+		return fd.rec.groupErr
+	}
+	if fd.rec.noGroupCall {
+		return syscall.EINVAL
+	}
+	return fd.rec.err
+}
+
 func (fd *recordedFD) close() { fd.rec.closed++ }
 
 // check compares what the recorder holds with what a test wants.
-func (r *signalRecorder) check(t *testing.T, wantSent, wantPinned []sentSignal) {
+func (r *signalRecorder) check(t *testing.T, wantSent, wantPinned, wantGroup []sentSignal) {
 	t.Helper()
 	if !slices.Equal(r.sent, wantSent) {
 		t.Errorf("signals to an ID = %+v, want %+v", r.sent, wantSent)
 	}
 	if !slices.Equal(r.pinned, wantPinned) {
 		t.Errorf("signals to a descriptor = %+v, want %+v", r.pinned, wantPinned)
+	}
+	if !slices.Equal(r.pinnedGroup, wantGroup) {
+		t.Errorf("group signals to a descriptor = %+v, want %+v", r.pinnedGroup, wantGroup)
 	}
 	if r.opened != r.closed {
 		t.Errorf("%d descriptors were opened and %d were closed", r.opened, r.closed)
@@ -315,15 +339,17 @@ func TestLinuxAsk(t *testing.T) {
 		pgrp  int
 		start int64
 		id    Identity
-		// want holds the signals to a group ID, and wantPinned the signals
-		// to one process through its descriptor.
+		// want holds the signals to a group ID, wantPinned the signals to
+		// one process through its descriptor, and wantGroup the group
+		// signals through a descriptor.
 		want       []sentSignal
 		wantPinned []sentSignal
+		wantGroup  []sentSignal
 		// wantErr is set when ask must fail.
 		wantErr bool
 	}{
 		{name: "the leader of a group", state: 'S', pgrp: 4242, start: 300,
-			id: Identity{PID: 4242, Created: 300}, want: []sentSignal{{-4242, term}}},
+			id: Identity{PID: 4242, Created: 300}, wantGroup: []sentSignal{{4242, term}}},
 		{name: "a process in the group of another process", state: 'S', pgrp: 4100, start: 300,
 			id: Identity{PID: 4242, Created: 300}, wantPinned: []sentSignal{{4242, term}}},
 		{name: "a process in the group of the caller", state: 'S', pgrp: fixtureGroup, start: 300,
@@ -356,8 +382,105 @@ func TestLinuxAsk(t *testing.T) {
 			if (err != nil) != tt.wantErr {
 				t.Errorf("ask: error = %v, want an error: %v", err, tt.wantErr)
 			}
-			rec.check(t, tt.want, tt.wantPinned)
+			rec.check(t, tt.want, tt.wantPinned, tt.wantGroup)
 		})
+	}
+}
+
+// TestLinuxGroupSignalOnAnOlderKernel checks when a group signal falls back to
+// the process ID. The fallback runs only when the kernel has no process
+// descriptors (ENOSYS at the open), or refuses the group call (EINVAL or
+// ENOSYS). Any other failed open returns its error and sends nothing. A
+// process that is gone at the open sends nothing either.
+func TestLinuxGroupSignalOnAnOlderKernel(t *testing.T) {
+	term, kill := syscall.SIGTERM, syscall.SIGKILL
+	tests := []struct {
+		name        string
+		call        func(sys linuxSystem, id Identity) error
+		sig         syscall.Signal
+		noGroupCall bool
+		groupErr    error
+		openErr     error
+		// wantErr is the error that the call returns.
+		wantErr error
+		// want holds the signals by number, and wantGroup the group calls
+		// through a descriptor, which a refused call is recorded in.
+		want      bool
+		wantGroup []sentSignal
+	}{
+		{name: "ask, and the group call returns EINVAL", call: askOf, sig: term, noGroupCall: true,
+			want: true, wantGroup: []sentSignal{{4242, term}}},
+		{name: "ask, and the group call returns ENOSYS", call: askOf, sig: term, groupErr: syscall.ENOSYS,
+			want: true, wantGroup: []sentSignal{{4242, term}}},
+		{name: "ask, and the open returns ENOSYS", call: askOf, sig: term, openErr: syscall.ENOSYS, want: true},
+		{name: "ask, and the open returns EMFILE", call: askOf, sig: term, openErr: syscall.EMFILE,
+			wantErr: syscall.EMFILE},
+		{name: "ask, and the open returns ESRCH", call: askOf, sig: term, openErr: syscall.ESRCH},
+		{name: "killGroup, and the group call returns EINVAL", call: killGroupOf, sig: kill, noGroupCall: true,
+			want: true, wantGroup: []sentSignal{{4242, kill}}},
+		{name: "killGroup, and the group call returns ENOSYS", call: killGroupOf, sig: kill, groupErr: syscall.ENOSYS,
+			want: true, wantGroup: []sentSignal{{4242, kill}}},
+		{name: "killGroup, and the open returns ENOSYS", call: killGroupOf, sig: kill, openErr: syscall.ENOSYS, want: true},
+		{name: "killGroup, and the open returns EMFILE", call: killGroupOf, sig: kill, openErr: syscall.EMFILE,
+			wantErr: syscall.EMFILE},
+		{name: "killGroup, and the open returns ESRCH", call: killGroupOf, sig: kill, openErr: syscall.ESRCH},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newProcFixture(t)
+			rec := &signalRecorder{noGroupCall: tt.noGroupCall, groupErr: tt.groupErr, openErr: tt.openErr}
+			sys := fixtureSystem(f, rec)
+			f.set(4242, 'S', fixtureSelf, 4242, 300)
+
+			err := tt.call(sys, Identity{PID: 4242, Created: 300})
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("call: error = %v, want %v", err, tt.wantErr)
+			}
+			var wantSent []sentSignal
+			if tt.want {
+				wantSent = []sentSignal{{-4242, tt.sig}}
+			}
+			rec.check(t, wantSent, nil, tt.wantGroup)
+		})
+	}
+}
+
+// askOf and killGroupOf call the two callers of a group signal.
+func askOf(sys linuxSystem, id Identity) error {
+	return sys.ask(context.Background(), id, nil)
+}
+
+func killGroupOf(sys linuxSystem, id Identity) error {
+	return sys.killGroup(id)
+}
+
+// TestLinuxGroupSignalAfterTheIDChangedHands checks that no signal of any kind
+// goes out when the ID has another owner after the descriptor is open: the
+// creation stamp, the group, or the entry itself has changed.
+func TestLinuxGroupSignalAfterTheIDChangedHands(t *testing.T) {
+	tests := []struct {
+		name      string
+		afterOpen func(f *procFixture)
+	}{
+		{name: "another creation stamp", afterOpen: func(f *procFixture) { f.set(4242, 'S', fixtureSelf, 4242, 900) }},
+		{name: "the entry is gone", afterOpen: func(f *procFixture) { f.remove(4242) }},
+		{name: "another group", afterOpen: func(f *procFixture) { f.set(4242, 'S', fixtureSelf, 4100, 300) }},
+	}
+	for _, tt := range tests {
+		for caller, call := range map[string]func(sys linuxSystem, id Identity) error{"ask": askOf, "killGroup": killGroupOf} {
+			t.Run(tt.name+", "+caller, func(t *testing.T) {
+				f := newProcFixture(t)
+				rec := &signalRecorder{}
+				sys := fixtureSystem(f, rec)
+				f.set(4242, 'S', fixtureSelf, 4242, 300)
+				rec.afterOpen = func() { tt.afterOpen(f) }
+
+				if err := call(sys, Identity{PID: 4242, Created: 300}); err != nil {
+					t.Fatalf("%s: %v", caller, err)
+				}
+				rec.check(t, nil, nil, nil)
+			})
+		}
 	}
 }
 
@@ -426,7 +549,7 @@ func TestLinuxKill(t *testing.T) {
 			if !errors.Is(err, tt.wantErr) {
 				t.Errorf("kill: error = %v, want %v", err, tt.wantErr)
 			}
-			rec.check(t, tt.want, tt.wantPinned)
+			rec.check(t, tt.want, tt.wantPinned, nil)
 		})
 	}
 }
@@ -434,19 +557,19 @@ func TestLinuxKill(t *testing.T) {
 func TestLinuxKillGroup(t *testing.T) {
 	kill := syscall.SIGKILL
 	tests := []struct {
-		name  string
-		state byte
-		pgrp  int
-		start int64
-		id    Identity
-		want  []sentSignal
+		name      string
+		state     byte
+		pgrp      int
+		start     int64
+		id        Identity
+		wantGroup []sentSignal
 	}{
 		{name: "the leader of a group", state: 'S', pgrp: 4242, start: 300,
-			id: Identity{PID: 4242, Created: 300}, want: []sentSignal{{-4242, kill}}},
+			id: Identity{PID: 4242, Created: 300}, wantGroup: []sentSignal{{4242, kill}}},
 		// The leader has ended and is not collected. It still holds the
 		// ID, and its group can still have members.
 		{name: "a leader that has ended", state: 'Z', pgrp: 4242, start: 300,
-			id: Identity{PID: 4242, Created: 300}, want: []sentSignal{{-4242, kill}}},
+			id: Identity{PID: 4242, Created: 300}, wantGroup: []sentSignal{{4242, kill}}},
 		{name: "a process in the group of another process", state: 'S', pgrp: 4100, start: 300,
 			id: Identity{PID: 4242, Created: 300}},
 		{name: "a process in the group of the caller", state: 'S', pgrp: fixtureGroup, start: 300,
@@ -472,7 +595,7 @@ func TestLinuxKillGroup(t *testing.T) {
 			if err := sys.killGroup(tt.id); err != nil {
 				t.Errorf("killGroup: %v", err)
 			}
-			rec.check(t, tt.want, nil)
+			rec.check(t, nil, nil, tt.wantGroup)
 		})
 	}
 }
@@ -507,7 +630,7 @@ func TestLinuxNeverSignalsTheSpecialTargets(t *testing.T) {
 				t.Errorf("killGroup(%+v): %v", id, err)
 			}
 		}
-		rec.check(t, nil, nil)
+		rec.check(t, nil, nil, nil)
 		if rec.opened != 0 {
 			t.Errorf("group %d: %d descriptors were opened for targets that get no signal", pgrp, rec.opened)
 		}
@@ -547,6 +670,11 @@ func TestLinuxSignalErrors(t *testing.T) {
 	}
 	if err := sys.killGroup(leader); !errors.Is(err, syscall.EPERM) {
 		t.Errorf("killGroup: error = %v, want EPERM", err)
+	}
+	// A group call that ended with ESRCH or EPERM must not fall back to a
+	// signal by number.
+	if len(rec.sent) != 0 {
+		t.Errorf("signals by number after ESRCH and EPERM of the group call = %+v, want none", rec.sent)
 	}
 	if rec.opened != rec.closed {
 		t.Errorf("%d descriptors were opened and %d were closed", rec.opened, rec.closed)
@@ -694,7 +822,7 @@ func TestLinuxGroupStopSendsNothingWhenTheLeaderPIDHasANewOwner(t *testing.T) {
 			if _, err := sys.openGroup("", tt.leader, tt.held); !errors.Is(err, errGroupGone) {
 				t.Fatalf("openGroup = %v, want errGroupGone", err)
 			}
-			rec.check(t, nil, nil)
+			rec.check(t, nil, nil, nil)
 		})
 	}
 }
@@ -727,5 +855,29 @@ func TestLinuxGroupStopSignalsTheGroupWhileTheLeaderEntryIsHeld(t *testing.T) {
 	if err := m.terminate(); err != nil {
 		t.Fatalf("terminate = %v", err)
 	}
-	rec.check(t, []sentSignal{{-4242, syscall.SIGKILL}}, nil)
+	rec.check(t, nil, nil, []sentSignal{{4242, syscall.SIGKILL}})
+}
+
+// TestLinuxGroupCallOfThisMachine sends signal 0 to a group through a
+// descriptor. The helper is a process that this test started, and signal 0
+// sends nothing to it. The test skips on a kernel that has no such call.
+func TestLinuxGroupCallOfThisMachine(t *testing.T) {
+	m := testManager(t)
+	helper := startHelper(t, m, helperSpec(t, roleLeaf))
+
+	fd, err := openPidfd(helper.PID)
+	if errors.Is(err, syscall.ENOSYS) {
+		t.Skip("this kernel has no process file descriptors")
+	}
+	if err != nil {
+		t.Fatalf("open a descriptor for the helper: %v", err)
+	}
+	defer fd.close()
+	err = fd.signalGroup(0)
+	if errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.ENOSYS) {
+		t.Skip("this kernel has no signal to a process group through a descriptor")
+	}
+	if err != nil {
+		t.Errorf("signal 0 to the group of the helper: %v", err)
+	}
 }
