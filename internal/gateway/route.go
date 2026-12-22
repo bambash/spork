@@ -1,7 +1,6 @@
 package gateway
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -311,7 +310,7 @@ func writeJSON(w http.ResponseWriter, v any) {
 // forwardReady forwards the request to a ready target and counts it while the
 // request runs. It returns false, and forwards nothing, when a swap is about
 // to stop the target.
-func (g *Gateway) forwardReady(w http.ResponseWriter, r *http.Request, c *call, route string, body []byte, t Target) bool {
+func (g *Gateway) forwardReady(w http.ResponseWriter, r *http.Request, c *call, route string, body *heldBody, t Target) bool {
 	if !g.demand.acquire(t.InstanceID) {
 		return false
 	}
@@ -332,11 +331,15 @@ func (g *Gateway) serveProxy(w http.ResponseWriter, r *http.Request, c *call, ro
 		refuse(w, r, c, *p)
 		return
 	}
-	name, named, err := findModel(body)
+	// The chunks go back to the budget when the request ends, whatever
+	// the end: a refusal, a reply, a client that leaves, or a panic.
+	defer func() { _ = body.Close() }()
+	facts, err := scanBody(body.chunks)
 	if err != nil {
 		refuse(w, r, c, modelProblem(err))
 		return
 	}
+	name, named := facts.model, facts.named
 	t, p := g.pick(name, named)
 	retiring := false
 	if p == nil {
@@ -412,7 +415,7 @@ func (g *Gateway) serveProxy(w http.ResponseWriter, r *http.Request, c *call, ro
 		return
 	}
 	if loading != "" {
-		g.serveLoad(w, r, c, route, body, name, func(ctx context.Context) error {
+		g.serveLoad(w, r, c, route, body, name, facts.stream, func(ctx context.Context) error {
 			return g.demand.awaitReady(ctx, m.ID, loading)
 		})
 		return
@@ -423,7 +426,7 @@ func (g *Gateway) serveProxy(w http.ResponseWriter, r *http.Request, c *call, ro
 		endFailedLoad(w, r, c, false, failed)
 		return
 	}
-	g.serveLoad(w, r, c, route, body, name, func(ctx context.Context) error {
+	g.serveLoad(w, r, c, route, body, name, facts.stream, func(ctx context.Context) error {
 		return g.demand.await(ctx, m.ID)
 	})
 }
@@ -432,12 +435,15 @@ func (g *Gateway) serveProxy(w http.ResponseWriter, r *http.Request, c *call, ro
 var bodyTooSlow = problem{http.StatusRequestTimeout, codeRequestTimeout,
 	"The request body arrived too slowly, so Spork stopped reading it. Send the request again."}
 
-// readBody reads the body up to the limit. A body of one byte more is too
-// large. The body has a time limit that grows with its bytes (see pacedBody).
-// Once the whole body is read, the deadline is cleared, so that it cannot end
-// the reply that runs after the body. A body that is too large keeps it, so
-// the discard of the rest by net/http has a limit too.
-func (g *Gateway) readBody(w http.ResponseWriter, r *http.Request) ([]byte, *problem) {
+// readBody reads the body into chunks that the budget of the gateway charges.
+// A body of one byte more than the limit is too large, and the gateway
+// reads no further than that. A chunk is charged when it is made, and the
+// budget refuses it when the other bodies hold the rest: then the request
+// gets gatewayBusy and waits for nothing. The body has a time limit that
+// grows with its bytes (see pacedBody). Once the whole body is read, the
+// deadline is cleared, so that it cannot end the reply that runs after the
+// body. Every problem closes the chunks that were read.
+func (g *Gateway) readBody(w http.ResponseWriter, r *http.Request) (*heldBody, *problem) {
 	tooLarge := &problem{http.StatusRequestEntityTooLarge, codeBodyTooLarge,
 		"The request body is larger than the limit of " + strconv.FormatInt(g.limit, 10) +
 			" bytes. Send a shorter prompt or fewer images."}
@@ -446,18 +452,58 @@ func (g *Gateway) readBody(w http.ResponseWriter, r *http.Request) ([]byte, *pro
 	}
 	rc := http.NewResponseController(w)
 	paced := &pacedBody{r: r.Body, rc: rc, start: time.Now(), grace: g.bodyGrace}
-	body, err := io.ReadAll(io.LimitReader(paced, g.limit+1))
-	if err != nil {
-		if errors.Is(err, os.ErrDeadlineExceeded) {
-			return nil, &bodyTooSlow
+	b := &heldBody{budget: &g.buffers}
+	for {
+		// The chunks grow with the body, so a short body needs no large
+		// chunk. The last chunk asks for one byte more than the limit, so a
+		// body over the limit shows itself.
+		size := min(max(b.size, firstChunk), largestChunk, g.limit+1-b.size)
+		if r.ContentLength >= 0 {
+			size = max(1, min(size, r.ContentLength-b.size+1))
 		}
-		return nil, &problem{http.StatusBadRequest, codeInvalidRequest, "Spork could not read the request body."}
-	}
-	if int64(len(body)) > g.limit {
-		return nil, tooLarge
+		if !g.buffers.take(size) {
+			_ = b.Close()
+			return nil, &gatewayBusy
+		}
+		chunk := make([]byte, size)
+		n, err := fill(paced, chunk)
+		if n == 0 {
+			g.buffers.give(size)
+		} else {
+			b.chunks = append(b.chunks, chunk[:n])
+			b.size += int64(n)
+		}
+		if err != nil && !errors.Is(err, io.EOF) {
+			_ = b.Close()
+			if errors.Is(err, os.ErrDeadlineExceeded) {
+				return nil, &bodyTooSlow
+			}
+			return nil, &problem{http.StatusBadRequest, codeInvalidRequest, "Spork could not read the request body."}
+		}
+		if b.size > g.limit {
+			_ = b.Close()
+			return nil, tooLarge
+		}
+		if err != nil {
+			break
+		}
 	}
 	_ = rc.SetReadDeadline(time.Time{})
-	return body, nil
+	return b, nil
+}
+
+// fill reads into p until p is full or a read fails. Unlike io.ReadFull, it
+// returns io.EOF as it is: the end of a body is not an error here.
+func fill(r io.Reader, p []byte) (int, error) {
+	n := 0
+	for n < len(p) {
+		m, err := r.Read(p[n:])
+		n += m
+		if err != nil {
+			return n, err
+		}
+	}
+	return n, nil
 }
 
 // pick finds the target for a request. named says whether the body has a
@@ -489,7 +535,7 @@ var (
 	errModelNotText  = errors.New("the model field is not a text")
 )
 
-// modelProblem is the answer for a body that findModel cannot read.
+// modelProblem is the answer for a body that scanBody cannot read.
 func modelProblem(err error) problem {
 	message := "The request body must be a JSON object."
 	if errors.Is(err, errTooDeep) {
@@ -501,81 +547,9 @@ func modelProblem(err error) problem {
 	return problem{http.StatusBadRequest, codeInvalidRequest, message}
 }
 
-// findModel returns the "model" field at the top level of a JSON object.
-// The key must match exactly, and the last of two equal keys counts. The
-// decoding of a struct would also match another case, and an engine can
-// read the same body in another way.
-func findModel(body []byte) (name string, named bool, err error) {
-	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.UseNumber()
-	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
-		return "", false, errNotJSONObject
-	}
-	for dec.More() {
-		tok, err := dec.Token()
-		if err != nil {
-			return "", false, errNotJSONObject
-		}
-		key, _ := tok.(string)
-		if key != "model" {
-			if err := skipValue(dec); err != nil {
-				if errors.Is(err, errTooDeep) {
-					return "", false, err
-				}
-				return "", false, errNotJSONObject
-			}
-			continue
-		}
-		// A value that is not a text is a delimiter, a number, a boolean or
-		// null as a token. None of them needs more reading.
-		vtok, err := dec.Token()
-		if err != nil {
-			return "", false, errNotJSONObject
-		}
-		text, isText := vtok.(string)
-		if !isText {
-			return "", false, errModelNotText
-		}
-		name, named = text, true
-	}
-	if tok, err := dec.Token(); err != nil || tok != json.Delim('}') {
-		return "", false, errNotJSONObject
-	}
-	if _, err := dec.Token(); err != io.EOF {
-		return "", false, errNotJSONObject
-	}
-	return name, named, nil
-}
-
 // maxDepth is how deep a body may nest, the top-level object included. A
-// body of nested arrays costs the decoder memory for each level, so the scan
-// stops at the limit and the stack of the decoder stays small.
+// body of nested arrays costs the scan a call for each level, so the scan
+// stops at the limit and the stack stays small.
 const maxDepth = 128
 
 var errTooDeep = errors.New("the request body nests too deep")
-
-// skipValue reads one JSON value and drops it. The value sits inside the
-// top-level object, which is the first level.
-func skipValue(dec *json.Decoder) error {
-	depth := 0
-	for {
-		tok, err := dec.Token()
-		if err != nil {
-			return err
-		}
-		if d, ok := tok.(json.Delim); ok {
-			switch d {
-			case '{', '[':
-				depth++
-				if depth+1 > maxDepth {
-					return errTooDeep
-				}
-			default:
-				depth--
-			}
-		}
-		if depth == 0 {
-			return nil
-		}
-	}
-}

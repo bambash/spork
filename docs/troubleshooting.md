@@ -28,6 +28,7 @@ ones.
 | `home-writable` | Spork cannot write to its home folder. | Check the access rights of the folder, or set `SPORK_HOME` to a folder that you can write to. |
 | `home-access` | Another account can change files in the home folder, `engines`, or `tools`. | Spork does not start. Run `spork doctor --fix home-private` to make the home folder private. If the fix refuses, set `SPORK_HOME` to a folder that does not exist yet, and install the engines again in the new home. |
 | `home-access` | Another account can read files in the home folder, `engines`, or `tools`. | Spork starts, and the secrets stay in the private `run` folder. To make the home private, run `spork doctor --fix home-private`. |
+| `fleet-state` | Spork cannot read `state\fleet.json`, or the file is damaged or has another version, or an earlier damaged file is in `state`. | If Spork cannot read the file, see [`state_unreadable`](#spork-does-not-start). If the file is damaged or has another version, the next start moves it aside, and a loaded model keeps running. Restart the computer to free the model's memory, then delete a file that was moved aside. |
 | `engine-dirs-access` | Another account can change files in a folder of `engines.dirs`. | Change the access rights of the folder, or remove it from `engines.dirs`. Spork does not change it. |
 | `device.wifi` | A network adapter reports a problem. | Restart Windows. On the reference machine the Wi-Fi adapter can stop after many standby cycles. |
 | `machine.identity` | Information: the machine is not an RTX Spark. | Nothing. The checks for an RTX Spark are skipped. |
@@ -267,6 +268,7 @@ machine is busy, most often with the load of a model, which can make Windows pag
   - If the error comes back, close the program that holds the file, such as a backup or
     antivirus program, or check the access rights of the file.
   - Do not delete the file. Spork cannot find a running model without it.
+  - Run `spork doctor --check fleet-state` to see what the check finds for the file.
 - When `spork start` fails, it prints what the daemon wrote, and the path of the start log,
   `logs\daemon-start.log`. The daemon log is `logs\daemon.log` in the home folder.
 

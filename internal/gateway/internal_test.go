@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -22,49 +21,6 @@ import (
 	"github.com/bambash/spork/internal/engine"
 	"github.com/bambash/spork/internal/engine/fake"
 )
-
-func TestFindModel(t *testing.T) {
-	tests := []struct {
-		name      string
-		body      string
-		want      string
-		named     bool
-		wantError bool
-	}{
-		{"a model", `{"model":"a"}`, "a", true, false},
-		{"the model after other fields", `{"messages":[{"model":"inner"}],"x":{"model":"deep"},"model":"a","n":1.5e3}`, "a", true, false},
-		{"only a nested model", `{"messages":[{"model":"inner"}]}`, "", false, false},
-		{"no model", `{}`, "", false, false},
-		{"another case of the key", `{"Model":"a","MODEL":"b"}`, "", false, false},
-		{"two keys, the last counts", `{"model":"a","model":"b"}`, "b", true, false},
-		{"an escaped name", `{"model":"a\u0062"}`, "ab", true, false},
-		{"spaces", " \n{ \"model\" : \"a\" }\n", "a", true, false},
-		{"a number", `{"model":1}`, "", false, true},
-		{"null", `{"model":null}`, "", false, true},
-		{"an object", `{"model":{}}`, "", false, true},
-		{"an array", `[]`, "", false, true},
-		{"empty", ``, "", false, true},
-		{"cut", `{"model":"a"`, "", false, true},
-		{"trailing", `{"model":"a"}{}`, "", false, true},
-		{"a bad value after the model", `{"model":"a","x":}`, "", false, true},
-		{"a model nested in an array", `{"model":["a"]}`, "", false, true},
-		{"depth at the limit", `{"x":` + strings.Repeat("[", maxDepth-1) + strings.Repeat("]", maxDepth-1) + `,"model":"a"}`, "a", true, false},
-		{"depth over the limit", `{"x":` + strings.Repeat("[", maxDepth) + strings.Repeat("]", maxDepth) + `,"model":"a"}`, "", false, true},
-		{"an unclosed nest", `{"x":` + strings.Repeat("[", 100000), "", false, true},
-		{"a huge number", `{"x":1e999,"model":"a"}`, "a", true, false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, named, err := findModel([]byte(tt.body))
-			if (err != nil) != tt.wantError {
-				t.Fatalf("error = %v, want error: %v", err, tt.wantError)
-			}
-			if err == nil && (got != tt.want || named != tt.named) {
-				t.Errorf("findModel = %q, %v; want %q, %v", got, named, tt.want, tt.named)
-			}
-		})
-	}
-}
 
 // noTargets is a fleet with no instance.
 type noTargets struct{}
@@ -585,34 +541,6 @@ func TestRefuseUpgrade(t *testing.T) {
 	if refuseUpgrade(&http.Response{StatusCode: http.StatusOK}) != nil {
 		t.Error("a 200 is refused")
 	}
-}
-
-func TestFindModelRefusesDeepNestingWithItsOwnMessage(t *testing.T) {
-	_, _, err := findModel([]byte(`{"x":` + strings.Repeat("[", 1000)))
-	if !errors.Is(err, errTooDeep) {
-		t.Fatalf("err = %v, want errTooDeep", err)
-	}
-	if p := modelProblem(err); p.status != http.StatusBadRequest || !strings.Contains(p.message, "128") {
-		t.Errorf("problem = %+v", p)
-	}
-}
-
-func FuzzFindModel(f *testing.F) {
-	for _, seed := range []string{
-		`{"model":"a"}`, `{}`, `[]`, `{"model":1}`, `{"x":[[[[]]]],"model":"a"}`,
-		`{"model":"a","model":"b"}`, `{"x":` + strings.Repeat("[", 300), ``, `{"model":"a"} x`,
-	} {
-		f.Add([]byte(seed))
-	}
-	f.Fuzz(func(t *testing.T, body []byte) {
-		name, named, err := findModel(body)
-		if err != nil && (name != "" || named) {
-			t.Errorf("an error came with a result: %q, %v, %v", name, named, err)
-		}
-		if err == nil && !json.Valid(body) {
-			t.Errorf("findModel accepted a body that is not JSON: %q", body)
-		}
-	})
 }
 
 func TestUpstreamOfNeedsALoopbackIPLiteral(t *testing.T) {
