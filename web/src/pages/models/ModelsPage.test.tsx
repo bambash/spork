@@ -134,6 +134,30 @@ describe("the Models page", () => {
     expect(scrollTo).not.toHaveBeenCalled();
   });
 
+  test("an arrow key replaces the history entry, and a click adds one", async () => {
+    const user = userEvent.setup();
+    const history = renderMemoryAt("/models");
+    await user.click(tabNamed("Discover"));
+    expect(history).toEqual(["/models", "/models/discover"]);
+    await user.keyboard("{ArrowRight}");
+    await waitFor(() => expect(history).toEqual(["/models", "/models/engines"]));
+    expect(tabNamed("Engines")).toHaveFocus();
+  });
+
+  test("after three arrow keys, one Back leaves the Models page", async () => {
+    const user = userEvent.setup();
+    renderBrowserAt("/");
+    await user.click(screen.getByRole("link", { name: "Models" }));
+    await waitFor(() => expect(window.location.pathname).toBe("/models"));
+    tabNamed("On this machine").focus();
+    for (const path of ["/models/discover", "/models/engines", "/models"]) {
+      await user.keyboard("{ArrowRight}");
+      await waitFor(() => expect(window.location.pathname).toBe(path));
+    }
+    window.history.back();
+    await waitFor(() => expect(window.location.pathname).toBe("/"));
+  });
+
   test("a press on the open tab adds no history entry", async () => {
     const user = userEvent.setup();
     const history = renderMemoryAt("/models");
@@ -162,8 +186,8 @@ describe("the Models page", () => {
     const user = userEvent.setup();
     renderBrowserAt("/models");
     const add = await screen.findByRole("button", { name: "Add a model" });
-    // The action is the first line of the tab, not part of the page head.
-    expect(within(panelOf("On this machine")).getByRole("button", { name: "Add a model" })).toBe(add);
+    // The action stands in the heading row of Library, not in the page head.
+    expect(within(screen.getByRole("region", { name: "Library" })).getByRole("button", { name: "Add a model" })).toBe(add);
     await user.click(add);
     expect(window.location.pathname).toBe("/models/discover");
     expect(tabNamed("Discover")).toHaveAttribute("aria-selected", "true");

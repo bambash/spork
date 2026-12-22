@@ -103,8 +103,8 @@ row. A cancelled download stays on the **Discover** tab of the **Models** page.
 
 ## Add a model and the disk space
 
-**Add a model** in the page header opens the **Discover** tab of the **Models** page. Spork hides the button while the
-library is empty. An empty library has the link **Find a model** instead.
+**Add a model**, beside the **Library** heading of the **On this machine** tab, opens the **Discover** tab. Spork hides
+the button while the library and the downloads are empty. An empty library has the link **Find a model** instead.
 
 Above the table, the disk line shows the size of your models. When Spork has a reading, it also shows
 the free space of the disk of the models folder. Without a reading, the line shows the size only.
