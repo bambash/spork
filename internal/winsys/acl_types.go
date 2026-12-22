@@ -1,5 +1,11 @@
 package winsys
 
+import "errors"
+
+// ErrAccessNotRecorded is the error of AccessText for a file or folder whose
+// access list cannot be written as text and read back without a loss.
+var ErrAccessNotRecorded = errors.New("winsys: the access list cannot be recorded exactly")
+
 // Trustee is the kind of account or group that an entry of an access list is
 // for. Access sorts every entry into one of five kinds. It gives no account
 // name and no SID: a name is personal, and no caller needs one.

@@ -15,9 +15,6 @@ import (
 // journalName is the name of the undo journal in the state folder.
 const journalName = "doctor-journal.json"
 
-// journalMode keeps the journal private to its owner.
-const journalMode = 0o600
-
 // journal is the undo journal: one entry for each applied fix. Every call
 // reads the file again, because the daemon and the command line can both
 // apply a fix.
@@ -41,6 +38,18 @@ type journalEntry struct {
 	Previous string `json:"previous"`
 	// Value is the value that the fix set.
 	Value string `json:"value"`
+	// Record is what the fix needs to put the target back exactly, when the
+	// words of Previous cannot say it. It is set only for a fix with a
+	// Record function, and it holds the access rights of a folder, which
+	// hold SIDs. No answer, log or error shows it.
+	Record string `json:"record,omitempty"`
+	// NotRestored is true when the old state is not known to be back: an
+	// apply or an undo failed after it changed something. The undo then
+	// restores from Record and skips the test of the current value, because
+	// the value is not the one that the fix set. An apply does not replace a
+	// marked entry. The mark goes only with the entry, when a restore
+	// succeeds.
+	NotRestored bool `json:"not_restored,omitempty"`
 	// AppliedAt is the time of the apply.
 	AppliedAt time.Time `json:"applied_at"`
 }
@@ -62,17 +71,21 @@ func (j journal) load() (journalFile, error) {
 	return f, nil
 }
 
-// save writes the journal in one step. It makes the folders of the home
-// directory first, because the command line can apply a fix before the
-// daemon ever ran.
+// save writes the journal in one step. It makes the home folder and the state
+// folder first, because the command line can apply a fix before the daemon
+// ever ran. It uses EnsureState, not Ensure: a home that other accounts can
+// open is the case that a fix makes private, and its journal must still be
+// written before the change.
 func (j journal) save(f journalFile) error {
-	if err := j.layout.Ensure(); err != nil {
+	if err := j.layout.EnsureState(); err != nil {
 		return fmt.Errorf("make the folders of the home directory: %w", err)
 	}
 	if f.Entries == nil {
 		f.Entries = []journalEntry{}
 	}
-	if err := store.WriteJSON(j.path(), f, journalMode); err != nil {
+	// The journal holds the record of an access list, which holds SIDs. It is
+	// a secret file, so only the owner can open it from the moment it exists.
+	if err := store.WriteSecretJSON(j.path(), f); err != nil {
 		return fmt.Errorf("write the undo journal: %w", err)
 	}
 	return nil

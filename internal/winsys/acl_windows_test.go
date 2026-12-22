@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strconv"
 	"strings"
@@ -951,5 +952,192 @@ func TestAccessReadsCreatorOwner(t *testing.T) {
 	}
 	if list.OwnerOnly() || list.InheritsOwnerOnly() {
 		t.Error("a list with a creator entry reads as owner only")
+	}
+}
+
+// An open folder with its own entry for the users group, a file inside that
+// inherits, and a file with an entry of its own. After ProtectOwnerOnly and
+// RestoreAccess, each list is the one from before.
+func TestRestoreAccessPutsAnOpenFolderBack(t *testing.T) {
+	folder := accessListFolder(t)
+	open := openFolder(t, folder, "open-folder")
+	inherits := filepath.Join(open, "inherits")
+	writeTestFile(t, folder, inherits, "x")
+	own := filepath.Join(open, "own")
+	writeTestFile(t, folder, own, "x")
+	setUsersEntry(t, folder, own, windows.GRANT_ACCESS, fileAllAccess, windows.NO_INHERITANCE)
+
+	paths := []string{open, inherits, own}
+	before := make([]AccessList, len(paths))
+	for index, path := range paths {
+		before[index] = readAccess(t, folder, path)
+	}
+	text, err := AccessText(open)
+	if err != nil {
+		t.Fatalf("AccessText: %s", withoutFolder(err, folder))
+	}
+	if err := ProtectOwnerOnly(open); err != nil {
+		t.Fatalf("ProtectOwnerOnly: %s", withoutFolder(err, folder))
+	}
+	if err := RestoreAccess(open, text); err != nil {
+		t.Fatalf("RestoreAccess: %s", withoutFolder(err, folder))
+	}
+	for index, path := range paths {
+		after := readAccess(t, folder, path)
+		if listText(after) != listText(before[index]) {
+			t.Errorf("entry %d: list after the restore = %s, want %s", index, listText(after), listText(before[index]))
+		}
+	}
+	// The text of the folder is the recorded one. It is never printed.
+	again, err := AccessText(open)
+	if err != nil {
+		t.Fatalf("AccessText after the restore: %s", withoutFolder(err, folder))
+	}
+	if again != text {
+		t.Error("AccessText after the restore differs from the recorded text")
+	}
+}
+
+// setDenyFirstList gives a folder that exists a protected list. The first
+// entry denies the users group, and the owner-only entries follow it, so the
+// order decides who gets in. The SIDs are pinned until the list is built, and
+// no text of the list is ever printed.
+func setDenyFirstList(t *testing.T, folder, path string) {
+	t.Helper()
+	who, err := readTrustees()
+	if err != nil {
+		t.Fatalf("readTrustees: %s", withoutFolder(err, folder))
+	}
+	users, err := windows.CreateWellKnownSid(windows.WinBuiltinUsersSid)
+	if err != nil {
+		t.Fatalf("CreateWellKnownSid for the users group: %v", err)
+	}
+	var pinner runtime.Pinner
+	defer pinner.Unpin()
+	sids := []*windows.SID{users, who.user, who.system, who.administrators}
+	for _, sid := range sids {
+		pinner.Pin(sid)
+	}
+	inherit := uint32(windows.SUB_CONTAINERS_AND_OBJECTS_INHERIT)
+	entry := func(sid *windows.SID, mode windows.ACCESS_MODE) windows.EXPLICIT_ACCESS {
+		return windows.EXPLICIT_ACCESS{
+			AccessPermissions: fileAllAccess,
+			AccessMode:        mode,
+			Inheritance:       inherit,
+			Trustee: windows.TRUSTEE{
+				TrusteeForm:  windows.TRUSTEE_IS_SID,
+				TrusteeValue: windows.TrusteeValueFromSID(sid),
+			},
+		}
+	}
+	list, err := windows.ACLFromEntries([]windows.EXPLICIT_ACCESS{
+		entry(users, windows.DENY_ACCESS),
+		entry(who.user, windows.GRANT_ACCESS),
+		entry(who.system, windows.GRANT_ACCESS),
+		entry(who.administrators, windows.GRANT_ACCESS),
+	}, nil)
+	if err != nil {
+		t.Fatalf("SetEntriesInAclW: %v", err)
+	}
+	err = windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, list, nil)
+	if err != nil {
+		t.Fatalf("SetNamedSecurityInfoW: %s", withoutFolder(err, folder))
+	}
+	runtime.KeepAlive(list)
+}
+
+// A protected folder with a deny entry for the users group first keeps the
+// flag, the order of its entries and its text. The change between the record
+// and the restore is ProtectOwnerOnly, which rebuilds the list.
+func TestRestoreAccessOfAProtectedFolder(t *testing.T) {
+	folder := accessListFolder(t)
+	protected := filepath.Join(folder, "protected")
+	makeTestFolder(t, folder, protected)
+	setDenyFirstList(t, folder, protected)
+	before := readAccess(t, folder, protected)
+	if !before.Protected || len(before.Entries) < 2 || before.Entries[0].Allow {
+		t.Fatalf("the test list does not start with a deny entry: %s", listText(before))
+	}
+	text, err := AccessText(protected)
+	if err != nil {
+		t.Fatalf("AccessText: %s", withoutFolder(err, folder))
+	}
+	if err := ProtectOwnerOnly(protected); err != nil {
+		t.Fatalf("ProtectOwnerOnly: %s", withoutFolder(err, folder))
+	}
+	if err := RestoreAccess(protected, text); err != nil {
+		t.Fatalf("RestoreAccess: %s", withoutFolder(err, folder))
+	}
+	after := readAccess(t, folder, protected)
+	if !after.Protected {
+		t.Errorf("the list after the restore is not protected: %s", listText(after))
+	}
+	if !reflect.DeepEqual(after, before) {
+		t.Errorf("list after the restore = %s, want %s (the order or the entries differ)", listText(after), listText(before))
+	}
+	again, err := AccessText(protected)
+	if err != nil {
+		t.Fatalf("AccessText after the restore: %s", withoutFolder(err, folder))
+	}
+	if again != text {
+		t.Error("AccessText after the restore differs from the recorded text")
+	}
+}
+
+// The entries that come from the folder above come back once, not twice.
+func TestRestoreAccessTakesTheInheritedEntriesFromAbove(t *testing.T) {
+	folder := accessListFolder(t)
+	open := openFolder(t, folder, "inherits-folder")
+	before := readAccess(t, folder, open)
+	text, err := AccessText(open)
+	if err != nil {
+		t.Fatalf("AccessText: %s", withoutFolder(err, folder))
+	}
+	if err := ProtectOwnerOnly(open); err != nil {
+		t.Fatalf("ProtectOwnerOnly: %s", withoutFolder(err, folder))
+	}
+	if err := RestoreAccess(open, text); err != nil {
+		t.Fatalf("RestoreAccess: %s", withoutFolder(err, folder))
+	}
+	after := readAccess(t, folder, open)
+	if len(after.Entries) != len(before.Entries) {
+		t.Errorf("entries after the restore = %d, want %d", len(after.Entries), len(before.Entries))
+	}
+}
+
+// A folder with no list of its own has no text to record.
+func TestAccessTextOfAFolderWithNoList(t *testing.T) {
+	folder := accessListFolder(t)
+	nullList := filepath.Join(folder, "null-list")
+	makeTestFolder(t, folder, nullList)
+	if err := windows.SetNamedSecurityInfo(nullList, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.UNPROTECTED_DACL_SECURITY_INFORMATION, nil, nil, nil, nil); err != nil {
+		t.Fatalf("SetNamedSecurityInfoW without a list: %s", withoutFolder(err, folder))
+	}
+	if _, err := AccessText(nullList); !errors.Is(err, ErrAccessNotRecorded) {
+		t.Errorf("AccessText of a folder with no list: error = %s, want ErrAccessNotRecorded", withoutFolder(err, folder))
+	}
+}
+
+// Text that is no list is refused, and the list is unchanged. The error does
+// not hold the text.
+func TestRestoreAccessRefusesTextThatIsNoList(t *testing.T) {
+	folder := accessListFolder(t)
+	target := openFolder(t, folder, "refuses-folder")
+	before := readAccess(t, folder, target)
+	// The marker is in no path: a path that holds it would make the check
+	// below fail for a reason that has nothing to do with the error.
+	const marker = "D:(spork-bad-record)"
+	for _, text := range []string{"", marker, "D:NO_ACCESS_CONTROL"} {
+		err := RestoreAccess(target, text)
+		if err == nil {
+			t.Errorf("RestoreAccess of a text that is no list: no error")
+			continue
+		}
+		if text != "" && strings.Contains(err.Error(), marker) {
+			t.Errorf("RestoreAccess of the marker text: the error holds the text: %s", withoutFolder(err, folder))
+		}
+	}
+	if after := readAccess(t, folder, target); listText(after) != listText(before) {
+		t.Errorf("list after the refusals = %s, want %s", listText(after), listText(before))
 	}
 }

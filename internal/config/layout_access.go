@@ -198,9 +198,9 @@ func (l Layout) refuseOpen(ops folderOps) error {
 		case folder.Err != nil:
 		case folder.NoAccessLists && folder.Role == RoleHome:
 		case folder.NoAccessLists:
-			return openFolder(paths[folder.Role], true)
+			return openFolder(folder.Role, paths[folder.Role], true)
 		case folder.Open.Change:
-			return openFolder(paths[folder.Role], false)
+			return openFolder(folder.Role, paths[folder.Role], false)
 		}
 	}
 	return nil
@@ -208,12 +208,19 @@ func (l Layout) refuseOpen(ops folderOps) error {
 
 // openFolder is the error of Ensure for a folder that Spork runs programs from
 // and that another account can change. The message names the folder and no
-// account.
-func openFolder(dir string, noAccessLists bool) error {
+// account. The home folder has its own message: Doctor can make it private.
+func openFolder(role, dir string, noAccessLists bool) error {
 	if noAccessLists {
 		return Problem{
 			Code: CodeHomeOpen,
 			Message: fmt.Sprintf("The folder %s is on a volume that keeps no access lists, so every account on this computer can change the programs that Spork runs from it. Set %s to a folder on an NTFS volume.",
+				dir, EnvHome),
+		}
+	}
+	if role == RoleHome {
+		return Problem{
+			Code: CodeHomeOpen,
+			Message: fmt.Sprintf("Other accounts on this computer can change files in the folder %s, and Spork runs programs from it as you. Run spork doctor --fix home-private to make the folder private, or set %s to a folder that does not exist yet, and Spork creates it private to your account. Run spork doctor --check home-access to see what is open.",
 				dir, EnvHome),
 		}
 	}

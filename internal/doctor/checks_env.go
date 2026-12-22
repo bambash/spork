@@ -415,8 +415,8 @@ func envHF(env EnvFacts, now func() time.Time) Check {
 // starts programs from those folders as the user, so a change right for
 // another account is a fail, and Ensure refuses such a home. read gives the
 // rule of config; the check changes no list.
-func homeAccess(layout config.Layout, read func(config.Layout) (config.HomeAccess, error)) Check {
-	return Check{
+func homeAccess(layout config.Layout, read func(config.Layout) (config.HomeAccess, error), privacy homePrivacy) Check {
+	check := Check{
 		ID: "home-access", Title: "Other accounts cannot change the home directory", Group: GroupSpork,
 		Run: func(context.Context) Result {
 			access, err := read(layout)
@@ -425,9 +425,44 @@ func homeAccess(layout config.Layout, read func(config.Layout) (config.HomeAcces
 					Explanation: "Spork cannot read the folder, so it cannot tell whether another account can change it. Check that your account can read the home directory.",
 					Evidence:    errorEvidence(err)}
 			}
-			return homeAccessResult(access)
+			result := homeAccessResult(access)
+			if privacy != nil {
+				result = offerHomeFix(result, access, privacy)
+			}
+			return result
 		},
 	}
+	if privacy != nil {
+		check.Fix = homePrivateFix(privacy)
+	}
+	return check
+}
+
+// homeFixSentence says what the fix of the home folder does. It starts the
+// explanation of a finding that offers the fix.
+const homeFixSentence = "The fix home-private makes the home directory private, and an undo puts the old access rights back."
+
+// offerHomeFix adds the fix to a finding about the home folder that another
+// account can open. The fix is offered when the privacy steps accept the home.
+// Otherwise the evidence says why it is not offered. The result names no path.
+func offerHomeFix(result Result, access config.HomeAccess, privacy homePrivacy) Result {
+	for _, f := range access.Folders {
+		if f.Role != config.RoleHome || f.Err != nil || (!f.Open.Change && !f.Open.Read) {
+			continue
+		}
+		if err := privacy.Refusal(); err != nil {
+			result.Evidence = append(result.Evidence, apitypes.DoctorEvidence{Label: "fix home-private", Value: "not offered: " + err.Error()})
+			return result
+		}
+		result.OfferFix = true
+		if result.Status == apitypes.DoctorFail {
+			result.Explanation = strings.Replace(result.Explanation, "Spork does not start from this home. ", "Spork does not start from this home. "+homeFixSentence+" ", 1)
+		} else {
+			result.Explanation = homeFixSentence + " " + result.Explanation
+		}
+		return result
+	}
+	return result
 }
 
 // homeAccessResult grades the folders of the home. A folder that does not exist

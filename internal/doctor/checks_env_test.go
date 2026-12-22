@@ -463,7 +463,7 @@ func TestHomeAccessCheck(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			read := func(config.Layout) (config.HomeAccess, error) { return tt.access, tt.readErr }
-			r := homeAccess(config.Layout{Home: t.TempDir()}, read).Run(context.Background())
+			r := homeAccess(config.Layout{Home: t.TempDir()}, read, nil).Run(context.Background())
 			if r.Status != tt.status {
 				t.Fatalf("status = %s, want %s (%s)", r.Status, tt.status, r.Summary)
 			}
@@ -488,7 +488,7 @@ func TestHomeAccessCheck(t *testing.T) {
 func TestHomeAccessEvidenceNamesNoAccount(t *testing.T) {
 	open := config.FolderAccess{Open: config.Openness{Change: true, Reason: config.Reason{Holder: config.HolderOther, Right: config.RightChange}}}
 	read := func(config.Layout) (config.HomeAccess, error) { return homeAccessOf(open, notMade, notMade), nil }
-	r := homeAccess(config.Layout{Home: t.TempDir()}, read).Run(context.Background())
+	r := homeAccess(config.Layout{Home: t.TempDir()}, read, nil).Run(context.Background())
 	for _, e := range r.Evidence {
 		if strings.Contains(e.Value, "S-1-") || strings.Contains(e.Value, "\\") {
 			t.Errorf("evidence %s = %q names an account or a path", e.Label, e.Value)
@@ -506,7 +506,7 @@ func TestHomeAccessOnAHomeThatSparkMade(t *testing.T) {
 	if err := layout.Ensure(); err != nil {
 		t.Fatalf("Ensure: %v", err)
 	}
-	r := homeAccess(layout, config.CheckHomeAccess).Run(context.Background())
+	r := homeAccess(layout, config.CheckHomeAccess, nil).Run(context.Background())
 	if r.Status != apitypes.DoctorOK {
 		t.Errorf("status = %s, want ok (%s): %+v", r.Status, r.Summary, r.Evidence)
 	}
@@ -534,7 +534,7 @@ func TestHomeAccessOnAnOpenFolderLeavesItAsItWas(t *testing.T) {
 		if err := os.Chmod(home, tt.mode); err != nil {
 			t.Fatal(err)
 		}
-		r := homeAccess(layout, config.CheckHomeAccess).Run(context.Background())
+		r := homeAccess(layout, config.CheckHomeAccess, nil).Run(context.Background())
 		if r.Status != tt.status {
 			t.Errorf("mode %o: status = %s, want %s (%s)", tt.mode, r.Status, tt.status, r.Summary)
 		}

@@ -288,6 +288,9 @@ func TestEnsureRefusesAnOpenHomeOnLinux(t *testing.T) {
 		if !errors.As(err, &p) || p.Code != CodeHomeOpen {
 			t.Errorf("mode %o: error = %#v, want a Problem with the code %s", mode, err, CodeHomeOpen)
 		}
+		if !errors.As(err, &p) || !strings.Contains(p.Message, "spork doctor --fix home-private") {
+			t.Errorf("mode %o: the message does not name the fix of the home folder: %#v", mode, err)
+		}
 		if _, err := os.Stat(l.RunDir()); !errors.Is(err, fs.ErrNotExist) {
 			t.Fatalf("mode %o: the run folder was made in a home that Ensure refused", mode)
 		}
@@ -312,5 +315,59 @@ func TestEnsureRefusesAnOpenHomeOnLinux(t *testing.T) {
 	var p Problem
 	if !errors.As(err, &p) || p.Code != CodeHomeOpen || !strings.Contains(p.Message, l.EnginesDir()) {
 		t.Errorf("error = %#v, want a Problem with the code %s that names the engines folder", err, CodeHomeOpen)
+	}
+	if strings.Contains(p.Message, "--fix") {
+		t.Errorf("the message of an open engines folder offers a fix: %s", p.Message)
+	}
+}
+
+func TestEnsureStateMakesOnlyTheStateFolder(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "spork")
+	l := Layout{Home: home}
+	ops := folderOps{
+		ownerOnly: false,
+		mkdirAll:  os.MkdirAll,
+	}
+	if err := l.ensureState(ops); err != nil {
+		t.Fatalf("ensureState: %v", err)
+	}
+	if _, err := os.Stat(l.StateDir()); err != nil {
+		t.Errorf("the state folder was not made: %v", err)
+	}
+	for _, dir := range []string{l.RunDir(), l.EnginesDir(), l.ToolsDir(), l.RecipesDir(), l.LogsDir(), l.CacheDir(), l.HistoryDir()} {
+		if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s was made, want only the state folder", filepath.Base(dir))
+		}
+	}
+}
+
+func TestEnsureStateAcceptsAnOpenHome(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the mode bits of a folder are read on Linux; the fakes and the hardware tests cover Windows")
+	}
+	home := filepath.Join(t.TempDir(), "spork")
+	if err := os.Mkdir(home, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(home, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	l := Layout{Home: home}
+	if err := l.EnsureState(); err != nil {
+		t.Fatalf("EnsureState of an open home: %v", err)
+	}
+	if _, err := os.Stat(l.StateDir()); err != nil {
+		t.Errorf("the state folder was not made: %v", err)
+	}
+	if err := l.Ensure(); err == nil {
+		t.Error("Ensure passed the open home that EnsureState accepted")
+	}
+}
+
+func TestEnsureStateRefusesARelativeHome(t *testing.T) {
+	err := Layout{Home: "relative"}.EnsureState()
+	var p Problem
+	if !errors.As(err, &p) || p.Code != CodeHomeNotResolved {
+		t.Errorf("error = %#v, want a Problem with the code %s", err, CodeHomeNotResolved)
 	}
 }
