@@ -11,6 +11,7 @@ import {
   loginRefused,
   noteLine,
   noteRoute,
+  policyMatches,
   reportOrder,
   splitNotes,
 } from "./classify.mjs";
@@ -107,4 +108,23 @@ test("only a browser that did not open its debugging port is retried", () => {
   assert.equal(isStartFailure(new Error("no Edge or Chrome found")), false);
   assert.equal(isStartFailure(new Error("cannot connect to the browser")), false);
   assert.equal(isStartFailure(undefined), false);
+});
+
+test("in the daemon mode every error under the API is a failure, a 503 and a 404 alike", () => {
+  assert.equal(noteRoute(logged(503, "/api/v1/prep"), "daemon"), null);
+  assert.equal(noteRoute(logged(404, "/api/v1/models/fit"), "daemon"), null);
+});
+
+test("the search form of the daemon mode is skipped, not submitted, and missing is a failure", () => {
+  assert.equal(formVerdict("daemon", true), "skip");
+  assert.equal(formVerdict("daemon", false), "fail");
+});
+
+test("the policy of the daemon must equal the policy of the Go source exactly", () => {
+  const expected = "default-src 'none'; script-src 'self'; connect-src 'self'";
+  assert.equal(policyMatches(expected, expected), true);
+  assert.equal(policyMatches(expected.replace("script-src 'self'", "script-src 'self' 'unsafe-inline'"), expected), false);
+  assert.equal(policyMatches(expected.replace("connect-src 'self'", "connect-src *"), expected), false);
+  assert.equal(policyMatches(null, expected), false);
+  assert.equal(policyMatches("", ""), false);
 });

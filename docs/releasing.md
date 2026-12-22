@@ -45,6 +45,7 @@ bash tools/ci.sh go-lint        # installs golangci-lint in GOPATH/bin
 bash tools/ci.sh go-test        # the race detector needs cgo and a C compiler
 bash tools/ci.sh go-vulncheck   # installs govulncheck in GOPATH/bin
 bash tools/ci.sh web
+bash tools/ci.sh web-csp-daemon   # builds spork and runs the check against it; Linux, needs Go and Chrome
 bash tools/ci.sh web-audit
 bash tools/ci.sh site           # needs Edge or Chrome
 bash tools/ci.sh docs           # the links and the prose rules of the Markdown files

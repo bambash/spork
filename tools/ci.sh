@@ -9,6 +9,9 @@
 #   bash tools/ci.sh web-csp        every page of the built workbench under the
 #                                   content security policy, in a headless
 #                                   browser (needs the build and SITE_BROWSER)
+#   bash tools/ci.sh web-csp-daemon the same check against a spork binary that
+#                                   runs in a temporary home, not a demo (Linux,
+#                                   needs Go, the build and SITE_BROWSER)
 #   bash tools/ci.sh web-audit      npm audit of the packages that the
 #                                   workbench ships
 #   bash tools/ci.sh site           the brochure site: install, tests, build,
@@ -75,6 +78,18 @@ step_web_csp() {
     # proves nothing until the check has also failed once.
     node tools/csp-check/check.mjs --self-test
     node tools/csp-check/check.mjs
+}
+
+step_web_csp_daemon() {
+    node --version
+    local out
+    # The binary embeds the built workbench, so the build of the web step comes first.
+    test -f internal/webui/dist/index.html
+    out="$(mktemp -d)"
+    # The trap expands the folder now: a local variable is gone when the script exits.
+    trap "rm -rf \"$out\"" EXIT
+    retry env CGO_ENABLED=0 go build -trimpath -o "$out/spork" ./cmd/spork
+    node tools/csp-check/check.mjs --daemon-bin "$out/spork"
 }
 
 step_web_audit() {
@@ -167,6 +182,7 @@ step_go_vulncheck() {
 case "${1:-}" in
     web) step_web ;;
     web-csp) step_web_csp ;;
+    web-csp-daemon) step_web_csp_daemon ;;
     web-audit) step_web_audit ;;
     site) step_site ;;
     docs) step_docs ;;
@@ -177,7 +193,7 @@ case "${1:-}" in
     go-test) step_go_test ;;
     go-vulncheck) step_go_vulncheck ;;
     *)
-        echo "usage: bash tools/ci.sh {web|web-csp|web-audit|site|docs|go-prepare|go-licences|go-vet|go-lint|go-test|go-vulncheck}" >&2
+        echo "usage: bash tools/ci.sh {web|web-csp|web-csp-daemon|web-audit|site|docs|go-prepare|go-licences|go-vet|go-lint|go-test|go-vulncheck}" >&2
         exit 2
         ;;
 esac

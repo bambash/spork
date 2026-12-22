@@ -80,6 +80,8 @@ jobs:
               - 'README.md'
               - 'docs/non-affiliation.txt'
               - 'internal/api/middleware.go'
+              # The Go build embeds the built workbench from here, so the daemon check reads it.
+              - 'internal/webui/**'
               - 'tools/csp-check/**'
               - 'tools/site-shots/workbench/seed.ts'
               - 'site/lib/browser.mjs'
@@ -204,6 +206,13 @@ jobs:
         env:
           SITE_BROWSER: /usr/bin/google-chrome
         run: bash tools/ci.sh web-csp
+      # The check also runs a daemon that is not a demo. The binary embeds the workbench built above.
+      - name: Set up Go
+        uses: ./.github/actions/setup-go
+      - name: Check a daemon that is not a demo under the content security policy
+        env:
+          SITE_BROWSER: /usr/bin/google-chrome
+        run: bash tools/ci.sh web-csp-daemon
 
   site:
     name: Site

@@ -33,11 +33,12 @@ export const PAGE_READY = new Map([[CHAT_PAGE, `document.querySelector("td") !==
 
 /**
  * The pages of a run, by mode. "fake" is the default run with the fake daemon.
- * "demo" is a running daemon, which has no stored conversation of the fake.
+ * "demo" and "daemon" are a running daemon, which has no stored conversation
+ * of the fake.
  */
 export function pagesFor(mode) {
   if (mode === "fake") return [...PAGES];
-  if (mode === "demo") return PAGES.filter((page) => page !== CHAT_PAGE);
+  if (mode === "demo" || mode === "daemon") return PAGES.filter((page) => page !== CHAT_PAGE);
   throw new Error(`no page list for the mode ${mode}`);
 }
 
