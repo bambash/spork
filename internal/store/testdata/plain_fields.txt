@@ -118,6 +118,7 @@ internal/api/apitypes.Instance.StartedAt time.Time
 internal/api/apitypes.Instance.State InstanceState
 internal/api/apitypes.Instance.StopReason string
 internal/api/apitypes.Instance.StoppedAt *time.Time
+internal/api/apitypes.Instance.ThinkingSwitch bool
 internal/api/apitypes.InstanceFailure.Advice *FailureAdvice
 internal/api/apitypes.InstanceFailure.Class string
 internal/api/apitypes.InstanceFailure.Code string

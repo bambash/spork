@@ -707,13 +707,13 @@ func TestSettingsRoundTrip(t *testing.T) {
 	f := newFixture(t)
 	sum, err := f.store.Create(ctx, apitypes.ConversationCreateRequest{
 		Title:    "settings",
-		Settings: &apitypes.ConversationSettings{Instructions: "Answer in two sentences.", Temperature: ptrFloat(0.7), MaxTokens: ptrInt(64)},
+		Settings: &apitypes.ConversationSettings{Instructions: "Answer in two sentences.", Temperature: ptrFloat(0.7), MaxTokens: ptrInt(64), ThinkingOff: true},
 		Messages: []apitypes.ConversationMessage{},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := apitypes.ConversationSettings{Instructions: "Answer in two sentences.", Temperature: ptrFloat(0.7), MaxTokens: ptrInt(64)}
+	want := apitypes.ConversationSettings{Instructions: "Answer in two sentences.", Temperature: ptrFloat(0.7), MaxTokens: ptrInt(64), ThinkingOff: true}
 	check := func(store *Store, when string, wantSettings apitypes.ConversationSettings) {
 		t.Helper()
 		conv, err := store.Get(ctx, sum.ID)
@@ -726,7 +726,8 @@ func TestSettingsRoundTrip(t *testing.T) {
 	}
 	check(f.store, "after the create", want)
 
-	next := apitypes.ConversationSettings{Instructions: "Two words.", Temperature: ptrFloat(0), MaxTokens: nil}
+	// The switch goes back to on, and the save and a second store both show it.
+	next := apitypes.ConversationSettings{Instructions: "Two words.", Temperature: ptrFloat(0), MaxTokens: nil, ThinkingOff: false}
 	if _, err := f.store.Replace(ctx, sum.ID, apitypes.ConversationSaveRequest{Revision: 1, Title: "settings", Settings: &next, Messages: []apitypes.ConversationMessage{}}); err != nil {
 		t.Fatal(err)
 	}
@@ -807,7 +808,8 @@ func ptrInt(v int) *int { return &v }
 
 // sameSettings reports whether two settings hold the same values.
 func sameSettings(a, b apitypes.ConversationSettings) bool {
-	return a.Instructions == b.Instructions && samePtr(a.Temperature, b.Temperature) && samePtr(a.MaxTokens, b.MaxTokens)
+	return a.Instructions == b.Instructions && samePtr(a.Temperature, b.Temperature) && samePtr(a.MaxTokens, b.MaxTokens) &&
+		a.ThinkingOff == b.ThinkingOff
 }
 
 // samePtr reports whether two pointers are both nil, or both hold one value.

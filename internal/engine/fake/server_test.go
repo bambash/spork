@@ -595,3 +595,64 @@ func absDuration(d time.Duration) time.Duration {
 	}
 	return d
 }
+
+// templateAnswer is the answer of the route that renders a prompt.
+type templateAnswer struct {
+	Prompt string `json:"prompt"`
+}
+
+// The route renders the prompt of a chat request and generates nothing. A
+// model that thinks ends its prompt with the marker of thinking, and the
+// effort none changes the marker. Without Config.Thinking the effort changes
+// nothing.
+func TestApplyTemplate(t *testing.T) {
+	request := func(effort string) map[string]any {
+		req := map[string]any{"messages": []map[string]any{{"role": "user", "content": "hi"}}}
+		if effort != "" {
+			req["reasoning_effort"] = effort
+		}
+		return req
+	}
+	tests := []struct {
+		name     string
+		thinking bool
+		effort   string
+		// suffix is what the prompt ends with.
+		suffix string
+	}{
+		{"plain, a model that thinks", true, "", "<think>"},
+		{"none, a model that thinks", true, "none", "<think></think>"},
+		{"low, a model that thinks", true, "low", "<think>"},
+		{"plain, a model that does not think", false, "", ""},
+		{"none, a model that does not think", false, "none", ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, _ := readyServer(t, func(c *Config) { c.Thinking = tc.thinking })
+			rec := ask(t, srv, http.MethodPost, pathTemplate, request(tc.effort))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status %d: %s", rec.Code, rec.Body)
+			}
+			got := into[templateAnswer](t, rec.Body.Bytes()).Prompt
+			if !strings.HasPrefix(got, "<|message|>user\nhi") || !strings.HasSuffix(got, tc.suffix) {
+				t.Errorf("prompt = %q, want the message and the suffix %q", got, tc.suffix)
+			}
+			if !tc.thinking && strings.Contains(got, "<think") {
+				t.Errorf("a model that does not think has a marker: %q", got)
+			}
+			if st := srv.Stats(); st.Requests != 0 || st.GeneratedTokens != 0 || st.PromptTokens != 0 {
+				t.Errorf("the route generated or counted tokens: %+v", st)
+			}
+		})
+	}
+}
+
+func TestApplyTemplateNeedsTheKeyAndPost(t *testing.T) {
+	srv, _ := readyServer(t, nil)
+	if rec := call(t, srv, http.MethodPost, pathTemplate, map[string]any{"messages": []any{}}); rec.Code != http.StatusUnauthorized {
+		t.Errorf("no key: status %d, want 401", rec.Code)
+	}
+	if rec := ask(t, srv, http.MethodGet, pathTemplate, nil); rec.Code != http.StatusMethodNotAllowed {
+		t.Errorf("GET: status %d, want 405", rec.Code)
+	}
+}

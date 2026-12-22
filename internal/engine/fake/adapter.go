@@ -296,6 +296,7 @@ func (a *Adapter) Ready(ctx context.Context, ep engine.Endpoint) (engine.Readine
 		out.State = engine.StateLoading
 	case healthOK:
 		out.State = engine.StateReady
+		out.ThinkingOff = engine.TakesThinkingOff(ctx, a.http, ep)
 	case healthFailed:
 		out.State = engine.StateFailed
 		out.Detail = plainText(reply.Error)
