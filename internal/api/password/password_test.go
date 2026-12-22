@@ -13,12 +13,62 @@ import (
 	"strings"
 	"testing"
 	"testing/iotest"
+
+	"github.com/bambash/spork/internal/store"
 )
 
 const (
 	testIterations = 1000
 	testPassword   = "an invented test password"
 )
+
+// TestReadSaysNotReadApartFromDamaged checks that a file which cannot be read
+// is not taken for a damaged one, and that its error holds no path.
+func TestReadSaysNotReadApartFromDamaged(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "password.json")
+	if err := os.WriteFile(path, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	held := &fs.PathError{Op: "open", Path: path, Err: errors.New("the file is in use")}
+	tests := []struct {
+		name    string
+		read    error
+		wantNot bool
+		wantBad bool
+		wantSet bool
+	}{
+		{name: "held by another program", read: held, wantNot: true},
+		{name: "missing between the two steps", read: fs.ErrNotExist, wantSet: true},
+		{name: "damaged", read: &store.DecodeError{Path: path, Err: errors.New("invalid character")}, wantBad: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			readJSON := func(string, any) error { return tt.read }
+			_, err := read(path, readJSON)
+			var unread *store.NotReadError
+			if got := errors.As(err, &unread); got != tt.wantNot {
+				t.Errorf("NotReadError = %v, want %v: %v", got, tt.wantNot, err)
+			}
+			if got := errors.Is(err, ErrUnusable); got != tt.wantBad {
+				t.Errorf("ErrUnusable = %v, want %v: %v", got, tt.wantBad, err)
+			}
+			if got := errors.Is(err, ErrNotSet); got != tt.wantSet {
+				t.Errorf("ErrNotSet = %v, want %v: %v", got, tt.wantSet, err)
+			}
+			if tt.wantNot && unread != nil {
+				if unread.File != filepath.Join(filepath.Base(filepath.Dir(path)), "password.json") {
+					t.Errorf("the file name = %q, want the folder and the base name", unread.File)
+				}
+				if strings.Contains(err.Error(), path) {
+					t.Errorf("the error holds the full path: %v", err)
+				}
+			}
+			if tt.wantBad && strings.Contains(err.Error(), path) {
+				t.Errorf("the error of a damaged file holds the full path: %v", err)
+			}
+		})
+	}
+}
 
 func TestCheck(t *testing.T) {
 	tests := []struct {

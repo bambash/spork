@@ -232,6 +232,14 @@ rule. A held file is read again at the next use, without a wait. A usage day tha
 its counts in memory until the file can be read. The Doctor check `stores-readable` reads these files,
 and the usage days too, and names each one that cannot be read.
 
+While the password file exists and cannot be read, no session ends. These answer 503 `state_unreadable`:
+
+- A request with a session of another device.
+- A sign-in with the password.
+- A sign-in with a live login code of another device.
+
+This machine and the admin token work. A damaged password file counts as no password.
+
 The key file of a ready engine follows the same rule. While it exists and cannot be read, the engine keeps running, its instance has the state `starting`, and the fleet tries the file again every 2 seconds. The key check of a gateway request reads the API key file once and does not wait.
 
 A state file of the fleet that was read and is damaged is moved aside
@@ -1273,3 +1281,4 @@ edit old rows; supersede them.
 | D124 | 2026-12-22 | Adds to D104. A stop with `while=queued` cancels a queued load only while `replaces.unload` is `not_started`. After that it answers 200 with the instance, and the load goes on. A plain stop ends the load at any time. Rejected: a cancel that keeps the old model, and a cancel that is only reported. | The stop of an engine cannot be taken back, so a cancel after it left no model loaded. The fleet decides under the lock that marks the unload, so no request falls between the check and the mark. |
 | D126 | 2026-12-22 | Adds to D119. A load on demand that the pin of the loaded model refuses answers 503 `model_load_failed` with the class and the code `model_pinned`, and with no `Retry-After`. Rejected: 409 with a code of its own, and a longer `Retry-After`. | A retry fails until a person removes the pin or unloads the model. The code stays, because clients read it, and the class says what to do. |
 | D127 | 2026-12-22 | Adds to D112. An engine and a Hugging Face repo have an address in the query: `/models/engines?engine=<id>&version=<v>` and `/models/discover?repo=<owner>/<name>`. An address of a repo asks the Hub when it opens. An arrow key on the tab row replaces the history entry. | The daemon answers 404 for a path with a dot, so a query carries the name. An address holds only an engine ID, a version or a public repo name, never a search, a path or a key. |
+| D128 | 2026-12-22 | Adds to D110 and D114. A password file that cannot be read refuses the sessions of other devices and the password sign-in with 503 `state_unreadable`, and it ends no session. A damaged password file still counts as no password. | A held file must not decide who gets in, and it must not end a session that is still good. A 401 makes the workbench drop a session that is still good. Rejected: the last known password stamp, because a cleared password would still admit a session. |

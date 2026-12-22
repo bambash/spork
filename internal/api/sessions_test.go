@@ -1294,7 +1294,7 @@ func TestSessionListWorksForManyGoroutines(t *testing.T) {
 					errs <- errors.New("make a credential")
 					return
 				}
-				id, ok := list.use(credential, testHost)
+				id, ok, _ := list.use(credential, testHost)
 				if !ok || !list.alive(id) {
 					errs <- errors.New("a new session is not alive")
 					return
@@ -1307,7 +1307,7 @@ func TestSessionListWorksForManyGoroutines(t *testing.T) {
 					errs <- err
 					return
 				}
-				if _, ok := list.use(credential, testHost); ok {
+				if _, ok, _ := list.use(credential, testHost); ok {
 					errs <- errors.New("a session that ended is alive")
 					return
 				}
@@ -1639,4 +1639,62 @@ func TestEndAllWhileTheFileIsUnknownEndsTheOldSessions(t *testing.T) {
 			t.Errorf("the session file holds %d sessions, want none", got)
 		}
 	})
+}
+
+// A save while the password file cannot be read keeps the sessions of the
+// network: their stamp is unknown, so nothing ends them.
+func TestASaveKeepsNetworkSessionsWhileThePasswordIsUnread(t *testing.T) {
+	h, _ := newNetworkHarness(t)
+	fastPasswords(h)
+	setPassword(t, h, testPassword)
+	h.signInTokenFrom(testRemote)
+
+	held := holdPasswordFile(h)
+	held.Store(true)
+	h.clock.Advance(stampLife + time.Second)
+	// A sign-in on this machine saves the list.
+	h.signInToken()
+
+	file := readSessionFile(t, h.layout)
+	network := 0
+	for _, s := range file.Sessions {
+		if s.Network {
+			network++
+		}
+	}
+	if len(file.Sessions) != 2 || network != 1 {
+		t.Errorf("the session file holds %d sessions, %d of the network; want 2 and 1", len(file.Sessions), network)
+	}
+}
+
+// A session of the network that waits for the password file keeps its proof,
+// and it is not alive: an event stream of that session ends.
+func TestTheProofStaysWhileThePasswordIsUnread(t *testing.T) {
+	h, _ := newNetworkHarness(t)
+	fastPasswords(h)
+	setPassword(t, h, testPassword)
+	token := h.signInTokenFrom(testRemote)
+	id := sessionIDOf(token)
+
+	held := holdPasswordFile(h)
+	held.Store(true)
+	h.clock.Advance(stampLife + time.Second)
+	challenge := base64.RawURLEncoding.EncodeToString(make([]byte, 32))
+	target := "/api/v1/ping?" + apitypes.PingChallengeParameter + "=" + challenge +
+		"&" + apitypes.PingSessionParameter + "=" + string(id)
+	rec := h.serve(request(http.MethodGet, target, withHost(h.host), withRemote(testRemote), withTLS()))
+	wantStatus(t, rec, http.StatusOK)
+	var ping apitypes.Ping
+	if err := json.Unmarshal(rec.Body.Bytes(), &ping); err != nil {
+		t.Fatal(err)
+	}
+	if ping.SessionProof == "" {
+		t.Error("the ping gives no session proof while the password file cannot be read")
+	}
+	if !ping.PasswordSignIn {
+		t.Error("the ping does not say that password sign-in is on while the password file cannot be read")
+	}
+	if h.srv.auth.sessions.alive(id) {
+		t.Error("a session of the network that waits for the password file is alive")
+	}
 }
