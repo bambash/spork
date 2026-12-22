@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"path"
 	"slices"
 	"sort"
@@ -123,6 +124,12 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, public bool) {
 		g.logRequest(r, c, status, g.clock.Now().Sub(start), rec.bytes)
 		g.observe(r, c, tp, status, start)
 	}()
+	// The time limit of a body starts with the request. A request with no
+	// body gets none: net/http then reads ahead in the background, and a
+	// deadline there would cancel the request.
+	if r.ContentLength != 0 {
+		_ = http.NewResponseController(rec).SetReadDeadline(time.Now().Add(g.bodyGrace))
+	}
 	g.handle(rec, r, c, public)
 	finished = true
 }
@@ -320,7 +327,7 @@ func (g *Gateway) forwardReady(w http.ResponseWriter, r *http.Request, c *call, 
 // request for a model of another engine only waits for a load of the model
 // that runs already; without one it gets its answer at once.
 func (g *Gateway) serveProxy(w http.ResponseWriter, r *http.Request, c *call, route string) {
-	body, p := g.readBody(r)
+	body, p := g.readBody(w, r)
 	if p != nil {
 		refuse(w, r, c, *p)
 		return
@@ -421,22 +428,35 @@ func (g *Gateway) serveProxy(w http.ResponseWriter, r *http.Request, c *call, ro
 	})
 }
 
+// bodyTooSlow answers a body that did not arrive within its time limit.
+var bodyTooSlow = problem{http.StatusRequestTimeout, codeRequestTimeout,
+	"The request body arrived too slowly, so Spork stopped reading it. Send the request again."}
+
 // readBody reads the body up to the limit. A body of one byte more is too
-// large.
-func (g *Gateway) readBody(r *http.Request) ([]byte, *problem) {
+// large. The body has a time limit that grows with its bytes (see pacedBody).
+// Once the whole body is read, the deadline is cleared, so that it cannot end
+// the reply that runs after the body. A body that is too large keeps it, so
+// the discard of the rest by net/http has a limit too.
+func (g *Gateway) readBody(w http.ResponseWriter, r *http.Request) ([]byte, *problem) {
 	tooLarge := &problem{http.StatusRequestEntityTooLarge, codeBodyTooLarge,
 		"The request body is larger than the limit of " + strconv.FormatInt(g.limit, 10) +
 			" bytes. Send a shorter prompt or fewer images."}
 	if r.ContentLength > g.limit {
 		return nil, tooLarge
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, g.limit+1))
+	rc := http.NewResponseController(w)
+	paced := &pacedBody{r: r.Body, rc: rc, start: time.Now(), grace: g.bodyGrace}
+	body, err := io.ReadAll(io.LimitReader(paced, g.limit+1))
 	if err != nil {
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			return nil, &bodyTooSlow
+		}
 		return nil, &problem{http.StatusBadRequest, codeInvalidRequest, "Spork could not read the request body."}
 	}
 	if int64(len(body)) > g.limit {
 		return nil, tooLarge
 	}
+	_ = rc.SetReadDeadline(time.Time{})
 	return body, nil
 }
 

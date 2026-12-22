@@ -18,6 +18,9 @@ import (
 // bytes: 64 MiB. A long prompt or an image in a data URL can be large.
 const DefaultBodyLimit = 64 << 20
 
+// DefaultBodyGrace is how long a request body may take before its size gives it more time.
+const DefaultBodyGrace = 30 * time.Second
+
 // Target is one ready instance that the gateway can send a request to.
 type Target struct {
 	// InstanceID identifies the instance. The log names it.
@@ -79,6 +82,9 @@ type Options struct {
 	// BodyLimit is the largest request body in bytes. 0 means
 	// DefaultBodyLimit.
 	BodyLimit int64
+	// BodyGrace is the time that every request body gets, before its size
+	// counts. 0 means DefaultBodyGrace. New refuses a negative value.
+	BodyGrace time.Duration
 	// Clock is the time source. Nil means the system clock.
 	Clock Clock
 	// Addrs returns the addresses of the machine. The Host check of a
@@ -107,6 +113,7 @@ type Gateway struct {
 	demand     *Demand
 	log        *slog.Logger
 	limit      int64
+	bodyGrace  time.Duration
 	clock      Clock
 	addrs      func() ([]netip.Addr, error)
 	keys       *Keys
@@ -134,6 +141,9 @@ func New(opts Options) (*Gateway, error) {
 	if opts.BodyLimit < 0 {
 		return nil, errors.New("build the gateway: the body limit must not be negative")
 	}
+	if opts.BodyGrace < 0 {
+		return nil, errors.New("build the gateway: the body grace must not be negative")
+	}
 	if opts.RequireKey && opts.Keys == nil {
 		return nil, errors.New("build the gateway: RequireKey needs Keys")
 	}
@@ -141,6 +151,7 @@ func New(opts Options) (*Gateway, error) {
 		targets:    opts.Targets,
 		log:        opts.Logger,
 		limit:      opts.BodyLimit,
+		bodyGrace:  opts.BodyGrace,
 		clock:      opts.Clock,
 		addrs:      opts.Addrs,
 		keys:       opts.Keys,
@@ -153,6 +164,9 @@ func New(opts Options) (*Gateway, error) {
 	}
 	if g.limit == 0 {
 		g.limit = DefaultBodyLimit
+	}
+	if g.bodyGrace == 0 {
+		g.bodyGrace = DefaultBodyGrace
 	}
 	if g.clock == nil {
 		g.clock = systemClock{}

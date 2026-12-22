@@ -464,6 +464,9 @@ retention. There is no database (decision D7).
   same port, as `0.0.0.0` overlaps `127.0.0.1`. Then the daemon closes the old listener
   first, and binds the old address again when the new bind fails. The config file is
   written only after a bind that worked. A loaded model stays loaded.
+- A request body has at most 64 MiB, also on the chat route of the workbench. It gets 30
+  seconds, plus the time that its received bytes take at 64 KiB per second. Then the
+  gateway answers 408 with the code `request_timeout`.
 
 ## 3. Machine layer
 
@@ -996,7 +999,7 @@ A write to the settings file of another program goes through an owner-only tempo
 | The pinned `uv` from `github.com/astral-sh`, and the Python and packages that `uv sync` fetches for the lock file of a Basalt release | During a Basalt install | Not used unless the user acts |
 | NVIDIA CUDA redistributables (`developer.download.nvidia.com`): the cuBLAS archive of Basalt | During an install of Basalt that the user starts, only when no known copy has the libraries | Not used unless the user acts |
 | Spork release feed: `api.github.com`, the releases of `bambash/spork` | 2 minutes after the daemon starts and then daily, in a release build only | Yes: `updates.check` turns off the daily check |
-| Catalog refresh | Planned, not built (issue 38) | |
+| Catalog refresh | Planned, not built (issue 63) | |
 
 Every request of Spork sends the user agent `spork/<version>` and nothing about the machine or the
 user. The Hugging Face token goes only to the host of the Hub, never after a redirect to another

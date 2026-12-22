@@ -397,6 +397,14 @@ func (s *Server) checkBody(next http.Handler) http.Handler {
 				return
 			}
 		}
+		// The gateway limits a chat body itself: a chat with an image is
+		// larger than any other body of the API. It answers in the shape of
+		// the OpenAI API. Nothing reads the body before dispatch checks the
+		// session.
+		if r.Method == http.MethodPost && r.URL.Path == chatRoutePath {
+			next.ServeHTTP(w, r)
+			return
+		}
 		if r.ContentLength > maxBodyBytes {
 			writeTooLarge(w)
 			return

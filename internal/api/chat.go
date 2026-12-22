@@ -7,10 +7,14 @@ import (
 // chatPath is the path of the chat route inside the gateway.
 const chatPath = "/v1/chat/completions"
 
+// chatRoutePath is the path of the chat route of the control API. The body
+// of a request to it is limited by the gateway, not by checkBody.
+const chatRoutePath = "/api/v1/chat/completions"
+
 // handleChat passes a chat completion of the workbench to the gateway, so
 // the workbench needs neither the gateway port nor a key. The control
 // checks have run: the caller has a session, and the Host, Origin and
-// content type are right.
+// content type are right. The gateway limits the body.
 //
 // The answer is the answer of the gateway, a stream included, in the shape of
 // the OpenAI API: a chat client reads that shape, not the error shape of this
