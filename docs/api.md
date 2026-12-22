@@ -102,7 +102,7 @@ When the load fails:
   No `[DONE]` follows, so read the events of a stream, not its status alone, to find a failure.
 - Another request gets the status 503 with the same error.
 - Each request that waits for the same load gets the same error.
-- Spork loads the earlier model again, and that model does not answer the request.
+- If the load replaced a model, Spork loads that model again, and that model does not answer the request.
 
 A client that goes away does not stop the load.
 

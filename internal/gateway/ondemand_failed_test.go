@@ -305,3 +305,42 @@ func TestARequestForTheOldModelDuringAFailedSwapIsAnsweredByIt(t *testing.T) {
 		t.Errorf("the engine of beta got %d requests, want none", n)
 	}
 }
+
+// TestAnEngineErrorWithoutALoadPassesUnchanged: a request that no load started
+// gets the engine's error byte for byte, with and without a stream. Only a
+// stream that sent its head early gets the error as an event.
+func TestAnEngineErrorWithoutALoadPassesUnchanged(t *testing.T) {
+	const engineError = "{\n  \"error\": {\n    \"message\": \"the engine refused the prompt\",\n    \"type\": \"invalid_request_error\"\n  }\n}\n"
+	tests := []struct {
+		name   string
+		stream bool
+	}{
+		{"a request without a stream", false},
+		{"a stream", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFakeFleet(t, modelAlpha, modelBeta)
+			f.freeAll()
+			e := f.engines[modelAlpha.ID]
+			old := e.Server
+			t.Cleanup(old.Close)
+			e.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = io.WriteString(w, engineError)
+			}))
+			t.Cleanup(e.Server.Close)
+			f.run(modelAlpha.ID, "inst-alpha")
+			r, _ := demandRig(t, f)
+
+			resp, body := r.send(http.MethodPost, "/v1/chat/completions", chatBody("alpha-7b", tt.stream, 4))
+			if resp.StatusCode != http.StatusBadRequest {
+				t.Errorf("status = %d, want the engine's 400", resp.StatusCode)
+			}
+			if body != engineError {
+				t.Errorf("body = %q, want the engine's bytes %q", body, engineError)
+			}
+		})
+	}
+}

@@ -11,7 +11,8 @@ of the connection to it, after the load. A request without a stream gets its sta
 the load has an outcome, or when its wait ends.
 
 The log and the usage record hold the status of the failure, not the 200 that the stream sent.
-A failed load is recorded for the model that failed. Every request that waits for the load gets
+A load that fails after its instance exists is recorded for the model that failed. A load that
+ends before it has an instance is in the log only. Every request that waits for the load gets
 the same error. The model that comes back never answers a request that named the other model.
 
 ## Why
