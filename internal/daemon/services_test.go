@@ -52,7 +52,7 @@ func TestNewDoctorEnginesReadsTheStore(t *testing.T) {
 		t.Fatalf("set the default: %v", err)
 	}
 
-	adapters := []engine.Engine{basalt.New(basalt.Options{}), llamacpp.New(llamacpp.Deps{})}
+	adapters := []engine.Engine{basalt.New(basalt.Options{GOOS: "windows"}), llamacpp.New(llamacpp.Deps{})}
 	spy := &releaseSpy{}
 	src := newDoctorEngines(adapters, store, []string{dirA, dirB}, func() api.EngineInstalls { return spy })
 	if len(src.Engines) != 2 || src.Engines[0].ID != engine.Basalt || src.Engines[1].ID != engine.LlamaCpp {
@@ -149,7 +149,7 @@ func TestNewDoctorEnginesOrdersCopiesAsAStartDoes(t *testing.T) {
 			t.Fatalf("note the copy: %v", err)
 		}
 	}
-	src := newDoctorEngines([]engine.Engine{basalt.New(basalt.Options{})}, store, []string{first, second},
+	src := newDoctorEngines([]engine.Engine{basalt.New(basalt.Options{GOOS: "windows"})}, store, []string{first, second},
 		func() api.EngineInstalls { return nil })
 	records, saved, err := src.Copies(context.Background(), engine.Basalt)
 	if err != nil || len(records) != 2 {

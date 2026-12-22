@@ -71,6 +71,9 @@ libraries, so Spork gets `cublas64_13.dll` and `cublasLt64_13.dll` in one of two
 Before you install, the **Engines** page links the NVIDIA licence when the install can download the
 libraries.
 
+On Linux, Spork downloads no cuBLAS libraries. Basalt uses the libraries of the system. For the
+requirements, see [Linux and WSL2](install.md#linux-and-wsl2).
+
 To install a release:
 
 1. Open the **Engines** page.

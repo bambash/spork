@@ -192,6 +192,7 @@ func machineFleet(t *testing.T, src *machineSources, procs fleet.Processes, log 
 // scripted program and sends no HTTP.
 func basaltFor(log *slog.Logger) *basalt.Adapter {
 	return basalt.New(basalt.Options{
+		GOOS:    "windows",
 		Runner:  scriptRunner{},
 		HTTP:    refuseDoer{},
 		Environ: func() []string { return nil },

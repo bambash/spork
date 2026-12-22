@@ -126,16 +126,33 @@ type manifest struct {
 // and an optional suffix such as "-rc.1", without a leading "v".
 func ValidVersion(v string) bool { return len(v) <= 64 && versionText.MatchString(v) }
 
+// archiveSuffix returns the suffix of a release archive for a platform.
+func archiveSuffix(platform string) string {
+	if strings.HasPrefix(platform, "linux-") {
+		return ".tar.gz"
+	}
+	return ".zip"
+}
+
 // ArchiveName returns the file name of the archive of a release for a
 // platform, such as "basalt-v0.10.0-windows-arm64.zip".
 func ArchiveName(version, platform string) string {
-	return "basalt-v" + version + "-" + platform + ".zip"
+	return "basalt-v" + version + "-" + platform + archiveSuffix(platform)
 }
 
-// InstallLibraries returns the files that a copy needs beside its program
-// and that the archive does not hold (FN-32). The adapter looks for them on
-// every system, so the install copies them on every system.
+// InstallLibraries returns the Windows files that a copy needs beside its
+// program and that the archive does not hold (FN-32). Linux uses the system
+// loader through InstallLibrariesForPlatform.
 func InstallLibraries() []string { return cublasLibraries() }
+
+// InstallLibrariesForPlatform returns the files that an install must copy
+// beside the program. Linux uses the system loader instead.
+func InstallLibrariesForPlatform(platform string) []string {
+	if strings.HasPrefix(platform, "linux-") {
+		return nil
+	}
+	return InstallLibraries()
+}
 
 // DoctorArgs returns the arguments of the engine's own check of a copy. The
 // port is one that the system chose free, so the check of the port touches
@@ -300,23 +317,26 @@ func (s InstallSpec) readManifest(body []byte, version, platform string) (Releas
 }
 
 // CheckLayout checks the unpacked archive in dir and returns the root of
-// the copy in it. The archive holds one top folder, named as the archive
-// without ".zip", and that folder holds bin\basalt.exe, pyproject.toml and
-// uv.lock as plain files.
+// the copy in it. The archive holds one top folder, named after the archive
+// without its suffix. That folder holds the platform's launcher,
+// pyproject.toml, and uv.lock as plain files.
 func CheckLayout(dir, version, platform string) (string, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return "", fmt.Errorf("read the unpacked archive: %w", err)
 	}
-	top := strings.TrimSuffix(ArchiveName(version, platform), ".zip")
+	top := strings.TrimSuffix(ArchiveName(version, platform), archiveSuffix(platform))
 	if len(entries) != 1 || !entries[0].IsDir() || entries[0].Name() != top {
 		return "", installErr(apitypes.InstallFailureLayoutWrong, "The archive does not hold the one folder %s at its top.", top)
 	}
 	root := filepath.Join(dir, top)
-	for _, rel := range []string{filepath.Join("bin", ExecutableName), "pyproject.toml", "uv.lock"} {
+	for _, rel := range []string{filepath.Join("bin", ExecutableNameForPlatform(platform)), "pyproject.toml", "uv.lock"} {
 		info, err := os.Lstat(filepath.Join(root, rel))
 		if err != nil || !info.Mode().IsRegular() {
 			return "", installErr(apitypes.InstallFailureLayoutWrong, "The archive has no file %s in %s.", rel, top)
+		}
+		if rel == filepath.Join("bin", ExecutableNameForPlatform(platform)) && strings.HasPrefix(platform, "linux-") && info.Mode()&0o111 == 0 {
+			return "", installErr(apitypes.InstallFailureLayoutWrong, "The archive has no executable file %s in %s.", rel, top)
 		}
 	}
 	return root, nil

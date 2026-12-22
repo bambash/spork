@@ -64,7 +64,7 @@ func TestContract(t *testing.T) {
 	probeRoot := filepath.Join(t.TempDir(), "basalt")
 	writeCopy(t, probeRoot)
 	runner := buildRunner(t, "v0.8.0", mainHelp(t), serveHelp(t))
-	adapter := New(Options{Runner: runner, Environ: func() []string { return []string{"PATH=" + filepath.Join(probeRoot, "bin")} }})
+	adapter := New(Options{GOOS: "windows", Runner: runner, Environ: func() []string { return []string{"PATH=" + filepath.Join(probeRoot, "bin")} }})
 
 	loaded := page(http.StatusOK, healthBody(true, false, "null", ""))
 	enginetest.Run(t, adapter, enginetest.Fixtures{

@@ -24,13 +24,18 @@ func problemCodes(inst engine.Installation) []string {
 // else.
 func probeWith(t *testing.T, files Files, dir string, answerOf func(Command) answer, environ ...string) (engine.Installation, error) {
 	t.Helper()
+	return probeWithGOOS(t, "windows", files, dir, answerOf, environ...)
+}
+
+func probeWithGOOS(t *testing.T, goos string, files Files, dir string, answerOf func(Command) answer, environ ...string) (engine.Installation, error) {
+	t.Helper()
 	runner := &fakeRunner{fn: func(c Command) answer {
 		if !slices.Equal(c.Args, []string{"--version"}) {
 			t.Errorf("Probe ran %q: it may run --version only", c.Args)
 		}
 		return answerOf(c)
 	}}
-	a := New(Options{Runner: runner, Files: files, Environ: func() []string { return environ }})
+	a := New(Options{GOOS: goos, Runner: runner, Files: files, Environ: func() []string { return environ }})
 	return a.Probe(context.Background(), dir)
 }
 
@@ -186,7 +191,7 @@ func TestProbeRunsOnlyTheVersionInTheRootWithAScrubbedEnvironment(t *testing.T) 
 	root := testRoot(t)
 	var got Command
 	runner := &fakeRunner{fn: func(c Command) answer { got = c; return stdout("v0.8.0") }}
-	a := New(Options{Runner: runner, Files: wholeCopy(root), Environ: func() []string {
+	a := New(Options{GOOS: "windows", Runner: runner, Files: wholeCopy(root), Environ: func() []string {
 		return []string{"PATH=" + filepath.Join(root, "bin"), "SystemRoot=x", "HF_TOKEN=leak", "PYTHONPATH=leak", "OPENAI_API_KEY=leak"}
 	}})
 	if _, err := a.Probe(context.Background(), root); err != nil {
@@ -212,7 +217,7 @@ func TestProbeStopsWhenTheCallerGivesUp(t *testing.T) {
 	root := testRoot(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	runner := &fakeRunner{fn: func(Command) answer { cancel(); return answer{err: ErrTimeout} }}
-	a := New(Options{Runner: runner, Files: wholeCopy(root), Environ: func() []string { return nil }})
+	a := New(Options{GOOS: "windows", Runner: runner, Files: wholeCopy(root), Environ: func() []string { return nil }})
 	if _, err := a.Probe(ctx, root); !errors.Is(err, context.Canceled) {
 		t.Errorf("error = %v, want a canceled context", err)
 	}
@@ -232,6 +237,98 @@ func TestProbeIsRepeatable(t *testing.T) {
 	}
 }
 
+func linuxCopy(root string) fakeFiles {
+	files := fakeFiles{}
+	for _, path := range []string{
+		filepath.Join(root, "bin", "basalt"),
+		filepath.Join(root, "bin", "basalt-vision"),
+		filepath.Join(root, "bin", "libcublas.so.13"),
+		filepath.Join(root, "bin", "libcublasLt.so.13"),
+		filepath.Join(root, ".venv", "bin", "python"),
+	} {
+		files[path] = true
+	}
+	return files
+}
+
+func TestProbeLinuxCopy(t *testing.T) {
+	root := testRoot(t)
+	inst, err := probeWithGOOS(t, "linux", linuxCopy(root), root, version("v0.10.0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inst.Executable != filepath.Join(root, "bin", "basalt") || inst.Health != engine.HealthOK || len(inst.Problems) != 0 {
+		t.Errorf("Probe = %+v, want a healthy Linux copy", inst)
+	}
+}
+
+func TestProbeLinuxProblems(t *testing.T) {
+	root := testRoot(t)
+	t.Run("missing Python", func(t *testing.T) {
+		files := linuxCopy(root)
+		delete(files, filepath.Join(root, ".venv", "bin", "python"))
+		inst, err := probeWithGOOS(t, "linux", files, root, version("v0.10.0"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if inst.Health != engine.HealthBroken || !slices.Contains(problemCodes(inst), ProblemPythonMissing) {
+			t.Errorf("Probe = %+v, want missing Python", inst)
+		}
+	})
+	t.Run("doctor owns the cuBLAS check", func(t *testing.T) {
+		files := linuxCopy(root)
+		delete(files, filepath.Join(root, "bin", "libcublas.so.13"))
+		delete(files, filepath.Join(root, "bin", "libcublasLt.so.13"))
+		inst, err := probeWithGOOS(t, "linux", files, root, version("v0.10.0"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if slices.Contains(problemCodes(inst), ProblemCublasMissing) {
+			t.Errorf("Probe duplicated the doctor's loader check: %+v", inst.Problems)
+		}
+	})
+}
+
+func TestCandidatesLinux(t *testing.T) {
+	root := testRoot(t)
+	files := fakeFiles{filepath.Join(root, "bin", "basalt"): true}
+	a := New(Options{GOOS: "linux", Files: files})
+	got := a.Candidates(func(name string) string {
+		if name == "PATH" {
+			return filepath.Join(root, "bin")
+		}
+		return ""
+	})
+	if !slices.Equal(got, []string{root}) {
+		t.Errorf("Candidates = %q, want %q", got, []string{root})
+	}
+}
+
+func TestOtherPlatformLauncherIsNotAnInstall(t *testing.T) {
+	for _, tt := range []struct{ goos, name string }{{"windows", "basalt"}, {"linux", "basalt.exe"}} {
+		t.Run(tt.goos, func(t *testing.T) {
+			root := testRoot(t)
+			files := fakeFiles{filepath.Join(root, "bin", tt.name): true}
+			runner := &fakeRunner{fn: func(Command) answer {
+				t.Error("Probe ran a launcher of another platform")
+				return answer{}
+			}}
+			a := New(Options{GOOS: tt.goos, Files: files, Runner: runner})
+			if got := a.Candidates(func(name string) string {
+				if name == "PATH" {
+					return filepath.Join(root, "bin")
+				}
+				return ""
+			}); len(got) != 0 {
+				t.Errorf("Candidates = %q, want none", got)
+			}
+			if _, err := a.Probe(context.Background(), root); !engine.HasCode(err, engine.CodeNotAnInstall) {
+				t.Errorf("Probe error = %v, want CodeNotAnInstall", err)
+			}
+		})
+	}
+}
+
 func TestCandidates(t *testing.T) {
 	base := testRoot(t)
 	one, two, three := filepath.Join(base, "one"), filepath.Join(base, "two"), filepath.Join(base, "three")
@@ -244,7 +341,7 @@ func TestCandidates(t *testing.T) {
 		filepath.Join(one, "bin"), "", "relative" + string(os.PathSeparator) + "bin", filepath.Join(three, "bin"),
 		two, filepath.Join(one, "bin") + string(os.PathSeparator), filepath.Join(base, "missing", "bin"),
 	}, string(os.PathListSeparator))
-	a := New(Options{Files: files})
+	a := New(Options{GOOS: "windows", Files: files})
 	for _, name := range []string{"PATH", "Path"} {
 		got := a.Candidates(func(n string) string {
 			if n == name {

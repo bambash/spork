@@ -125,7 +125,7 @@ func causes() []logCause {
 			"not enough memory", "insufficient memory", "paging file is too small", "free commit", "commit limit",
 			"cannot pin", "failed to pin", "page-lock",
 		}, "Basalt ran out of memory while it loaded the model. Lower the RAM tier (resident-budget-gib), the context (max-context) or the cache sizes, " +
-			"close other programs, or enlarge the page file."},
+			"close other programs, or reduce the memory that the engine reserves. On Windows, enlarging the page file can also help."},
 		{CausePortInUse, engine.ExitPortInUse, []string{
 			"address already in use", "only one usage of each socket address", "eaddrinuse", "port is already in use",
 			"winerror 10048", "errno 10048", "errno 98",
@@ -133,9 +133,10 @@ func causes() []logCause {
 		{CauseDriverTooOld, engine.ExitMissingLibrary, []string{
 			"driver version is insufficient", "driver is too old", "driver too old", "cuda driver version is insufficient",
 			"requires a newer driver", "update the nvidia driver",
-		}, "The NVIDIA driver is too old for this build of Basalt. Windows on Arm needs the driver branch R616 or newer."},
+		}, "The NVIDIA driver is too old for this build of Basalt. Use R616 or newer on Windows on Arm, or R580 or newer on Linux."},
 		{CauseCublasMissing, engine.ExitMissingLibrary, nil,
-			"Basalt cannot load a cuBLAS library. Put cublas64_13.dll and cublasLt64_13.dll for Windows on Arm next to basalt.exe."},
+			"Basalt cannot load a cuBLAS library. On Windows on Arm, put cublas64_13.dll and cublasLt64_13.dll next to basalt.exe. " +
+				"On Linux, install libcublas.so.13 and libcublasLt.so.13 in the ldconfig cache. Spork does not pass LD_LIBRARY_PATH to Basalt."},
 	}
 }
 

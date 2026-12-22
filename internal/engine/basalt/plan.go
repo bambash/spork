@@ -34,7 +34,9 @@ const (
 
 // Plan turns a launch request into one start of the launcher:
 //
-//	<root>\bin\basalt.exe serve <pack> <options of the recipe> <managed tail>
+//	<root>/bin/basalt serve <pack> <options of the recipe> <managed tail>
+//
+// Windows uses basalt.exe in the same folder.
 //
 // The working folder is the install root. The managed tail comes last: the
 // served name, the image rule, the health rule, the key file, the host and

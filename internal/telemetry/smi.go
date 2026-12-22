@@ -28,6 +28,9 @@ const (
 	// and on PATH. The look-up uses the whole name, so it finds no .bat or
 	// .cmd file of that name.
 	toolFile = "nvidia-smi.exe"
+	// wslToolPath is the full path of the tool under WSL2. WSL2 keeps the
+	// tool in this folder, and a service has no such folder on its PATH.
+	wslToolPath = "/usr/lib/wsl/lib/nvidia-smi"
 	// staleAfter is the age from which the last line of the tool no longer
 	// counts. The tool prints every Interval.
 	staleAfter = 3 * Interval
@@ -218,20 +221,27 @@ func findTool(goos string, getenv func(string) string, lookPath func(string) (st
 			}
 		}
 	}
-	path, err := lookPath(toolFile)
-	if err != nil || !filepath.IsAbs(path) {
-		return "", ErrToolMissing
+	names := []string{toolFile}
+	if goos != "windows" {
+		names = []string{"nvidia-smi", wslToolPath}
 	}
-	if goos == "windows" && !strings.EqualFold(filepath.Ext(path), ".exe") {
-		return "", ErrToolMissing
+	for _, name := range names {
+		path, err := lookPath(name)
+		if err != nil || !filepath.IsAbs(path) {
+			continue
+		}
+		if goos == "windows" && !strings.EqualFold(filepath.Ext(path), ".exe") {
+			continue
+		}
+		return path, nil
 	}
-	return path, nil
+	return "", ErrToolMissing
 }
 
-// toolEnv returns the environment of the tool: SystemRoot, which a Windows
-// program needs to load the system libraries, and ProgramFiles, which the
-// tool needs to find its own library. It is never nil, because nil would
-// give the tool the whole environment of Spork.
+// toolEnv returns the environment of the tool. SystemRoot lets a Windows
+// program load system libraries, and ProgramFiles lets the NVIDIA tool find
+// its own libraries. It is never nil, because nil would give the tool the
+// whole environment of Spork.
 func toolEnv(getenv func(string) string) []string {
 	env := []string{}
 	for _, name := range []string{"SystemRoot", "ProgramFiles"} {

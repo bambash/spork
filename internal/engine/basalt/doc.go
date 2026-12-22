@@ -3,8 +3,9 @@
 // how one start is spelled, when the engine is ready, what its counters mean
 // and why it ended. It starts no process that serves and keeps no state.
 //
-// A copy of Basalt is an install root with the program bin\basalt.exe. The
-// program is a launcher: "basalt serve" starts a Python server, and the
+// A copy of Basalt is an install root with the program bin/basalt on Linux
+// and bin\basalt.exe on Windows. The program is a launcher: "basalt serve"
+// starts a Python server, and the
 // server starts one engine process for each loaded model. The launcher holds
 // both in a job that ends them when it ends, so Spork owns the launcher and
 // never an engine child.

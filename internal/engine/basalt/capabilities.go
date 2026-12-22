@@ -124,17 +124,18 @@ func (a *Adapter) Inspect(ctx context.Context, inst engine.Installation) (Build,
 
 // help runs the launcher for one help text.
 func (a *Adapter) help(ctx context.Context, inst engine.Installation, env, prefix []string) (string, error) {
+	program := filepath.Base(inst.Executable)
 	res, err := a.runner.Run(ctx, Command{
 		Path: inst.Executable, Args: append(slices.Clone(prefix), "--help"), Dir: inst.Root, Env: env,
 		Timeout: helpTimeout, MaxOutput: maxOutput,
 	})
 	switch {
 	case errors.Is(err, ErrTimeout):
-		return "", errors.New("basalt.exe did not print its help in time")
+		return "", fmt.Errorf("%s did not print its help in time", program)
 	case err != nil:
 		return "", err
 	case res.ExitCode != 0:
-		return "", fmt.Errorf("basalt.exe ended with the exit code %d when asked for its help", res.ExitCode)
+		return "", fmt.Errorf("%s ended with the exit code %d when asked for its help", program, res.ExitCode)
 	}
 	// The server prints its help to the standard output and the engine to the
 	// standard error, so a text is read from both.
