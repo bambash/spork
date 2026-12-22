@@ -149,6 +149,49 @@ describe("the chat page with the store", () => {
     expect(screen.getByText("Stopped. The text above is what the model wrote before the stop.")).toBeInTheDocument();
   });
 
+  test("a reload of a conversation puts the focus in the message box", async () => {
+    const { daemon, chats } = readyStore();
+    const stored = chats.add({
+      title: "Reloaded",
+      model: "Demo Chat 1B",
+      messages: [{ role: "user", content: "Hi", thinking: "", ended: "" }],
+    });
+    await renderAt(daemon, chats, `/chat/${stored.id}`);
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Message" })).toHaveFocus());
+  });
+
+  test("a load does not take the focus from the filter", async () => {
+    const { daemon, chats } = readyStore();
+    for (let index = 1; index <= 7; index += 1) {
+      chats.add({ title: `Trip ${index}` });
+    }
+    const kept = chats.add({
+      title: "Trip 8",
+      model: "Demo Chat 1B",
+      messages: [{ role: "user", content: "Kept text", thinking: "", ended: "" }],
+    });
+    let release = (): void => undefined;
+    chats.readHold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await renderAt(daemon, chats, `/chat/${kept.id}`);
+    const user = userEvent.setup();
+    const list = await screen.findByRole("navigation", { name: "Conversations" });
+    const filter = within(list).getByRole("searchbox", { name: "Filter by title" });
+    await user.click(filter);
+
+    release();
+    expect(await screen.findByText("Kept text")).toBeInTheDocument();
+    expect(filter).toHaveFocus();
+  });
+
+  test("a new conversation by address leaves the focus alone", async () => {
+    const { daemon, chats } = readyStore();
+    await renderAt(daemon, chats, "/chat");
+    await screen.findByRole("textbox", { name: "Message" });
+    expect(document.body).toHaveFocus();
+  });
+
   test("the address holds the ID, and no prompt, reply or title is stored in the browser", async () => {
     const { daemon, chats } = readyStore();
     const page = await renderAt(daemon, chats, "/chat");

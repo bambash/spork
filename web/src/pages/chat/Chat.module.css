@@ -1,6 +1,21 @@
+/* The page takes the height that the shell leaves under the masthead, whatever
+   stands above it, such as a notice. The frame around the page passes that
+   height down, so no rule here counts the room above. */
+main:has(.page) {
+  display: flex;
+  flex-direction: column;
+}
+
+main:has(.page) > div:has(.page) {
+  flex: 1 0 auto;
+  grid-template-rows: auto 1fr;
+}
+
 /* The page column. The page sets the width of the masthead; the column keeps
    the measure of a reading line and centers in the page. */
 .chat {
+  display: flex;
+  flex-direction: column;
   width: 100%;
   max-width: var(--measure);
   margin-inline: auto;
@@ -8,12 +23,13 @@
 
 /* The page: the conversation, and the list beside it when the window has room for both. */
 .page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   width: 100%;
 }
 
 /* The list stands beside the conversation when the window has room for both. */
 .page[data-list] {
-  display: grid;
   grid-template-columns: 15rem minmax(0, 1fr);
   gap: var(--space-6);
 }
@@ -23,13 +39,15 @@
   padding-inline: var(--space-5) var(--space-4);
 }
 
-/* The list scrolls in its own box. The negative margin is the one of the
-   conversation: without it the list makes an empty page higher than the window. */
+/* The list scrolls in its own box. Its size does not count for the height of
+   the page, so a long list never makes the page higher than the window. The
+   negative margin takes back the padding of the main area. */
 .side {
   position: sticky;
   top: calc(var(--pass-height) + var(--line-strong) + var(--line) + var(--space-3));
   align-self: start;
-  max-height: max(12rem, calc(100dvh - 12rem));
+  contain: size;
+  height: min(calc(100% + var(--space-8)), max(12rem, calc(100dvh - 12rem)));
   margin-bottom: calc(-1 * var(--space-8));
   overflow-y: auto;
   scrollbar-width: thin;

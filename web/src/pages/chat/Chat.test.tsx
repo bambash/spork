@@ -98,7 +98,15 @@ function fakeScroller() {
       }
     });
   };
-  return { scroller, calls, moveTo };
+  // A change of the window size, as the browser reports it.
+  const resize = (): void => {
+    act(() => {
+      for (const listener of [...listeners]) {
+        listener.onResize();
+      }
+    });
+  };
+  return { scroller, calls, moveTo, resize };
 }
 
 function readyDaemon(): FakeDaemon {
@@ -997,6 +1005,76 @@ describe("Chat layout", () => {
     expect(log).toHaveFocus();
     expect(screen.queryByRole("button", { name: "Go to the latest message" })).not.toBeInTheDocument();
     stream.send(chatEnd(2));
+  });
+
+  test("the log takes the focus when the button goes away under it", async () => {
+    const daemon = readyDaemon();
+    const stream = new ChatStream();
+    daemon.chatHandler = () => stream.response;
+    const { scroller, moveTo } = fakeScroller();
+    const user = userEvent.setup();
+    await renderChat(daemon, { now: 0 }, { scroller });
+
+    await user.type(await message(), "Hello{Enter}");
+    const log = await screen.findByRole("log", { name: "Conversation" });
+    stream.send(chatEvent(textChunk("Hi")));
+    await within(log).findByText("Hi");
+    moveTo(100);
+    const latest = await screen.findByRole("button", { name: "Go to the latest message" });
+    act(() => latest.focus());
+
+    moveTo(600);
+    expect(screen.queryByRole("button", { name: "Go to the latest message" })).not.toBeInTheDocument();
+    expect(log).toHaveFocus();
+    stream.send(chatEnd(2));
+  });
+
+  test("the focus stays in the box when the button goes away", async () => {
+    const daemon = readyDaemon();
+    const stream = new ChatStream();
+    daemon.chatHandler = () => stream.response;
+    const { scroller, moveTo } = fakeScroller();
+    const user = userEvent.setup();
+    await renderChat(daemon, { now: 0 }, { scroller });
+
+    await user.type(await message(), "Hello{Enter}");
+    const log = await screen.findByRole("log", { name: "Conversation" });
+    stream.send(chatEvent(textChunk("Hi")));
+    await within(log).findByText("Hi");
+    moveTo(100);
+    await screen.findByRole("button", { name: "Go to the latest message" });
+    const box = await message();
+    act(() => box.focus());
+
+    moveTo(600);
+    expect(screen.queryByRole("button", { name: "Go to the latest message" })).not.toBeInTheDocument();
+    expect(box).toHaveFocus();
+    stream.send(chatEnd(2));
+  });
+
+  test("a resize with no message does not scroll the page", async () => {
+    const daemon = readyDaemon();
+    const { scroller, calls, resize } = fakeScroller();
+    await renderChat(daemon, { now: 0 }, { scroller });
+
+    await message();
+    resize();
+    expect(calls.toEnd).toBe(0);
+  });
+
+  test("a resize goes to the end while the log follows", async () => {
+    const daemon = readyDaemon();
+    const { scroller, calls, resize } = fakeScroller();
+    const user = userEvent.setup();
+    await renderChat(daemon, { now: 0 }, { scroller });
+
+    await user.type(await message(), "Hello{Enter}");
+    const log = await screen.findByRole("log", { name: "Conversation" });
+    await within(log).findByText("Hello there.");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument());
+    const before = calls.toEnd;
+    resize();
+    expect(calls.toEnd).toBeGreaterThan(before);
   });
 
   test("sending a message follows again", async () => {

@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 
@@ -10,6 +10,21 @@ function choices(onSelect: () => void = vi.fn()): MenuItem[] {
     { id: "b", label: "Beta", onSelect: vi.fn() },
     { id: "c", label: "Gamma", onSelect: vi.fn() },
   ];
+}
+
+// A box from top to bottom, 30 px wide from the left edge.
+function rectOf(top: number, bottom: number): DOMRect {
+  return {
+    top,
+    bottom,
+    left: 0,
+    right: 30,
+    width: 30,
+    height: bottom - top,
+    x: 0,
+    y: top,
+    toJSON: () => ({}),
+  } as DOMRect;
 }
 
 describe("Menu", () => {
@@ -122,6 +137,54 @@ describe("Menu", () => {
     act(() => window.dispatchEvent(new Event("scroll")));
 
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  });
+
+  test.each<[string, boolean]>([
+    ["a plain page", false],
+    ["a dialog", true],
+  ])("a scroll that takes the button out of its scrolling box closes the list, on %s", async (_name, inDialog) => {
+    const user = userEvent.setup();
+    const menu = <Menu label="Actions" items={choices()} />;
+    render(
+      inDialog ? (
+        <dialog open aria-label="Drawer">
+          <div data-testid="box" style={{ overflowY: "auto" }}>
+            {menu}
+          </div>
+        </dialog>
+      ) : (
+        <div data-testid="box" style={{ overflowY: "auto" }}>
+          {menu}
+        </div>
+      ),
+    );
+    const box = screen.getByTestId("box");
+    const button = screen.getByRole("button", { name: "Actions" });
+    vi.spyOn(box, "getBoundingClientRect").mockReturnValue(rectOf(100, 300));
+    await user.click(button);
+    vi.spyOn(button, "getBoundingClientRect").mockReturnValue(rectOf(40, 70));
+
+    fireEvent.scroll(box);
+
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  });
+
+  test("a scroll that leaves a part of the button in its scrolling box keeps the list open", async () => {
+    const user = userEvent.setup();
+    render(
+      <div data-testid="box" style={{ overflowY: "auto" }}>
+        <Menu label="Actions" items={choices()} />
+      </div>,
+    );
+    const box = screen.getByTestId("box");
+    const button = screen.getByRole("button", { name: "Actions" });
+    vi.spyOn(box, "getBoundingClientRect").mockReturnValue(rectOf(100, 300));
+    await user.click(button);
+    vi.spyOn(button, "getBoundingClientRect").mockReturnValue(rectOf(80, 110));
+
+    fireEvent.scroll(box);
+
+    expect(screen.getByRole("menu", { name: "Actions" })).toBeInTheDocument();
   });
 
   test("Tab closes the list and moves the focus on from the button", async () => {

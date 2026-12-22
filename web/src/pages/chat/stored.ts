@@ -93,9 +93,21 @@ function outcomeOf(ended: string): ChatOutcome {
   }
 }
 
+// Reports whether the reply of an exchange is stored. A reply that still streams is not.
+// Neither is one that stopped before its first word: its prompt alone reads back the same.
+// A stopped reply without a prompt stays, or a save would drop the message.
+function storesReply(exchange: Exchange): exchange is Exchange & { readonly outcome: ChatOutcome } {
+  const { outcome, prompt, text, thinking } = exchange;
+  if (outcome === "streaming") {
+    return false;
+  }
+  return outcome.kind !== "stopped" || prompt === "" || text !== "" || thinking !== "";
+}
+
 /**
  * The messages to store for the exchanges. A prompt goes in before its reply.
  * A reply that still streams is not stored yet, so its prompt goes in alone.
+ * A reply that stopped before its first word is not stored either.
  */
 export function messagesOf(exchanges: readonly Exchange[]): ConversationMessage[] {
   const messages: ConversationMessage[] = [];
@@ -103,7 +115,7 @@ export function messagesOf(exchanges: readonly Exchange[]): ConversationMessage[
     if (exchange.prompt !== "") {
       messages.push({ role: ConversationRoleUser, content: exchange.prompt, thinking: "", ended: "" });
     }
-    if (exchange.outcome === "streaming") {
+    if (!storesReply(exchange)) {
       continue;
     }
     messages.push({
@@ -119,11 +131,12 @@ export function messagesOf(exchanges: readonly Exchange[]): ConversationMessage[
 /**
  * The model of a conversation: the name of the last reply that has one, or
  * an empty string. The daemon keeps one model for the whole conversation.
+ * It skips a reply that is not stored, so the name always belongs to a stored reply.
  */
 export function modelOf(exchanges: readonly Exchange[]): string {
   for (let index = exchanges.length - 1; index >= 0; index -= 1) {
     const exchange = exchanges[index];
-    if (exchange !== undefined && exchange.outcome !== "streaming" && exchange.modelName !== "") {
+    if (exchange !== undefined && storesReply(exchange) && exchange.modelName !== "") {
       return exchange.modelName;
     }
   }

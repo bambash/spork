@@ -50,12 +50,35 @@ describe("the round trip of the stored messages", () => {
     expect(back?.restored).toBe(true);
   });
 
-  test("keeps an empty stopped reply", () => {
+  test("a reply stopped before its first word is stored as its prompt alone, and reads back the same", () => {
     const original = exchange({ id: 0, prompt: "Hi", outcome: { kind: "stopped" } });
     const messages = messagesOf([original]);
+    expect(messages).toEqual([{ role: "user", content: "Hi", thinking: "", ended: "" }]);
     const back = exchangesOf(conversation(messages), 0);
     expect(back).toHaveLength(1);
     expect(kept(back[0]!)).toEqual(kept(original));
+  });
+
+  test("a stopped reply with thinking only is stored", () => {
+    const original = exchange({ id: 0, prompt: "Hi", thinking: "Hm", text: "", outcome: { kind: "stopped" } });
+    const messages = messagesOf([original]);
+    expect(messages).toHaveLength(2);
+    expect(messages[1]).toMatchObject({ role: "assistant", thinking: "Hm", ended: "stopped" });
+  });
+
+  test.each<[string, ChatOutcome]>([
+    ["a failed reply", { kind: "failed", error: new Error("x") }],
+    ["a cut reply", { kind: "cut" }],
+  ])("an empty reply of %s is stored", (_name, outcome) => {
+    const messages = messagesOf([exchange({ id: 0, prompt: "Hi", text: "", outcome })]);
+    expect(messages).toHaveLength(2);
+    expect(messages[1]).toMatchObject({ role: "assistant", content: "" });
+  });
+
+  test("an empty stopped reply without a prompt stores the same list again", () => {
+    const messages = [{ role: "assistant", content: "", thinking: "", ended: "stopped" }];
+    const [back] = exchangesOf(conversation(messages), 0);
+    expect(messagesOf([back!])).toEqual(messages);
   });
 
   test("does not store the reply that still streams, only its prompt", () => {
@@ -100,6 +123,14 @@ describe("modelOf", () => {
     ];
     expect(modelOf(exchanges)).toBe("First");
     expect(modelOf([])).toBe("");
+  });
+
+  test("skips a reply that stopped before its first word", () => {
+    const exchanges = [
+      exchange({ id: 0, prompt: "A", modelName: "First", outcome: { kind: "done", finishReason: null, speed: null } }),
+      exchange({ id: 1, prompt: "B", modelName: "Second", outcome: { kind: "stopped" } }),
+    ];
+    expect(modelOf(exchanges)).toBe("First");
   });
 });
 

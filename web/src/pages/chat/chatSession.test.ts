@@ -92,15 +92,20 @@ describe("ChatSession saves", () => {
     expect(session.getState()).toMatchObject({ id: expect.stringMatching(/^c-/), title: "Hi", streaming: false });
   });
 
+  test("a reply stopped before its first word is saved as its prompt alone", async () => {
+    const daemon = new FakeDaemon();
+    const chats = new FakeChats(daemon);
+    const made = await signedIn(daemon, chats);
+    reply(daemon, "Unused");
+    const session = sessionOf(made);
+    const pending = session.send("Hi", target);
+    session.stop();
+    await pending;
+    await session.close();
+    expect(written(chats).at(-1)?.messages).toEqual([{ role: "user", content: "Hi", ended: "" }]);
+  });
+
   test.each<[string, (session: ChatSession) => Promise<void>]>([
-    [
-      "stopped",
-      (session) => {
-        const pending = session.send("Hi", target);
-        session.stop();
-        return pending;
-      },
-    ],
     [
       "cut",
       (session) => {
@@ -480,6 +485,24 @@ describe("ChatSession renames", () => {
 
     await expect(session.rename("Mine")).rejects.toMatchObject({ code: "chat_revision_stale" });
     expect(session.getState().title).toBe("First");
+  });
+
+  test("a rename of a conversation that ends in a prompt stores no empty reply", async () => {
+    const daemon = new FakeDaemon();
+    const chats = new FakeChats(daemon);
+    const made = await signedIn(daemon, chats);
+    const messages = [
+      { role: "user", content: "One", thinking: "", ended: "" },
+      { role: "assistant", content: "A", thinking: "", ended: "done" },
+      { role: "user", content: "Two", thinking: "", ended: "" },
+    ];
+    const stored = chats.add({ title: "Stored", model: "Demo Chat 1B", messages });
+    const session = sessionOf(made, stored.id);
+    await session.load();
+
+    await session.rename("Mine");
+    const put = chats.writes().find((request) => request.method === "PUT");
+    expect(put?.body).toMatchObject({ title: "Mine", model: "Demo Chat 1B", messages });
   });
 
   test("a rename of a conversation that is not loaded sends nothing", async () => {
