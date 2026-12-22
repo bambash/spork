@@ -1,0 +1,186 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { Router } from "wouter";
+import { memoryLocation } from "wouter/memory-location";
+
+import { App } from "../../App";
+import { signedInApi, type TestApi } from "../../test/api";
+
+// Each test starts signed in, with a fake daemon behind the session.
+let current: TestApi;
+
+beforeEach(async () => {
+  current = await signedInApi();
+});
+
+afterEach(() => {
+  current.api.stop();
+  window.history.replaceState(null, "", "/");
+});
+
+// jsdom has no scrolling. The app asks for the top of the page after a
+// navigation, and the tests watch that request.
+const scrollTo = vi.fn();
+
+beforeEach(() => {
+  scrollTo.mockClear();
+  vi.stubGlobal("scrollTo", scrollTo);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+/** Renders the app at the address of the browser, which the redirects change. */
+function renderBrowserAt(path: string) {
+  window.history.replaceState(null, "", path);
+  return render(<App api={current.api} />);
+}
+
+/** Renders the app with a location held in memory, which records the history. */
+function renderMemoryAt(path: string) {
+  const location = memoryLocation({ path, record: true });
+  render(
+    <Router hook={location.hook}>
+      <App api={current.api} />
+    </Router>,
+  );
+  return location.history;
+}
+
+function tabNamed(name: string): HTMLElement {
+  return screen.getByRole("tab", { name });
+}
+
+/** The panel of a tab, open or not. A hidden panel has no name for the query of a role. */
+function panelOf(name: string): HTMLElement {
+  const panel = Array.from(document.querySelectorAll<HTMLElement>('[role="tabpanel"]')).find(
+    (element) => document.getElementById(element.getAttribute("aria-labelledby") ?? "")?.textContent === name,
+  );
+  if (!panel) {
+    throw new Error(`no panel of the tab ${name}`);
+  }
+  return panel;
+}
+
+function pageHeading(): HTMLElement {
+  return within(screen.getByRole("main")).getByRole("heading", { level: 1 });
+}
+
+describe("the Models page", () => {
+  test.each([
+    ["/models", "On this machine", "Models · Spork", "Models"],
+    ["/models/discover", "Discover", "Discover · Models · Spork", "Models: Discover"],
+    ["/models/engines", "Engines", "Engines · Models · Spork", "Models: Engines"],
+  ])("%s opens the %s tab, with the title %s", (path, tab, title, heading) => {
+    renderBrowserAt(path);
+    expect(tabNamed(tab)).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tabpanel", { name: tab })).toBeInTheDocument();
+    expect(document.title).toBe(title);
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(pageHeading().textContent).toBe(heading);
+  });
+
+  test.each([
+    ["/discover", "/models/discover", "Discover"],
+    ["/discover?theme=linen", "/models/discover?theme=linen", "Discover"],
+    ["/engines", "/models/engines", "Engines"],
+    ["/engines?engine=basalt&version=0.10.0", "/models/engines?engine=basalt&version=0.10.0", "Engines"],
+    ["/engines#folders", "/models/engines#folders", "Engines"],
+    ["/serve", "/models", "On this machine"],
+    ["/serve#folders", "/models#folders", "On this machine"],
+  ])("the old address %s opens %s, with its query and fragment", (from, to, tab) => {
+    renderBrowserAt(from);
+    expect(window.location.pathname + window.location.search + window.location.hash).toBe(to);
+    expect(tabNamed(tab)).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tabpanel", { name: tab })).toBeInTheDocument();
+  });
+
+  test.each([
+    ["/discover", "/models/discover"],
+    ["/engines", "/models/engines"],
+  ])("the old address %s is not kept in the history: only %s is", (from, to) => {
+    expect(renderMemoryAt(from)).toEqual([to]);
+  });
+
+  test("the arrow keys open the next tab and keep the focus on the tab, without a scroll", async () => {
+    const user = userEvent.setup();
+    renderBrowserAt("/models");
+    tabNamed("On this machine").focus();
+
+    const steps: [string, string, string][] = [
+      ["{ArrowRight}", "/models/discover", "Discover"],
+      ["{ArrowRight}", "/models/engines", "Engines"],
+      ["{ArrowRight}", "/models", "On this machine"],
+      ["{ArrowLeft}", "/models/engines", "Engines"],
+      ["{Home}", "/models", "On this machine"],
+      ["{End}", "/models/engines", "Engines"],
+    ];
+    for (const [key, path, tab] of steps) {
+      await user.keyboard(key);
+      await waitFor(() => expect(window.location.pathname).toBe(path));
+      expect(tabNamed(tab), key).toHaveFocus();
+      expect(scrollTo, key).not.toHaveBeenCalled();
+    }
+  });
+
+  test("a click on a tab keeps the focus on that tab, without a scroll", async () => {
+    const user = userEvent.setup();
+    renderBrowserAt("/models");
+    await user.click(tabNamed("Discover"));
+    await waitFor(() => expect(window.location.pathname).toBe("/models/discover"));
+    expect(document.activeElement).toBe(tabNamed("Discover"));
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
+
+  test("a press on the open tab adds no history entry", async () => {
+    const user = userEvent.setup();
+    const history = renderMemoryAt("/models");
+    await user.click(tabNamed("On this machine"));
+    expect(history).toEqual(["/models"]);
+  });
+
+  test("Back and Forward move between the tabs, and the title takes the focus", async () => {
+    const user = userEvent.setup();
+    renderBrowserAt("/models");
+    await user.click(tabNamed("Discover"));
+    await user.click(tabNamed("Engines"));
+    expect(window.location.pathname).toBe("/models/engines");
+
+    window.history.back();
+    await waitFor(() => expect(window.location.pathname).toBe("/models/discover"));
+    expect(tabNamed("Discover")).toHaveAttribute("aria-selected", "true");
+    expect(pageHeading()).toHaveFocus();
+
+    window.history.forward();
+    await waitFor(() => expect(window.location.pathname).toBe("/models/engines"));
+    expect(tabNamed("Engines")).toHaveAttribute("aria-selected", "true");
+  });
+
+  test("Add a model opens the Discover tab, and the title takes the focus", async () => {
+    const user = userEvent.setup();
+    renderBrowserAt("/models");
+    const add = await screen.findByRole("button", { name: "Add a model" });
+    // The action is the first line of the tab, not part of the page head.
+    expect(within(panelOf("On this machine")).getByRole("button", { name: "Add a model" })).toBe(add);
+    await user.click(add);
+    expect(window.location.pathname).toBe("/models/discover");
+    expect(tabNamed("Discover")).toHaveAttribute("aria-selected", "true");
+    expect(pageHeading()).toHaveFocus();
+    expect(scrollTo).toHaveBeenCalledTimes(1);
+  });
+
+  test("a view reads its data only when its tab is open", () => {
+    renderBrowserAt("/models");
+    expect(screen.getByRole("tabpanel", { name: "On this machine" })).toBeInTheDocument();
+    expect(panelOf("Discover")).toBeEmptyDOMElement();
+    expect(panelOf("Engines")).toBeEmptyDOMElement();
+  });
+
+  test("an address below the Models page that no tab has says that no page has this address", () => {
+    renderBrowserAt("/models/no-such-tab");
+    expect(pageHeading()).toHaveTextContent("Page not found");
+    expect(screen.getByText("No page has this address")).toBeInTheDocument();
+  });
+});

@@ -34,11 +34,8 @@ export const nav: readonly NavEntry[] = [
   { route: "home", group: "service" },
   { route: "chat", group: "service" },
   { route: "models", group: "provisions" },
-  { route: "discover", group: "provisions" },
-  { route: "engines", group: "provisions" },
   { route: "doctor", group: "measures" },
   { route: "bench", group: "measures" },
-  { route: "usage", group: "measures" },
   { route: "integrations", group: "house" },
   { route: "settings", group: "house" },
 ];
