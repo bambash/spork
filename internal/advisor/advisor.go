@@ -27,7 +27,7 @@ const (
 	ActionLaunchSettings Action = apitypes.AdviceActionLaunchSettings
 	// ActionDoctor opens the Doctor page.
 	ActionDoctor Action = apitypes.AdviceActionDoctor
-	// ActionEngines opens the Engines page.
+	// ActionEngines opens the Engines tab of the Models page.
 	ActionEngines Action = apitypes.AdviceActionEngines
 	// ActionModels opens the Models page.
 	ActionModels Action = apitypes.AdviceActionModels

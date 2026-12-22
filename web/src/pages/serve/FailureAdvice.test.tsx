@@ -148,6 +148,11 @@ describe("FailureAdvice", () => {
     expect(line.textContent).not.toContain("class");
   });
 
+  test("FailureAdvice opens the Engines tab with the engines action", () => {
+    renderAdvice(failedWith(advice({ action: "engines" })));
+    expect(within(alertOf()).getByRole("link", { name: "Open Engines" })).toHaveAttribute("href", "/models/engines");
+  });
+
   test("FailureAdvice treats an unknown action as no action", () => {
     expect(() => renderAdvice(failedWith(advice({ action: "reboot_machine" })))).not.toThrow();
     expect(within(alertOf()).queryByRole("button")).not.toBeInTheDocument();

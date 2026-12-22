@@ -1,4 +1,4 @@
-// The releases of an engine and its install jobs, as the Engines page reads
+// The releases of an engine and its install jobs, as the Engines tab reads
 // and starts them.
 
 import { useMutation, useQuery, useQueryClient, type UseMutationResult, type UseQueryResult } from "@tanstack/react-query";

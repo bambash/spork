@@ -241,7 +241,7 @@ const (
 	AdviceActionLaunchSettings = "launch_settings"
 	// AdviceActionDoctor opens the Doctor page.
 	AdviceActionDoctor = "doctor"
-	// AdviceActionEngines opens the Engines page.
+	// AdviceActionEngines opens the Engines tab of the Models page.
 	AdviceActionEngines = "engines"
 	// AdviceActionModels opens the Models page.
 	AdviceActionModels = "models"

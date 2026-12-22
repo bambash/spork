@@ -656,7 +656,7 @@ of these steps, each with a stable failure code:
    Basalt skips this step and its doctor checks the system loader instead; a missing library ends
    the install with `cublas_not_found`. Record the SHA-256 of each file and the folder or
    the address that they came from, and for a download the package and the SHA-256 of the archive.
-   Before an install starts, the Engines page says that the install can download NVIDIA software
+   Before an install starts, the Engines tab of the Models page says that the install can download NVIDIA software
    under NVIDIA's licence, and links the licence. The releases answer names that licence in
    `libraries_licence` only when an install of the engine can download libraries on this system.
 6. Get the pinned `uv` into `tools\uv\<version>` once, checked by its size and SHA-256. Its ZIP or
@@ -692,7 +692,7 @@ remove of a registered copy, which only forgets it.
   starts and then once a day, while `updates.check` is true, which is the default. A saved
   answer younger than a day serves the check without a request (D48). The Settings
   page turns it off and shows when the last check ran. With it off, no request leaves the machine
-  for it, for any repository. The Engines page also reads a feed when the user asks. A read of the releases without
+  for it, for any repository. The Engines tab also reads a feed when the user asks. A read of the releases without
   that request answers from the cache and sends nothing.
 - The same check reads the release list of `bambash/spork` in a release build, with the same cache and the same
   switch. A build from source sends no request for it. The newest release that is not a draft or a pre-release, by
@@ -702,19 +702,19 @@ remove of a registered copy, which only forgets it.
 - `newer` and the update notification compare a release only with a default copy of the same repository. A managed
   copy records the repository that it came from; a record without one came from the default repository of its
   engine. When the default copy comes from another repository, or is a copy that Spork did not install while the
-  engine follows another repository than its default, the Engines page offers the latest release (`latest`) and the
+  engine follows another repository than its default, the Engines tab offers the latest release (`latest`) and the
   check raises no notification. A copy that Spork did not install compares by version with the releases of the
   default repository, as before. Within one repository, two tags of three numbers order by number, and other tags
   order by the time of publication.
 - A release that is newer than the default copy, is not a pre-release, has an asset for this machine and the files
   that hold its checksums, and is not installed yet raises the notification "Update <engine> to <version>"
-  (section 8). For a repository that is not accepted, the notification opens the Engines page and installs nothing.
+  (section 8). For a repository that is not accepted, the notification opens the Engines tab and installs nothing.
   The same release raises it once. A check that fails raises nothing.
 - The button of that notification is the confirmation. It installs the release **beside** the
   current version and makes it the default when the install ends well. Nothing is stopped: a model
   that runs keeps the copy it started with until it is loaded again, and the notification that
-  follows says so. The Engines page offers an install without the switch. "Update" on the Engines
-  page installs the newest release and makes it the default in one click; "Install" leaves the
+  follows says so. The Engines tab offers an install without the switch. "Update" on the Engines tab
+  installs the newest release and makes it the default in one click; "Install" leaves the
   default alone (decision D46 and D48).
 - The previous version stays until the user removes it. Rollback is a switch, not a
   download.
@@ -765,7 +765,7 @@ The disk limit reads the disk of the models folder and the disk of the home fold
 
 `GET /api/v1/catalog/fit` rates the catalog variants before a download. It uses the machine reading, the proposed settings, and the rules of the library labels, and it treats the files as on the disk. The setup page compares the download size with the free space of the models disk by itself. The setup page shows the label, and a pick that will not fit is not the first pick while another one can be downloaded.
 
-The Discover page shows the label on each card and reads the numbers of a card when a person opens them. A label that the daemon cannot give reads as not known, with the reason. The label covers memory only, and it changes neither the order of the cards nor their download.
+The Discover tab shows the label on each card and reads the numbers of a card when a person opens them. A label that the daemon cannot give reads as not known, with the reason. The label covers memory only, and it changes neither the order of the cards nor their download.
 
 `GET /api/v1/catalog/fit/{id}` returns the verdict of one variant with its arithmetic, from the same rule. Both routes can search for an engine copy that is not kept. One search runs at a time, a search that finds none stands for 10 seconds, and a request that waits stops with its context.
 
@@ -1023,7 +1023,7 @@ Before Spork creates a gateway key for a settings file, it proves that a file in
 
 | Traffic | When | Can be turned off |
 |---|---|---|
-| Engine release feeds: `api.github.com`, or the host of the repository that the owner sets for an engine | 2 minutes after the daemon starts and then daily; and when the user asks on the Engines page | Yes: `updates.check` turns off the daily check |
+| Engine release feeds: `api.github.com`, or the host of the repository that the owner sets for an engine | 2 minutes after the daemon starts and then daily; and when the user asks on the Engines tab | Yes: `updates.check` turns off the daily check |
 | Hugging Face API: search, repos, model cards | When the user searches or opens a repo | Not used unless the user acts |
 | Hugging Face downloads, and the file-storage hosts that the Hub redirects a download to | When the user downloads. A download that was running or queued resumes when the daemon starts | Pause or cancel the download |
 | Engine archives from the release pages of the repository of the engine on `github.com`, or the host of the repository that the owner sets | When the user installs or updates an engine | Not used unless the user acts |

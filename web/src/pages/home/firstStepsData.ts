@@ -145,7 +145,7 @@ export function firstSteps(input: FirstStepsInput): FirstStepsView {
       todoText: broken
         ? { key: "home.start.engine.broken", vars: { engine: broken.name } }
         : { key: "home.start.engine.todo" },
-      action: { key: "prep.engine.open", href: "/engines" },
+      action: { key: "prep.engine.open", href: "/models/engines" },
     },
     {
       id: "model",
@@ -159,9 +159,9 @@ export function firstSteps(input: FirstStepsInput): FirstStepsView {
           : { key: hasFolder ? "home.start.model.todo" : "home.start.model.noFolder" },
       action:
         unserved.length > 0
-          ? { key: "prep.engine.open", href: "/engines" }
+          ? { key: "prep.engine.open", href: "/models/engines" }
           : hasFolder
-            ? { key: "action.findModel", href: "/discover" }
+            ? { key: "action.findModel", href: "/models/discover" }
             : { key: "action.chooseModelsFolder", href: "/models#folders" },
     },
     {

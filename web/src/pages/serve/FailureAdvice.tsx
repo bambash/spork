@@ -103,7 +103,7 @@ export function FailureAdvice({
         );
       }
       case AdviceActionEngines:
-        return <Link href="/engines">{t("action.openEngines")}</Link>;
+        return <Link href="/models/engines">{t("action.openEngines")}</Link>;
       case AdviceActionDoctor:
         return <Link href="/doctor">{t("action.openDoctor")}</Link>;
       case AdviceActionModels:

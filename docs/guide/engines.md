@@ -19,12 +19,12 @@ default, and takes requests only with a key that Spork gives it.
 | [llama.cpp](https://github.com/ggml-org/llama.cpp) | GGUF files | `llamacpp` |
 | [vLLM](https://github.com/devjeonghwan/vllm-for-rtx-spark), the Windows on Arm64 port | safetensors checkpoints | `vllm` |
 
-The **Engines** page shows each engine, the copies that Spork found, and their state: **Found and
+The **Engines** tab of the **Models** page shows each engine, the copies that Spork found, and their state: **Found and
 working**, **Found, but it does not run**, or **Not found**.
 
-## Parts of the page
+## Parts of the tab
 
-| Part of the page | What it holds |
+| Part of the tab | What it holds |
 |---|---|
 | **Recommended engine** | Basalt, with its state, its version, and one action button. |
 | **Other engines** | llama.cpp and vLLM. Select an engine to open its card in place. |
@@ -38,13 +38,13 @@ part opens it. The count on its button shows how many problems it holds.
 
 Spork looks for a copy of each engine in two places, in this order:
 
-1. The engine folders that you add on the **Engines** page, under **Engine folders**. Add the install
+1. The engine folders that you add on the **Engines** tab of the **Models** page, under **Engine folders**. Add the install
    folder of a copy, or its `bin` folder.
 2. The folders of your `Path` that hold the program of the engine.
 
 To add a folder:
 
-1. Open the **Engines** page.
+1. Open the **Engines** tab.
 2. Open **Engine folders**. Type the full path of the folder in **Folder to add**, and save.
 3. Spork looks in the new folder at once. The copy shows with its version and its health: **Can
    run**, **Can run, with a problem**, or **Cannot run**.
@@ -68,7 +68,7 @@ libraries, so Spork gets `cublas64_13.dll` and `cublasLt64_13.dll` in one of two
 - If no copy of Basalt on the laptop has the cuBLAS libraries, Spork downloads them from NVIDIA,
   checks their hashes, and puts them beside the program. The NVIDIA CUDA licence applies to them.
 
-Before you install, the **Engines** page links the NVIDIA licence when the install can download the
+Before you install, the **Engines** tab of the **Models** page links the NVIDIA licence when the install can download the
 libraries.
 
 On Linux, Spork downloads no cuBLAS libraries. Basalt uses the libraries of the system. For the
@@ -76,7 +76,7 @@ requirements, see [Linux and WSL2](install.md#linux-and-wsl2).
 
 To install a release:
 
-1. Open the **Engines** page.
+1. Open the **Engines** tab.
 2. On Basalt, select **Check for releases**. Spork reads the list of releases. After a check, the button
    reads **Check for updates**.
 3. Select **Update Basalt to <version>** to install the release and make it the default. Select
@@ -115,7 +115,7 @@ Neither build is signed. Spork installs a release only from a repository that yo
 
 To install a release:
 
-1. Open the **Engines** page, and open llama.cpp under **Other engines**.
+1. Open the **Engines** tab of the **Models** page, and open llama.cpp under **Other engines**.
 2. Open **Details and sources**. In the **Repository** part, under **Build**, select **Upstream: ggml-org/llama.cpp** or
    **Unsloth: unslothai/llama.cpp**.
 3. Select **Save repository**.
@@ -151,7 +151,7 @@ Spork requires these files beside the program. A PATH entry does not count.
 When a file is missing, Spork removes what it wrote. The install then ends with the code
 `runtime_library_missing`. Choose another release, or report the problem to the publisher.
 
-For the upstream build, the **Engines** page shows a notice about the CUDA runtime files, with a
+For the upstream build, the **Engines** tab of the **Models** page shows a notice about the CUDA runtime files, with a
 **Read the licence** link. NVIDIA's licence applies to those files.
 
 ### Switch the build
@@ -176,7 +176,7 @@ confirm.
 
 ### Steps
 
-1. Open the **Engines** page, and open vLLM under **Other engines**.
+1. Open the **Engines** tab of the **Models** page, and open vLLM under **Other engines**.
 2. Select **Check for releases**. Spork reads the list of releases. After a check, the button reads
    **Check for updates**.
 3. If the page says that the repository is not accepted, open **Details and sources**, select
@@ -189,7 +189,7 @@ confirm.
    nothing.
 7. Follow the steps of the install on the page. The last step runs the check of the engine.
 
-The update notice of vLLM does not install it. Select **View** to open the **Engines** page.
+The update notice of vLLM does not install it. Select **View** to open the **Engines** tab.
 
 Every release of vLLM is unverified, so its install button is off until you accept the repository.
 See [The repository that an engine follows](#the-repository-that-an-engine-follows).
@@ -211,7 +211,7 @@ The sizes and the time are estimates. The dialog shows them with **about**.
 ### Where the files go
 
 Spork puts the copy of vLLM, its Python environment, and its download cache inside the Spork home
-folder. To remove the copy, open **Details and sources** on the **Engines** page, and select **Remove from Spork**
+folder. To remove the copy, open **Details and sources** on the **Engines** tab of the **Models** page, and select **Remove from Spork**
 on the copy.
 Spork deletes the folder that it installed.
 
@@ -229,7 +229,7 @@ the dialog.
 
 ## The repository that an engine follows
 
-Each engine follows one repository for its releases. The **Engines** page shows it under
+Each engine follows one repository for its releases. The **Engines** tab of the **Models** page shows it under
 **Repository**. By default these are:
 
 | Engine | Default repository |

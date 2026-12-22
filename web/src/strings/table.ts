@@ -287,7 +287,7 @@ export const table = {
   "setup.doctor.many": "Doctor grade {grade}. {count} findings need a look.",
   "setup.doctor.gradeC": "Doctor grade {grade}. These checks failed.",
   "setup.engine.missing": "The engine list does not hold Basalt.",
-  "setup.engine.noInstall": "This Spork cannot install an engine. Add one on Engines.",
+  "setup.engine.noInstall": "This Spork cannot install an engine. Add one on the Engines tab.",
   "setup.engine.other": "Other engines and copies",
   "setup.engine.addFolder": "Basalt is already on this laptop? Add its folder.",
   "setup.engine.installOther": "Install llama.cpp or vLLM.",
@@ -306,7 +306,7 @@ export const table = {
   "setup.folder.done": "Models folder: {path}",
   "setup.folder.doneFree": "Models folder: {path}. {free} free on its disk.",
   "setup.model.reading": "Reading the catalog",
-  "setup.model.none": "Find a model on Discover. Download it into the models folder.",
+  "setup.model.none": "Find a model on the Discover tab. Download it into the models folder.",
   "setup.model.noRoom": "None of the catalog models fits the free space of the models disk.",
   "setup.model.noDownloads": "Downloads are unavailable on this Spork.",
   "setup.model.openDiscover": "Open Discover",
@@ -860,7 +860,7 @@ export const table = {
   "prep.plan.command": "Command",
   "prep.duration.hours": "About {hours} h {minutes} min",
   "prep.duration.minutes": "About {minutes} min",
-  "prep.notice.noDrafter": "A pack converted on this machine has no tuned drafter and decodes slower than the published pack. Use the published pack from Discover when one exists.",
+  "prep.notice.noDrafter": "A pack converted on this machine has no tuned drafter and decodes slower than the published pack. Use the published pack from the Discover tab when one exists.",
   "prep.notice.discover": "Open Discover",
   "prep.notice.unmeasured": "This recipe has not been tested on an RTX Spark yet.",
   "prep.notice.long": "A conversion can take hours. It reads the whole model and uses much memory and disk space while it runs.",
@@ -870,7 +870,7 @@ export const table = {
   "prep.notice.ramUnknown": "Spork could not read the free memory.",
   "prep.notice.ramFloorUnmeasured": "Little memory is free. Spork has not measured how much a conversion needs on Linux, so it can run out of memory.",
   "prep.notice.spaceUnknown": "Spork could not read the free space of the models folder.",
-  "prep.blocker.prep_no_engine": "Install Basalt on the Engines page first.",
+  "prep.blocker.prep_no_engine": "Install Basalt on the Engines tab first.",
   "prep.blocker.prep_recipe_not_found": "Spork has no recipe with this ID.",
   "prep.blocker.prep_source_not_found": "This model is not in the library any more. Look again.",
   "prep.blocker.prep_recipe_not_for_source": "This recipe does not apply to this model.",
@@ -956,7 +956,7 @@ export const table = {
   "prep.job.elapsed": "Time since the start: {time}",
   "prep.job.patience": "The conversion can take several minutes at a time with no visible progress.",
 
-  // The Engines page.
+  // The Engines tab.
   "engines.section.recommended": "Recommended engine",
   "engines.details": "Details and sources",
   "engines.details.summary": "The folder, the copies, the repository and the other releases.",
@@ -991,6 +991,7 @@ export const table = {
   "engines.notFound.copyOnly": "Spork uses a copy that is already on this machine.",
   "engines.release.openAccept": "Open Details and sources to accept the repository",
   "engines.models": "Models on this machine for this engine: {count}",
+  "engines.openModelsTab": "Open the On this machine tab",
   "engines.folders.title": "Engine folders",
   "engines.folders.intro":
     "Spork looks for a copy of each engine in these folders. To probe a copy it runs the program with --version only. A change takes effect at once for this list and for the next load.",
@@ -1406,7 +1407,7 @@ export const table = {
   "action.apply": "Apply",
   "action.test": "Test",
 
-  // The Discover page: the search of the Hugging Face Hub and the detail of a repo.
+  // The Discover tab of the Models page: the search of the Hugging Face Hub and the detail of a repo.
   "discover.search.title": "Search the Hugging Face Hub",
   "discover.search.label": "Search the Hub",
   "discover.search.text": "Search text",
@@ -1415,9 +1416,9 @@ export const table = {
   "discover.search.sort": "Order",
   "discover.search.options": "Search options",
   "discover.noFolder.title": "Choose a folder for models before you download.",
-  "discover.noFolder.body": "Spork downloads into the main folder. Set it under Model folders on the Models page.",
+  "discover.noFolder.body": "Spork downloads into the main folder. Set it under Model folders on the On this machine tab.",
   "discover.download.noFolder": "Choose a main folder for models first.",
-  "discover.noEngine": "These models need an engine to run. Install Basalt on the Engines page.",
+  "discover.noEngine": "These models need an engine to run. Install Basalt on the Engines tab.",
   "discover.search.privacy":
     "Spork sends the search text and the filters to the Hugging Face Hub when you press Search, and nothing else.",
   "discover.search.error": "The search did not work.",
@@ -1663,7 +1664,7 @@ export const table = {
   "models.download.actions": "More actions for {name}",
   "models.download.progress": "Download of {name}",
 
-  // The catalog on the Discover page.
+  // The catalog on the Discover tab.
   "catalog.title": "Verified models",
   "catalog.intro":
     "Models that Spork knows to run, with the engine each one was checked with and the speeds that were measured. Each claim names its source.",
@@ -1874,10 +1875,10 @@ export const table = {
   "notify.downloadFinished.title": "Download finished: {repo}",
   "notify.downloadFinished.body": "The model is in the library now.",
   "notify.downloadFailed.title": "Download failed: {repo}",
-  "notify.downloadFailed.body": "The Discover page has the reason. Retry goes on from where it stopped.",
+  "notify.downloadFailed.body": "The Discover tab of the Models page has the reason. Retry goes on from where it stopped.",
   "notify.list.failed": "Spork could not change the notifications. Try again.",
 
-  // The releases of an engine and its installs, on the Engines page.
+  // The releases of an engine and its installs, on the Engines tab.
   "engines.copy.remove.bodyManaged":
     "Spork installed this copy, version {version}, so it also deletes its folder {folder} from the disk. The other copies stay.",
   "engines.release.title": "Releases",
@@ -2010,17 +2011,17 @@ export const table = {
   "notify.engineUpdated.body.running": "The model that runs now uses {previous_version} until it is loaded again.",
   "notify.engineUpdateFailed.title": "{engine_name} {version} was not installed",
   "notify.engineUpdateFailed.body":
-    "The install stopped at the step {step} with the code {code}. {engine_name} keeps the version it had. The Engines page has the details.",
-  "notify.engineUpdateFailed.body.message": "{message} {engine_name} keeps the version it had. The Engines page has the details.",
+    "The install stopped at the step {step} with the code {code}. {engine_name} keeps the version it had. The Engines tab of the Models page has the details.",
+  "notify.engineUpdateFailed.body.message": "{message} {engine_name} keeps the version it had. The Engines tab of the Models page has the details.",
   "notify.engineUpdateFailed.body.default":
-    "{engine_name} {version} is installed, but Spork could not make it the default. Make it the default on the Engines page.",
+    "{engine_name} {version} is installed, but Spork could not make it the default. Make it the default on the Engines tab of the Models page.",
   "notify.engineInstall.start": "Update {engine_name} to {version}",
   "notify.engineInstall.retry": "Try again",
   "notify.engineInstall.running": "Updating {engine_name} to {version}: {step}",
   "notify.engineInstall.progress": "Progress of the update",
   "notify.engineInstall.localOnly":
-    "Only a workbench on the machine that runs Spork can install an engine. View opens the Engines page.",
-  "notify.engineInstall.failed": "The update did not start. The Engines page has the reason.",
+    "Only a workbench on the machine that runs Spork can install an engine. View opens the Engines tab of the Models page.",
+  "notify.engineInstall.failed": "The update did not start. The Engines tab of the Models page has the reason.",
   // The notice of a newer release of Spork. Literal only.
   "notify.sporkUpdate.title": "Spork {version} is available",
   "notify.sporkUpdate.body":
@@ -2085,7 +2086,7 @@ export const table = {
   "instance.answering.one": "Answering 1 request",
   "instance.answering.other": "Answering {count} requests",
 
-  // The repository that an engine follows, on the Engines page. These are
+  // The repository that an engine follows, on the Engines tab. These are
   // settings, safety texts and confirmations: every string is literal.
   "engines.repo.title": "Repository",
   "engines.repo.reading": "Reading the repository",
@@ -2167,11 +2168,11 @@ export const table = {
   "engines.release.checksum.publisher":
     "The checksum comes from the publisher's manifest in the same release. It proves the download is complete. It does not prove who published it.",
   "notify.engineInstall.unverified":
-    "Spork cannot verify this release, so it does not install it from here. View opens the Engines page, which asks before an install.",
+    "Spork cannot verify this release, so it does not install it from here. View opens the Engines tab of the Models page, which asks before an install.",
   "notify.engineInstall.confirm":
-    "This install needs your confirmation. View opens the Engines page, which shows what it does and asks before it starts.",
+    "This install needs your confirmation. View opens the Engines tab of the Models page, which shows what it does and asks before it starts.",
   "notify.engineInstall.unknown":
-    "Spork cannot tell here whether this release is verified. View opens the Engines page, which shows the release and asks before an install.",
+    "Spork cannot tell here whether this release is verified. View opens the Engines tab of the Models page, which shows the release and asks before an install.",
 } as const satisfies Record<string, Entry>;
 
 /** A key of the string table. */
