@@ -32,7 +32,8 @@ import { Table, TBody, TD, TH, THead, TR } from "../../ui/Table";
 import { TextField } from "../../ui/TextField";
 import { PageActions } from "../../shell/Page";
 import { useVitals } from "../../vitals/vitalsData";
-import { DOWNLOADS_FEATURE, useHubDownloads } from "../discover/downloadData";
+import { CancelDownload } from "../discover/CancelDownload";
+import { DOWNLOADS_FEATURE, useDownloadAction, useHubDownloads } from "../discover/downloadData";
 import { useEngines } from "../engines/engineData";
 import { FIT_DEBOUNCE_MS, labelsOf, optionsKeyOf, useDebounced, useEngineChecks, useFitList, useModelFit } from "../serve/fit";
 import { canLoad, isActive, isNotAvailable, useFleet, useModelSettings, useModels, useUnloadInstance, withoutDrafts } from "../serve/fleet";
@@ -122,6 +123,11 @@ function focusRow(id: string): void {
   row?.querySelector<HTMLButtonElement>(":scope > td:last-child button")?.focus();
 }
 
+/** The menu button of a download row, or null when the row is not on the page. */
+function downloadMenuOf(id: string): HTMLButtonElement | null {
+  return document.querySelector<HTMLButtonElement>(`tr[data-download="${id}"] button[aria-haspopup="menu"]`);
+}
+
 /** Reports whether a download matches the search: its repo or its choice, without regard to case. */
 function matchesJob(job: HubDownload, search: string): boolean {
   const text = `${job.repo} ${job.label}`.toLowerCase();
@@ -196,6 +202,28 @@ export function Models() {
   const downloadsOn = meta.data?.features.includes(DOWNLOADS_FEATURE) ?? false;
   const hub = useHubDownloads(downloadsOn);
   const jobs = useMemo(() => activeDownloads(hub.data?.downloads ?? []), [hub.data]);
+  // The cancel of a download: the question is outside the table. A kept download gives the focus back to its menu.
+  // A cancelled download leaves the list, and the focus then goes to the search field.
+  const cancelAction = useDownloadAction();
+  const [cancelling, setCancelling] = useState<HubDownload | null>(null);
+  const keptRow = useRef<string | null>(null);
+  const leaving = useRef<string | null>(null);
+  useEffect(() => {
+    if (cancelling !== null || keptRow.current === null) {
+      return;
+    }
+    const id = keptRow.current;
+    keptRow.current = null;
+    downloadMenuOf(id)?.focus();
+  }, [cancelling]);
+  useEffect(() => {
+    const id = leaving.current;
+    if (id === null || hub.data === undefined || jobs.some((job) => job.id === id)) {
+      return;
+    }
+    leaving.current = null;
+    document.getElementById("models-search")?.focus();
+  }, [hub.data, jobs]);
   // A model in the folder of a download that shows as a row is left out: the row is the one place for it.
   const rowModels = useMemo(() => withoutDownloading(all, jobs), [all, jobs]);
   // The favorites are read against the models of the library: an ID that no longer exists is dropped on the next write.
@@ -517,6 +545,32 @@ export function Models() {
     openModel !== undefined &&
     shownView(shownPanel.view, failedOf(openModel)) === "settings";
 
+  // The empty library: no model and no download. Its actions are the way to a first model.
+  const emptyLibrary = (
+    <EmptyState
+      title={t("models.empty")}
+      action={
+        noMainFolder ? (
+          <div className={styles.actions}>
+            <Button variant="primary" onClick={chooseFolder}>
+              {t("action.chooseModelsFolder")}
+            </Button>
+            <Link href="/discover">{t("action.findModel")}</Link>
+          </div>
+        ) : (
+          <div className={styles.actions}>
+            <Link href="/discover">{t("action.findModel")}</Link>
+            <Button size="small" onClick={() => setFoldersOpen(true)}>
+              {t("action.addFolder")}
+            </Button>
+          </div>
+        )
+      }
+    >
+      {noMainFolder ? t("models.empty.noFolder") : t("models.emptyHint")}
+    </EmptyState>
+  );
+
   let body: ReactNode;
   if (off) {
     body = (
@@ -545,29 +599,13 @@ export function Models() {
       </Notice>
     );
   } else if (all.length === 0 && jobs.length === 0) {
-    body = (
-      <EmptyState
-        title={t("models.empty")}
-        action={
-          noMainFolder ? (
-            <div className={styles.actions}>
-              <Button variant="primary" onClick={chooseFolder}>
-                {t("action.chooseModelsFolder")}
-              </Button>
-              <Link href="/discover">{t("action.findModel")}</Link>
-            </div>
-          ) : (
-            <div className={styles.actions}>
-              <Link href="/discover">{t("action.findModel")}</Link>
-              <Button size="small" onClick={() => setFoldersOpen(true)}>
-                {t("action.addFolder")}
-              </Button>
-            </div>
-          )
-        }
-      >
-        {noMainFolder ? t("models.empty.noFolder") : t("models.emptyHint")}
-      </EmptyState>
+    // After a download ends, the list is read again. The empty state waits for that answer.
+    body = models.isFetching ? (
+      <p className={styles.quiet}>
+        <Spinner size={16} /> {t("models.reading")}
+      </p>
+    ) : (
+      emptyLibrary
     );
   } else {
     // A start that the daemon refused left no instance, so this notice is the one place with its reason.
@@ -584,6 +622,7 @@ export function Models() {
       ) : null;
     body = (
       <>
+        {all.length === 0 ? emptyLibrary : null}
         <div className={styles.filters}>
           <TextField
             id="models-search"
@@ -600,7 +639,7 @@ export function Models() {
         </div>
         {searching ? (
           <p className={styles.quiet} aria-live="polite">
-            {t("models.count", { shown: formatAmount(listed.length), total: formatAmount(all.length) })}
+            {t("models.count", { shown: formatAmount(listed.length + shownJobs.length), total: formatAmount(rowModels.length + jobs.length) })}
           </p>
         ) : null}
         {anyActive ? <p className={styles.quiet}>{t("models.load.one")}</p> : null}
@@ -619,6 +658,11 @@ export function Models() {
           />
         ) : null}
         {failedNotice}
+        {cancelAction.isError ? (
+          <Notice kind="failure" live title={t("downloads.actionFailed")} onDismiss={() => cancelAction.reset()}>
+            {messageOf(t, cancelAction.error)}
+          </Notice>
+        ) : null}
         {unload.isError && !isGone(unload.error) ? (
           <Notice kind="failure" live title={t("serve.unloadFailed.title")} onDismiss={() => unload.reset()}>
             {messageOf(t, unload.error)}
@@ -658,6 +702,7 @@ export function Models() {
             favorites={favorites.ids}
             onFavorite={favorites.toggle}
             downloads={shownJobs}
+            onCancelDownload={setCancelling}
           />
         )}
         {openModel !== undefined && shownPanel !== null ? (
@@ -693,7 +738,7 @@ export function Models() {
   return (
     <div className={styles.models}>
       {/* Plain, not primary: a Load or an Unload of a row is the action of the page. The header does not compete with it. */}
-      {all.length > 0 ? (
+      {all.length > 0 || jobs.length > 0 ? (
         <PageActions>
           <Button onClick={() => navigate("/discover")}>{t("action.addModel")}</Button>
         </PageActions>
@@ -735,6 +780,20 @@ export function Models() {
           onDelete={(token) => onDelete(deleting, token)}
           onReset={() => remove.reset()}
           onClose={() => setDeleting(null)}
+        />
+      ) : null}
+      {cancelling !== null ? (
+        <CancelDownload
+          job={cancelling}
+          onClose={() => {
+            keptRow.current = cancelling.id;
+            setCancelling(null);
+          }}
+          onCancel={(job, removeFiles) => {
+            cancelAction.mutate({ id: job.id, action: "cancel", removeFiles });
+            leaving.current = job.id;
+            setCancelling(null);
+          }}
         />
       ) : null}
       {asking !== null ? (

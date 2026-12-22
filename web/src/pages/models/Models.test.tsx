@@ -10,6 +10,7 @@ import { ModelKindDraft, ModelKindOther, TopicPrepJob, type Model, type PrepJob 
 import { PrefsProvider } from "../../app/prefs";
 import { signedInApi, testApi, type TestApi } from "../../test/api";
 import { FakeDaemon, fakeDownload, fakeEngine, fakeInstance, fakeModel, fakeVitals } from "../../test/fakeDaemon";
+import type { HubDownload } from "../../api/types.gen";
 import { FIT_DEBOUNCE_MS } from "../serve/fit";
 import { settleUntil } from "../../test/sessionEnv";
 import { Page } from "../../shell/Page";
@@ -44,7 +45,7 @@ function holding(daemon: FakeDaemon, match: (input: string, init: RequestInit) =
 /** Renders the page. With the header, the page sits in its Page, so its PageActions show. */
 async function renderModels(daemon = new FakeDaemon(), fetch?: FetchOf, withHeader = false) {
   current = fetch === undefined ? await signedInApi(daemon) : await signedInWith(daemon, fetch);
-  const { hook } = memoryLocation({ path: "/models" });
+  const { hook, history } = memoryLocation({ path: "/models", record: true });
   const page = withHeader ? (
     <Page title="Models" strapline="Test">
       <Models />
@@ -52,13 +53,14 @@ async function renderModels(daemon = new FakeDaemon(), fetch?: FetchOf, withHead
   ) : (
     <Models />
   );
-  return render(
+  const rendered = render(
     <Router hook={hook}>
       <PrefsProvider>
         <ApiProvider api={current.api}>{page}</ApiProvider>
       </PrefsProvider>
     </Router>,
   );
+  return { ...rendered, history };
 }
 
 /** Starts and signs in an API whose requests go through the given fetch. */
@@ -1401,5 +1403,91 @@ describe("favorites, download rows, the disk line and Add a model", () => {
     await renderModels(daemon, undefined, true);
     expect(await screen.findByText("No model is on this machine yet.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Add a model" })).not.toBeInTheDocument();
+  });
+});
+
+describe("the cancel question, the empty library with a download, the count and the finished download", () => {
+  const HERON = "mapleworks/heron-7b-gguf, Q4_K_M";
+  const HERON_FOLDER = "/models/main/mapleworks--heron-7b-gguf--Q4_K_M";
+
+  function withDownloads(daemon: FakeDaemon, jobs: HubDownload[]): FakeDaemon {
+    daemon.meta = { ...daemon.meta, features: [...daemon.meta.features, "hub", "downloads"] };
+    daemon.hubDownloads = jobs;
+    return daemon;
+  }
+
+  test("the cancel question is outside the table; keep gives the focus to the row menu; a cancel moves it to the search", async () => {
+    const daemon = withDownloads(libraryDaemon(), [fakeDownload({ id: "d-00000001", state: "paused" })]);
+    await renderModels(daemon);
+    const user = userEvent.setup();
+    const menu = await screen.findByRole("button", { name: "More actions for " + HERON });
+    await user.click(menu);
+    await user.click(await screen.findByRole("menuitem", { name: "Cancel download" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Cancel this download?" });
+    expect(dialog.closest("table")).toBeNull();
+    await user.click(within(dialog).getByRole("button", { name: "Keep the download" }));
+    await waitFor(() => expect(menu).toHaveFocus());
+
+    await user.click(menu);
+    await user.click(await screen.findByRole("menuitem", { name: "Cancel download" }));
+    const again = await screen.findByRole("alertdialog", { name: "Cancel this download?" });
+    await user.click(within(again).getByRole("button", { name: "Cancel download" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "More actions for " + HERON })).not.toBeInTheDocument());
+    await waitFor(() => expect(document.getElementById("models-search")).toHaveFocus());
+    expect(daemon.downloadRequests.find((request) => request.route.endsWith("/cancel"))?.body).toEqual({ remove_files: false });
+  });
+
+  test("an empty library with a paused download keeps Add a model, and it leads to Discover", async () => {
+    const daemon = withDownloads(new FakeDaemon(), [fakeDownload({ id: "d-00000001", state: "paused", folder: HERON_FOLDER })]);
+    daemon.models = [];
+    const { history } = await renderModels(daemon, undefined, true);
+    expect(await screen.findByRole("button", { name: "More actions for " + HERON })).toBeInTheDocument();
+    expect(screen.getByText("No model is on this machine yet.")).toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Add a model" }));
+    expect(history.at(-1)).toBe("/discover");
+  });
+
+  test("a search that matches only a download counts that row on screen", async () => {
+    const daemon = withDownloads(libraryDaemon(), [fakeDownload({ id: "d-00000001", state: "running", folder: HERON_FOLDER })]);
+    await renderModels(daemon);
+    const user = userEvent.setup();
+    await user.type(await screen.findByRole("searchbox", { name: "Search models" }), "heron");
+    expect(await screen.findByText("Showing 1 of 4")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "More actions for " + HERON })).toBeInTheDocument();
+  });
+
+  test("a press that removes the first favorite moves its row down, and the focus stays on its star", async () => {
+    // Two favorites: Plover, then Tern. Tern's press removes it, and its row moves to the end, after the other models.
+    window.localStorage.setItem("spork.favorites", JSON.stringify([plover.id, tern.id]));
+    const user = userEvent.setup();
+    await renderModels(libraryDaemon());
+    const star = await screen.findByRole("button", { name: "Favorite: Tern 9B" });
+    await user.click(star);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Favorite: Tern 9B" })).toHaveAttribute("aria-pressed", "false"));
+    const table = screen.getByRole("table", { name: LIST });
+    expect(within(table).getAllByRole("rowheader").at(-1)).toHaveTextContent("Tern 9B");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Favorite: Tern 9B" })).toHaveFocus());
+  });
+
+  test("while the list is read again after a download ends, an empty library shows the reading line, not its empty state", async () => {
+    const daemon = withDownloads(new FakeDaemon(), [fakeDownload({ id: "d-00000001", state: "running", folder: HERON_FOLDER })]);
+    daemon.models = [];
+    let hold = false;
+    const { fetch, release } = holding(daemon, (input) => hold && input.split("?")[0]?.endsWith("/api/v1/models") === true);
+    await renderModels(daemon, fetch);
+    expect(await screen.findByRole("button", { name: "More actions for " + HERON })).toBeInTheDocument();
+    // The download ends: the model appears, and the list of models is held until the answer.
+    hold = true;
+    daemon.hubDownloads = [];
+    daemon.models = [tern];
+    act(() => {
+      daemon.publish("hub.download.finished", { id: "d-00000001" });
+    });
+    await waitFor(() => expect(screen.queryByRole("button", { name: "More actions for " + HERON })).not.toBeInTheDocument());
+    expect(screen.queryByText("No model is on this machine yet.")).not.toBeInTheDocument();
+    expect(screen.getByText("Reading the list of models")).toBeInTheDocument();
+    release();
+    expect(await screen.findByRole("button", { name: "Load Tern 9B" })).toBeInTheDocument();
   });
 });

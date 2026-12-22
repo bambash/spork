@@ -1,6 +1,6 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 
@@ -22,7 +22,7 @@ afterEach(() => {
 const GB = 2 ** 30;
 const MB = 2 ** 20;
 
-/** Renders one download row, signed in to a fake daemon. Invented values. */
+/** Renders one download row, signed in to a fake daemon. Its cancel callback is a mock. Invented values. */
 async function renderRow(overrides: Parameters<typeof fakeDownload>[0] = {}) {
   const job = fakeDownload({ id: "d-00000001", ...overrides });
   const daemon = new FakeDaemon();
@@ -33,20 +33,21 @@ async function renderRow(overrides: Parameters<typeof fakeDownload>[0] = {}) {
   current.api.start();
   await settleUntil(() => current?.api.session.getState().kind === "signedIn" && current.api.stream.status() === "open");
   const { hook } = memoryLocation({ path: "/models" });
+  const onCancel = vi.fn();
   render(
     <Router hook={hook}>
       <PrefsProvider>
         <ApiProvider api={current.api}>
           <table>
             <tbody>
-              <DownloadRow job={job} />
+              <DownloadRow job={job} onCancel={onCancel} />
             </tbody>
           </table>
         </ApiProvider>
       </PrefsProvider>
     </Router>,
   );
-  return daemon;
+  return { daemon, onCancel, job };
 }
 
 const ROW_NAME = "mapleworks/heron-7b-gguf, Q4_K_M";
@@ -85,26 +86,12 @@ describe("a download row", () => {
     expect(within(row).queryByRole("progressbar")).not.toBeInTheDocument();
   });
 
-  test("Cancel is in the menu of the row and asks first, with the choice to remove the files", async () => {
-    const daemon = await renderRow({ state: "paused" });
+  test("Cancel download in the menu asks the page, with the download, and draws no question here", async () => {
+    const { onCancel, job } = await renderRow({ state: "paused" });
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "More actions for " + ROW_NAME }));
     await user.click(await screen.findByRole("menuitem", { name: "Cancel download" }));
-    const dialog = await screen.findByRole("alertdialog", { name: "Cancel this download?" });
-    await user.click(within(dialog).getByRole("checkbox", { name: "Remove the downloaded files" }));
-    await user.click(within(dialog).getByRole("button", { name: "Cancel download" }));
-    await waitFor(() =>
-      expect(daemon.downloadRequests.find((request) => request.route.endsWith("/cancel"))?.body).toEqual({ remove_files: true }),
-    );
-  });
-
-  test("Keep the download sends nothing", async () => {
-    const daemon = await renderRow({ state: "running" });
-    const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "More actions for " + ROW_NAME }));
-    await user.click(await screen.findByRole("menuitem", { name: "Cancel download" }));
-    const dialog = await screen.findByRole("alertdialog", { name: "Cancel this download?" });
-    await user.click(within(dialog).getByRole("button", { name: "Keep the download" }));
-    expect(daemon.downloadRequests.some((request) => request.route.endsWith("/cancel"))).toBe(false);
+    expect(onCancel).toHaveBeenCalledWith(job);
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
 });

@@ -45,6 +45,7 @@ function setup(overrides: Partial<ModelTableProps> = {}) {
     favorites: new Set(),
     onFavorite: vi.fn(),
     downloads: [],
+    onCancelDownload: vi.fn(),
     ...overrides,
   };
   render(

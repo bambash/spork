@@ -13,7 +13,7 @@ export interface CancelDownloadProps {
   readonly job: HubDownload | null;
   /** Closes the question without a change. */
   readonly onClose: () => void;
-  /** Cancels the download. removeFiles says whether its files go too. */
+  /** Cancels the download. removeFiles says whether its files go too. The caller closes the question. */
   readonly onCancel: (job: HubDownload, removeFiles: boolean) => void;
 }
 
@@ -51,7 +51,6 @@ export function CancelDownload({ job, onClose, onCancel }: CancelDownloadProps) 
               if (job !== null) {
                 onCancel(job, removeFiles);
               }
-              onClose();
             }}
           >
             {t("action.cancelDownload")}

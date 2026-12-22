@@ -2,7 +2,7 @@
 // no path and no text of a person. It lives in local storage, so it stays on
 // this browser and this address.
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 /** The key of the list in local storage. */
 export const FAVORITES_KEY = "spork.favorites";
@@ -46,12 +46,22 @@ function writeFavorites(ids: readonly string[]): void {
   }
 }
 
-/** The favorites of this browser: the set of IDs, and a toggle. A storage event from another tab is followed. */
+/**
+ * The favorites of this browser: the set of IDs, and a toggle. The list lives in memory
+ * and is written after each change, so a storage that refuses a write still keeps the
+ * change for this page. A storage event from another tab replaces the list.
+ */
 export function useFavorites(known?: readonly string[]): {
   readonly ids: ReadonlySet<string>;
   readonly toggle: (id: string) => void;
 } {
-  const [list, setList] = useState<string[]>(readFavorites);
+  const [list, setListState] = useState<string[]>(readFavorites);
+  // The newest list, read by toggle. A second press in the same moment must see the first one.
+  const current = useRef(list);
+  const setList = useCallback((next: string[]): void => {
+    current.current = next;
+    setListState(next);
+  }, []);
 
   useEffect(() => {
     const onStorage = (event: StorageEvent): void => {
@@ -61,15 +71,15 @@ export function useFavorites(known?: readonly string[]): {
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
-  }, []);
+  }, [setList]);
 
   const toggle = useCallback(
     (id: string): void => {
-      const next = toggledFavorites(readFavorites(), id, known);
+      const next = toggledFavorites(current.current, id, known);
       writeFavorites(next);
       setList(next);
     },
-    [known],
+    [known, setList],
   );
 
   const ids = useMemo(() => new Set(list), [list]);

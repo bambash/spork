@@ -1,7 +1,4 @@
-import { useState } from "react";
-
 import { HubDownloadFailed, type HubDownload } from "../../api/types.gen";
-import { CancelDownload } from "../discover/CancelDownload";
 import { actionKey, actionNamedKey, actionsOf, nameOf, progressText, stateKey, stateTone, useDownloadAction } from "../discover/downloadData";
 import { useT } from "../../strings";
 import { Button } from "../../ui/Button";
@@ -18,24 +15,25 @@ import styles from "./ModelTable.module.css";
 export interface DownloadRowProps {
   /** The download that the row shows. It is queued, running, paused or failed. */
   readonly job: HubDownload;
+  /** Asks to cancel the download. The page asks the person first, outside the table. */
+  readonly onCancel: (job: HubDownload) => void;
 }
 
 /**
  * A download as a row of the table of models. Its main button is the action of
- * its state: Pause, Resume or Retry. Cancel is in its menu, and asks first. A
- * download row has no Load: the model is not on the disk yet.
+ * its state: Pause, Resume or Retry. Cancel is in its menu, and the page asks
+ * first. A download row has no Load: the model is not on the disk yet.
  */
-export function DownloadRow({ job }: DownloadRowProps) {
+export function DownloadRow({ job, onCancel }: DownloadRowProps) {
   const t = useT();
   const action = useDownloadAction();
-  const [cancelling, setCancelling] = useState<HubDownload | null>(null);
   const name = nameOf(t, job);
   const actions = actionsOf(job.state);
   const main = actions.find((item) => item !== "cancel") ?? null;
   const busy = action.isPending && action.variables?.id === job.id;
   const fraction = job.total_bytes > 0 ? job.done_bytes / job.total_bytes : null;
   const items: MenuItem[] = actions.includes("cancel")
-    ? [{ id: "cancel", label: t("action.cancelDownload"), onSelect: () => setCancelling(job) }]
+    ? [{ id: "cancel", label: t("action.cancelDownload"), onSelect: () => onCancel(job) }]
     : [];
 
   return (
@@ -76,11 +74,6 @@ export function DownloadRow({ job }: DownloadRowProps) {
           )}
           {items.length > 0 ? <Menu label={t("models.download.actions", { name })} items={items} /> : null}
         </div>
-        <CancelDownload
-          job={cancelling}
-          onClose={() => setCancelling(null)}
-          onCancel={(target, removeFiles) => action.mutate({ id: target.id, action: "cancel", removeFiles })}
-        />
       </TD>
     </TR>
   );

@@ -132,7 +132,10 @@ export function Downloads() {
       <CancelDownload
         job={cancelling}
         onClose={() => setCancelling(null)}
-        onCancel={(job, removeFiles) => action.mutate({ id: job.id, action: "cancel", removeFiles })}
+        onCancel={(job, removeFiles) => {
+          action.mutate({ id: job.id, action: "cancel", removeFiles });
+          setCancelling(null);
+        }}
       />
     </Section>
   );

@@ -51,6 +51,8 @@ export interface ModelTableProps {
   readonly onFavorite: (id: string) => void;
   /** The downloads that show as rows, after the models. */
   readonly downloads: readonly HubDownload[];
+  /** Asks to cancel a download. The page asks the person first, outside the table. */
+  readonly onCancelDownload: (job: HubDownload) => void;
 }
 
 // The button of a load is primary, unless the model will not fit. While a model is loaded, the Load of the
@@ -307,6 +309,7 @@ export function ModelTable({
   favorites,
   onFavorite,
   downloads,
+  onCancelDownload,
 }: ModelTableProps) {
   const t = useT();
   // A star that the person pressed keeps the focus. The row moves with its favorite, so the focus
@@ -359,7 +362,7 @@ export function ModelTable({
           />
         ))}
         {downloads.map((job) => (
-          <DownloadRow key={job.id} job={job} />
+          <DownloadRow key={job.id} job={job} onCancel={onCancelDownload} />
         ))}
       </TBody>
     </Table>

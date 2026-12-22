@@ -55,6 +55,32 @@ describe("the favorites of this browser", () => {
     expect(result.current.ids.has("gguf-tern-9b-0a1b2c3d")).toBe(true);
   });
 
+  test("with a storage that reads and writes throw, a second press takes the star off, and two stars stay on", () => {
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    const { result } = renderHook(() => useFavorites());
+    act(() => result.current.toggle("gguf-tern-9b-0a1b2c3d"));
+    act(() => result.current.toggle("gguf-tern-9b-0a1b2c3d"));
+    expect(result.current.ids.size).toBe(0);
+    act(() => result.current.toggle("gguf-tern-9b-0a1b2c3d"));
+    act(() => result.current.toggle("basalt-plover-3b-1a2b3c4d"));
+    expect([...result.current.ids].sort()).toEqual(["basalt-plover-3b-1a2b3c4d", "gguf-tern-9b-0a1b2c3d"]);
+  });
+
+  test("with a write that throws only (a full quota), two marks both stay on", () => {
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("full");
+    });
+    const { result } = renderHook(() => useFavorites());
+    act(() => result.current.toggle("gguf-tern-9b-0a1b2c3d"));
+    act(() => result.current.toggle("basalt-plover-3b-1a2b3c4d"));
+    expect([...result.current.ids].sort()).toEqual(["basalt-plover-3b-1a2b3c4d", "gguf-tern-9b-0a1b2c3d"]);
+  });
+
   test("an ID of a model that no longer exists is dropped at the next write", () => {
     window.localStorage.setItem(FAVORITES_KEY, JSON.stringify(["gone-0a1b", "gguf-tern-9b-0a1b2c3d"]));
     const known = ["gguf-tern-9b-0a1b2c3d", "basalt-plover-3b-1a2b3c4d"];
