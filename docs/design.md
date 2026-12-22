@@ -218,12 +218,11 @@ The daemon tries a read of the state file of the fleet again for about one secon
 another program holds the file. If it still cannot read the file, it does not treat the
 fleet as empty, and it does not start (`state_unreadable`).
 
-In this pull request, the prep state and the engine records never write over a file that they
-could not read. They use `store.File`, which refuses a save until a read succeeds, and it tries
-the read again at the next use. While either file is not read, a change of it answers 503
-`state_unreadable`. A probe of an engine copy stays in memory until the records can be read.
-A damaged file is moved aside as `<stem>.unreadable-<UTC time><ext>`. The other stores follow in
-later pull requests.
+The prep state and the engine records never write over a file that they could not read. They use
+`store.File`, which refuses a save until a read succeeds, and it tries the read again at the next
+use. While either file is not read, a change of it answers 503 `state_unreadable`. A probe of an
+engine copy stays in memory until the records can be read. A damaged file is moved aside as
+`<stem>.unreadable-<UTC time><ext>`. Other stores do not follow this rule yet.
 
 A state file of the fleet that was read and is damaged is moved aside
 as `state\fleet.unreadable-<UTC time>.json`, and the instance folders stay until a start
