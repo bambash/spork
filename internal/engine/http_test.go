@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -244,5 +245,68 @@ func TestNewClientUsesNoProxy(t *testing.T) {
 	}
 	if transport.Proxy != nil {
 		t.Error("the client reads a proxy from the environment")
+	}
+}
+
+func TestPostSendsTheBodyAndTheKey(t *testing.T) {
+	type seen struct{ auth, contentType, method, path, body string }
+	requests := make(chan seen, 2)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, _ := io.ReadAll(r.Body)
+		requests <- seen{r.Header.Get("Authorization"), r.Header.Get("Content-Type"), r.Method, r.URL.Path, string(data)}
+		_, _ = w.Write([]byte(`{"prompt":"x"}`))
+	}))
+	defer srv.Close()
+
+	ep := Endpoint{BaseURL: srv.URL, Key: NewSecret(testKey)}
+	status, body, err := Post(context.Background(), srv.Client(), ep, "/apply-template", []byte(`{"a":1}`), 1024)
+	if err != nil || status != http.StatusOK || string(body) != `{"prompt":"x"}` {
+		t.Fatalf("answer = %d %q, error = %v", status, body, err)
+	}
+	got := <-requests
+	if got.auth != "Bearer "+testKey {
+		t.Error("the request did not carry the key as a bearer token")
+	}
+	if got.contentType != "application/json" || got.method != http.MethodPost || got.path != "/apply-template" || got.body != `{"a":1}` {
+		t.Errorf("request = %s %s %q with %q", got.method, got.path, got.body, got.contentType)
+	}
+
+	ep.Key = Secret{}
+	if _, _, err := Post(context.Background(), srv.Client(), ep, "/apply-template", []byte(`{}`), 1024); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-requests; got.auth != "" {
+		t.Error("an endpoint with no key must send no credentials")
+	}
+}
+
+func TestPostRefusesWhatGetRefuses(t *testing.T) {
+	for _, base := range []string{"http://192.0.2.7:49152", "http://localhost:49152", "://bad"} {
+		ep := Endpoint{BaseURL: base, Key: NewSecret(testKey)}
+		if _, _, err := Post(context.Background(), noCalls{t}, ep, "/apply-template", []byte(`{}`), 1024); err == nil {
+			t.Errorf("Post sent the key to %q", base)
+		}
+	}
+	ep := Endpoint{BaseURL: "http://127.0.0.1:49152", Key: NewSecret(Mask)}
+	if _, _, err := Post(context.Background(), noCalls{t}, ep, "/apply-template", []byte(`{}`), 1024); err == nil || !strings.Contains(err.Error(), "masked") {
+		t.Errorf("a masked key: error = %v, want an error that names the masked key", err)
+	}
+}
+
+func TestPostLimitsTheAnswerAndSaysWhenNoOneAnswers(t *testing.T) {
+	long := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(strings.Repeat("x", 100)))
+	}))
+	defer long.Close()
+	ep := Endpoint{BaseURL: long.URL}
+	if _, body, err := Post(context.Background(), long.Client(), ep, "/apply-template", []byte(`{}`), 100); err != nil || len(body) != 100 {
+		t.Errorf("an answer at the limit: %d bytes, %v", len(body), err)
+	}
+	if _, body, err := Post(context.Background(), long.Client(), ep, "/apply-template", []byte(`{}`), 99); err == nil || body != nil {
+		t.Errorf("an answer over the limit must be an error, got %d bytes", len(body))
+	}
+	_, _, err := Post(context.Background(), refusing(), nobodyListens(), "/apply-template", []byte(`{}`), 1024)
+	if !errors.Is(err, ErrNoAnswer) {
+		t.Errorf("no listener: error = %v, want ErrNoAnswer", err)
 	}
 }

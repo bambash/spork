@@ -34,7 +34,9 @@ type health struct {
 
 // Ready asks a running server how far its load is, with GET /health. The
 // route needs no key, and Ready sends none: when another program holds the
-// port, it must not get the key of the engine.
+// port, it must not get the key of the engine. The key goes only to the
+// template check of a loaded model, and only after the body of the health
+// answer says that the service is Basalt.
 //
 // The server answers 200 before the load starts, so the status code alone
 // says nothing. Ready is "loaded" with "loading" off. With the health rule of
@@ -43,6 +45,7 @@ type health struct {
 // Something that answers and is not Basalt is an error: another program holds
 // the port.
 func (a *Adapter) Ready(ctx context.Context, ep engine.Endpoint) (engine.Readiness, error) {
+	keyed := ep
 	ep.Key = engine.Secret{}
 	_, body, err := engine.Get(ctx, a.http, ep, "/health", maxHealthBytes)
 	switch {
@@ -68,6 +71,8 @@ func (a *Adapter) Ready(ctx context.Context, ep engine.Endpoint) (engine.Readine
 		if h.MaxContext != nil && *h.MaxContext > 0 {
 			out.ContextLength = *h.MaxContext
 		}
+		// The check cannot change the state: it answers false on every failure.
+		out.ThinkingOff = engine.TakesThinkingOff(ctx, a.http, keyed)
 		return out, nil
 	case loading:
 		progress, err := h.progress()

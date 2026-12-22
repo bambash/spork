@@ -863,6 +863,11 @@ export interface ChatRequest {
    * model chooses it.
    */
   max_tokens?: number /* int */;
+  /**
+   * ReasoningEffort is ReasoningLevelNone to turn thinking off. It is left
+   * out when the model decides, and for an instance without ThinkingSwitch.
+   */
+  reasoning_effort?: string;
 }
 /**
  * ChatDelta is the new part of the reply in one ChatChunk.
@@ -1059,6 +1064,11 @@ export interface ConversationSettings {
    * MaxTokens is the longest reply in tokens, from 1 to MaxOutputMost, or null.
    */
   max_tokens: number | null;
+  /**
+   * ThinkingOff asks the model to answer without thinking. False leaves the
+   * choice to the model.
+   */
+  thinking_off: boolean;
 }
 /**
  * ConversationSummary is a conversation without its messages. The list
@@ -3757,6 +3767,12 @@ export interface Instance {
    * reports, and the one of the model until the engine reports its own.
    */
   context_length: number /* int */;
+  /**
+   * ThinkingSwitch is true when the loaded model thinks and a chat request
+   * with the reasoning_effort "none" turns that off. It is false until the
+   * instance is ready, and when Spork does not know.
+   */
+  thinking_switch: boolean;
   /**
    * Failure says why the instance ended, when it did not end by a stop
    * that somebody asked for. It is always set in the state failed. In the

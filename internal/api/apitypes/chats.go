@@ -60,6 +60,9 @@ type ConversationSettings struct {
 	Temperature *float64 `json:"temperature" tstype:"number | null,required"`
 	// MaxTokens is the longest reply in tokens, from 1 to MaxOutputMost, or null.
 	MaxTokens *int `json:"max_tokens" tstype:"number | null,required"`
+	// ThinkingOff asks the model to answer without thinking. False leaves the
+	// choice to the model.
+	ThinkingOff bool `json:"thinking_off"`
 }
 
 // ConversationSummary is a conversation without its messages. The list

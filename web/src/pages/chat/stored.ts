@@ -128,21 +128,6 @@ export function messagesOf(exchanges: readonly Exchange[]): ConversationMessage[
   return messages;
 }
 
-/**
- * The model of a conversation: the name of the last reply that has one, or
- * an empty string. The daemon keeps one model for the whole conversation.
- * It skips a reply that is not stored, so the name always belongs to a stored reply.
- */
-export function modelOf(exchanges: readonly Exchange[]): string {
-  for (let index = exchanges.length - 1; index >= 0; index -= 1) {
-    const exchange = exchanges[index];
-    if (exchange !== undefined && storesReply(exchange) && exchange.modelName !== "") {
-      return exchange.modelName;
-    }
-  }
-  return "";
-}
-
 // A prompt without a reply, as the page shows an unanswered message.
 function unanswered(id: number, prompt: string): Exchange {
   return { id, prompt, modelName: "", thinking: "", text: "", outcome: { kind: "stopped" }, restored: true };
@@ -157,7 +142,6 @@ function unanswered(id: number, prompt: string): Exchange {
 export function exchangesOf(conversation: Conversation, firstId: number): Exchange[] {
   const exchanges: Exchange[] = [];
   let open: string | null = null;
-  let lastReply = -1;
   for (const message of conversation.messages) {
     if (message.role === ConversationRoleUser) {
       if (open !== null) {
@@ -166,7 +150,6 @@ export function exchangesOf(conversation: Conversation, firstId: number): Exchan
       open = message.content;
       continue;
     }
-    lastReply = exchanges.length;
     exchanges.push({
       id: firstId + exchanges.length,
       prompt: open ?? "",
@@ -181,7 +164,13 @@ export function exchangesOf(conversation: Conversation, firstId: number): Exchan
   if (open !== null) {
     exchanges.push(unanswered(firstId + exchanges.length, open));
   }
+  // The last reply names the model only when it is the last message. After it,
+  // the stored model can belong to a message that has no reply.
+  const last = conversation.messages[conversation.messages.length - 1];
+  if (last?.role !== ConversationRoleAssistant || conversation.model === "") {
+    return exchanges;
+  }
   return exchanges.map((exchange, index) =>
-    index === lastReply && conversation.model !== "" ? { ...exchange, modelName: conversation.model } : exchange,
+    index === exchanges.length - 1 ? { ...exchange, modelName: conversation.model } : exchange,
   );
 }

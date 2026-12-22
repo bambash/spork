@@ -72,7 +72,11 @@ function Group({ group, openId, onOpen, onRename, onDelete }: GroupProps) {
                 className={styles.entry}
                 aria-current={open ? "page" : undefined}
                 title={chat.title}
-                onClick={onOpen}
+                onClick={(event) => {
+                  // Some browsers do not focus a clicked link. The focus stays on the row in all of them.
+                  event.currentTarget.focus();
+                  onOpen();
+                }}
               >
                 {chat.title}
               </Link>

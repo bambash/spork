@@ -1,7 +1,7 @@
 // The chat page with the daemon's store of the conversations. A reload, a second
 // window, a stale save, the setting off, and the drawer of a narrow window.
 
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { Router } from "wouter";
@@ -235,6 +235,77 @@ describe("the chat page with the store", () => {
     expect(await screen.findByText("Soup?")).toBeInTheDocument();
     expect(within(list).getByRole("link", { name: "Soup recipe" })).toHaveAttribute("aria-current", "page");
     expect(within(list).getByRole("link", { name: "Bread" })).not.toHaveAttribute("aria-current");
+  });
+
+  test("a click on a row leaves the focus on the row, also when the browser does not focus a clicked link", async () => {
+    const { daemon, chats } = readyStore();
+    chats.add({ title: "Soup recipe", messages: [{ role: "user", content: "Soup?", thinking: "", ended: "" }] });
+    await renderAt(daemon, chats, "/chat");
+    const list = await screen.findByRole("navigation", { name: "Conversations" });
+    const row = within(list).getByRole("link", { name: "Soup recipe" });
+
+    // fireEvent.click moves no focus, as a browser that does not focus a clicked link.
+    fireEvent.click(row);
+
+    expect(await screen.findByText("Soup?")).toBeInTheDocument();
+    expect(row).toHaveFocus();
+    expect(screen.getByRole("textbox", { name: "Message" })).not.toHaveFocus();
+  });
+
+  test("a chosen model survives a reload when its only reply was stopped before its first word", async () => {
+    const { daemon, chats } = readyStore();
+    daemon.instances = [...daemon.instances, fakeInstance({ id: "i-two", state: "ready", progress: 1, served_name: "other-model", model_name: "Other Model" })];
+    // The reply opens and sends nothing, so Stop ends it before its first word.
+    daemon.chatHandler = () =>
+      new Response(new ReadableStream<Uint8Array>({ start() {} }), {
+        status: 200,
+        headers: { "Content-Type": "text/event-stream" },
+      });
+    const first = await renderAt(daemon, chats, "/chat");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Model: Demo Chat 1B" }));
+    await user.click(within(screen.getByRole("menu", { name: "Model" })).getByRole("menuitemradio", { name: "Other Model" }));
+    await say("Hi");
+    await user.click(await screen.findByRole("button", { name: "Stop" }));
+    await screen.findByRole("button", { name: "Send" });
+    await settleUntil(() => chats.writes().length === 2);
+    first.unmount();
+
+    await renderAt(daemon, chats, `/chat/${idOf(chats, "Hi")}`);
+    expect(await screen.findByRole("button", { name: "Model: Other Model" })).toBeInTheDocument();
+  });
+
+  test("a chosen model is kept when another conversation is opened and the first one is opened again", async () => {
+    const { daemon, chats } = readyStore();
+    daemon.instances = [...daemon.instances, fakeInstance({ id: "i-two", state: "ready", progress: 1, served_name: "other-model", model_name: "Other Model" })];
+    daemon.chatHandler = () =>
+      new Response(new ReadableStream<Uint8Array>({ start() {} }), {
+        status: 200,
+        headers: { "Content-Type": "text/event-stream" },
+      });
+    chats.add({
+      title: "Bravo",
+      model: "Demo Chat 1B",
+      messages: [
+        { role: "user", content: "Bravo question", thinking: "", ended: "" },
+        { role: "assistant", content: "Bravo answer", thinking: "", ended: "done" },
+      ],
+    });
+    await renderAt(daemon, chats, "/chat");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Model: Demo Chat 1B" }));
+    await user.click(within(screen.getByRole("menu", { name: "Model" })).getByRole("menuitemradio", { name: "Other Model" }));
+    await say("Hi");
+    await user.click(await screen.findByRole("button", { name: "Stop" }));
+    await screen.findByRole("button", { name: "Send" });
+    await settleUntil(() => chats.writes().length === 2);
+
+    const list = await screen.findByRole("navigation", { name: "Conversations" });
+    await user.click(within(list).getByRole("link", { name: "Bravo" }));
+    expect(await screen.findByText("Bravo answer")).toBeInTheDocument();
+    await user.click(within(list).getByRole("link", { name: "Hi" }));
+
+    expect(await screen.findByRole("button", { name: "Model: Other Model" })).toBeInTheDocument();
   });
 
   test("Delete asks first, and removes the row and the file of another conversation", async () => {

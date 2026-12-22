@@ -57,6 +57,10 @@ type Readiness struct {
 	// ContextLength is the context length the engine really uses, in
 	// tokens, or 0 while it is not known. It can differ from the model's.
 	ContextLength int `json:"context_length,omitempty"`
+	// ThinkingOff is true when the loaded model thinks by default and a chat
+	// request with the effort "none" turns that off. It is false while it is
+	// not known.
+	ThinkingOff bool `json:"thinking_off,omitempty"`
 }
 
 // Metrics is one snapshot of the counters of a running engine, in one schema
