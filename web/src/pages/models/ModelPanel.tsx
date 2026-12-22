@@ -6,6 +6,7 @@ import { Button } from "../../ui/Button";
 import { FailureAdvice } from "../serve/FailureAdvice";
 import { FitPanel } from "../serve/FitPanel";
 import { ModelFactsPanel } from "../serve/ModelFacts";
+import { RequestName } from "../serve/RequestName";
 import { canLoad, useModelSettings } from "../serve/fleet";
 import { messageOf } from "../serve/messages";
 import { failureText } from "../serve/refusal";
@@ -137,6 +138,7 @@ export function ModelPanel({
           <span className={styles.path}>{model.general_type}</span>
         </p>
       ) : null}
+      {canLoad(model) ? <RequestName model={model.id} fallback={null} /> : null}
     </>
   );
 

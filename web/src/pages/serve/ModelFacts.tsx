@@ -1,6 +1,6 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 
-import { FactFieldMaxOutputTokens, FactFieldReasoningLevels, type ModelFacts } from "../../api/types.gen";
+import { FactFieldAlias, FactFieldMaxOutputTokens, FactFieldReasoningLevels, type ModelFacts } from "../../api/types.gen";
 import { useT } from "../../strings";
 import { Button } from "../../ui/Button";
 import { Checkbox } from "../../ui/Checkbox";
@@ -95,7 +95,9 @@ function FactsForm({ facts, describeError }: FactsFormProps) {
   };
 
   const field = save.isError ? factField(save.error) : null;
-  const atField = field === FactFieldMaxOutputTokens || field === FactFieldReasoningLevels;
+  const atField = field === FactFieldAlias || field === FactFieldMaxOutputTokens || field === FactFieldReasoningLevels;
+  // The refusal of a short name is the sentence of the API, which names the model that has the name.
+  const aliasError = field === FactFieldAlias ? describeError(save.error) : undefined;
   let maxError: string | undefined;
   if (notNumber) {
     maxError = t("serve.facts.notANumber");
@@ -106,6 +108,7 @@ function FactsForm({ facts, describeError }: FactsFormProps) {
   const failed: unknown = save.isError && !atField ? save.error : clear.isError ? clear.error : null;
   const { owner } = facts;
   const hasOwner =
+    (owner.alias ?? "") !== "" ||
     owner.max_output_tokens !== null ||
     owner.vision !== null ||
     owner.reasoning !== null ||
@@ -124,6 +127,17 @@ function FactsForm({ facts, describeError }: FactsFormProps) {
           { label: t("serve.facts.reply"), value: replyText(t, facts) },
         ]}
         unknownText={t("reading.none")}
+      />
+      <TextField
+        label={t("serve.facts.alias")}
+        hint={t("serve.facts.alias.hint")}
+        error={aliasError}
+        mono
+        autoCapitalize="none"
+        autoComplete="off"
+        spellCheck={false}
+        value={draft.alias}
+        onChange={(event) => change({ alias: event.currentTarget.value })}
       />
       <TextField
         label={t("serve.facts.maxOutput")}

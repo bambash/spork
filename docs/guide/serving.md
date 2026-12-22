@@ -167,6 +167,15 @@ To set a short name:
 3. Check the answer. `request_name` shows the name that a request sends for the model.
 4. Send `GET /v1/models`. The `id` of the model is now the short name.
 
+To set a short name in the workbench:
+
+1. On the **Models** page, select the model.
+2. Open **What clients are told**.
+3. Type the name in **Short name**. To remove it, clear the field.
+4. Select **Save what clients are told**.
+
+The line **Name to use in requests** shows the name that a request sends. Select **Copy** to copy it.
+
 A short name must be 1 to 64 lower case letters, digits, dots or dashes. It must start and end with a
 letter or a digit. No other model can have the same name, and a draft model takes none.
 

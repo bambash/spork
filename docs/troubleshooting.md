@@ -467,10 +467,9 @@ device. Other causes:
 **Cause.** The `Host` header names an address that the listener does not hold. The two listeners
 hold different addresses:
 
-- The gateway holds the address of each listener. On loopback, it also holds `localhost`, and `[::1]`
-  when it listens on IPv6. On `0.0.0.0`, it also holds `127.0.0.1` and each other address of the
-  machine, a public one too. On any network address, it also holds each address in
-  `network.addresses`.
+- The gateway holds the address of each listener, and `[::1]` when a listener uses IPv6. On `0.0.0.0`,
+  it also holds `127.0.0.1`, `localhost`, and each other address of the machine, a public one too.
+  On any network address, it also holds each address in `network.addresses`.
 - The workbench, at the **Network** address, holds `127.0.0.1`, the IPv4 addresses of the machine
   in the [ranges of the security model](security.md#the-certificate-of-the-workbench), and the
   addresses in `network.addresses`. It refuses a public address.

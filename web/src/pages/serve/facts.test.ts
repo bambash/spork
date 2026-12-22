@@ -28,7 +28,7 @@ import {
 
 const t = (key: Parameters<typeof translate>[0], vars?: Parameters<typeof translate>[2]) => translate(key, true, vars);
 
-const empty: FactsDraft = { maxOutput: "", vision: "detected", reasoning: "detected", levels: [] };
+const empty: FactsDraft = { alias: "", maxOutput: "", vision: "detected", reasoning: "detected", levels: [] };
 
 describe("facts", () => {
   test("factsDraft starts from what the owner set", () => {
@@ -37,7 +37,24 @@ describe("facts", () => {
       ...fakeModelFacts,
       owner: { max_output_tokens: 4096, vision: false, reasoning: true, reasoning_levels: ["low"] },
     };
-    expect(factsDraft(owned)).toEqual({ maxOutput: "4096", vision: "no", reasoning: "yes", levels: ["low"] });
+    expect(factsDraft(owned)).toEqual({ alias: "", maxOutput: "4096", vision: "no", reasoning: "yes", levels: ["low"] });
+  });
+
+  test("factsDraft starts with the short name that was read", () => {
+    const named: ModelFacts = { ...fakeModelFacts, owner: { ...fakeModelFacts.owner, alias: "coder" } };
+    expect(factsDraft(named).alias).toBe("coder");
+  });
+
+  test("factsRequest sends the short name trimmed, and leaves the key out when it is empty", () => {
+    expect(factsRequest({ ...empty, alias: "  coder " })).toEqual({
+      alias: "coder",
+      max_output_tokens: null,
+      vision: null,
+      reasoning: null,
+      reasoning_levels: [],
+    });
+    expect(factsRequest({ ...empty, alias: "   " })).not.toHaveProperty("alias");
+    expect(factsRequest({ ...empty, alias: "" })).not.toHaveProperty("alias");
   });
 
   test("factsRequest sends null for what is left to Spork", () => {
