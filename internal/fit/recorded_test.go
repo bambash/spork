@@ -288,10 +288,10 @@ func TestRecordedCases(t *testing.T) {
 }
 
 // TestCommitChargeOfAnIdleMachineDoesNotRefuseALoadThatWorked checks that the
-// commit charge of a Basalt load stays soft. Row 04 loaded with the idle charge
-// of the reference machine, 36,045 MiB, and that charge makes the commit sum pass
-// the limit. A hard charge would give will_not_fit to a load that worked, so the
-// limit is only tight (FN-21, FN-46).
+// commit charge of a Basalt load stays soft. Row 04 records a load that worked,
+// but not its commit charge. With the idle charge of the reference machine,
+// 36,045 MiB, the commit sum of the fit model passes the limit. A hard charge
+// would then give will_not_fit to that load, so the limit is only tight (FN-46).
 func TestCommitChargeOfAnIdleMachineDoesNotRefuseALoadThatWorked(t *testing.T) {
 	m := split96()
 	m.CommitChargeBytes = ptr(int64(36045 * mib))

@@ -319,9 +319,13 @@ type fitState struct {
 }
 
 // readingHolds reports whether the reading of the instance that ended at
-// lastEnd may still serve the next start. The zero time gives false.
+// lastEnd may still serve the next start. The stop time is wall-clock time, and
+// the system clock may step back past it. A negative age then gives false, so a
+// reading is never reused for longer than fitHoldAfterEnd. The zero time gives
+// false.
 func (m *Manager) readingHolds(lastEnd time.Time) bool {
-	return m.clock.Now().Sub(lastEnd) < fitHoldAfterEnd
+	age := m.clock.Now().Sub(lastEnd)
+	return age >= 0 && age < fitHoldAfterEnd
 }
 
 // fitStateLocked returns the state of the fit route. The caller holds m.mu. It

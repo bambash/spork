@@ -273,7 +273,8 @@ type Manager struct {
 	prepCheck func() (busy bool, job string)
 	// fitKept is the machine reading that the start of the instance kept. It
 	// lives in memory only. The fit route reads it while an instance has not
-	// ended, and it is dropped when none may still run.
+	// ended, and it is dropped when none may still run. After the last end it
+	// stays for fitHoldAfterEnd, so a quick start can use it.
 	fitKept *fit.Machine
 	// are off.
 	fitCoef *fit.Coefficients

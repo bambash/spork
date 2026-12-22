@@ -40,8 +40,9 @@ func (st *evalState) place() placement {
 // The terms of the Windows RAM limit are soft: Windows pages other memory out to
 // give the tier its RAM, and an engine at its RAM floor runs slower and does not
 // fail (FN-09). The commit charge is soft: a pack larger than the GPU share loaded
-// although its sum with the charge of an idle machine passes the commit limit
-// (FN-21, FN-46).
+// although the commit sum of the fit model, with the charge of an idle machine,
+// passes the commit limit. The sum is the model's, not a measured one (FN-21,
+// FN-46).
 func (st *evalState) placeBasalt() placement {
 	var p placement
 	s := st.s

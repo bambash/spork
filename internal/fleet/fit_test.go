@@ -280,6 +280,7 @@ func TestFitKeptReadingLifecycle(t *testing.T) {
 		t.Errorf("running label = %q, want the label before the start, %q", label, idleLabel)
 	}
 
+	h.clock.moveTo(t0.Add(2*time.Second), false)
 	stopped := t0.Add(2 * time.Second)
 	h.setInstance("i-kept", apitypes.InstanceStopped, &stopped)
 	after := listOf(t, h)

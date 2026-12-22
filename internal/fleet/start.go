@@ -100,7 +100,8 @@ func (m *Manager) start(ctx context.Context, req StartRequest, note startNote) (
 			undo[i]()
 		}
 		// The place is given back here. The kept reading goes with it, unless an
-		// instance may still run.
+		// instance may still run. It also stays for fitHoldAfterEnd after the
+		// last end, so a start in that time can use it.
 		m.mu.Lock()
 		m.reserved = false
 		m.fitStateLocked()

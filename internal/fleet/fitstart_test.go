@@ -183,6 +183,25 @@ func TestLoadAfterADaemonRestartKeepsNoEngineMemory(t *testing.T) {
 	}
 }
 
+// TestOldReadingIsNotReusedWhenTheStopIsAheadOfTheClock checks that a stop time
+// later than the clock, as after a step back of the system clock, does not keep
+// the reading from before the load. The age is negative, so the age is unknown.
+func TestOldReadingIsNotReusedWhenTheStopIsAheadOfTheClock(t *testing.T) {
+	h, samples := mixedHarness(t, nil)
+	now := h.clock.Now()
+	*samples = append(*samples, fitSample(now, 16*fitGiBTest))
+	h.m.keepFitReading("")
+	if got := h.keptNow(); got == nil || *got.AvailableRAMBytes != 20*fitGiBTest {
+		t.Fatalf("the reading before the load is %+v, want 20 GiB free", got)
+	}
+	ahead := now.Add(5 * time.Second)
+	h.addInstance("i-ended", apitypes.InstanceStopped, &ahead)
+	h.m.keepFitReading("")
+	if got := h.keptNow(); got != nil {
+		t.Errorf("the reading kept with a stop ahead of the clock is %+v, want none", got)
+	}
+}
+
 // TestOldReadingIsNotReusedLongAfterTheEnd checks that the reading from before a
 // load is kept for a start up to fitHoldAfterEnd after the end, and is not kept
 // after it.
