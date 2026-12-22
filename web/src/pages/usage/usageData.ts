@@ -85,6 +85,21 @@ export function byModel(hours: readonly UsageHour[]): ModelRow[] {
     .sort((a, b) => b.prompt + b.output - (a.prompt + a.output) || a.model.localeCompare(b.model));
 }
 
+const speedTenth = new Intl.NumberFormat("en", { maximumFractionDigits: 1 });
+const speedWhole = new Intl.NumberFormat("en", { maximumFractionDigits: 0 });
+
+/**
+ * A speed in tokens per second, as the page shows it: one decimal below 10,
+ * and a whole number from 10 up, so the unit fits beside it. 9.96 shows as
+ * "10", not "10.0". A speed above zero that rounds to zero shows as "<0.1".
+ */
+export function formatSpeed(value: number): string {
+  if (value > 0 && value < 0.05) {
+    return "<0.1";
+  }
+  return value < 9.95 ? speedTenth.format(value) : speedWhole.format(value);
+}
+
 /** Returns the share of prompt tokens that came from the cache, from 0 to 1, or null when there is no prompt token. */
 export function cacheShare(cached: number, prompt: number): number | null {
   return prompt > 0 ? Math.min(1, Math.max(0, cached / prompt)) : null;

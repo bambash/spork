@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 
 import { fakeUsageHour } from "../../test/fakeDaemon";
 import {
+  formatSpeed,
   apiKey,
   byModel,
   cacheShare,
@@ -72,5 +73,18 @@ describe("labels", () => {
   test("formatRequestTime returns null for a time that cannot be read", () => {
     expect(formatRequestTime("nope")).toBeNull();
     expect(formatRequestTime("2026-01-01T00:09:00Z")).not.toBeNull();
+  });
+});
+
+describe("formatSpeed", () => {
+  test.each([
+    [7.44, "7.4"],
+    [9.96, "10"],
+    [45.3, "45"],
+    [129.8, "130"],
+    [1233.5, "1,234"],
+    [0.01, "<0.1"],
+  ])("formats %s as %s", (value, text) => {
+    expect(formatSpeed(value)).toBe(text);
   });
 });

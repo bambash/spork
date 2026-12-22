@@ -85,6 +85,58 @@ describe("LoadedModelCard", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
+  test("with no reply running, one press sends the unload", async () => {
+    const daemon = new FakeDaemon();
+    daemon.instances = [fakeInstance({ state: "ready", in_flight: 0 })];
+    daemon.unloadTo = "stopped";
+    await renderCard(daemon);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Unload" }));
+    await screen.findByText("Nothing is loaded.");
+    expect(daemon.stops).toEqual([daemon.instances[0]?.id]);
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  });
+
+  test("with a reply running, one press asks first and sends no unload", async () => {
+    const daemon = new FakeDaemon();
+    daemon.instances = [fakeInstance({ state: "ready", in_flight: 2 })];
+    daemon.unloadTo = "stopped";
+    await renderCard(daemon);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Unload" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Unload Demo Chat 1B?" });
+    expect(within(dialog).getByText("It answers 2 requests now. An unload cuts the replies.")).toBeInTheDocument();
+    expect(daemon.stops).toEqual([]);
+    expect(screen.getByRole("button", { name: "Keep it loaded" })).toHaveFocus();
+  });
+
+  test("confirming the question sends one unload", async () => {
+    const daemon = new FakeDaemon();
+    daemon.instances = [fakeInstance({ state: "ready", in_flight: 2 })];
+    daemon.unloadTo = "stopped";
+    await renderCard(daemon);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Unload" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Unload Demo Chat 1B?" });
+    await user.click(within(dialog).getByRole("button", { name: "Unload" }));
+    const empty = await screen.findByText("Nothing is loaded.");
+    await waitFor(() => expect(empty).toHaveFocus());
+    expect(daemon.stops).toEqual([daemon.instances[0]?.id]);
+  });
+
+  test("keeping the model closes the question, sends nothing and returns the focus to Unload", async () => {
+    const daemon = new FakeDaemon();
+    daemon.instances = [fakeInstance({ state: "ready", in_flight: 1 })];
+    await renderCard(daemon);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Unload" }));
+    await screen.findByRole("alertdialog");
+    await user.click(screen.getByRole("button", { name: "Keep it loaded" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "Unload" })).toHaveFocus();
+    expect(daemon.stops).toEqual([]);
+  });
+
   test("says when the unload failed", async () => {
     const daemon = new FakeDaemon();
     daemon.instances = [fakeInstance({ state: "ready" })];

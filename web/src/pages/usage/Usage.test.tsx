@@ -47,6 +47,7 @@ describe("Usage page", () => {
       fakeUsageHour({
         hour: "2026-01-01T01:00:00Z", model: "other-chat", requests: 1, errors: 0,
         prompt_tokens: 20, cached_tokens: 0, output_tokens: 80, seconds: 3,
+        decode_requests: 0, decode_tokens: 0, decode_seconds: 0,
       }),
     ];
     daemon.usageRequests = [
@@ -63,6 +64,8 @@ describe("Usage page", () => {
     expect(within(totals).getByText("Prompt tokens").closest("div")?.querySelector("dd")?.textContent).toBe("500");
     expect(within(totals).getByText("Output tokens").closest("div")?.querySelector("dd")?.textContent).toBe("200");
     expect(within(totals).getByText("Cache efficiency").closest("div")?.querySelector("dd")?.textContent).toBe("48%");
+    // The one model with a streamed reply has 98 tokens over 2.45 seconds; the total is the same speed.
+    expect(within(totals).getByText("Reply speed").closest("div")?.querySelector("dd")?.textContent?.replaceAll("\u00a0", " ")).toBe("40 tok/s");
 
     const models = screen.getByRole("table", { name: "Tokens by model in the chosen span" });
     const rows = within(models).getAllByRole("row");
@@ -70,13 +73,18 @@ describe("Usage page", () => {
     expect(rows[1]).toHaveTextContent("demo-chat");
     expect(rows[2]).toHaveTextContent("other-chat");
     expect(rows[2]).toHaveTextContent("14%");
+    // The column is the reply speed of each model: a model with no streamed reply shows None.
+    expect(within(models).getByRole("columnheader", { name: "Reply speed" })).toBeInTheDocument();
+    expect(cellsOf(rows[1] as HTMLElement)).toContain("40 tok/s");
+    expect(cellsOf(rows[2] as HTMLElement)).toContain("None");
 
     const log = screen.getByRole("table", { name: "The request log keeps the last 500 requests. Newest first." });
-    expect(log).toHaveTextContent("12.5 tok/s");
+    expect(log).toHaveTextContent("13 tok/s");
     expect(log).toHaveTextContent("12.5 s");
     expect(log).toHaveTextContent("team-key");
     expect(within(log).getAllByText("OpenAI chat")).toHaveLength(2);
-    expect(screen.getByText(/Decode speed is the output tokens after the first/)).toBeInTheDocument();
+    expect(screen.getByText(/Reply speed is the output tokens after the first/)).toBeInTheDocument();
+    expect(within(log).getByRole("columnheader", { name: "Reply speed" })).toBeInTheDocument();
   });
 
   test("reads the chosen span", async () => {
