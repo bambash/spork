@@ -330,3 +330,116 @@ func TestCompletionsStream(t *testing.T) {
 		t.Errorf("usage = %+v", usage)
 	}
 }
+
+// thinkingReply is the part of a whole chat reply that the thinking tests read.
+type thinkingReply struct {
+	Choices []struct {
+		Message struct {
+			Content          string `json:"content"`
+			ReasoningContent string `json:"reasoning_content"`
+		} `json:"message"`
+		FinishReason string `json:"finish_reason"`
+	} `json:"choices"`
+	Usage struct {
+		CompletionTokens int `json:"completion_tokens"`
+	} `json:"usage"`
+}
+
+// thinkingChunk is one chunk of a streamed chat reply, as the thinking tests
+// read it.
+type thinkingChunk struct {
+	Choices []struct {
+		Delta struct {
+			Content          *string `json:"content"`
+			ReasoningContent *string `json:"reasoning_content"`
+		} `json:"delta"`
+	} `json:"choices"`
+}
+
+// thinkingCase is one request of TestChatThinking. The thinking and the text
+// that the reply must hold are the expected ones.
+type thinkingCase struct {
+	name     string
+	thinking bool
+	extra    map[string]any
+	// thought and text are the reasoning and the content of the reply.
+	thought, text string
+	reason        string
+	tokens        int
+}
+
+// thinkingCases returns the cases, for a prompt. The thinking is the fixed
+// text of the fake engine, and the reply is the reply of the prompt.
+func thinkingCases(prompt string) []thinkingCase {
+	thought := ThinkingTokens()
+	text := NewReply(prompt, 0).Tokens
+	return []thinkingCase{
+		{"thinks first", true, nil, strings.Join(thought, ""), strings.Join(text, ""), "stop", len(thought) + len(text)},
+		{"the effort none turns it off", true, map[string]any{"reasoning_effort": "none"}, "", strings.Join(text, ""), "stop", len(text)},
+		{"a model that does not think", false, nil, "", strings.Join(text, ""), "stop", len(text)},
+		{"the limit cuts the thinking", true, map[string]any{"max_tokens": 3}, strings.Join(thought[:3], ""), "", "length", 3},
+	}
+}
+
+func TestChatThinkingWhole(t *testing.T) {
+	const prompt = "Is the sauce ready?"
+	for _, tc := range thinkingCases(prompt) {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, _ := readyServer(t, func(c *Config) { c.Thinking = tc.thinking })
+			rec := ask(t, srv, http.MethodPost, "/v1/chat/completions", chat(prompt, tc.extra))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status %d: %s", rec.Code, rec.Body)
+			}
+			reply := into[thinkingReply](t, rec.Body.Bytes())
+			if len(reply.Choices) != 1 {
+				t.Fatalf("%d choices", len(reply.Choices))
+			}
+			got := reply.Choices[0]
+			if got.Message.ReasoningContent != tc.thought || got.Message.Content != tc.text {
+				t.Errorf("reasoning %q and content %q, want %q and %q", got.Message.ReasoningContent, got.Message.Content, tc.thought, tc.text)
+			}
+			if got.FinishReason != tc.reason || reply.Usage.CompletionTokens != tc.tokens {
+				t.Errorf("finish %q and %d completion tokens, want %q and %d", got.FinishReason, reply.Usage.CompletionTokens, tc.reason, tc.tokens)
+			}
+		})
+	}
+}
+
+func TestChatThinkingStream(t *testing.T) {
+	const prompt = "Is the sauce ready?"
+	for _, tc := range thinkingCases(prompt) {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, _ := readyServer(t, func(c *Config) { c.Thinking = tc.thinking })
+			ts := listen(t, srv)
+			req := chat(prompt, map[string]any{"stream": true})
+			for k, v := range tc.extra {
+				req[k] = v
+			}
+			var thought, text strings.Builder
+			textStarted := false
+			for _, ev := range stream(t, ts, "/v1/chat/completions", req) {
+				if ev.data == "[DONE]" {
+					continue
+				}
+				chunk := into[thinkingChunk](t, []byte(ev.data))
+				if len(chunk.Choices) == 0 {
+					continue
+				}
+				delta := chunk.Choices[0].Delta
+				if delta.ReasoningContent != nil {
+					if textStarted {
+						t.Error("a reasoning chunk came after the content")
+					}
+					thought.WriteString(*delta.ReasoningContent)
+				}
+				if delta.Content != nil && *delta.Content != "" {
+					textStarted = true
+					text.WriteString(*delta.Content)
+				}
+			}
+			if thought.String() != tc.thought || text.String() != tc.text {
+				t.Errorf("streamed reasoning %q and content %q, want %q and %q", thought.String(), text.String(), tc.thought, tc.text)
+			}
+		})
+	}
+}

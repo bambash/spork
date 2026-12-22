@@ -2,6 +2,7 @@ package llamacpp
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -226,5 +227,49 @@ func TestMetricsNeverLogOrShowTheKey(t *testing.T) {
 	_, _ = adapter.Ready(t.Context(), ep)
 	if strings.Contains(logged.String(), enginetest.Key) {
 		t.Errorf("the log holds the key: %s", logged.String())
+	}
+}
+
+// switchServer is a ready llama-server. Its template renders the prompt for
+// each effort, and an effort with no prompt gets a 404.
+func switchServer(prompts map[string]string) http.Handler {
+	ready := route(map[string]reply{"/health": ok(`{"status":"ok"}`), "/v1/models": ok(modelsWithContext)})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/apply-template" {
+			ready.ServeHTTP(w, r)
+			return
+		}
+		var req struct {
+			ReasoningEffort string `json:"reasoning_effort"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		text, found := prompts[req.ReasoningEffort]
+		if !found {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(`{"prompt":"` + text + `"}`))
+	})
+}
+
+// The thinking switch is part of the readiness, and no answer of the check
+// changes the state: a ready server stays ready.
+func TestReadyReportsTheThinkingSwitch(t *testing.T) {
+	tests := []struct {
+		name    string
+		prompts map[string]string
+		want    bool
+	}{
+		{"the field acts", map[string]string{"": "think", "none": "off", "low": "think"}, true},
+		{"the field does not act", map[string]string{"": "same", "none": "same", "low": "same"}, false},
+		{"the route is missing", map[string]string{}, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := readyOf(t, switchServer(tc.prompts))
+			if err != nil || got.State != engine.StateReady || got.ContextLength != 8192 || got.ThinkingOff != tc.want {
+				t.Errorf("readiness = %+v, error = %v; want ready with ThinkingOff %v", got, err, tc.want)
+			}
+		})
 	}
 }

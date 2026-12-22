@@ -70,7 +70,7 @@ describe("MessageBox settings", () => {
     expect(screen.getByText("Use a number from 0 to 2.")).toBeInTheDocument();
 
     await user.keyboard("{Escape}");
-    expect(p.onSettings).toHaveBeenCalledWith({ instructions: "", temperature: null, max_tokens: null });
+    expect(p.onSettings).toHaveBeenCalledWith({ instructions: "", temperature: null, max_tokens: null, thinking_off: false });
     expect(screen.getByRole("button", { name: "Settings: a value is not used" })).toBeInTheDocument();
 
     // The text stays for the next opening, and the mark stays until a good value applies.
@@ -88,7 +88,7 @@ describe("MessageBox settings", () => {
     expect(p.onSettings).not.toHaveBeenCalled();
 
     await user.click(settingsButton());
-    expect(p.onSettings).toHaveBeenCalledWith({ instructions: "", temperature: 0, max_tokens: 12 });
+    expect(p.onSettings).toHaveBeenCalledWith({ instructions: "", temperature: 0, max_tokens: 12, thinking_off: false });
     expect(screen.queryByRole("dialog", { name: "Settings of this conversation" })).not.toBeInTheDocument();
   });
 
@@ -122,7 +122,7 @@ describe("MessageBox settings", () => {
     await user.type(temperature(), "0,4");
 
     await user.click(screen.getByRole("button", { name: "Model: Alpha 1B" }));
-    expect(p.onSettings).toHaveBeenCalledWith({ instructions: "", temperature: 0.4, max_tokens: null });
+    expect(p.onSettings).toHaveBeenCalledWith({ instructions: "", temperature: 0.4, max_tokens: null, thinking_off: false });
     expect(screen.queryByRole("dialog", { name: "Settings of this conversation" })).not.toBeInTheDocument();
     expect(screen.getByRole("menu", { name: "Model" })).toBeInTheDocument();
   });
@@ -137,12 +137,12 @@ describe("MessageBox settings", () => {
     await user.click(screen.getByRole("button", { name: /^Settings/ }));
 
     // Another window saves new instructions, and the page loads them.
-    rerender(<MessageBox {...p} settings={{ instructions: "Loaded text.", temperature: null, max_tokens: null }} />);
+    rerender(<MessageBox {...p} settings={{ instructions: "Loaded text.", temperature: null, max_tokens: null, thinking_off: false }} />);
     await user.click(screen.getByRole("button", { name: /^Settings/ }));
     expect(screen.getByRole("textbox", { name: "Instructions for this conversation" })).toHaveValue("Loaded text.");
     expect(temperature()).toHaveValue("9");
 
     await user.click(screen.getByRole("button", { name: /^Settings/ }));
-    expect(p.onSettings).toHaveBeenLastCalledWith({ instructions: "Loaded text.", temperature: null, max_tokens: null });
+    expect(p.onSettings).toHaveBeenLastCalledWith({ instructions: "Loaded text.", temperature: null, max_tokens: null, thinking_off: false });
   });
 });

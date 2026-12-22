@@ -90,6 +90,10 @@ type Instance struct {
 	// ContextLength is the context length in tokens: the one that the engine
 	// reports, and the one of the model until the engine reports its own.
 	ContextLength int `json:"context_length"`
+	// ThinkingSwitch is true when the loaded model thinks and a chat request
+	// with the reasoning_effort "none" turns that off. It is false until the
+	// instance is ready, and when Spork does not know.
+	ThinkingSwitch bool `json:"thinking_switch"`
 	// Failure says why the instance ended, when it did not end by a stop
 	// that somebody asked for. It is always set in the state failed. In the
 	// state stopped it is set only with one of the codes
