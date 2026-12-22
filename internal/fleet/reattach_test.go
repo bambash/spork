@@ -283,16 +283,24 @@ func TestAnotherProgramIsLeftAloneWithoutABootProof(t *testing.T) {
 // for another process. The boot ID then differs, and the fleet asks and stops
 // nothing: the process that has the ID now is not the engine of the record.
 func TestARestartOfTheSystemLeavesTheProcessAlone(t *testing.T) {
+	const stopFailedTail = "End the process yourself if it still runs."
 	cases := map[string]struct {
 		state           apitypes.InstanceState
 		program, name   string
 		stopUnconfirmed bool
+		// ownCode is the failure code of a failed instance whose stop was not
+		// confirmed. Its own code stays, and no stop ran.
+		ownCode string
 	}{
 		"ready with the same program name": {state: apitypes.InstanceReady, program: "fake-engine", name: "fake-engine"},
 		"ready with another name":          {state: apitypes.InstanceReady, program: "fake-engine", name: "python"},
 		"loading":                          {state: apitypes.InstanceLoading, program: "fake-engine", name: "fake-engine"},
 		"stopping":                         {state: apitypes.InstanceStopping, program: "fake-engine", name: "fake-engine"},
 		"a stop that was not confirmed":    {state: apitypes.InstanceStopped, program: "fake-engine", name: "fake-engine", stopUnconfirmed: true},
+		"a failed engine whose stop was not confirmed": {
+			state: apitypes.InstanceFailed, program: "fake-engine", name: "fake-engine",
+			stopUnconfirmed: true, ownCode: "engine_failed",
+		},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -302,14 +310,18 @@ func TestARestartOfTheSystemLeavesTheProcessAlone(t *testing.T) {
 			record.Boot = "boot-a"
 			record.Program = tc.program
 			record.StopUnconfirmed = tc.stopUnconfirmed
-			if tc.state == apitypes.InstanceStopped {
+			if tc.state == apitypes.InstanceStopped || tc.ownCode != "" {
 				ended := testStart().Add(-time.Minute)
 				record.Instance.StoppedAt = &ended
 			}
 			if tc.stopUnconfirmed {
+				code, message := apitypes.FailureStopFailed, "the pretend stop failed. "+stopFailedTail
+				if tc.ownCode != "" {
+					code, message = tc.ownCode, "the pretend engine failed. "+stopFailedTail
+				}
 				record.Instance.Failure = &apitypes.InstanceFailure{
-					Class: string(engine.ExitUnknown), Code: apitypes.FailureStopFailed,
-					Message: "the pretend stop failed", LogTail: []string{},
+					Class: string(engine.ExitUnknown), Code: code,
+					Message: message, LogTail: []string{},
 				}
 			}
 			writeState(t, layout, record)
@@ -320,9 +332,16 @@ func TestARestartOfTheSystemLeavesTheProcessAlone(t *testing.T) {
 				p.rename(firstEngine, tc.name)
 			})
 			got := h.get(record.Instance.ID)
-			wantFailure(t, got, apitypes.FailureEndedWhileAway, engine.ExitUnknown)
-			if got.State != apitypes.InstanceStopped {
-				t.Errorf("state = %s, want stopped", got.State)
+			wantCode, wantState := apitypes.FailureEndedWhileAway, apitypes.InstanceStopped
+			if tc.ownCode != "" {
+				wantCode, wantState = tc.ownCode, apitypes.InstanceFailed
+			}
+			failure := wantFailure(t, got, wantCode, engine.ExitUnknown)
+			if tc.ownCode != "" && failure.Message != endedWithEarlierBoot {
+				t.Errorf("message = %q, want %q: no stop ran after the restart of the system", failure.Message, endedWithEarlierBoot)
+			}
+			if got.State != wantState {
+				t.Errorf("state = %s, want %s", got.State, wantState)
 			}
 			if n := len(h.procs.stops()); n != 0 {
 				t.Errorf("%d stops, want none", n)

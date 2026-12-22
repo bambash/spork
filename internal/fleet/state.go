@@ -345,6 +345,11 @@ func (m *Manager) fromEarlierBoot(in *instance) bool {
 	return in.boot != "" && m.boot != "" && in.boot != m.boot
 }
 
+// endedWithEarlierBoot is the message of a failed instance whose stop was not
+// confirmed, when the system started again. The process ended then, and no
+// stop ran.
+const endedWithEarlierBoot = "The process of the engine ended with the earlier run of the system."
+
 // endedBeforeBoot ends a record whose process ended with an earlier run of the
 // system. It asks and stops nothing: a process with the same ID and creation
 // stamp is another process.
@@ -352,7 +357,13 @@ func (m *Manager) endedBeforeBoot(in *instance) {
 	const message = "The engine ended while the Spork daemon did not run."
 	if in.stopErr != nil {
 		in.stopErr = nil
-		confirmEndLocked(in, apitypes.FailureEndedWhileAway, message)
+		if in.snap.Failure != nil && in.snap.Failure.Code != apitypes.FailureStopFailed {
+			// The instance failed on its own, and no stop ran after the restart
+			// of the system. The message says only how the process ended.
+			in.snap.Failure.Message = endedWithEarlierBoot
+		} else {
+			confirmEndLocked(in, apitypes.FailureEndedWhileAway, message)
+		}
 	}
 	if isActive(in.snap.State) {
 		stoppedAt := m.clock.Now().UTC()
