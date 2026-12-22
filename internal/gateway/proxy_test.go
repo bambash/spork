@@ -292,6 +292,7 @@ func TestOnlyKnownQueryNamesReachTheEngine(t *testing.T) {
 		{"an empty query", "?", ""},
 		{"a query that does not parse", "?%zz", ""},
 		{"a bad pair beside beta", "?%zz&beta=true", "beta=true"},
+		{"a pair with a semicolon", "?beta=true;x=1", ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			r, e := oneEngine(t)
@@ -303,6 +304,11 @@ func TestOnlyKnownQueryNamesReachTheEngine(t *testing.T) {
 			if len(reqs) != 1 || reqs[0].Query != tt.want {
 				t.Fatalf("the engine saw %+v, want the query %q", reqs, tt.want)
 			}
+			// The log line of the request is written after the reply. Wait for
+			// it, then check that it holds no query.
+			gatewaytest.Eventually(t, "the log has the line of the messages request", func() bool {
+				return strings.Contains(r.logs.String(), "path=/v1/messages")
+			})
 			if strings.Contains(r.logs.String(), "QUERYMARK") {
 				t.Error("the log holds the query of the request")
 			}

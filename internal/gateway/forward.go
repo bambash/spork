@@ -115,8 +115,8 @@ var queryNames = []string{"beta"}
 
 // engineQuery returns the part of a query that goes to an engine: the values
 // of the names in queryNames, in the order that url.Values.Encode gives. A
-// query that does not parse keeps the pairs that do, so a bad pair leaves an
-// empty query.
+// pair that does not parse is dropped and the others stay. A query with more
+// than 10,000 pairs gives nothing.
 func engineQuery(raw string) string {
 	query, _ := url.ParseQuery(raw)
 	kept := url.Values{}
