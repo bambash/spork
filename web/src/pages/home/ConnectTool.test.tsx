@@ -11,6 +11,7 @@ import { FakeDaemon, fakeGatewaySettings } from "../../test/fakeDaemon";
 import { fetchCalls } from "../../test/fetchLog";
 import { settle } from "../../test/sessionEnv";
 import { ConnectTool } from "./ConnectTool";
+import connectCss from "./ConnectTool.module.css?raw";
 
 let current: TestApi | null = null;
 
@@ -79,6 +80,24 @@ describe("ConnectTool", () => {
     await screen.findByText("http://127.0.0.1:7777/v1");
     expect(screen.getByText("A tool needs a key when one exists. Keys are in Settings.")).toBeInTheDocument();
     expect(fetchCalls().some((call) => call.url.includes("/gateway/keys") || call.url.includes("/keys"))).toBe(false);
+  });
+
+  test("shows the whole address with Copy, and copies the whole address", async () => {
+    const user = userEvent.setup();
+    const writeText = vi.fn<(text: string) => Promise<void>>(() => Promise.resolve());
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    await renderTool(new FakeDaemon());
+    const address = await screen.findByText("http://127.0.0.1:7777/v1");
+    expect(address).toHaveTextContent("http://127.0.0.1:7777/v1");
+    await user.click(screen.getByRole("button", { name: "Copy" }));
+    expect(writeText.mock.calls).toEqual([["http://127.0.0.1:7777/v1"]]);
+  });
+
+  test("keeps the address on one line in the style sheet: no break in the host or the port", () => {
+    const rule = /\.address code \{([^}]*)\}/.exec(connectCss)?.[1] ?? "";
+    expect(rule).toMatch(/white-space:\s*nowrap/);
+    expect(rule).toMatch(/overflow-wrap:\s*normal/);
+    expect(rule).toMatch(/font:\s*var\(--type-data\)/);
   });
 
   test("keeps the address in one command line of its own", async () => {

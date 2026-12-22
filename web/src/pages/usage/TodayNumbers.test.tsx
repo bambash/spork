@@ -6,6 +6,7 @@ import { ApiError } from "../../api/errors";
 import type { UsageHour } from "../../api/types.gen";
 import { fakeUsageHour } from "../../test/fakeDaemon";
 import { TodayNumbers } from "./TodayNumbers";
+import numbersCss from "./TodayNumbers.module.css?raw";
 import type { TodayUsage } from "./usageDays";
 
 /** The result of the read of today, as the page holds it. */
@@ -99,6 +100,16 @@ describe("TodayNumbers", () => {
   test("has no prompt speed", () => {
     render(<TodayNumbers today={read([fakeUsageHour()])} />);
     expect(screen.queryByText(/prompt speed/i)).not.toBeInTheDocument();
+  });
+
+  test("draws the strip with lines and no filled area of the line colour", () => {
+    const tiles = /\.tiles \{([^}]*)\}/.exec(numbersCss)?.[1] ?? "";
+    expect(tiles).not.toMatch(/background:\s*var\(--rule\)/);
+    expect(tiles).toMatch(/border-right:/);
+    expect(tiles).toMatch(/border-bottom:/);
+    const tile = /\.tile \{([^}]*)\}/.exec(numbersCss)?.[1] ?? "";
+    expect(tile).toMatch(/border-left:/);
+    expect(tile).toMatch(/border-top:/);
   });
 
   test("holds the three numbers in one strip, inside a frame", () => {
