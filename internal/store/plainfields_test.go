@@ -412,6 +412,42 @@ func callersOf(root, file, fn string) ([]string, error) {
 	return out, nil
 }
 
+// callersAcross returns each use of the exported function name in the product
+// files of the other packages that import importPath, as "file owner", in the
+// order of the walk. A method is not searched: the guard looks for a call
+// through the package name only.
+func callersAcross(root, importPath, name string) ([]string, error) {
+	var out []string
+	err := walkProduct(root, func(rel string, fset *token.FileSet, file *ast.File) error {
+		names, imported, err := importNames(fset, file, importPath, path.Base(importPath), "calls")
+		if err != nil {
+			return err
+		}
+		if !imported {
+			return nil
+		}
+		for _, decl := range file.Decls {
+			fd, ok := decl.(*ast.FuncDecl)
+			if !ok || fd.Body == nil {
+				continue
+			}
+			owner := funcName(fd)
+			ast.Inspect(fd.Body, func(n ast.Node) bool {
+				sel, ok := n.(*ast.SelectorExpr)
+				if !ok {
+					return true
+				}
+				if x, ok := sel.X.(*ast.Ident); ok && names[x.Name] && sel.Sel.Name == name {
+					out = append(out, rel+" "+owner)
+				}
+				return true
+			})
+		}
+		return nil
+	})
+	return out, err
+}
+
 // checkPlainEntries checks the entries of the plain writers that take opaque
 // bytes. An entry has exactly one of data and callers. A writer with callers
 // must have exactly the listed callers in the product code.

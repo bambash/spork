@@ -292,6 +292,213 @@ func TestFileKeepsADamagedFileItCannotMove(t *testing.T) {
 	if after, _ := os.ReadFile(f.Path()); string(after) != string(before) {
 		t.Error("the damaged file changed")
 	}
+	if text := err.Error(); strings.Contains(text, filepath.Dir(f.Path())) {
+		t.Errorf("the error of the failed move holds the folder: %q", text)
+	}
+}
+
+// TestCauseHoldsNoPath: Cause gives the operation and the cause of a file
+// error, without the path, and errors.Is still finds the cause.
+func TestCauseHoldsNoPath(t *testing.T) {
+	const p = `C:\Users\someone\state\prep.json`
+	inner := errors.New("access is denied")
+	tests := []struct {
+		name string
+		err  error
+		want string // "" means nil
+	}{
+		{"nil", nil, ""},
+		{"a path error wrapped twice", fmt.Errorf("a: %w", fmt.Errorf("b: %w", &fs.PathError{Op: "open", Path: p, Err: inner})), "open: access is denied"},
+		{"a link error", &os.LinkError{Op: "rename", Old: p + ".tmp", New: p, Err: inner}, "rename: access is denied"},
+		{"joined errors with a path error", errors.Join(errors.New("other"), &fs.PathError{Op: "read", Path: p, Err: inner}), "read: access is denied"},
+		{"a plain wrapped error", fmt.Errorf("outer: %w", inner), "access is denied"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := Cause(tt.err)
+			if tt.want == "" {
+				if got != nil {
+					t.Fatalf("Cause(nil) = %v", got)
+				}
+				return
+			}
+			if got == nil {
+				t.Fatal("Cause = nil")
+			}
+			if got.Error() != tt.want {
+				t.Errorf("Cause = %q, want %q", got.Error(), tt.want)
+			}
+			if strings.Contains(got.Error(), p) || strings.Contains(got.Error(), filepath.Dir(p)) {
+				t.Errorf("Cause holds the path: %q", got.Error())
+			}
+			if !errors.Is(got, inner) {
+				t.Errorf("errors.Is does not find the cause: %v", got)
+			}
+		})
+	}
+}
+
+// TestReadNowReadsWithinTheGap: a read that failed and a try that follows at
+// once. ReadNow makes one read and settles the file, where Retry would not read.
+func TestReadNowReadsWithinTheGap(t *testing.T) {
+	clock := &testClock{now: time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)}
+	h := &heldFile{held: true}
+	f, _ := newTestFile(t, FileOptions{}, clock, h)
+	writeTestFile(t, f, "good")
+	if err := f.Read(func([]byte) error { return nil }); err == nil {
+		t.Fatal("a held file was read")
+	}
+	h.held = false
+	reads := h.reads
+	var got string
+	if err := f.ReadNow(decodeInto(&got)); err != nil {
+		t.Fatalf("ReadNow = %v", err)
+	}
+	if h.reads-reads != 1 {
+		t.Errorf("ReadNow read %d times, want 1", h.reads-reads)
+	}
+	if got != "good" || f.Unread() != nil {
+		t.Errorf("decoded %q, unread = %v", got, f.Unread())
+	}
+}
+
+// TestReadNowDoesNotWait: a held file gives a *NotReadError at once, with one
+// read and no wait.
+func TestReadNowDoesNotWait(t *testing.T) {
+	clock := &testClock{now: time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)}
+	h := &heldFile{}
+	f, _ := newTestFile(t, FileOptions{}, clock, h)
+	writeTestFile(t, f, "good")
+	f.ops.sleep = func(time.Duration) { t.Error("ReadNow waited for a held file") }
+	h.held = true
+	reads := h.reads
+	var nr *NotReadError
+	if err := f.ReadNow(func([]byte) error { return nil }); !errors.As(err, &nr) {
+		t.Fatalf("ReadNow = %v, want a *NotReadError", err)
+	}
+	if h.reads-reads != 1 {
+		t.Errorf("ReadNow read %d times, want 1", h.reads-reads)
+	}
+}
+
+// TestReadNowOfASettledFileReadsNothing: a settled file is not read again.
+func TestReadNowOfASettledFileReadsNothing(t *testing.T) {
+	clock := &testClock{now: time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)}
+	h := &heldFile{}
+	f, _ := newTestFile(t, FileOptions{}, clock, h)
+	writeTestFile(t, f, "good")
+	if err := f.Read(func([]byte) error { return nil }); err != nil {
+		t.Fatalf("Read = %v", err)
+	}
+	reads := h.reads
+	if err := f.ReadNow(func([]byte) error { return nil }); err != nil {
+		t.Fatalf("ReadNow of a settled file = %v", err)
+	}
+	if h.reads != reads {
+		t.Errorf("ReadNow of a settled file read %d times", h.reads-reads)
+	}
+}
+
+// TestAReadIsBounded: readUpTo reads one byte more than the limit, so a file
+// that grew past the limit after its size check shows as too large.
+func TestAReadIsBounded(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "big.json")
+	if err := os.WriteFile(path, bytes.Repeat([]byte("x"), 1<<20), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	data, err := readUpTo(16)(path)
+	if err != nil {
+		t.Fatalf("readUpTo = %v", err)
+	}
+	if len(data) != 17 {
+		t.Errorf("read %d bytes, want 17", len(data))
+	}
+}
+
+// TestAFileThatGrewIsDamaged: a file that grows between its size check and its
+// read is damaged, and the file moved aside keeps every byte.
+func TestAFileThatGrewIsDamaged(t *testing.T) {
+	clock := &testClock{now: time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)}
+	dir := filepath.Join(t.TempDir(), "state")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const limit = 16
+	path := filepath.Join(dir, "prep.json")
+	if err := os.WriteFile(path, []byte("good"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := NewFile(path, FileOptions{Damaged: MoveDamagedAside, MaxBytes: limit, Now: clock.Now})
+	bounded := readUpTo(limit)
+	grow := strings.Repeat("+", 40)
+	f.ops.readFile = func(p string) ([]byte, error) {
+		file, err := os.OpenFile(p, os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := file.WriteString(grow); err != nil {
+			file.Close()
+			return nil, err
+		}
+		if err := file.Close(); err != nil {
+			return nil, err
+		}
+		return bounded(p)
+	}
+	var de *DamagedError
+	if err := f.Read(func([]byte) error { return nil }); !errors.As(err, &de) {
+		t.Fatalf("Read of a file that grew = %v, want a *DamagedError", err)
+	}
+	if de.MovedTo == "" {
+		t.Fatal("the file that grew was not moved aside")
+	}
+	data, err := os.ReadFile(filepath.Join(dir, de.MovedTo))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "good"+grow {
+		t.Errorf("the file moved aside holds %d bytes, want every byte (%d)", len(data), len("good"+grow))
+	}
+}
+
+// TestASecondDamagedFileOfTheSameSecondKeepsBoth: two damaged files in one
+// second get two names. The second name ends in the counter, and each file
+// keeps its own bytes.
+func TestASecondDamagedFileOfTheSameSecondKeepsBoth(t *testing.T) {
+	clock := &testClock{now: time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)}
+	h := &heldFile{}
+	f, _ := newTestFile(t, FileOptions{}, clock, h)
+	stamp := clock.now.UTC().Format(unreadableStamp)
+	bad := func(decode func([]byte) error) *DamagedError {
+		t.Helper()
+		var de *DamagedError
+		if err := f.Read(decode); !errors.As(err, &de) {
+			t.Fatalf("Read = %v, want a *DamagedError", err)
+		}
+		return de
+	}
+	reject := func([]byte) error { return errors.New("bad") }
+
+	writeTestFile(t, f, "first")
+	first := bad(reject)
+	writeTestFile(t, f, "second")
+	second := bad(reject)
+
+	if want := "prep.unreadable-" + stamp + ".json"; first.MovedTo != want {
+		t.Errorf("first MovedTo = %q, want %q", first.MovedTo, want)
+	}
+	if want := "prep.unreadable-" + stamp + "-2.json"; second.MovedTo != want {
+		t.Errorf("second MovedTo = %q, want %q", second.MovedTo, want)
+	}
+	for name, want := range map[string]string{first.MovedTo: "first", second.MovedTo: "second"} {
+		data, err := os.ReadFile(filepath.Join(filepath.Dir(f.Path()), name))
+		if err != nil {
+			t.Fatalf("the file moved aside %s is missing: %v", name, err)
+		}
+		if string(data) != want {
+			t.Errorf("%s holds %q, want %q", name, data, want)
+		}
+	}
 }
 
 // TestFileTooLargeIsDamagedWithoutARead: with the system reader, a file one byte
@@ -422,5 +629,47 @@ func TestFileErrorsNameNoFolder(t *testing.T) {
 	var de *DamagedError
 	if !errors.As(err, &de) {
 		t.Errorf("Read = %T, want *DamagedError", err)
+	}
+}
+
+// TestAFailedSaveNamesTheFileWithoutItsPath checks the error of a failed write
+// of Save and Replace. The text names the file in the home folder, and it holds
+// neither the full path nor the folder. errors.Is still finds the cause.
+func TestAFailedSaveNamesTheFileWithoutItsPath(t *testing.T) {
+	clock := &testClock{now: time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)}
+	h := &heldFile{}
+	f, _ := newTestFile(t, FileOptions{}, clock, h)
+	writeTestFile(t, f, "good")
+	var got string
+	if err := f.Read(decodeInto(&got)); err != nil {
+		t.Fatalf("Read = %v", err)
+	}
+	cause := errors.New("access is denied")
+	write := func(path string) error {
+		return fmt.Errorf("replace %s: %w", path, &fs.PathError{Op: "rename", Path: path, Err: cause})
+	}
+	for _, tt := range []struct {
+		name string
+		call func(func(string) error) error
+	}{
+		{"Save", f.Save},
+		{"Replace", f.Replace},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.call(write)
+			if err == nil {
+				t.Fatal("the failed write gave no error")
+			}
+			text := err.Error()
+			if !strings.Contains(text, f.Name()) {
+				t.Errorf("the error does not name the file: %q", text)
+			}
+			if strings.Contains(text, f.Path()) || strings.Contains(text, filepath.Dir(f.Path())) {
+				t.Errorf("the error holds the path: %q", text)
+			}
+			if !errors.Is(err, cause) {
+				t.Errorf("errors.Is does not find the cause: %v", err)
+			}
+		})
 	}
 }
