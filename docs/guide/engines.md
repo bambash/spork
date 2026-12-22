@@ -189,7 +189,7 @@ confirm.
    nothing.
 7. Follow the steps of the install on the page. The last step runs the check of the engine.
 
-The update notice of vLLM does not install it. Select **View** to open the **Engines** tab.
+The update notice of vLLM does not install it. Select **View** to open vLLM on the **Engines** tab.
 
 Every release of vLLM is unverified, so its install button is off until you accept the repository.
 See [The repository that an engine follows](#the-repository-that-an-engine-follows).

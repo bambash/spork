@@ -80,6 +80,6 @@ Spork needs no account and sends no telemetry.
 
 - Spork checks for new releases of the engines and of Spork once a day. To turn off the
   check, set `updates.check`.
-- Spork contacts Hugging Face only when you search or download.
+- Spork contacts Hugging Face when you search, when you open a repo (also from an address), or when you download.
 - [Network traffic](../design.md#74-network-traffic) lists every connection that Spork
   makes.
