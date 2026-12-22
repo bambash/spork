@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -41,20 +43,52 @@ func writeFleetKey(dir string, key engine.Secret) (string, error) {
 	return path, nil
 }
 
+// errKeyNotRead says that the key file of the fleet exists and was not read.
+// Its content is not known, so it proves nothing against the engine.
+var errKeyNotRead = errors.New("the key file of the fleet exists and cannot be read")
+
+// takeResult is what became of a record that takeOver looked at.
+type takeResult int
+
+const (
+	takeEnded takeResult = iota // the record has ended
+	tookOver                    // the instance is ready
+	takeHeld                    // the key is not known yet; nothing changed
+)
+
 // readFleetKey reads the engine key that the fleet kept in the instance
 // folder dir of the instance id. The path comes from the state file, so it
 // must be exactly the folder of that instance under the folder of the
-// instances.
+// instances. The read waits while another program holds the file, and it
+// ends when the Manager closes.
 func (m *Manager) readFleetKey(id, dir string) (engine.Secret, error) {
+	return m.fleetKeyWith(id, dir, func(path string) ([]byte, error) {
+		return store.ReadFileContext(m.ctx, path)
+	})
+}
+
+// readFleetKeyOnce is readFleetKey with one try, for a poll that runs while
+// the instance waits. It holds no lock.
+func (m *Manager) readFleetKeyOnce(id, dir string) (engine.Secret, error) {
+	return m.fleetKeyWith(id, dir, os.ReadFile)
+}
+
+// fleetKeyWith reads the key file of the instance with the read function. A
+// file that does not exist gives its error as it is. Any other read error
+// gives errKeyNotRead, with no path in the message.
+func (m *Manager) fleetKeyWith(id, dir string, read func(path string) ([]byte, error)) (engine.Secret, error) {
 	if id == "" || id == "." || id == ".." || strings.ContainsAny(id, `/\`) {
 		return engine.Secret{}, errors.New("the instance ID is not a folder name")
 	}
 	if dir == "" || filepath.Clean(dir) != filepath.Join(m.layout.InstancesDir(), id) {
 		return engine.Secret{}, errors.New("the instance folder is not the folder of the instance")
 	}
-	data, err := store.ReadFile(filepath.Join(dir, fleetKeyFileName))
+	data, err := read(filepath.Join(dir, fleetKeyFileName))
 	if err != nil {
-		return engine.Secret{}, fmt.Errorf("read the key file of the fleet: %w", err)
+		if errors.Is(err, fs.ErrNotExist) {
+			return engine.Secret{}, fmt.Errorf("read the key file of the fleet: %w", err)
+		}
+		return engine.Secret{}, fmt.Errorf("%w: %w", errKeyNotRead, causeOf(err))
 	}
 	text := strings.TrimSpace(string(data))
 	if text == "" {
@@ -99,10 +133,12 @@ func sameProgram(recorded, name string) bool {
 func (m *Manager) sameBoot(in *instance) bool { return in.boot != "" && in.boot == m.boot }
 
 // takeOver decides what becomes of a record of the state file whose
-// instance an earlier daemon left active. It returns true when the fleet has
-// taken the engine over: the instance is ready, with its adapter, key,
+// instance an earlier daemon left active. It returns tookOver when the fleet
+// has taken the engine over: the instance is ready, with its adapter, key,
 // endpoint and a new done channel, and the caller starts its watcher.
-// Otherwise the record ends as stopped, and its failure says why.
+// Otherwise the record ends as stopped, and its failure says why: takeEnded.
+// takeHeld means that the key file of the engine cannot be read now. Then
+// takeOver changed no field of in, and the caller waits: see awaitKey.
 //
 // The fleet takes over only an engine that it proves to be its own and that
 // serves: the record is ready, the process with the saved process ID and
@@ -113,25 +149,26 @@ func (m *Manager) sameBoot(in *instance) bool { return in.boot != "" && in.boot 
 // proven that its own engine holds it.
 //
 // A process whose identity is not proven is left alone. An engine whose
-// identity is proven and that fails a later check is stopped. It runs in
-// New, before any other goroutine uses the Manager.
-func (m *Manager) takeOver(in *instance) bool {
+// identity is proven and that fails a later check is stopped. A key file that
+// exists and cannot be read is not a failed check: see takeHeld. takeOver runs
+// in New, or in awaitKey on a private record.
+func (m *Manager) takeOver(in *instance) takeResult {
 	log := m.log.With("instance", in.id, "pid", in.identity.PID)
 	if !m.procs.Alive(in.identity) {
 		// endRestored logs the end, and ends what is left of the group of
 		// the engine.
 		m.endRestored(in, "its first process has ended")
-		return false
+		return takeEnded
 	}
 	switch {
 	case in.snap.State != apitypes.InstanceReady:
 		m.endRestored(in, "its model was not ready when the daemon before this one stopped")
-		return false
+		return takeEnded
 	case in.program == "":
 		// An earlier version of Spork did not save the program. endRestored
 		// stops the process only when the record proves it (stampProves).
 		m.endRestored(in, "an earlier version of Spork started it")
-		return false
+		return takeEnded
 	}
 	name, err := m.programOf(in.identity)
 	switch {
@@ -142,11 +179,11 @@ func (m *Manager) takeOver(in *instance) bool {
 		}
 		log.Warn("the fleet cannot check the program of an engine of the daemon before this one; it leaves the process alone", attrs...)
 		m.leaveRestored(in, leftUnchecked)
-		return false
+		return takeEnded
 	case !sameProgram(in.program, name) && !m.sameBoot(in):
 		log.Warn("the process with the saved identity runs another program; the fleet leaves it alone", "program", name)
 		m.leaveRestored(in, leftOtherProgram)
-		return false
+		return takeEnded
 	case !sameProgram(in.program, name):
 		// A launcher can replace itself with another program. The process ID
 		// and the creation stamp stay, and in this run of the system they
@@ -156,13 +193,19 @@ func (m *Manager) takeOver(in *instance) bool {
 	adapter, err := m.engines.Get(in.engineID)
 	if err != nil {
 		m.endRestored(in, "this Spork does not know its engine")
-		return false
+		return takeEnded
 	}
 	key, err := m.readFleetKey(in.id, in.dir)
-	if err != nil {
+	switch {
+	case errors.Is(err, errKeyNotRead):
+		// Nothing is changed: the record stays as it was read, and the
+		// engine runs on. See awaitKey.
+		log.Warn("the fleet cannot read the key file of a ready engine; it leaves the engine running and tries again", "error", err.Error())
+		return takeHeld
+	case err != nil:
 		log.Warn("the fleet cannot read the key of an engine of the daemon before this one", "error", err.Error())
 		m.endRestored(in, "its key file cannot be read")
-		return false
+		return takeEnded
 	}
 	// The port of the record must be one that this Spork hands out. A port
 	// outside the range is no port of an engine, so the fleet sends it no
@@ -171,12 +214,17 @@ func (m *Manager) takeOver(in *instance) bool {
 		log.Warn("an engine of the daemon before this one has a port outside the range of the engine ports; the fleet stops it",
 			"port", in.snap.Port, "range_min", m.ports.PortMin, "range_max", m.ports.PortMax)
 		m.endRestored(in, "its port is outside the range of the engine ports")
-		return false
+		return takeEnded
 	}
 	endpoint := engine.NewEndpoint(engineHost, in.snap.Port, key)
 	ctx, cancel := context.WithTimeout(m.ctx, probeLimit)
 	readiness, err := adapter.Ready(ctx, endpoint)
 	cancel()
+	// The Manager closes during the question. A canceled question says
+	// nothing about the engine, so the engine is left running.
+	if m.ctx.Err() != nil {
+		return takeHeld
+	}
 	if err != nil || readiness.State != engine.StateReady {
 		attrs := []any{"state", string(readiness.State)}
 		if err != nil {
@@ -184,7 +232,7 @@ func (m *Manager) takeOver(in *instance) bool {
 		}
 		log.Warn("an engine of the daemon before this one does not answer as ready; the fleet stops it", attrs...)
 		m.endRestored(in, fmt.Sprintf("it did not answer as ready within %s", probeLimit))
-		return false
+		return takeEnded
 	}
 
 	// An engine that an earlier Spork loaded has no switch in its record, so
@@ -211,7 +259,7 @@ func (m *Manager) takeOver(in *instance) bool {
 	in.wakeCtx, in.wake = context.WithCancel(m.ctx)
 	in.done = make(chan struct{})
 	log.Info("took over a ready engine of the daemon before this one", "model", in.snap.Model, "port", in.snap.Port)
-	return true
+	return tookOver
 }
 
 const (
@@ -354,7 +402,7 @@ func (m *Manager) leaveRestored(in *instance, why string) {
 	failure := &apitypes.InstanceFailure{
 		Class:   string(engine.ExitUnknown),
 		Code:    apitypes.FailureEndedWhileAway,
-		Message: "The engine ended while the Spork daemon did not run.",
+		Message: endedAwayMessage,
 		LogTail: logTail,
 	}
 	in.tree = nil

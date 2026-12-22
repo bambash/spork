@@ -228,6 +228,8 @@ stay in memory and join the file when it can be read. A damaged file is moved as
 `<stem>.unreadable-<UTC time><ext>`, except the sessions and the setup choices, which are replaced.
 Other stores do not follow this rule yet.
 
+The key file of a ready engine follows the same rule. While it exists and cannot be read, the engine keeps running, its instance has the state `starting`, and the fleet tries the file again every 2 seconds. The key check of a gateway request reads the API key file once and does not wait.
+
 A state file of the fleet that was read and is damaged is moved aside
 as `state\fleet.unreadable-<UTC time>.json`, and the instance folders stay until a start
 reads a good state file. See decision D110.
@@ -903,7 +905,7 @@ classified reason and the log tail.
   process needs a known and equal boot ID, and Spork signals no process on its ID and start
   time alone. The fleet waits for the end of a left process and then removes the warning. A
   left process does not keep the place. A take-over on Linux without a boot ID saves the one
-  of now. A proven engine that fails a later check is stopped. Idle unload counts from
+  of now. A key file that exists and cannot be read is not a failed check. The instance waits in the state `starting`, holds the place, and gets no request. When the file reads, every check runs again from the first one. A proven engine that fails a later check is stopped, and a missing key file is such a failure. Idle unload counts from
   the take-over at the earliest.
 - **Engine groups** (D81): every engine starts in a group of its own, a job object on
   Windows and the process group of its first process on Linux. When the first process
@@ -1255,3 +1257,4 @@ edit old rows; supersede them.
 | D117 | 2026-12-22 | Adds to D114. A load is refused while the saved launch settings of its model cannot be read, before anything stops. Rejected: a load with the defaults and a warning in the log. | A load with other settings than the saved ones changes what a person configured, and nothing on the screen says so. |
 | D118 | 2026-12-22 | Changes D101. A copy counts as readable only when one program file holds every anchor, each as a text of its own. A name in any file still counts as known. The anchors of llama.cpp do not occur in the tokenizer or chat-template sources of b13595 that were read. | Anchors that are spread over files, or that are the ends of other texts, do not prove that the table is there. If a release moved the table, every real name would read as absent. |
 | D119 | 2026-12-22 | Adds to D115. The pin of the loaded model is checked first in the preparation of a load on demand, before the search for an engine copy and before the gateway waits for replies. The swap checks it again. A model that drains is loaded, so a key of the scope `inference` gets `model_busy` for it, not `key_scope`. | Each request for another model held new requests back from a pinned model for up to 30 seconds, and then failed. The pin needs no search, and no engine copy changes its answer. |
+| D120 | 2026-12-22 | Adds to D39, D110 and D113. A key file of a ready engine that exists and cannot be read stops nothing and removes nothing. The instance waits in the state `starting`, the state file keeps it as `ready`, and Spork tries the file every 2 seconds with no limit. When the file reads, the take-over runs again from its first check. A missing key file is still a lost engine. The key check of a gateway request makes one try and does not wait. Rejected: a refused start, and the code `left_running`. | A held file is a passing state, and a model load is expensive. The fleet knows this engine, so one file must not keep the workbench closed. A wait under the lock of the key check delays every request. |

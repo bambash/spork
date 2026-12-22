@@ -8,6 +8,8 @@
 import { accessKey, base64url, fromBase64url, sessionDigest, sessionId, sessionKey, signProof } from "../api/proof";
 import {
   EngineInstallRunning,
+  InstanceQueued,
+  InstanceStopWhileParameter,
   ContextSourceModel,
   FactSourceDefault,
   FactSourceDetected,
@@ -905,6 +907,8 @@ export class FakeDaemon {
   endStops = false;
   /** The unloads that the fake daemon received, by instance ID. */
   readonly stops: string[] = [];
+  /** The IDs of the stops that were limited to a queued load. Each one is also in stops. */
+  readonly cancels: string[] = [];
   /** The bodies of the chat requests, parsed. */
   readonly chats: unknown[] = [];
   /** Answers a chat request. A test replaces it. The default streams a short reply. */
@@ -1381,7 +1385,8 @@ export class FakeDaemon {
     const instance = /^(GET|DELETE) \/api\/v1\/fleet\/instances\/([^/]+)(\/log)?$/.exec(route);
     if (instance) {
       const [, method = "", id = "", log] = instance;
-      return this.#fleet(() => this.#instance(method, id, log !== undefined));
+      const onlyQueued = url.searchParams.get(InstanceStopWhileParameter) === InstanceQueued;
+      return this.#fleet(() => this.#instance(method, id, log !== undefined, onlyQueued));
     }
     if (url.pathname === "/api/v1/doctor" || url.pathname.startsWith("/api/v1/doctor/")) {
       return this.#doctor(route, url.searchParams, init.body);
@@ -2291,7 +2296,7 @@ export class FakeDaemon {
     return json(202, instance);
   }
 
-  #instance(method: string, id: string, log: boolean): Response {
+  #instance(method: string, id: string, log: boolean, onlyQueued: boolean): Response {
     const index = this.instances.findIndex((instance) => instance.id === id);
     const instance = this.instances[index];
     if (!instance) {
@@ -2302,9 +2307,16 @@ export class FakeDaemon {
     }
     if (method === "DELETE") {
       this.stops.push(id);
+      if (onlyQueued) {
+        this.cancels.push(id);
+      }
       if (this.refuseUnload) {
         const { status, code, message } = this.refuseUnload;
         return error(status, code, message);
+      }
+      // The stop limited to a queued load leaves every other state as it is, as the daemon does.
+      if (onlyQueued && instance.state !== "queued") {
+        return json(200, instance);
       }
       // A cancel of a queued load: the load ends, and the replaced model is not unloaded.
       if (instance.state === "queued") {

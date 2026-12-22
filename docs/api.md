@@ -244,6 +244,8 @@ An instance in the state `stopped` has a `failure` only with one of these codes:
 | `left_running` | A new daemon found a process that it could not prove to be its engine, and left it running. The process can still hold memory. The message names its process ID. It does not block a load. |
 | `stop_failed` | Spork could not confirm that the engine ended. No other model loads until a stop confirms it. |
 
+After a restart of the daemon, an instance can have the state `starting` with a `ready_at`. Spork then cannot read the key file of the running engine, and `detail` says so. The instance becomes `ready` when the file can be read.
+
 ### Fields of the usage history
 
 `GET /api/v1/usage/history` returns the totals of each model in each hour. The fields below count replies without token counts, and streamed replies with a speed. An hour that an older build wrote has `0` in each of them.

@@ -4,6 +4,7 @@ package store
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -100,8 +101,11 @@ type fileOps struct {
 	readFile   func(path string) ([]byte, error)
 	held       func(err error) bool
 	sleep      func(d time.Duration)
-	now        func() time.Time
-	remove     func(path string) error
+	// pause waits for d, or until ctx ends. It returns the error of ctx when
+	// ctx ended first.
+	pause  func(ctx context.Context, d time.Duration) error
+	now    func() time.Time
+	remove func(path string) error
 }
 
 func systemOps() fileOps {
@@ -116,6 +120,7 @@ func systemOps() fileOps {
 		readFile: os.ReadFile,
 		held:     heldByAnotherProgram,
 		sleep:    time.Sleep,
+		pause:    pauseFor,
 		now:      time.Now,
 		remove:   os.Remove,
 	}
@@ -197,22 +202,61 @@ func renameOver(ops fileOps, oldpath, newpath string) error {
 	return retryHeld(ops, func() error { return ops.rename(oldpath, newpath) })
 }
 
+// pauseFor waits for d on a timer, or until ctx ends. A context that has
+// ended returns its error without a wait.
+func pauseFor(ctx context.Context, d time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if d <= 0 {
+		return nil
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 // retryHeld runs step. While the error says that another program holds the
 // file, it waits and tries again, with a longer wait each time, until the
 // waits add up to heldWait. It returns the last error.
 func retryHeld(ops fileOps, step func() error) error {
+	return retryHeldWith(ops, step, func(d time.Duration) error {
+		ops.sleep(d)
+		return nil
+	})
+}
+
+// retryHeldContext is retryHeld with waits that end when ctx ends. The step
+// runs at least once.
+func retryHeldContext(ctx context.Context, ops fileOps, step func() error) error {
+	return retryHeldWith(ops, step, func(d time.Duration) error {
+		return ops.pause(ctx, d)
+	})
+}
+
+// retryHeldWith is the loop of retryHeld. wait runs between two tries. When
+// wait fails, the error is the last error of step joined with the error of
+// wait, so that both satisfy errors.Is.
+func retryHeldWith(ops fileOps, step func() error, wait func(d time.Duration) error) error {
 	const firstWait, longestWait = 10 * time.Millisecond, 160 * time.Millisecond
-	wait := firstWait
+	delay := firstWait
 	var waited time.Duration
 	for {
 		err := step()
 		if err == nil || !ops.held(err) || waited >= heldWait {
 			return err
 		}
-		ops.sleep(wait)
-		waited += wait
-		if wait < longestWait {
-			wait *= 2
+		if waitErr := wait(delay); waitErr != nil {
+			return fmt.Errorf("%w: %w", err, waitErr)
+		}
+		waited += delay
+		if delay < longestWait {
+			delay *= 2
 		}
 	}
 }
@@ -279,9 +323,26 @@ func removeStaleTemp(ops fileOps, dir string, olderThan time.Duration) (removed 
 // errors.Is(err, fs.ErrNotExist).
 func ReadFile(path string) ([]byte, error) { return readHeld(systemOps(), path) }
 
+// ReadFileContext is ReadFile with waits that end when ctx ends. The read runs
+// at least once. When ctx ends during a wait, the error satisfies both
+// errors.Is(err, ctx.Err()) and the error of the last read, so a caller can
+// tell a missing file from a held one.
+func ReadFileContext(ctx context.Context, path string) ([]byte, error) {
+	return readHeldContext(ctx, systemOps(), path)
+}
+
 func readHeld(ops fileOps, path string) ([]byte, error) {
 	var data []byte
 	err := retryHeld(ops, func() (err error) {
+		data, err = ops.readFile(path)
+		return err
+	})
+	return data, err
+}
+
+func readHeldContext(ctx context.Context, ops fileOps, path string) ([]byte, error) {
+	var data []byte
+	err := retryHeldContext(ctx, ops, func() (err error) {
 		data, err = ops.readFile(path)
 		return err
 	})
@@ -317,6 +378,25 @@ func readJSON(ops fileOps, path string, v any) error {
 	if err != nil {
 		return fmt.Errorf("read JSON file: %w", err)
 	}
+	return decodeJSON(path, data, v)
+}
+
+// ReadJSONOnce is ReadJSON with one try: it does not wait for a file that
+// another program holds. The error of a held file satisfies the same test as
+// the error of ReadJSON. Use it where a caller holds a lock or answers a
+// request, and a wait would hold the lock.
+func ReadJSONOnce(path string, v any) error { return readJSONOnce(systemOps(), path, v) }
+
+func readJSONOnce(ops fileOps, path string, v any) error {
+	data, err := ops.readFile(path)
+	if err != nil {
+		return fmt.Errorf("read JSON file: %w", err)
+	}
+	return decodeJSON(path, data, v)
+}
+
+// decodeJSON decodes data, the content of the file at path, into v.
+func decodeJSON(path string, data []byte, v any) error {
 	if err := json.Unmarshal(data, v); err != nil {
 		return &DecodeError{Path: path, Err: err}
 	}

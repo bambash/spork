@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"os"
@@ -27,6 +28,12 @@ func fakeOps(waits *[]time.Duration) fileOps {
 		if waits != nil {
 			*waits = append(*waits, d)
 		}
+	}
+	ops.pause = func(ctx context.Context, d time.Duration) error {
+		if waits != nil {
+			*waits = append(*waits, d)
+		}
+		return ctx.Err()
 	}
 	return ops
 }
@@ -651,6 +658,110 @@ func TestReadJSONDoesNotWaitForOtherErrors(t *testing.T) {
 				t.Errorf("error = %v is a decode error; the file was not read", err)
 			}
 		})
+	}
+}
+
+func TestReadFileContextEndsItsWaitsWithTheContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ops := fakeOps(nil)
+	calls, waits := 0, 0
+	ops.readFile = func(path string) ([]byte, error) {
+		calls++
+		return nil, &fs.PathError{Op: "open", Path: path, Err: errHeld}
+	}
+	ops.pause = func(ctx context.Context, d time.Duration) error {
+		waits++
+		if waits == 2 {
+			cancel()
+		}
+		return ctx.Err()
+	}
+
+	_, err := readHeldContext(ctx, ops, "state.json")
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("error = %v, want the context error", err)
+	}
+	if !errors.Is(err, errHeld) {
+		t.Errorf("error = %v, want the held error as well", err)
+	}
+	if calls != 2 {
+		t.Errorf("reads = %d, want 2", calls)
+	}
+}
+
+func TestReadFileContextWithACanceledContextReadsOnce(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	ops := fakeOps(nil)
+	calls := 0
+	ops.readFile = func(path string) ([]byte, error) {
+		calls++
+		return nil, &fs.PathError{Op: "open", Path: path, Err: errHeld}
+	}
+	if _, err := readHeldContext(ctx, ops, "state.json"); !errors.Is(err, errHeld) {
+		t.Errorf("held file: error = %v, want the held error", err)
+	}
+	if calls != 1 {
+		t.Errorf("held file: reads = %d, want 1", calls)
+	}
+
+	calls = 0
+	ops.readFile = func(string) ([]byte, error) {
+		calls++
+		return []byte("good"), nil
+	}
+	data, err := readHeldContext(ctx, ops, "state.json")
+	if err != nil || string(data) != "good" {
+		t.Errorf("readable file: data = %q, error = %v", data, err)
+	}
+	if calls != 1 {
+		t.Errorf("readable file: reads = %d, want 1", calls)
+	}
+}
+
+func TestReadFileContextReportsAMissingFileAtOnce(t *testing.T) {
+	var waits []time.Duration
+	ops := fakeOps(&waits)
+	ops.readFile = func(path string) ([]byte, error) {
+		return nil, &fs.PathError{Op: "open", Path: path, Err: fs.ErrNotExist}
+	}
+	_, err := readHeldContext(context.Background(), ops, "missing.json")
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("error = %v, want fs.ErrNotExist", err)
+	}
+	if len(waits) != 0 {
+		t.Errorf("waits = %v, want none", waits)
+	}
+}
+
+func TestReadJSONOnceDoesNotWait(t *testing.T) {
+	dir := t.TempDir()
+	var v record
+
+	held := filepath.Join(dir, "held.json")
+	calls := 0
+	ops := fakeOps(nil)
+	ops.readFile = heldReader(1<<30, nil, &calls)
+	if err := readJSONOnce(ops, held, &v); !errors.Is(err, errHeld) {
+		t.Errorf("held file: error = %v, want the held error", err)
+	}
+	if calls != 1 {
+		t.Errorf("held file: reads = %d, want 1", calls)
+	}
+
+	damaged := filepath.Join(dir, "damaged.json")
+	if err := os.WriteFile(damaged, []byte(`{"name": `), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var decode *DecodeError
+	if err := ReadJSONOnce(damaged, &v); !errors.As(err, &decode) {
+		t.Errorf("damaged file: error = %v, want a *DecodeError", err)
+	}
+
+	err := ReadJSONOnce(filepath.Join(dir, "missing.json"), &v)
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("missing file: error = %v, want fs.ErrNotExist", err)
 	}
 }
 

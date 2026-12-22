@@ -466,7 +466,8 @@ var secretStoreWrites = map[string]bool{"WriteSecretFile": true, "WriteSecretJSO
 
 // storeNoWrites are the functions of store that write no file.
 var storeNoWrites = map[string]bool{
-	"ReadFile": true, "ReadJSON": true, "DecodeError.Error": true, "DecodeError.Unwrap": true,
+	"ReadFile": true, "ReadFileContext": true, "ReadJSON": true, "ReadJSONOnce": true,
+	"DecodeError.Error": true, "DecodeError.Unwrap": true,
 	"RemoveStaleTemp": true,
 	"NewFile":         true, "File.Path": true, "File.Name": true, "File.Read": true, "File.Retry": true,
 	"File.Unread": true, "File.Save": true, "File.Replace": true,
