@@ -27,6 +27,83 @@ func testVariant(id string, eng engine.ID, format string, size int64) apitypes.C
 	}
 }
 
+// splitChange returns the change of the fit tests that sets the machine to a
+// GPU share in GiB and a Windows RAM in MiB, as the profile of the machine gives.
+func splitChange(shareGiB, windowsMiB int64) func(*Deps) {
+	return func(d *Deps) {
+		d.MachineKept = func() (machine.Profile, bool) {
+			return machine.Profile{
+				GPU:     &machine.GPU{Name: "Sample GPU", MemoryShareBytes: shareGiB << 30},
+				Memory:  &machine.Memory{VisibleBytes: windowsMiB << 20},
+				Verdict: machine.Verdict{Kind: machine.VerdictSpark, Reason: "A sample reason."},
+			}, true
+		}
+	}
+}
+
+// splitSample returns a sample of the machine of splitChange with the given
+// available RAM in GiB and commit limit in MiB. The commit charge is 35 GiB.
+func splitSample(at time.Time, shareGiB, windowsMiB, availableGiB, limitMiB int64) apitypes.Vitals {
+	s := fitSample(at, shareGiB*fitGiBTest)
+	s.Memory.TotalBytes = ptrInt(windowsMiB << 20)
+	s.Memory.AvailableBytes = ptrInt(availableGiB * fitGiBTest)
+	s.Memory.CommitChargeBytes = ptrInt(35 * fitGiBTest)
+	s.Memory.CommitLimitBytes = ptrInt(limitMiB << 20)
+	return s
+}
+
+// basaltPackPair returns a catalog variant of a Basalt pack and the library model
+// with the same facts. The sizes and geometry are the ones the test names.
+func basaltPackPair(id, quant string, size, contextTokens int64, geom fit.Geometry) (apitypes.CatalogVariant, ModelEntry) {
+	v := apitypes.CatalogVariant{
+		ID: id, Format: "basalt_pack", Quant: quant, Engine: "basalt",
+		Download: &apitypes.CatalogDownload{SizeBytes: size},
+		Memory: &apitypes.CatalogMemory{
+			ContextTokens: contextTokens, Layers: geom.Layers, KVLayers: geom.KVLayers, KVHeads: geom.KVHeads,
+			KeyDim: geom.KeyDim, ValueDim: geom.ValueDim,
+			Provenance: apitypes.CatalogProvenance{Source: "Example notes"},
+		},
+	}
+	e := ModelEntry{
+		Engine: engine.Basalt,
+		Ref:    engine.ModelRef{ID: id, Name: id, Format: engine.FormatBasaltPack, ContextLength: int(contextTokens)},
+		Title:  "Demo pack", SizeBytes: size,
+		Fit: fit.Model{
+			Format: string(engine.FormatBasaltPack), SizeBytes: size, OnDisk: true, Quant: quant,
+			ContextTokens: contextTokens, Geometry: geom,
+		},
+	}
+	return v, e
+}
+
+// checkOfficialLabels rates the official packs on the machine that the change
+// and the sample give, and checks the label of each pack in want.
+func checkOfficialLabels(t *testing.T, change func(*Deps), sample func(at time.Time) apitypes.Vitals, want map[string]string) {
+	t.Helper()
+	cat, err := catalog.Embedded(catalog.Names{
+		RepoID:   func(string) bool { return true },
+		FilePath: func(string) bool { return true },
+	})
+	if err != nil {
+		t.Fatalf("the embedded catalog: %v", err)
+	}
+	h, samples := fitHarness(t, []engine.ID{engine.Basalt}, nil, keptCopy(t, engine.Basalt), change)
+	*samples = append(*samples, sample(h.clock.Now()))
+	var variants []apitypes.CatalogVariant
+	for _, family := range cat.Read(t.Context()).Families {
+		variants = append(variants, family.Variants...)
+	}
+	list, err := h.m.FitCatalog(t.Context(), variants)
+	if err != nil {
+		t.Fatalf("FitCatalog: %v", err)
+	}
+	for id, label := range want {
+		if got, reason := labelOf(t, list, id); got != label {
+			t.Errorf("%s: label = %q (%q), want %s", id, got, reason, label)
+		}
+	}
+}
+
 // TestFitCatalogAgreesWithTheLibrary checks that a variant gets the label that
 // the same model gets in the library, once its files are on the disk.
 func TestFitCatalogAgreesWithTheLibrary(t *testing.T) {
@@ -49,6 +126,18 @@ func TestFitCatalogAgreesWithTheLibrary(t *testing.T) {
 		s.Memory.CommitLimitBytes = ptrInt(129536 << 20)
 		return s
 	}
+	// The Qwen4 pack at the 80 GB split has no cap, so the rule of the measured
+	// tier applies. The Qwen3.8 pack is the size of the official catalog, and its
+	// cap is the one of the recipe.
+	qwen4V80, qwen4L80 := basaltPackPair("demo-qwen4-nvfp4-80", "NVFP4", 34384266513, 1048576,
+		fit.Geometry{Layers: 40, KVLayers: 10, KVHeads: 2, KeyDim: 256, ValueDim: 256})
+	qwen38V, qwen38L := basaltPackPair("demo-qwen3.8-flash-next", "NVFP4-DQ6_K", 131681979197, 262144,
+		fit.Geometry{Layers: 48, KVLayers: 12, KVHeads: 2, KeyDim: 256, ValueDim: 256})
+	gguf40V := testVariant("demo-gguf-40b", engine.LlamaCpp, "gguf", 40*fitGiBTest)
+	gguf40L := fitEntry(engine.LlamaCpp, "demo-gguf-40b")
+	gguf40L.Ref.Format = engine.FormatGGUF
+	gguf40L.SizeBytes = 40 * fitGiBTest
+	gguf40L.Fit.SizeBytes = 40 * fitGiBTest
 	tests := []struct {
 		name    string
 		engine  engine.ID
@@ -117,6 +206,32 @@ func TestFitCatalogAgreesWithTheLibrary(t *testing.T) {
 			}(),
 			sample: func(at time.Time) apitypes.Vitals { return fitSample(at, 16*fitGiBTest) },
 			want:   "will_not_fit",
+		},
+		{
+			name:    "a Basalt pack with no cap at the 80 GB split",
+			engine:  engine.Basalt,
+			variant: qwen4V80,
+			library: qwen4L80,
+			sample:  func(at time.Time) apitypes.Vitals { return splitSample(at, 80, 47606, 26, 145910) },
+			change:  splitChange(80, 47606),
+			want:    "fits",
+		},
+		{
+			name:    "a GGUF larger than the share",
+			engine:  engine.LlamaCpp,
+			variant: gguf40V,
+			library: gguf40L,
+			sample:  func(at time.Time) apitypes.Vitals { return fitSample(at, 16*fitGiBTest) },
+			want:    "streams_from_disk",
+		},
+		{
+			name:    "a Basalt pack over the commit limit",
+			engine:  engine.Basalt,
+			variant: qwen38V,
+			library: qwen38L,
+			sample:  func(at time.Time) apitypes.Vitals { return splitSample(at, 96, 31222, 12, 65536) },
+			change:  splitChange(96, 31222),
+			want:    "will_not_fit",
 		},
 	}
 	for _, tt := range tests {
@@ -291,14 +406,16 @@ func TestFitCatalogWithoutACopy(t *testing.T) {
 	}
 }
 
-// TestFitCatalogIgnoresTheDisk checks that the free space of the home disk
-// does not change the label. The caller compares the size with the models disk.
+// TestFitCatalogIgnoresTheDisk checks that the free space of the disks does not
+// change the label. The caller compares the size with the models disk.
 func TestFitCatalogIgnoresTheDisk(t *testing.T) {
 	variant := testVariant("demo-tarragon-7b-q4", engine.Basalt, "basalt_pack", 4*fitGiBTest)
 	label := func(freeBytes int64) string {
 		h, samples := fitHarness(t, []engine.ID{engine.Basalt}, nil, keptCopy(t, engine.Basalt))
 		sample := fitSample(h.clock.Now(), 16*fitGiBTest)
-		sample.Disks[0].FreeBytes = ptrInt(freeBytes)
+		for i := range sample.Disks {
+			sample.Disks[i].FreeBytes = ptrInt(freeBytes)
+		}
 		*samples = append(*samples, sample)
 		list, err := h.m.FitCatalog(t.Context(), []apitypes.CatalogVariant{variant})
 		if err != nil {
@@ -318,45 +435,29 @@ func TestFitCatalogIgnoresTheDisk(t *testing.T) {
 // TestFitCatalogRatesTheOfficialPacks checks the labels of the official packs
 // on a 96 GiB GPU share. The expected labels are worked out by hand.
 func TestFitCatalogRatesTheOfficialPacks(t *testing.T) {
-	cat, err := catalog.Embedded(catalog.Names{
-		RepoID:   func(string) bool { return true },
-		FilePath: func(string) bool { return true },
-	})
-	if err != nil {
-		t.Fatalf("the embedded catalog: %v", err)
-	}
-	profile := machine.Profile{
-		GPU:     &machine.GPU{Name: "Sample GPU", MemoryShareBytes: 96 << 30},
-		Memory:  &machine.Memory{VisibleBytes: 31222 << 20},
-		Verdict: machine.Verdict{Kind: machine.VerdictSpark, Reason: "A sample reason."},
-	}
-	h, samples := fitHarness(t, []engine.ID{engine.Basalt}, nil, keptCopy(t, engine.Basalt), func(d *Deps) {
-		d.MachineKept = func() (machine.Profile, bool) { return profile, true }
-	})
-	sample := fitSample(h.clock.Now(), 96*fitGiBTest)
-	sample.Memory.TotalBytes = ptrInt(31222 << 20)
-	sample.Memory.AvailableBytes = ptrInt(12 * fitGiBTest)
-	sample.Memory.CommitChargeBytes = ptrInt(35 * fitGiBTest)
-	sample.Memory.CommitLimitBytes = ptrInt(129536 << 20)
-	*samples = append(*samples, sample)
-	var variants []apitypes.CatalogVariant
-	for _, family := range cat.Read(t.Context()).Families {
-		variants = append(variants, family.Variants...)
-	}
-	list, err := h.m.FitCatalog(t.Context(), variants)
-	if err != nil {
-		t.Fatalf("FitCatalog: %v", err)
-	}
-	want := map[string]string{
+	checkOfficialLabels(t, splitChange(96, 31222), func(at time.Time) apitypes.Vitals {
+		return splitSample(at, 96, 31222, 12, 129536)
+	}, map[string]string{
 		"qwen4-35b-a3b-nvfp4":            "fits",
 		"qwen4-35b-a3b-mxfp8":            "fits",
 		"muse-glimmer-1.5-nvfp4":         "fits",
 		"qwen3.8-flash-next-nvfp4-dq6-k": "tight",
 		"mistral-5-nano-mxfp4":           "tight",
-	}
-	for id, label := range want {
-		if got, reason := labelOf(t, list, id); got != label {
-			t.Errorf("%s: label = %q (%q), want %s", id, got, reason, label)
-		}
-	}
+	})
+}
+
+// TestFitCatalogRatesTheOfficialPacksAtThe80GBSplit checks the labels of the
+// official packs on an 80 GiB GPU share, with 47,606 MiB of Windows RAM. The
+// packs that fit the share have no cap, so the measured tier of FN-46 applies to
+// them. The expected labels are worked out by hand.
+func TestFitCatalogRatesTheOfficialPacksAtThe80GBSplit(t *testing.T) {
+	checkOfficialLabels(t, splitChange(80, 47606), func(at time.Time) apitypes.Vitals {
+		return splitSample(at, 80, 47606, 26, 145910)
+	}, map[string]string{
+		"muse-glimmer-1.5-nvfp4":         "fits",
+		"qwen4-35b-a3b-nvfp4":            "fits",
+		"qwen4-35b-a3b-mxfp8":            "tight",
+		"mistral-5-nano-mxfp4":           "tight",
+		"qwen3.8-flash-next-nvfp4-dq6-k": "tight",
+	})
 }

@@ -120,12 +120,56 @@ func (st *evalState) placeBasalt() placement {
 // when the GPU held every expert, in the one load that FN-48 records.
 const basaltHostWeightsMiB = 1536
 
+// The load of FN-46 that ended well with no cap: a pack of this size, at the
+// 80 GB split. The Windows RAM band is the one of the recipe rule of that split.
+// The least share leaves room for a driver that reports a little less than 80 GiB.
+const (
+	basaltUncappedPackBytes  int64 = 61871688510
+	basaltUncappedRAMLeast   int64 = 45 << 30
+	basaltUncappedRAMMost    int64 = 48 << 30
+	basaltUncappedShareLeast int64 = 78 << 30
+)
+
+// uncappedTier returns the RAM tier of a load with no cap, for the one case
+// that FN-46 records as loaded. No measurement says how much RAM the engine
+// took, so the term is the most that a recorded load locked at this Windows
+// RAM. The term is soft in every limit that counts it, so the estimate can make
+// a label tight but never will not fit. It returns false outside that case, with
+// a plan, and with a resident cache, which FN-46 does not record. The tier then
+// stays unknown.
+func (st *evalState) uncappedTier(w Term) (Term, bool) {
+	wr := st.m.WindowsRAMBytes
+	switch {
+	case st.plan != nil:
+		return Term{}, false
+	case st.s.KVResidentTokens > 0:
+		return Term{}, false
+	case !st.sizeKnown || st.size > basaltUncappedPackBytes:
+		return Term{}, false
+	case !w.Known || w.Bytes != st.size:
+		return Term{}, false
+	case wr < basaltUncappedRAMLeast || wr > basaltUncappedRAMMost:
+		return Term{}, false
+	case st.m.GPUShareBytes < basaltUncappedShareLeast:
+		return Term{}, false
+	}
+	loaded, _, ok := st.lockedBounds()
+	if !ok {
+		return Term{}, false
+	}
+	b := min(st.size, floorMulDiv(loaded.lockedMiB, wr, loaded.windowsMiB))
+	tier := known(TermRAMTier, b, SourceEstimate, "FN-46")
+	tier.Soft = true
+	return tier, true
+}
+
 // basaltTier returns the RAM tier of Basalt twice. The first term is the one
 // that the locked-RAM limit counts: the cap, because the engine checks the cap
 // at the start (FN-46). The second term is the one that the Windows RAM and the
 // commit limits count: the weights that the placement leaves off the GPU, at
 // least the part that FN-48 records in RAM, and at most the cap. With no cap and
-// no plan, the engine sizes the tier, and both terms are unknown (FN-46).
+// no plan, the engine sizes the tier, and both terms are unknown (FN-46), except
+// in the one case that uncappedTier measures.
 func (st *evalState) basaltTier(w Term) (Term, Term) {
 	s, pl := st.s, st.plan
 	switch {
@@ -146,6 +190,9 @@ func (st *evalState) basaltTier(w Term) (Term, Term) {
 		return tier, known(TermRAMTier, host, SourceEstimate, "FN-48")
 	case pl != nil && pl.RAMTierBytes != nil:
 		tier := known(TermRAMTier, *pl.RAMTierBytes, SourceEngine, "")
+		return tier, tier
+	}
+	if tier, ok := st.uncappedTier(w); ok {
 		return tier, tier
 	}
 	st.reasons.add(ReasonRAMTierEngineDecides)
