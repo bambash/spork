@@ -33,6 +33,7 @@ func TestLayoutPaths(t *testing.T) {
 		{"LogsDir", l.LogsDir(), []string{"logs"}},
 		{"CacheDir", l.CacheDir(), []string{"cache"}},
 		{"HistoryDir", l.HistoryDir(), []string{"history"}},
+		{"ChatsDir", l.ChatsDir(), []string{"history", "chats"}},
 	}
 	seen := map[string]string{}
 	for _, tt := range tests {

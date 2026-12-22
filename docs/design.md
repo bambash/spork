@@ -127,6 +127,7 @@ The table is in layer order: entry points first, leaf packages last.
 | `internal/gateway` | The data-plane proxy, keys, load on demand, the request log. |
 | `internal/usage` | Usage history. |
 | `internal/notify` | The notifications of the workbench: the list, its file, the keys that stop duplicates, the sources that turn the events of other services into notifications, and the daily check of the engine releases and of the releases of Spork. It imports `store`, `events`, `fetch` (to order versions), `version` (the release repository of Spork) and `api/apitypes`, and nothing else from Spork. |
+| `internal/chats` | The saved conversations, which clients write through `/api/v1/chats`: one file each, their IDs, revisions, and limits. It imports `store`, `events`, and `api/apitypes`, and nothing else from Spork. |
 | `internal/fleet` | Instances, admission, the load queue, eviction, re-attach. |
 | `internal/advisor` | Turns a failure into an explanation and next steps. |
 | `internal/doctor` | Checks, findings, fixes, the undo journal, the grade. |
@@ -201,6 +202,7 @@ logs\                  daemon log, one log per engine start, job logs (rotated)
 logs\installs\         the output of uv and of the doctor of an engine, per install
 cache\                 release feeds (cache\releases), the cache of uv (cache\uv), catalog, model cards
 history\               request log, usage history, benchmark results (bench\, one JSON file per run)
+history\chats\<id>.json one saved conversation each (readable by the user only): title, prompts, replies, and thinking; at most 500, kept until the user deletes them
 ```
 
 Models are **not** under the home directory by default. The user picks a models folder at
@@ -352,6 +354,12 @@ retention. There is no database (decision D7).
   dismiss, for one or all. Every change of the list sends the topic `notification`. A new
   notification carries itself, so an open page shows it at once. A session of the network
   may read and dismiss notifications.
+- The conversations that a client saves are under `/api/v1/chats`. A client saves them through
+  these routes. The daemon never reads the chat stream to do it. A PUT carries the revision that it read, and
+  a stale one gets 409 `chat_revision_stale`. Every change sends the topic `chats` with the ID
+  only. An ID that Spork did not make gets 404 and reaches no path. `chat.keep_history` off
+  refuses a new conversation and a save with `chat_history_off`, empties the list, and deletes
+  nothing.
 
 ### 2.5 The data plane
 
@@ -924,6 +932,15 @@ Every request of Spork sends the user agent `spork/<version>` and nothing about 
 user. The Hugging Face token goes only to the host of the Hub, never after a redirect to another
 host. Nothing else: no analytics, no crash reports, no identifiers.
 
+### 7.5 Kept conversations
+
+The daemon keeps each conversation that a client saves through `/api/v1/chats`, in
+`history\chats\`, one file for each. A file holds the title, the prompts, the replies, the
+thinking, and the model name. Only the owner account, SYSTEM, and the Administrators group can
+read a file. Spork sends a conversation only to a holder of the admin token or a workbench
+session. It never writes the text to a log or to an event, and it never deletes a conversation
+by itself. Software that runs as the same user can read the files.
+
 ## 8. Workbench
 
 The workbench is a single-page app served by the daemon. It works offline: no CDN, fonts
@@ -1089,3 +1106,4 @@ edit old rows; supersede them.
 | D86 | 2026-12-21 | The workbench pauses its event stream on `pagehide`, and when its tab has been hidden for 30 seconds. It opens the stream again on `pageshow` and when the tab shows, after a new session proof, and then reads every query again. | A browser allows six HTTP/1.1 connections to one origin for all its tabs together, and each open page holds one for its stream. Six kept or open pages took every connection, so the next page waited 12 s for a request and then showed that Spork does not answer. A page that nobody sees needs no live events, and the daemon keeps none to replay, so the page reads its state again when it shows. The 30 s wait keeps a quick switch of tabs from closing the stream. |
 | D87 | 2026-12-21 | Adds to D85. The RAM tier of a Basalt load has two terms. The locked-RAM limit counts the cap (`resident-budget-gib`), because the engine checks the cap at the start and FN-46 records failures by the cap. The Windows RAM and commit limits count what the placement puts in RAM: the weights that the GPU does not hold, at least 1.5 GiB (an estimate, FN-48) and at most the cap. With no cap the tier stays unknown. A limit that is tight only by a cache that grows with the conversations shows `shorter_context` with the largest context at which each limit that holds that cache is at or below its tight threshold, or no step when no context is. | After D85 a library of eight Basalt packs read tight. Two of them were tight only because the tier counted at its cap while their weights fit on the GPU, and a load with a cap of 8 GiB put 1.5 GiB in RAM (FN-48). A pack that fits the share failed with no cap and loaded with a cap of 8 GiB (FN-46), so a pack with no cap keeps the step `set_ram_tier`. The loaded pack showed `smaller_model`, which does not help, and a shorter context does. |
 | D88 | 2026-12-21 | Basalt supports Linux x86-64/WSL2 from source builds. The RTX Spark product target and the API schema stay unchanged. | Upstream publishes Linux x86-64 archives and WSL2 guidance (FN-49). Spork's adapter and installer were Windows-only. No release of Spork is built for Linux, and nothing is measured there yet. |
+| D89 | 2026-12-21 | The daemon keeps the conversations of the workbench Chat, one JSON file each, and a full store refuses. The browser keeps none. | Several browsers share one daemon. A browser store shows another list in each. Deleting an old conversation without a question loses text that the owner wrote. |

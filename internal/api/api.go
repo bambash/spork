@@ -221,6 +221,10 @@ type Services struct {
 	// Notifications lists, reads and dismisses the notifications of the
 	// workbench. A session of the network may read and dismiss them.
 	Notifications Notifications `feature:"notifications"`
+	// Chats keeps the conversations of the workbench Chat, and the setting
+	// that turns the keeping on and off. A session may read, save and delete
+	// them, also from another device.
+	Chats Chats `feature:"chats"`
 	// EngineInstalls lists the releases of the engines that have a channel,
 	// and installs a release beside the copies that exist. Starting and
 	// cancelling an install needs the admin token or a session of this

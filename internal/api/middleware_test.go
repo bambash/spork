@@ -17,6 +17,7 @@ import (
 	"testing/fstest"
 
 	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/chats"
 	"github.com/bambash/spork/internal/notify"
 	"github.com/bambash/spork/internal/webui"
 )
@@ -592,6 +593,16 @@ func TestNoAnswerOfAnyRouteSetsACookie(t *testing.T) {
 	}
 	s.srv.services.Notifications = notes
 	s.srv.services.UpdateCheck = stubUpdateCheck{}
+	// A real store with one conversation, so the routes of the conversations
+	// answer with what they answer for a conversation that exists.
+	chatStore := chats.Open(chats.Options{Dir: filepath.Join(t.TempDir(), "chats")})
+	kept, err := chatStore.Create(t.Context(), apitypes.ConversationCreateRequest{
+		Title: "kept", Messages: []apitypes.ConversationMessage{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.srv.services.Chats = chatStore
 	first, second := s.signIn(), s.signIn()
 	at := withHost(s.host)
 	asWorkbench := func(r *http.Request) {
@@ -710,6 +721,14 @@ func TestNoAnswerOfAnyRouteSetsACookie(t *testing.T) {
 		request(http.MethodDelete, "/api/v1/notifications", at, withBearer(s.token)),
 		request(http.MethodGet, "/api/v1/settings/updates", at, withBearer(s.token)),
 		request(http.MethodPut, "/api/v1/settings/updates", at, withBearer(s.token), withJSON(`{"check":false}`)),
+		request(http.MethodGet, "/api/v1/chats", at, withBearer(s.token)),
+		request(http.MethodPost, "/api/v1/chats", at, withBearer(s.token), withJSON(`{"title":"new","model":"","messages":[]}`)),
+		request(http.MethodGet, "/api/v1/chats/"+kept.ID, at, withBearer(s.token)),
+		request(http.MethodPut, "/api/v1/chats/"+kept.ID, at, withBearer(s.token), withJSON(`{"revision":1,"title":"kept","model":"","messages":[]}`)),
+		request(http.MethodDelete, "/api/v1/chats/"+kept.ID, at, withBearer(s.token)),
+		request(http.MethodDelete, "/api/v1/chats", at, withBearer(s.token)),
+		request(http.MethodGet, "/api/v1/settings/chat", at, withBearer(s.token)),
+		request(http.MethodPut, "/api/v1/settings/chat", at, withBearer(s.token), withJSON(`{"keep_history":true}`)),
 		request(http.MethodGet, "/api/v1/setup", at, withBearer(s.token)),
 		request(http.MethodPut, "/api/v1/setup", at, withBearer(s.token), withJSON(`{"replied":false}`)),
 

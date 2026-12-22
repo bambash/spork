@@ -25,6 +25,7 @@ type Config struct {
 	UI      UI      `toml:"ui" json:"ui"`
 	Logs    Logs    `toml:"logs" json:"logs"`
 	History History `toml:"history" json:"history"`
+	Chat    Chat    `toml:"chat" json:"chat"`
 }
 
 // Control is the control listener, which serves the workbench and the admin
@@ -199,6 +200,14 @@ type History struct {
 	RetentionDays int `toml:"retention_days" json:"retention_days"`
 }
 
+// Chat controls the conversations of the workbench Chat.
+type Chat struct {
+	// KeepHistory keeps the conversations in the history folder. With it off,
+	// Spork saves none and lists none, and it deletes none. The daemon reads
+	// it at each call.
+	KeepHistory bool `toml:"keep_history" json:"keep_history"`
+}
+
 // Default returns the settings of a machine that has no config file.
 //
 // Models.Dir has no default: nothing in Spork assumes a drive or a personal
@@ -214,5 +223,6 @@ func Default() Config {
 		UI:      UI{Theme: ThemeSystem, PlainSpeech: false},
 		Logs:    Logs{MaxSizeMB: 10, MaxFiles: 5},
 		History: History{Enabled: true, RetentionDays: 400},
+		Chat:    Chat{KeepHistory: true},
 	}
 }

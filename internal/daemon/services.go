@@ -476,6 +476,9 @@ func buildServices(ctx context.Context, w *wiring) error {
 	// too: a load of the fake engine can fail.
 	notes := startNotifications(ctx, w)
 	w.services.Notifications = notes
+	// The conversations of the workbench Chat. The store has no goroutine,
+	// so it has no shutdown. Demo mode has it in its temporary home.
+	w.services.Chats = newChatStore(w)
 	// The first start that made the certificate authority tells the user once
 	// which fingerprint devices must compare, and whether they must trust a
 	// new one.
