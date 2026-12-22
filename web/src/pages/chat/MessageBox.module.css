@@ -3,6 +3,11 @@
   position: relative;
 }
 
+/* The field wrapper takes the width of the window, not of the longest name in the row. */
+.field {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 /* The model button takes the free space at its left, so it sits beside Send.
    It shrinks before the send button does, and its name ends in an ellipsis. */
 .model {

@@ -64,6 +64,28 @@ describe("BoxPanel", () => {
     expect(onClose).toHaveBeenCalledWith(false);
   });
 
+  test("the focused row is brought into view once the panel has its height", () => {
+    // jsdom has no scrollIntoView. The test gives one, and takes it away again.
+    const scroll = vi.fn();
+    const original = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = scroll;
+    try {
+      render(
+        <BoxPanel id="list" label="List" role="menu" side="end" trigger={createRef<HTMLButtonElement>()} onClose={vi.fn()}>
+          <button type="button" role="menuitemradio" aria-checked="false">
+            First
+          </button>
+          <button type="button" role="menuitemradio" aria-checked="true">
+            Second
+          </button>
+        </BoxPanel>,
+      );
+      expect(scroll).toHaveBeenCalledWith({ block: "nearest" });
+    } finally {
+      HTMLElement.prototype.scrollIntoView = original;
+    }
+  });
+
   test("a dialog takes the focus itself, and a menu gives it to the checked row", () => {
     const { unmount } = render(<Harness onClose={vi.fn()} />);
     expect(screen.getByRole("dialog", { name: "Panel" })).toHaveFocus();

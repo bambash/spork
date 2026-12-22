@@ -54,6 +54,11 @@ export function BoxPanel({ id, label, role, side, trigger, onClose, children }: 
       node.style.setProperty("--box-top", `${box.getBoundingClientRect().top}px`);
     };
     place();
+    // The focus went in before the height was known. Now the row can be brought into view in the list.
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && node.contains(focused) && typeof focused.scrollIntoView === "function") {
+      focused.scrollIntoView({ block: "nearest" });
+    }
     window.addEventListener("resize", place);
     window.addEventListener("scroll", place, true);
     return () => {

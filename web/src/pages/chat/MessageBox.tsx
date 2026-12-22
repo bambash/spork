@@ -1,4 +1,4 @@
-import { useCallback, useId, useRef, useState, type FormEvent, type KeyboardEvent, type RefObject } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type RefObject } from "react";
 
 import { useT } from "../../strings";
 import { Button, IconButton } from "../../ui/Button";
@@ -64,6 +64,22 @@ export function MessageBox({
     }
   }, []);
 
+  // A row that had the focus can go while the list is open, such as when its model unloads. The focus
+  // then falls to the page, so it goes to the checked row, else to the first row.
+  useEffect(() => {
+    if (open !== "model") {
+      return;
+    }
+    const list = document.getElementById(panelId);
+    const active = document.activeElement;
+    if (list === null || list.contains(active) || (active !== null && active !== document.body)) {
+      return;
+    }
+    (list.querySelector<HTMLElement>('[aria-checked="true"]') ?? list.querySelector<HTMLElement>('[role="menuitemradio"]'))?.focus({
+      preventScroll: true,
+    });
+  }, [models, open, panelId]);
+
   const toggleModels = (): void => {
     if (open === "model") {
       closePanel(true);
@@ -112,6 +128,7 @@ export function MessageBox({
       <form onSubmit={onFormSubmit} onKeyDown={onFormKeyDown}>
         <TextArea
           ref={inputRef}
+          className={styles.field}
           label={t("chat.input.label")}
           hideLabel
           placeholder={t("chat.input.placeholder")}

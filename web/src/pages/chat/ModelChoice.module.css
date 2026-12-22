@@ -1,6 +1,8 @@
-/* The rows of the model list. The panel around them scrolls. */
+/* The rows of the model list. The panel around them scrolls. One column, as
+   wide as the panel, so a long name wraps and never widens the list. */
 .list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .row {
@@ -23,9 +25,12 @@
   background: var(--hover);
 }
 
+/* A list is for reading: the whole name wraps, and no ellipsis cuts it. */
 .name {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+}
+
+.row > svg {
+  flex: none;
 }

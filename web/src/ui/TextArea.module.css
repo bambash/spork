@@ -30,9 +30,12 @@
 }
 
 /* A box that also holds a row of controls. The row sits under the text. */
+/* min-width: 0 lets the box shrink below its content, so a long name in the row
+   ends in an ellipsis instead of pushing the send button out of the window. */
 .boxed {
   flex-direction: column;
   align-items: stretch;
+  min-width: 0;
   border-radius: var(--radius-card);
 }
 

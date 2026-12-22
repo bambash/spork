@@ -66,6 +66,11 @@
   grid-row: 2;
 }
 
+/* The hidden title takes no place in the header row, so the gap of the row does not push the controls. */
+.bare .titles {
+  display: contents;
+}
+
 /* The controls take the whole row, so two of them can sit at its two ends. */
 .bare .actions {
   flex: 1 1 auto;
