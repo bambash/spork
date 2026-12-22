@@ -584,6 +584,97 @@ func TestRenderReportWithholdsTheShortHostName(t *testing.T) {
 	wantContains(t, got.Markdown, withheld)
 }
 
+// TestStrictFieldsKeepTheirForm checks the fields that Spork reads from the
+// system. A kernel release of four parts with a suffix shows, because it is
+// the form of WSL2. A text that holds an address does not show, in any field.
+func TestStrictFieldsKeepTheirForm(t *testing.T) {
+	c := newCleaner(privateTest)
+	tests := []struct {
+		name  string
+		in    string
+		forms []*regexp.Regexp
+		want  string
+	}{
+		{name: "a WSL2 kernel release shows", in: "6.6.87.2-microsoft-standard-WSL2", forms: kernelForms, want: "6.6.87.2-microsoft-standard-WSL2"},
+		{name: "a kernel release of three parts shows", in: "6.8.0", forms: kernelForms, want: "6.8.0"},
+		{name: "a bare kernel of four parts is an address", in: "192.0.2.7", forms: kernelForms, want: withheld},
+		{name: "a kernel with an address does not show", in: "host:192.0.2.7", forms: kernelForms, want: withheld},
+		{name: "a kernel with a private word does not show", in: "6.6.87.2-quillon", forms: kernelForms, want: withheld},
+		{name: "a driver of three numbers shows", in: "580.95.05", forms: driverForms, want: "580.95.05"},
+		{name: "a driver of four numbers is an address", in: "192.0.2.7", forms: driverForms, want: withheld},
+		{name: "an engine build shows", in: "b13595", forms: engineVersionForms, want: "b13595"},
+		{name: "an engine version of three parts shows", in: "0.10.0", forms: engineVersionForms, want: "0.10.0"},
+		{name: "an engine version with an address does not show", in: "host:192.0.2.7", forms: engineVersionForms, want: withheld},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := c.strictText(tt.in, tt.forms); got != tt.want {
+				t.Errorf("strictText(%q) = %q, want %q", tt.in, got, tt.want)
+			}
+		})
+	}
+
+	// The kernel of a WSL2 machine reaches the report, in its row.
+	p := &apitypes.MachineProfile{
+		OS: apitypes.MachineOSLinux, Architecture: apitypes.MachineArchAMD64, MemoryKind: apitypes.MachineMemoryDiscrete,
+		Linux: &apitypes.MachineLinux{Distribution: "Ubuntu", Version: "24.04", Kernel: "6.6.87.2-microsoft-standard-WSL2", WSL2: true},
+	}
+	linux := version.Info{Version: "0.4.0", Commit: "1a2b3c4d5e6f", OS: "linux", Arch: "amd64"}
+	got := RenderReport(ReportInput{Now: reportNow, Profile: p, Version: linux, Private: privateTest})
+	wantContains(t, got.Markdown, "kernel 6.6.87.2-microsoft-standard-WSL2")
+}
+
+// TestDoctorCutsOnlyTheListingSummaries checks the two summaries that list
+// programs or adapters. Only their listing form is cut. The drift test reads
+// the check of the Doctor package, so the prefixes cannot drift apart.
+func TestDoctorCutsOnlyTheListingSummaries(t *testing.T) {
+	src := func(name string) string {
+		raw, err := os.ReadFile(filepath.Join("..", "doctor", name))
+		if err != nil {
+			t.Fatalf("read the check: %v", err)
+		}
+		return string(raw)
+	}
+	env, device := src("checks_env.go"), src("checks_device.go")
+	for _, part := range []struct{ text, want string }{
+		{env, `"` + portsListPrefix + `"`},
+		{device, `"A network adapter reports a problem: "`},
+		{device, `"%d network adapters report a problem: %s."`},
+	} {
+		if !strings.Contains(part.text, part.want) {
+			t.Errorf("the check does not hold %s: the prefix drifted", part.want)
+		}
+	}
+
+	tests := []struct {
+		name    string
+		check   string
+		summary string
+		want    string
+	}{
+		{name: "env.ports lists programs", check: "env.ports",
+			summary: "Other programs hold watched ports: examplesrv, otherprog.", want: "Other programs hold watched ports."},
+		{name: "env.ports on Linux keeps its reason", check: "env.ports",
+			summary: "Not checked: this check reads the table of ports of Windows, and this system is not Windows.",
+			want:    "Not checked: this check reads the table of ports of Windows, and this system is not Windows."},
+		{name: "device.wifi lists one adapter", check: "device.wifi",
+			summary: "A network adapter reports a problem: Example Adapter 1.", want: "A network adapter reports a problem."},
+		{name: "device.wifi lists more adapters", check: "device.wifi",
+			summary: "2 network adapters report a problem: Example Adapter 1; Example Adapter 2.", want: "2 network adapters report a problem."},
+		{name: "device.wifi has no adapter to list", check: "device.wifi",
+			summary: "No network adapter reports a problem.", want: "No network adapter reports a problem."},
+	}
+	c := newCleaner(privateTest)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := findingText(apitypes.DoctorFinding{Check: tt.check, Title: "Title", Summary: tt.summary}, c)
+			if got != tt.want {
+				t.Errorf("findingText = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestTheReportLinkFillsTheForm(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "..", ".github", "ISSUE_TEMPLATE", DeviceFormTemplate))
 	if err != nil {
@@ -757,7 +848,18 @@ func TestCleanerWithholds(t *testing.T) {
 		{name: "an IPv6 address with a port", in: "[2001:db8::1]:8080", want: withheld},
 		{name: "an address in a setting", in: "host=192.0.2.7", want: withheld},
 		{name: "an IPv6 address", in: "fe80::1", want: withheld},
-		{name: "a private IPv4 address", in: "10.0.0.5", want: withheld},
+		{name: "an IPv4 address of a documentation range", in: "198.51.100.5", want: withheld},
+		{name: "an address in a model name, before a colon", in: "Example 8B on 192.0.2.7: test", want: withheld},
+		{name: "an address after a user name", in: "root@192.0.2.7", want: withheld},
+		{name: "an address after a host label", in: "host:192.0.2.7", want: withheld},
+		{name: "an address after an underscore", in: "vm_192.0.2.7", want: withheld},
+		{name: "an address after a dash", in: "model-192.0.2.7", want: withheld},
+		{name: "a four-part version is withheld, as an address", in: "1.2.3.4", want: withheld},
+		{name: "a version with a v", in: "v0.10.0", want: "v0.10.0"},
+		{name: "an engine name with a version", in: "Basalt 0.10.0", want: "Basalt 0.10.0"},
+		{name: "a driver version with two decimals", in: "610.88", want: "610.88"},
+		{name: "a build of llama.cpp", in: "b13595", want: "b13595"},
+		{name: "a version of three parts", in: "1.2.3", want: "1.2.3"},
 		{name: "a URL with an address and a port", in: "http://192.0.2.7:8765/", want: withheld},
 		{name: "a mail address", in: "user@example.com", want: withheld},
 		{name: "a version of three numbers", in: "580.95.05", want: "580.95.05"},

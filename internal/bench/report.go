@@ -311,7 +311,51 @@ var (
 	rootedInPattern = regexp.MustCompile(`(^|[^\p{L}\p{N}])~?/[\p{L}\p{N}._]`)
 	// emailPattern matches a mail address.
 	emailPattern = regexp.MustCompile(`[^\s@]+@[^\s@]+\.[A-Za-z]{2,}`)
+	// dottedQuadPattern matches four numbers with dots between them, anywhere in
+	// a value. The numbers are not part of a longer number or version.
+	dottedQuadPattern = regexp.MustCompile(`(^|[^0-9.])([0-9]{1,3}\.){3}[0-9]{1,3}($|[^0-9.]|\.($|[^0-9]))`)
 )
+
+// The strict forms of the fields that Spork reads from the system. A value
+// that has one of these forms, and holds no private word, is written as it is.
+// Any other value goes through text. A kernel release with four parts has a
+// suffix; a bare four-part number is an address, and stays withheld.
+var (
+	kernelForms = []*regexp.Regexp{
+		regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`),
+		regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?-[A-Za-z0-9._+]+(-[A-Za-z0-9._+]+)*$`),
+	}
+	driverForms = []*regexp.Regexp{
+		regexp.MustCompile(`^[0-9]+\.[0-9]+(\.[0-9]+)?$`),
+	}
+	engineVersionForms = []*regexp.Regexp{
+		regexp.MustCompile(`^[A-Za-z][0-9]+(\.[0-9]+)*$`),
+		regexp.MustCompile(`^[0-9]+\.[0-9]+(\.[0-9]+)?$`),
+	}
+)
+
+// strictText cleans a value of a field that Spork reads from the system. A
+// value that matches one of the forms is written as it is, unless a private
+// word is in it. Any other value goes through text.
+func (c cleaner) strictText(s string, forms []*regexp.Regexp) string {
+	s = strings.Join(strings.Fields(s), " ")
+	for _, form := range forms {
+		if form.MatchString(s) && !c.holdsWord(s) {
+			return s
+		}
+	}
+	return c.text(s)
+}
+
+// holdsWord reports whether a value holds one of the private words.
+func (c cleaner) holdsWord(s string) bool {
+	for _, w := range c.words {
+		if w.MatchString(s) {
+			return true
+		}
+	}
+	return false
+}
 
 // The parts of a whole-word pattern. Only a letter or a digit is a word
 // character, so "_", "-" and "." separate words: a private word joined to
@@ -385,16 +429,27 @@ func (c cleaner) withholds(s string) bool {
 	return false
 }
 
-// holdsNetworkAddress reports whether a value holds an IP address, with or
-// without a port. A version of four numbers that are all at most 255 reads as
-// an address. The versions of Basalt, llama.cpp and the driver do not have
-// that form.
+// holdsNetworkAddress reports whether a value holds an IP address anywhere in
+// it, with or without a port. The rule fails closed: a dotted quad of four
+// numbers is an address even when it sits in a longer text, such as
+// "vm_192.0.2.7". So is a version of four numbers, such as "1.2.3.4", because
+// it has the form of an address. The fields that Spork reads from the system
+// have their own strict forms (see strictText), so a kernel release of four
+// parts with a suffix still shows.
 func holdsNetworkAddress(s string) bool {
+	if dottedQuadPattern.MatchString(s) {
+		return true
+	}
 	tokens := strings.FieldsFunc(s, func(r rune) bool {
-		return unicode.IsSpace(r) || strings.ContainsRune("()[]{}<>,;=|/\"'`", r)
+		return unicode.IsSpace(r) || strings.ContainsRune("()[]{}<>,;=|/\"'`@", r)
 	})
 	for _, token := range tokens {
 		token = strings.TrimRight(token, ".!?")
+		// An address followed by a colon, such as "192.0.2.7:", ends a sentence
+		// or a label. A double colon ends an IPv6 address and stays.
+		if strings.HasSuffix(token, ":") && !strings.HasSuffix(token, "::") {
+			token = strings.TrimSuffix(token, ":")
+		}
 		if _, err := netip.ParseAddr(token); err == nil {
 			return true
 		}
@@ -486,7 +541,7 @@ func linuxText(p *apitypes.MachineProfile, v version.Info, c cleaner) string {
 	if p != nil && p.Linux != nil {
 		distribution = c.text(p.Linux.Distribution)
 		distVersion = c.text(p.Linux.Version)
-		kernel = c.text(p.Linux.Kernel)
+		kernel = c.strictText(p.Linux.Kernel, kernelForms)
 	}
 	if kernel != "" {
 		kernel = "kernel " + kernel
@@ -569,7 +624,7 @@ func driverText(p *apitypes.MachineProfile, c cleaner) string {
 	if p == nil || p.GPU == nil {
 		return ""
 	}
-	return c.text(p.GPU.DriverVersion)
+	return c.strictText(p.GPU.DriverVersion, driverForms)
 }
 
 // windowsText names the Windows of the machine: the name, the edition, the
@@ -615,7 +670,7 @@ func enginesText(e *apitypes.EnginesResponse, c cleaner) string {
 		if name == "" {
 			name = c.text(eng.ID)
 		}
-		if ver := c.text(eng.Version); ver != "" {
+		if ver := c.strictText(eng.Version, engineVersionForms); ver != "" {
 			parts = append(parts, name+" "+ver)
 		} else {
 			parts = append(parts, name+" (version not read)")
@@ -751,7 +806,7 @@ func runRow(r ReportRun, machine string, c cleaner) string {
 		speedCell(run, caseConversation, "%.2f s", func(m apitypes.BenchMedians) *float64 { return m.TTFTSeconds }),
 		promptCell(run),
 		loadCell(loadSecondsOf(r)),
-		orText(c.text(run.Machine.DriverVersion), notRecorded),
+		orText(c.strictText(run.Machine.DriverVersion, driverForms), notRecorded),
 	)
 	for i := range cells {
 		cells[i] = cell(cells[i])
@@ -765,7 +820,7 @@ func engineCell(t apitypes.BenchTarget, c cleaner) string {
 	if name == "" {
 		return notRecorded
 	}
-	ver := c.text(t.EngineVersion)
+	ver := c.strictText(t.EngineVersion, engineVersionForms)
 	if ver == "" {
 		return name + " (version not recorded)"
 	}
@@ -905,23 +960,37 @@ func doctorBody(d *apitypes.DoctorReport, c cleaner) string {
 }
 
 // findingText writes what a finding says: its summary, or its title when the
-// summary is empty. The summaries of env.ports and device.wifi name programs
-// and adapters after a colon, so they end before it. The explanation and the
-// evidence stay out.
+// summary is empty. The summary of env.ports or device.wifi that lists programs
+// or adapters ends before the colon, so the names stay out. Any other summary
+// is written whole. The explanation and the evidence stay out.
 func findingText(f apitypes.DoctorFinding, c cleaner) string {
 	text := f.Summary
 	if text == "" {
 		text = f.Title
 	}
-	// These summaries name programs or adapters of the person after a colon.
+	// Only the summary that lists programs or adapters is cut. Its prefix is the
+	// text of the check, which the drift test in report_test.go reads.
 	switch f.Check {
-	case "env.ports", "device.wifi":
-		if head, _, found := strings.Cut(text, ": "); found {
-			text = head + "."
+	case "env.ports":
+		if strings.HasPrefix(text, portsListPrefix) {
+			text = strings.TrimSuffix(portsListPrefix, ": ") + "."
+		}
+	case "device.wifi":
+		if loc := adapterListPattern.FindStringIndex(text); loc != nil {
+			// The match ends with ": ". The head keeps the words before it.
+			text = text[:loc[1]-len(": ")] + "."
 		}
 	}
 	return c.text(text)
 }
+
+// portsListPrefix starts the summary of env.ports that lists the programs on a
+// watched port.
+const portsListPrefix = "Other programs hold watched ports: "
+
+// adapterListPattern matches the summary of device.wifi that lists the
+// adapters with a problem: one adapter, or more.
+var adapterListPattern = regexp.MustCompile(`^(A network adapter reports|[0-9]+ network adapters report) a problem: `)
 
 // groupDigits writes a count with a comma between thousands: "12,345".
 func groupDigits(n int64) string {

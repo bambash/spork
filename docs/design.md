@@ -1167,8 +1167,9 @@ when the owner opens the link, before any submit.
 The report copies facts from an allow-list only. It copies no ID, path, served name, firmware
 version, or Doctor evidence. A Doctor finding gives its summary, without the names of programs and
 adapters (D1451). It withholds a whole value that looks like a path or an address, or holds
-the user name, the full name, the host name, its short form, or the name of the home folder. The load time comes
-from the fleet while the fleet still lists the instance of a result.
+the user name, the full name, the host name, its short form, the rest of a dotted host name when
+that rest has a dot itself, the domain part of a Windows user name, or the name of the home folder.
+The load time comes from the fleet while the fleet still lists the instance of a result.
 
 ## 9. Build, test and release
 
