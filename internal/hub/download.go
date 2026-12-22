@@ -146,8 +146,8 @@ type Downloads struct {
 	// mu guards the fields below.
 	mu   sync.Mutex
 	jobs []*apitypes.HubDownload
-	// unsaved says that the last save of the list failed. Run tries the save
-	// again every saveRetry until one succeeds.
+	// unsaved says that the last save of the list failed. While no download
+	// runs, Run tries the save again every saveRetry until one succeeds.
 	unsaved bool
 	// runID is the ID of the download that runs, stopRun ends its run, and
 	// runDone is closed when Run has finished with it. They are empty while
@@ -998,7 +998,7 @@ func (d *Downloads) save() {
 		d.unsaved = true
 		d.mu.Unlock()
 		if first {
-			d.log.Warn("hub: the download list could not be saved; Spork tries again every 2 seconds", "error", err)
+			d.log.Warn("hub: the download list could not be saved; Spork tries again", "error", err)
 			d.signal()
 		}
 	}

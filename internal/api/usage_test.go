@@ -164,6 +164,10 @@ func TestUsageClearNamesTheFileThatStays(t *testing.T) {
 			if !strings.Contains(info.Message, tt.message) {
 				t.Errorf("message = %q, want it to hold %q", info.Message, tt.message)
 			}
+			const start = "Spork emptied the request log and deleted each day of the usage history that it could."
+			if !strings.HasPrefix(info.Message, start) {
+				t.Errorf("message = %q, want it to start with %q", info.Message, start)
+			}
 		})
 	}
 }

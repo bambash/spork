@@ -31,7 +31,7 @@ function clearLeavesFiles(daemon: FakeDaemon, files: string[]): Fetch {
         error: {
           code: "usage_not_cleared",
           message:
-            "Spork emptied the request log and deleted the other days of the usage history. " +
+            "Spork emptied the request log and deleted each day of the usage history that it could. " +
             `It could not delete the file ${files[0]} in its home folder. ` +
             "Another program may hold the file. Close that program, and clear the usage again.",
           detail: { files },

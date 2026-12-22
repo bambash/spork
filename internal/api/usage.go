@@ -98,7 +98,7 @@ func (s *Server) handleUsageClear(w http.ResponseWriter, r *http.Request) {
 // history. It names the first file, and the number of files when there are
 // more than one.
 func notClearedMessage(files []string) string {
-	const start = "Spork emptied the request log and deleted the other days of the usage history."
+	const start = "Spork emptied the request log and deleted each day of the usage history that it could."
 	if len(files) == 1 {
 		return start + " It could not delete the file " + files[0] + " in its home folder." +
 			" Another program may hold the file, or your account may not have the right to delete it." +

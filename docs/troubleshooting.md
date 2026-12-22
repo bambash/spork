@@ -348,7 +348,7 @@ While `state\prep.json` cannot be read, **Prep** on the **Models** page shows th
 
 While Spork cannot read a day of the usage history, a view that includes the day shows this error. **Clear usage** deletes that day too.
 
-If another program holds the file, the day stays. The page then names the file, and the other days are deleted.
+If another program holds the file, the day stays. The **Usage** page then names the file, and Spork deletes each other day that it can.
 
 While `run\password.json` cannot be read, a workbench on another device, a sign-in with the
 password, and a login code from another device get this code. No session ends. The workbench on
