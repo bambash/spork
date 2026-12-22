@@ -11,6 +11,7 @@
 import {
   CatalogWorkloadConversation,
   EngineStateWorking,
+  FitLabelWillNotFit,
   HubDownloadFailed,
   HubDownloadPaused,
   HubDownloadQueued,
@@ -204,7 +205,10 @@ export interface CatalogPick {
   readonly family: CatalogFamily;
   readonly variant: CatalogVariant;
   readonly download: CatalogDownload;
-  /** The download fits the free space of the disk. Unknown space counts as a fit. */
+  /**
+   * The download fits the free space of the disk. Unknown space counts as a
+   * fit. This is disk room only: the fit of the memory is a label, not this flag.
+   */
   readonly fits: boolean;
 }
 
@@ -239,9 +243,31 @@ export interface PickView {
   readonly others: readonly CatalogPick[];
 }
 
-/** Splits the picks into the primary one and the others. The primary is the first pick that fits the disk. */
-export function pickView(picks: readonly CatalogPick[]): PickView {
-  const primary = picks.find((pick) => pick.fits) ?? null;
+/**
+ * Splits the picks into the primary one and the others. Only a pick with disk
+ * room can be primary. The rule, in order:
+ *
+ * 1. The first pick with disk room, when its download is already listed. A
+ *    late label then never moves a running download.
+ * 2. The first pick with disk room whose label is not will_not_fit.
+ * 3. The first pick with disk room.
+ * 4. None.
+ *
+ * A pick with no label counts as possible. Tight keeps its place: the order
+ * is the owner's order. The labels map holds the label of each pick by
+ * variant ID. The started set holds the variant IDs with a download listed.
+ */
+export function pickView(
+  picks: readonly CatalogPick[],
+  labels: ReadonlyMap<string, string> = new Map(),
+  started: ReadonlySet<string> = new Set(),
+): PickView {
+  const room = picks.filter((pick) => pick.fits);
+  const first = room[0] ?? null;
+  const primary =
+    first !== null && started.has(first.variant.id)
+      ? first
+      : (room.find((pick) => labels.get(pick.variant.id) !== FitLabelWillNotFit) ?? first);
   return { primary, others: picks.filter((pick) => pick !== primary).slice(0, OTHER_PICKS) };
 }
 

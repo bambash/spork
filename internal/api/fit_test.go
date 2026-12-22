@@ -32,6 +32,11 @@ type stubFit struct {
 	calls []fitCall
 	// listCalls counts the calls of FitList.
 	listCalls int
+	// catalogList is the answer of FitCatalog, and catalogCalls holds the
+	// variants that each call received.
+	catalogList  apitypes.FitListResponse
+	catalogErr   error
+	catalogCalls [][]apitypes.CatalogVariant
 }
 
 // fitCall is one call of Fit.
@@ -47,6 +52,13 @@ func (s *stubFit) FitList(context.Context) (apitypes.FitListResponse, error) {
 	defer s.mu.Unlock()
 	s.listCalls++
 	return s.list, s.listErr
+}
+
+func (s *stubFit) FitCatalog(_ context.Context, variants []apitypes.CatalogVariant) (apitypes.FitListResponse, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.catalogCalls = append(s.catalogCalls, variants)
+	return s.catalogList, s.catalogErr
 }
 
 func (s *stubFit) Fit(_ context.Context, modelID string, options map[string]any) (apitypes.FitAnswer, error) {

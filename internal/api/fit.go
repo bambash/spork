@@ -11,8 +11,9 @@ import (
 const fitFeature = "fit"
 
 // Fit is what the API asks of the fit model. *fleet.Manager has these
-// methods. Both answer without starting, stopping or reading anything that a
-// start would read.
+// methods. FitList and Fit answer without starting, stopping or reading
+// anything that a start would read. FitCatalog may search for the copy of an
+// engine that is not kept, and it loads nothing.
 type Fit interface {
 	// FitList returns one label for each model of the library.
 	FitList(ctx context.Context) (apitypes.FitListResponse, error)
@@ -20,6 +21,36 @@ type Fit interface {
 	// settings. Null or empty options mean the settings of a start with no
 	// settings.
 	Fit(ctx context.Context, modelID string, options map[string]any) (apitypes.FitAnswer, error)
+	// FitCatalog returns one label for each catalog variant that has a
+	// download source and memory facts. It can search for the copy of an
+	// engine that is not kept, and it loads nothing.
+	FitCatalog(ctx context.Context, variants []apitypes.CatalogVariant) (apitypes.FitListResponse, error)
+}
+
+// handleCatalogFit answers GET /api/v1/catalog/fit: one label for each catalog
+// variant that has a download source and memory facts.
+func (s *Server) handleCatalogFit(w http.ResponseWriter, r *http.Request) {
+	if s.services.Catalog == nil {
+		writeNotAvailable(w, catalogFeature)
+		return
+	}
+	if s.services.Fit == nil {
+		writeNotAvailable(w, fitFeature)
+		return
+	}
+	var variants []apitypes.CatalogVariant
+	for _, family := range s.services.Catalog.Read(r.Context()).Families {
+		variants = append(variants, family.Variants...)
+	}
+	out, err := s.services.Fit.FitCatalog(r.Context(), variants)
+	if err != nil {
+		writeFleetError(w, err, "Spork could not check the fit of the catalog models.")
+		return
+	}
+	if out.Models == nil {
+		out.Models = []apitypes.FitListEntry{}
+	}
+	WriteJSON(w, http.StatusOK, out)
 }
 
 // handleModelsFit answers GET /api/v1/models/fit. It starts nothing and reads

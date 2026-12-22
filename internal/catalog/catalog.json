@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "version": 2,
+  "version": 3,
   "families": [
     {
       "id": "qwen4-35b-a3b",
@@ -20,6 +20,11 @@
             "choice": "pack:Qwen4-35B-A3B-NVFP4.basalt",
             "size_bytes": 34384266513,
             "provenance": { "field_note": "", "source": "Basalt README: pack repositories" }
+          },
+          "memory": {
+            "context_tokens": 1048576, "layers": 40, "kv_layers": 10, "kv_heads": 2,
+            "key_dim": 256, "value_dim": 256, "latent_dim": 0,
+            "provenance": { "field_note": "", "source": "Metadata of the pack at the pinned revision" }
           },
           "measurements": [
             {
@@ -50,6 +55,11 @@
             "choice": "pack:Qwen4-35B-A3B-MXFP8.basalt",
             "size_bytes": 61871688510,
             "provenance": { "field_note": "", "source": "Basalt README: pack repositories" }
+          },
+          "memory": {
+            "context_tokens": 1048576, "layers": 40, "kv_layers": 10, "kv_heads": 2,
+            "key_dim": 256, "value_dim": 256, "latent_dim": 0,
+            "provenance": { "field_note": "", "source": "Metadata of the pack at the pinned revision" }
           },
           "measurements": [
             {
@@ -89,6 +99,11 @@
             "size_bytes": 19307681408,
             "provenance": { "field_note": "", "source": "Basalt README: pack repositories" }
           },
+          "memory": {
+            "context_tokens": 1048576, "layers": 52, "kv_layers": 52, "kv_heads": 2,
+            "key_dim": 128, "value_dim": 128, "latent_dim": 0,
+            "provenance": { "field_note": "", "source": "Metadata of the pack at the pinned revision" }
+          },
           "measurements": [],
           "note": "",
           "note_provenance": null
@@ -113,6 +128,11 @@
             "choice": "pack:Qwen3.8-FN-NVFP4-DQ6_K.basalt",
             "size_bytes": 131681979197,
             "provenance": { "field_note": "", "source": "Basalt README: pack repositories" }
+          },
+          "memory": {
+            "context_tokens": 262144, "layers": 48, "kv_layers": 12, "kv_heads": 2,
+            "key_dim": 256, "value_dim": 256, "latent_dim": 0,
+            "provenance": { "field_note": "", "source": "Metadata of the pack at the pinned revision" }
           },
           "measurements": [],
           "note": "",
@@ -139,6 +159,11 @@
             "size_bytes": 59214119810,
             "provenance": { "field_note": "", "source": "Basalt README: pack repositories" }
           },
+          "memory": {
+            "context_tokens": 1048576, "layers": 72, "kv_layers": 72, "kv_heads": 1,
+            "key_dim": 256, "value_dim": 192, "latent_dim": 0,
+            "provenance": { "field_note": "", "source": "Metadata of the pack at the pinned revision" }
+          },
           "measurements": [],
           "note": "",
           "note_provenance": null
@@ -158,6 +183,7 @@
           "engine": "basalt",
           "engine_provenance": { "field_note": "FN-39", "source": "" },
           "download": null,
+          "memory": null,
           "measurements": [
             {
               "device": "ASUS ProArt P16 (H7607BA)",

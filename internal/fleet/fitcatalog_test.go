@@ -1,0 +1,265 @@
+package fleet
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/catalog"
+	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/machine"
+)
+
+// testVariant returns a catalog variant of the fit tests. Its facts are the
+// facts of fitEntry: 4 GiB, 32 layers and 8 KV heads of 128 dimensions.
+func testVariant(id string, eng engine.ID, format string, size int64) apitypes.CatalogVariant {
+	return apitypes.CatalogVariant{
+		ID: id, Format: format, Quant: "Q4_K_M", Engine: string(eng),
+		Download: &apitypes.CatalogDownload{SizeBytes: size},
+		Memory: &apitypes.CatalogMemory{
+			ContextTokens: 32768, Layers: 32, KVLayers: 32, KVHeads: 8, KeyDim: 128, ValueDim: 128,
+			Provenance: apitypes.CatalogProvenance{Source: "Example notes"},
+		},
+	}
+}
+
+// TestFitCatalogAgreesWithTheLibrary checks that a variant gets the label that
+// the same model gets in the library, once its files are on the disk.
+func TestFitCatalogAgreesWithTheLibrary(t *testing.T) {
+	entry := fitEntry(engine.Basalt, fitModelName)
+	entry.Ref.Format = engine.FormatBasaltPack
+	entry.Fit.Format = string(engine.FormatBasaltPack)
+	h, samples := fitHarness(t, []engine.ID{engine.Basalt}, []ModelEntry{entry}, keptCopy(t, engine.Basalt))
+	*samples = append(*samples, fitSample(h.clock.Now(), 16*fitGiBTest))
+	variant := testVariant("demo-tarragon-7b-q4", engine.Basalt, "basalt_pack", 4*fitGiBTest)
+	fromCatalog, err := h.m.FitCatalog(t.Context(), []apitypes.CatalogVariant{variant})
+	if err != nil {
+		t.Fatalf("FitCatalog: %v", err)
+	}
+	got, reason := labelOf(t, fromCatalog, variant.ID)
+	want, libraryReason := labelOf(t, listOf(t, h), fitModelName)
+	if got != want || reason != libraryReason {
+		t.Errorf("catalog label = %q (%q), library label = %q (%q), want the same", got, reason, want, libraryReason)
+	}
+}
+
+// TestFitCatalogLeavesOutAVariantWithoutFacts checks that a variant with no
+// download or no memory facts gets no entry, and that the order is kept.
+func TestFitCatalogLeavesOutAVariantWithoutFacts(t *testing.T) {
+	h, samples := fitHarness(t, []engine.ID{engine.Basalt}, nil, keptCopy(t, engine.Basalt))
+	*samples = append(*samples, fitSample(h.clock.Now(), 16*fitGiBTest))
+	noSource := testVariant("demo-no-source", engine.Basalt, "basalt_pack", 4*fitGiBTest)
+	noSource.Download = nil
+	noFacts := testVariant("demo-no-facts", engine.Basalt, "basalt_pack", 4*fitGiBTest)
+	noFacts.Memory = nil
+	first := testVariant("demo-first", engine.Basalt, "basalt_pack", 4*fitGiBTest)
+	second := testVariant("demo-second", engine.Basalt, "basalt_pack", 4*fitGiBTest)
+	list, err := h.m.FitCatalog(t.Context(), []apitypes.CatalogVariant{second, noSource, noFacts, first})
+	if err != nil {
+		t.Fatalf("FitCatalog: %v", err)
+	}
+	if len(list.Models) != 2 || list.Models[0].Model != "demo-second" || list.Models[1].Model != "demo-first" {
+		t.Errorf("models = %+v, want demo-second and demo-first in that order", list.Models)
+	}
+	empty, err := h.m.FitCatalog(t.Context(), nil)
+	if err != nil {
+		t.Fatalf("FitCatalog: %v", err)
+	}
+	if empty.Models == nil || len(empty.Models) != 0 {
+		t.Errorf("models = %#v, want an empty list that is not nil", empty.Models)
+	}
+}
+
+// TestFitCatalogRatesAModelLargerThanTheShare checks that a checkpoint larger
+// than the GPU share and the RAM reads will not fit.
+func TestFitCatalogRatesAModelLargerThanTheShare(t *testing.T) {
+	h, samples := fitHarness(t, []engine.ID{engine.VLLM}, nil, keptCopy(t, engine.VLLM))
+	*samples = append(*samples, fitSample(h.clock.Now(), 16*fitGiBTest))
+	variant := testVariant("demo-checkpoint-100b", engine.VLLM, "safetensors", 100*fitGiBTest)
+	variant.Quant = ""
+	variant.Download.Choice = "checkpoint"
+	list, err := h.m.FitCatalog(t.Context(), []apitypes.CatalogVariant{variant})
+	if err != nil {
+		t.Fatalf("FitCatalog: %v", err)
+	}
+	if label, reason := labelOf(t, list, variant.ID); label != "will_not_fit" {
+		t.Errorf("label = %q (%q), want will_not_fit", label, reason)
+	}
+}
+
+// TestFitCatalogSaysWhyThereIsNoLabel checks the reasons that give no label.
+func TestFitCatalogSaysWhyThereIsNoLabel(t *testing.T) {
+	variant := testVariant("demo-tarragon-7b-q4", engine.Basalt, "basalt_pack", 4*fitGiBTest)
+	tests := []struct {
+		name   string
+		setup  func(h *harness, samples *[]apitypes.Vitals)
+		reason string
+	}{
+		{"no sample", func(h *harness, samples *[]apitypes.Vitals) {}, "machine_settling"},
+		{"a ready instance with no kept reading", func(h *harness, samples *[]apitypes.Vitals) {
+			*samples = append(*samples, fitSample(h.clock.Now(), 16*fitGiBTest))
+			h.addInstance("i-adopted", apitypes.InstanceReady, nil)
+		}, "no_idle_reading"},
+		{"an instance that ended 1 s ago", func(h *harness, samples *[]apitypes.Vitals) {
+			*samples = append(*samples, fitSample(h.clock.Now(), 16*fitGiBTest))
+			ended := h.clock.Now().Add(-time.Second)
+			h.addInstance("i-ended", apitypes.InstanceStopped, &ended)
+		}, "machine_settling"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h, samples := fitHarness(t, []engine.ID{engine.Basalt}, nil, keptCopy(t, engine.Basalt))
+			tt.setup(h, samples)
+			list, err := h.m.FitCatalog(t.Context(), []apitypes.CatalogVariant{variant})
+			if err != nil {
+				t.Fatalf("FitCatalog: %v", err)
+			}
+			if label, reason := labelOf(t, list, variant.ID); label != "" || reason != tt.reason {
+				t.Errorf("label = %q (%q), want %s", label, reason, tt.reason)
+			}
+		})
+	}
+}
+
+// searchInstalls holds no kept copy. Its search returns one copy and counts the
+// searches.
+type searchInstalls struct {
+	searches int
+}
+
+func (s *searchInstalls) Installation(_ context.Context, id engine.ID) (engine.Installation, engine.Capabilities, error) {
+	s.searches++
+	return engine.Installation{Engine: id}, engine.NewCapabilities(nil, nil, nil), nil
+}
+
+func (s *searchInstalls) Kept(engine.ID) (Install, bool) { return Install{}, false }
+
+// TestFitCatalogFindsACopyThatIsNotKept checks that one search serves every
+// variant of an engine, and that the labels then come.
+func TestFitCatalogFindsACopyThatIsNotKept(t *testing.T) {
+	installs := &searchInstalls{}
+	h, samples := fitHarness(t, []engine.ID{engine.Basalt}, nil, installs)
+	*samples = append(*samples, fitSample(h.clock.Now(), 16*fitGiBTest))
+	first := testVariant("demo-first", engine.Basalt, "basalt_pack", 4*fitGiBTest)
+	second := testVariant("demo-second", engine.Basalt, "basalt_pack", 4*fitGiBTest)
+	list, err := h.m.FitCatalog(t.Context(), []apitypes.CatalogVariant{first, second})
+	if err != nil {
+		t.Fatalf("FitCatalog: %v", err)
+	}
+	if installs.searches != 1 {
+		t.Errorf("searches = %d, want 1", installs.searches)
+	}
+	for _, id := range []string{"demo-first", "demo-second"} {
+		if label, reason := labelOf(t, list, id); label == "" {
+			t.Errorf("%s: no label (%q)", id, reason)
+		}
+	}
+}
+
+// noCopyInstalls answers every search with the given error and keeps no copy.
+type noCopyInstalls struct {
+	err error
+}
+
+func (s noCopyInstalls) Installation(context.Context, engine.ID) (engine.Installation, engine.Capabilities, error) {
+	return engine.Installation{}, engine.Capabilities{}, s.err
+}
+
+func (s noCopyInstalls) Kept(engine.ID) (Install, bool) { return Install{}, false }
+
+// TestFitCatalogWithoutACopy checks that an engine with no copy gives
+// engine_not_checked and no error, and that a cancelled search gives an error.
+func TestFitCatalogWithoutACopy(t *testing.T) {
+	variant := testVariant("demo-tarragon-7b-q4", engine.Basalt, "basalt_pack", 4*fitGiBTest)
+	h, samples := fitHarness(t, []engine.ID{engine.Basalt}, nil,
+		noCopyInstalls{err: fmt.Errorf("search: %w", ErrNotInstalled)})
+	*samples = append(*samples, fitSample(h.clock.Now(), 16*fitGiBTest))
+	list, err := h.m.FitCatalog(t.Context(), []apitypes.CatalogVariant{variant})
+	if err != nil {
+		t.Fatalf("FitCatalog: %v", err)
+	}
+	if label, reason := labelOf(t, list, variant.ID); label != "" || reason != "engine_not_checked" {
+		t.Errorf("label = %q (%q), want engine_not_checked", label, reason)
+	}
+
+	h, samples = fitHarness(t, []engine.ID{engine.Basalt}, nil, noCopyInstalls{err: errors.New("search failed")})
+	*samples = append(*samples, fitSample(h.clock.Now(), 16*fitGiBTest))
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := h.m.FitCatalog(ctx, []apitypes.CatalogVariant{variant}); err == nil {
+		t.Error("FitCatalog with a cancelled context gave no error")
+	}
+}
+
+// TestFitCatalogIgnoresTheDisk checks that the free space of the home disk
+// does not change the label. The caller compares the size with the models disk.
+func TestFitCatalogIgnoresTheDisk(t *testing.T) {
+	variant := testVariant("demo-tarragon-7b-q4", engine.Basalt, "basalt_pack", 4*fitGiBTest)
+	label := func(freeBytes int64) string {
+		h, samples := fitHarness(t, []engine.ID{engine.Basalt}, nil, keptCopy(t, engine.Basalt))
+		sample := fitSample(h.clock.Now(), 16*fitGiBTest)
+		sample.Disks[0].FreeBytes = ptrInt(freeBytes)
+		*samples = append(*samples, sample)
+		list, err := h.m.FitCatalog(t.Context(), []apitypes.CatalogVariant{variant})
+		if err != nil {
+			t.Fatalf("FitCatalog: %v", err)
+		}
+		got, reason := labelOf(t, list, variant.ID)
+		if got == "" {
+			t.Fatalf("no label: %s", reason)
+		}
+		return got
+	}
+	if small, large := label(1*fitGiBTest), label(400*fitGiBTest); small != large {
+		t.Errorf("label with 1 GiB free = %q, with 400 GiB free = %q, want the same", small, large)
+	}
+}
+
+// TestFitCatalogRatesTheOfficialPacks checks the labels of the official packs
+// on a 96 GiB GPU share. The expected labels are worked out by hand.
+func TestFitCatalogRatesTheOfficialPacks(t *testing.T) {
+	cat, err := catalog.Embedded(catalog.Names{
+		RepoID:   func(string) bool { return true },
+		FilePath: func(string) bool { return true },
+	})
+	if err != nil {
+		t.Fatalf("the embedded catalog: %v", err)
+	}
+	profile := machine.Profile{
+		GPU:     &machine.GPU{Name: "Sample GPU", MemoryShareBytes: 96 << 30},
+		Memory:  &machine.Memory{VisibleBytes: 31222 << 20},
+		Verdict: machine.Verdict{Kind: machine.VerdictSpark, Reason: "A sample reason."},
+	}
+	h, samples := fitHarness(t, []engine.ID{engine.Basalt}, nil, keptCopy(t, engine.Basalt), func(d *Deps) {
+		d.MachineKept = func() (machine.Profile, bool) { return profile, true }
+	})
+	sample := fitSample(h.clock.Now(), 96*fitGiBTest)
+	sample.Memory.TotalBytes = ptrInt(31222 << 20)
+	sample.Memory.AvailableBytes = ptrInt(12 * fitGiBTest)
+	sample.Memory.CommitChargeBytes = ptrInt(35 * fitGiBTest)
+	sample.Memory.CommitLimitBytes = ptrInt(129536 << 20)
+	*samples = append(*samples, sample)
+	var variants []apitypes.CatalogVariant
+	for _, family := range cat.Read(t.Context()).Families {
+		variants = append(variants, family.Variants...)
+	}
+	list, err := h.m.FitCatalog(t.Context(), variants)
+	if err != nil {
+		t.Fatalf("FitCatalog: %v", err)
+	}
+	want := map[string]string{
+		"qwen4-35b-a3b-nvfp4":            "fits",
+		"qwen4-35b-a3b-mxfp8":            "fits",
+		"muse-glimmer-1.5-nvfp4":         "fits",
+		"qwen3.8-flash-next-nvfp4-dq6-k": "tight",
+		"mistral-5-nano-mxfp4":           "tight",
+	}
+	for id, label := range want {
+		if got, reason := labelOf(t, list, id); got != label {
+			t.Errorf("%s: label = %q (%q), want %s", id, got, reason, label)
+		}
+	}
+}

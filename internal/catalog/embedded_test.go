@@ -134,6 +134,50 @@ func TestEmbeddedCatalogKeepsTheCaveatOfTheNotes(t *testing.T) {
 }
 
 // Every field note that the catalog cites is in docs/field-notes.md.
+// TestEmbeddedCatalogHoldsTheMemoryFactsOfThePacks checks the facts of the
+// fit check against the metadata of the pinned packs, and that every variant
+// with a download has them.
+func TestEmbeddedCatalogHoldsTheMemoryFactsOfThePacks(t *testing.T) {
+	want := map[string]apitypes.CatalogMemory{
+		"qwen4-35b-a3b-nvfp4":            {ContextTokens: 1048576, Layers: 40, KVLayers: 10, KVHeads: 2, KeyDim: 256, ValueDim: 256},
+		"qwen4-35b-a3b-mxfp8":            {ContextTokens: 1048576, Layers: 40, KVLayers: 10, KVHeads: 2, KeyDim: 256, ValueDim: 256},
+		"muse-glimmer-1.5-nvfp4":         {ContextTokens: 1048576, Layers: 52, KVLayers: 52, KVHeads: 2, KeyDim: 128, ValueDim: 128},
+		"qwen3.8-flash-next-nvfp4-dq6-k": {ContextTokens: 262144, Layers: 48, KVLayers: 12, KVHeads: 2, KeyDim: 256, ValueDim: 256},
+		"mistral-5-nano-mxfp4":           {ContextTokens: 1048576, Layers: 72, KVLayers: 72, KVHeads: 1, KeyDim: 256, ValueDim: 192},
+	}
+	found := map[string]bool{}
+	for _, f := range embedded(t).Families {
+		for _, v := range f.Variants {
+			if v.Download == nil {
+				if v.Memory != nil {
+					t.Errorf("%s has memory facts but no download", v.ID)
+				}
+				continue
+			}
+			if v.Memory == nil {
+				t.Errorf("%s has a download but no memory facts", v.ID)
+				continue
+			}
+			w, ok := want[v.ID]
+			if !ok {
+				t.Errorf("%s has memory facts that the test does not know", v.ID)
+				continue
+			}
+			found[v.ID] = true
+			got := *v.Memory
+			got.Provenance = apitypes.CatalogProvenance{}
+			if got != w {
+				t.Errorf("%s memory = %+v, want %+v", v.ID, got, w)
+			}
+		}
+	}
+	for id := range want {
+		if !found[id] {
+			t.Errorf("the catalog holds no memory facts for %s", id)
+		}
+	}
+}
+
 func TestEmbeddedCatalogCitesFieldNotesThatExist(t *testing.T) {
 	notes, err := os.ReadFile("../../docs/field-notes.md")
 	if err != nil {
@@ -153,6 +197,9 @@ func TestEmbeddedCatalogCitesFieldNotesThatExist(t *testing.T) {
 			add(v.EngineProvenance)
 			if v.Download != nil {
 				add(v.Download.Provenance)
+			}
+			if v.Memory != nil {
+				add(v.Memory.Provenance)
 			}
 			for _, m := range v.Measurements {
 				add(m.Provenance)
