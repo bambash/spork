@@ -13,5 +13,5 @@ One step in 30 seconds is about 2.2 KiB per second, and a body needs an average 
 ## Rejected
 
 - A smaller step: every fast chunked body pays for more reads.
-- A step that shrinks for a slow body: the total time of a body already ends a slow one.
+- A step that shrinks for a slow body: it adds a second rule for a body that is already far below the average rate of the total time.
 - A way to pass the code of the gateway to the control log: the gateway log has the cause of the same request.

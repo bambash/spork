@@ -4,7 +4,7 @@ Date: 2026-12-22
 
 ## Decision
 
-Adds to D114. A clear of the usage history deletes every day, also one that was not read. A stop writes the last uses of the API keys that wait in memory. It never writes over a file that it could not read, and the waiting uses are then lost.
+Adds to D114. A clear of the usage history deletes every day, also one that was not read. A day that another program holds can stay, and the clear then answers an error. A stop writes the last uses of the API keys that wait in memory. It never writes over a file that it could not read, and the waiting uses are then lost.
 
 ## Why
 
