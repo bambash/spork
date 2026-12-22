@@ -1114,10 +1114,11 @@ func (h *harness) statePath() string {
 	return filepath.Join(h.layout.StateDir(), stateFileName)
 }
 
-// stateText returns the state file once it holds every change of the state so
-// far. A snapshot shows a change before its save ends. On Windows, an open
-// fails while a rename replaces the file, so the read holds the mutex of the
-// saves.
+// stateText returns the state file once it holds every change that queues a
+// durable event so far (see allSaved). A snapshot shows a change before its
+// save ends. On Windows, an open fails while a rename replaces the file, so
+// the read holds the mutex of the saves. A change that queues no durable event,
+// such as a new policy or a new tree, is not waited for.
 func (h *harness) stateText() string {
 	h.t.Helper()
 	h.eventually("the save of the last change", func() bool {

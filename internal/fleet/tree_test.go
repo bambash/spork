@@ -227,11 +227,9 @@ func TestAnUnreadableTreeKeepsTheInstanceReady(t *testing.T) {
 	h.procs.set(func(p *fakeProcs) { p.treeErr = errors.New("the table cannot list the tree") })
 	readyWithChildren(t, h, childID(31001))
 
-	// The warning can be written after the instance turns ready, so wait for it.
-	const warning = "the fleet cannot read the process tree"
-	h.eventually("the warning about the tree", func() bool {
-		return strings.Contains(h.logs.String(), warning)
-	})
+	if !strings.Contains(h.logs.String(), "the fleet cannot read the process tree") {
+		t.Errorf("the log = %q, want a warning about the tree", h.logs.String())
+	}
 	if strings.Contains(h.stateText(), `"tree"`) {
 		t.Error("the state file holds a tree that could not be read")
 	}

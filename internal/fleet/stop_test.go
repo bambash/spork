@@ -776,7 +776,16 @@ func TestCloseWaitsForTheSaveOfAStop(t *testing.T) {
 		_, err := h.m.RequestStop(ready.ID)
 		stopped <- err
 	}()
+	h.eventually("the stop to reach its log line", func() bool { return len(reached) == 1 })
 	<-reached
+
+	// The watcher ends the stop by itself. Then only the count of the save can
+	// hold Close.
+	h.m.mu.Lock()
+	in := h.m.findLocked(ready.ID)
+	h.m.mu.Unlock()
+	in.wake()
+	h.ended(ready.ID)
 
 	wantCloseWaits(h)
 	release()
