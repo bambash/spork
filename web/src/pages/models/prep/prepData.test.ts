@@ -41,6 +41,7 @@ import {
   PrepNeedNVFP4,
   PrepNeedNVFP4ModelOptMixed,
   PrepNoticeNoDrafter,
+  PrepNoticeRAMFloorUnmeasured,
   PrepNoticeRAMUnknown,
   PrepNoticeSpaceUnknown,
   PrepNoticeUnmeasuredRecipe,
@@ -384,6 +385,7 @@ describe("notices, warnings and states", () => {
     expect(noticeKey(PrepNoticeNoDrafter)).toBe("prep.notice.noDrafter");
     expect(noticeKey(PrepNoticeUnmeasuredRecipe)).toBe("prep.notice.unmeasured");
     expect(noticeKey(PrepNoticeRAMUnknown)).toBe("prep.notice.ramUnknown");
+    expect(noticeKey(PrepNoticeRAMFloorUnmeasured)).toBe("prep.notice.ramFloorUnmeasured");
     expect(noticeKey(PrepNoticeSpaceUnknown)).toBe("prep.notice.spaceUnknown");
     expect(noticeKey("from_a_newer_daemon")).toBeNull();
   });

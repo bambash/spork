@@ -59,6 +59,8 @@ Spork checks five limits: GPU memory, free RAM of Windows, locked RAM, the commi
 and free disk space. The panel of the model shows the limit that binds and one next step. To see the
 numbers, select **How Spork checked** in the panel.
 
+On Linux, Spork leaves out a limit that the system does not have. It checks the commit limit only when the system enforces it.
+
 - While a model is loaded, Spork uses the memory readings from before that load.
 
 ## API keys

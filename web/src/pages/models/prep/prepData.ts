@@ -47,6 +47,7 @@ import {
   PrepNeedNVFP4ModelOptMixed,
   PrepNoticeConverterDownload,
   PrepNoticeNoDrafter,
+  PrepNoticeRAMFloorUnmeasured,
   PrepNoticeRAMUnknown,
   PrepNoticeSpaceUnknown,
   PrepNoticeUnmeasuredRecipe,
@@ -316,6 +317,8 @@ export function noticeKey(code: string): StringKey | null {
       return "prep.notice.converterDownload";
     case PrepNoticeRAMUnknown:
       return "prep.notice.ramUnknown";
+    case PrepNoticeRAMFloorUnmeasured:
+      return "prep.notice.ramFloorUnmeasured";
     case PrepNoticeSpaceUnknown:
       return "prep.notice.spaceUnknown";
     default:

@@ -138,7 +138,7 @@ Doctor inspects the machine and Spork, and gives a grade. It changes nothing.
    findings name a field note, such as FN-07, which you can look up in
    [the field notes](../field-notes.md).
 
-To run one check, pass its ID: `spork doctor --check memory.pagefile`. `spork doctor --json` prints
+To run one check, pass its ID, for example `spork doctor --check memory.pagefile` on Windows. `spork doctor --json` prints
 the report for a script.
 
 [Troubleshooting](../troubleshooting.md#doctor-reports-a-problem) explains the common findings.

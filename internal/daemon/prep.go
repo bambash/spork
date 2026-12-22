@@ -102,6 +102,7 @@ func prepOptions(w *wiring, deps prepDeps) (prep.Options, error) {
 		Procs:      w.procs,
 		Fleet:      prepFleet{fleet: deps.fleet},
 		Memory:     prepMemory{s: deps.sampler},
+		System:     prepMemory{s: deps.sampler}.System,
 		FreeSpace: func(dir string) (uint64, error) {
 			space, err := winsys.DiskFreeSpace(dir)
 			return space.FreeBytes, err
@@ -347,6 +348,26 @@ func (m prepMemory) AvailableRAM() (int64, bool) {
 		return 0, false
 	}
 	return *sample.Memory.AvailableBytes, true
+}
+
+// System returns the system of the memory counters, or "" until the sampler has
+// a sample. It reads the same sample as AvailableRAM. A nil sampler names no
+// system, so a test that replaces the memory reader does not need one.
+func (m prepMemory) System() apitypes.MemorySystem {
+	if m.s == nil {
+		return ""
+	}
+	sample, ok := m.s.Latest()
+	return memorySystemOf(sample, ok)
+}
+
+// memorySystemOf returns the system that a sample names, or "" when there is no
+// sample.
+func memorySystemOf(sample telemetry.Sample, ok bool) apitypes.MemorySystem {
+	if !ok {
+		return ""
+	}
+	return sample.Memory.System
 }
 
 // prepClock is the clock of the daemon as the prep service reads it. Now and

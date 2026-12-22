@@ -5,9 +5,10 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 
+import { type ApiClient } from "../api/client";
 import { useApiClient, useSessionState, useTopic } from "../api/provider";
 import { queryKeys } from "../api/queries";
-import { TopicVitals, type Vitals, type VitalsHistoryResponse } from "../api/types.gen";
+import { MemorySystemLinux, TopicVitals, type Vitals, type VitalsHistoryResponse } from "../api/types.gen";
 import type { SparkPoint } from "../ui/spark/sparkLine";
 
 /** The span of the history, in milliseconds: ten minutes, as the daemon keeps. */
@@ -146,14 +147,21 @@ export interface VitalsHistory {
  * hidden, the page reads nothing and drops the events. When it shows again,
  * it reads the history again, which holds the samples of the hidden time.
  */
+function historyQuery(client: ApiClient) {
+  return {
+    queryKey: queryKeys.vitalsHistory,
+    queryFn: ({ signal }: { signal: AbortSignal }) =>
+      client.request<VitalsHistoryResponse>("GET", "/vitals/history", { signal }),
+  };
+}
+
 export function useVitalsHistory(): VitalsHistory {
   const client = useApiClient();
   const queryClient = useQueryClient();
   const state = useSessionState();
   const visible = usePageVisible();
   const history = useQuery({
-    queryKey: queryKeys.vitalsHistory,
-    queryFn: ({ signal }) => client.request<VitalsHistoryResponse>("GET", "/vitals/history", { signal }),
+    ...historyQuery(client),
     enabled: state.kind === "signedIn" && visible,
   });
 
@@ -183,6 +191,30 @@ export function useVitalsHistory(): VitalsHistory {
     samples: history.data?.samples ?? NO_SAMPLES,
     updatedAt: Math.max(history.dataUpdatedAt, history.errorUpdatedAt),
   };
+}
+
+/**
+ * Returns true when any sample names Linux as the system of its memory. A
+ * sample whose memory was not read names no system, so it changes no word.
+ */
+export function onLinux(samples: readonly Vitals[]): boolean {
+  return samples.some((sample) => sample.memory.system === MemorySystemLinux);
+}
+
+/**
+ * Returns true when the history names Linux. It never sends a request: the
+ * masthead reads the history, and this hook only reads the cache. The select
+ * returns a boolean, so a new sample renders the caller again only when the
+ * answer changes.
+ */
+export function useOnLinux(): boolean {
+  const client = useApiClient();
+  const query = useQuery({
+    ...historyQuery(client),
+    enabled: false,
+    select: (data: VitalsHistoryResponse) => onLinux(data.samples),
+  });
+  return query.data ?? false;
 }
 
 /** The samples of the last ten minutes, oldest first. See useVitalsHistory. */

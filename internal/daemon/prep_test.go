@@ -24,6 +24,7 @@ import (
 	"github.com/bambash/spork/internal/models/gguf"
 	"github.com/bambash/spork/internal/prep"
 	"github.com/bambash/spork/internal/proc"
+	"github.com/bambash/spork/internal/telemetry"
 )
 
 // prepLibrary returns the library of one folder, with invented models in it:
@@ -661,5 +662,29 @@ func TestPrepSourcesLeaveOutAnUnknownType(t *testing.T) {
 	}
 	if _, err := src.Get(context.Background(), id); !errors.Is(err, prep.ErrSourceNotFound) {
 		t.Errorf("Get of the file = %v, want ErrSourceNotFound", err)
+	}
+}
+
+// TestMemorySystemOf checks that the prep service learns the system of the memory from
+// the newest sample, and that no sample names no system.
+func TestMemorySystemOf(t *testing.T) {
+	linux := telemetry.Sample{Memory: telemetry.Memory{System: apitypes.MemorySystemLinux}}
+	windows := telemetry.Sample{}
+	tests := []struct {
+		name   string
+		sample telemetry.Sample
+		ok     bool
+		want   apitypes.MemorySystem
+	}{
+		{"no sample", linux, false, ""},
+		{"linux sample", linux, true, apitypes.MemorySystemLinux},
+		{"windows sample", windows, true, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := memorySystemOf(tt.sample, tt.ok); got != tt.want {
+				t.Errorf("memorySystemOf = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }

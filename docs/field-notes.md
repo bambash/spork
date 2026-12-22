@@ -107,7 +107,7 @@ Repository: [devjeonghwan/vllm-for-rtx-spark](https://github.com/devjeonghwan/vl
 |---|---|---|---|
 | FN-70 | Two loads at once, or one load too many, crash a model that is already serving. | Measured | One load at a time, a queue, a generous overhead per instance. |
 | FN-71 | Closing the connection to the engine stops the generation. | Measured | The gateway passes a client disconnect through. |
-| FN-72 | A conversion reads the whole model from disk and can take hours. It slows a model that is serving and needs free RAM. | Measured | Prep runs one job at a time, holds the sleep guard, and refuses to start when RAM is short. |
+| FN-72 | A conversion reads the whole model from disk and can take hours. It slows a model that is serving and needs free RAM. | Measured | Prep runs one job at a time, holds the sleep guard, and refuses to start when RAM is short. On Linux the need is not measured, so prep shows a notice and starts. |
 | FN-73 | An interrupted Hub update leaves the cache pointing at a snapshot with missing files. | Measured | The library picks the newest complete snapshot. |
 | FN-74 | A unit test once stopped a real server. | Measured | Tests cannot reach real engines, the real home directory or real power settings. |
 | FN-75 | Dividing per-request counters by wall time gives false spikes. | Measured | Speed is tokens over the engine's own decode time, and shows the last finished request. |
