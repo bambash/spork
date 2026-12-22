@@ -21,8 +21,15 @@ const DefaultBodyLimit = 64 << 20
 // DefaultBodyGrace is how long a request body may take before its size gives it more time.
 const DefaultBodyGrace = 30 * time.Second
 
+// DefaultBodyIdle is how long a request body may wait for its next byte: 30
+// seconds. It equals DefaultBodyGrace, so the idle limit refuses nothing in
+// the first 30 seconds of a body.
+const DefaultBodyIdle = 30 * time.Second
+
 // DefaultBufferLimit is the most bytes of request bodies that the gateway holds
-// at one time, all requests together: 256 MiB.
+// at one time, all requests together: 256 MiB. One eighth of it is kept for
+// bodies of at most 1 MiB, so a few large bodies cannot keep small requests
+// out.
 const DefaultBufferLimit = 256 << 20
 
 // Target is one ready instance that the gateway can send a request to.
@@ -89,11 +96,16 @@ type Options struct {
 	// BodyGrace is the time that every request body gets, before its size
 	// counts. 0 means DefaultBodyGrace. New refuses a negative value.
 	BodyGrace time.Duration
+	// BodyIdle is how long a request body may wait for its next byte. 0 means
+	// DefaultBodyIdle. New refuses a negative value.
+	BodyIdle time.Duration
 	// BufferLimit is the most bytes of request bodies that the gateway holds
 	// at one time, all requests together. A request that needs more gets 503
-	// with the code gateway_busy. 0 means DefaultBufferLimit, or twice
-	// BodyLimit when that is more. New refuses a negative value and one that
-	// is not larger than BodyLimit.
+	// with the code gateway_busy. A body larger than smallBody can use the
+	// limit less one eighth of it, so the rest stays for small bodies. 0 means
+	// DefaultBufferLimit, or twice BodyLimit when that is more. New refuses a
+	// negative value and one whose limit less its reserve is not larger than
+	// BodyLimit.
 	BufferLimit int64
 	// Clock is the time source. Nil means the system clock.
 	Clock Clock
@@ -124,6 +136,7 @@ type Gateway struct {
 	log       *slog.Logger
 	limit     int64
 	bodyGrace time.Duration
+	bodyIdle  time.Duration
 	// buffers charges the chunks of the request bodies that the gateway holds.
 	buffers    bodyBudget
 	clock      Clock
@@ -156,6 +169,9 @@ func New(opts Options) (*Gateway, error) {
 	if opts.BodyGrace < 0 {
 		return nil, errors.New("build the gateway: the body grace must not be negative")
 	}
+	if opts.BodyIdle < 0 {
+		return nil, errors.New("build the gateway: the body idle time must not be negative")
+	}
 	if opts.BufferLimit < 0 {
 		return nil, errors.New("build the gateway: the buffer limit must not be negative")
 	}
@@ -167,6 +183,7 @@ func New(opts Options) (*Gateway, error) {
 		log:        opts.Logger,
 		limit:      opts.BodyLimit,
 		bodyGrace:  opts.BodyGrace,
+		bodyIdle:   opts.BodyIdle,
 		clock:      opts.Clock,
 		addrs:      opts.Addrs,
 		keys:       opts.Keys,
@@ -183,12 +200,18 @@ func New(opts Options) (*Gateway, error) {
 	if g.bodyGrace == 0 {
 		g.bodyGrace = DefaultBodyGrace
 	}
+	if g.bodyIdle == 0 {
+		g.bodyIdle = DefaultBodyIdle
+	}
 	g.buffers.limit = opts.BufferLimit
 	if g.buffers.limit == 0 {
 		g.buffers.limit = max(DefaultBufferLimit, 2*g.limit)
 	}
-	if g.buffers.limit <= g.limit {
-		return nil, errors.New("build the gateway: the buffer limit must be larger than the body limit")
+	g.buffers.reserve = g.buffers.limit / reserveShare
+	// A body of the full limit must pass on an idle gateway, so the part
+	// that large bodies can use must hold one.
+	if g.buffers.limit-g.buffers.reserve <= g.limit {
+		return nil, errors.New("build the gateway: the buffer limit less its reserve must be larger than the body limit")
 	}
 	if g.clock == nil {
 		g.clock = systemClock{}
