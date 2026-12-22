@@ -175,7 +175,9 @@ type InstallOptions struct {
 type Installer struct {
 	layout   config.Layout
 	channels map[engine.ID]Channel
-	host     Host
+	// uncovered holds the engines whose channel has no release for the platform.
+	uncovered map[engine.ID]bool
+	host      Host
 	// scrub removes the home and profile folders from the texts that a job
 	// keeps or publishes.
 	scrub scrubber
@@ -232,7 +234,7 @@ func NewInstaller(opts InstallOptions) (*Installer, error) {
 	in := &Installer{
 		scrub: newScrubber(opts.Layout.Home), libraryLimit: maxLibraryBytes, unpackLimits: archiveLimits,
 		envMinTimeout: minEnvTimeout,
-		layout:        opts.Layout, channels: make(map[engine.ID]Channel), host: opts.Host,
+		layout:        opts.Layout, channels: make(map[engine.ID]Channel), uncovered: make(map[engine.ID]bool), host: opts.Host,
 		fetch: opts.Fetch, cached: opts.Cached, runner: runner, platform: opts.Platform,
 		uvPins: opts.UVPins, libraryPins: opts.LibraryPins, freeSpace: opts.FreeSpace, freePort: opts.FreePort,
 		environ: opts.Environ, events: opts.Events, onEnd: opts.OnEnd, now: opts.Now, log: opts.Logger,
@@ -243,6 +245,10 @@ func NewInstaller(opts InstallOptions) (*Installer, error) {
 	for _, c := range opts.Channels {
 		if bc, ok := c.(basaltChannel); ok {
 			c = bc.withPlatform(in.platform)
+		}
+		if !covers(c, in.platform) {
+			in.uncovered[c.Engine()] = true
+			continue
 		}
 		in.channels[c.Engine()] = c
 	}
@@ -303,6 +309,10 @@ func systemFreePort() (int, error) {
 func (in *Installer) channel(engineID string) (Channel, error) {
 	ch, ok := in.channels[engine.ID(engineID)]
 	if !ok {
+		if in.uncovered[engine.ID(engineID)] {
+			return nil, &Error{Code: apitypes.CodeEngineChannelNotFound, Message: fmt.Sprintf(
+				"Spork does not install the engine %s on this system (%s) yet.", engineID, in.platform)}
+		}
 		return nil, &Error{Code: apitypes.CodeEngineChannelNotFound, Message: fmt.Sprintf(
 			"Spork cannot install the engine %s. Install it by hand and add its folder on the Engines tab of the Models page.", engineID)}
 	}
