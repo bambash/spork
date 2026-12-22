@@ -170,7 +170,7 @@ func TestOneStepOfAChunkedBodyHasOneDeadline(t *testing.T) {
 		{"a body with a length", strings.Repeat("x", 100), false, 1},
 		{"chunks of one byte", strings.Repeat("1\r\na\r\n", 100) + "0\r\n\r\n", true, 1},
 		{"one chunk of 100 bytes", "64\r\n" + strings.Repeat("x", 100) + "\r\n0\r\n\r\n", true, 100},
-		{"one chunk of two steps", "20000\r\n" + strings.Repeat("x", 128<<10) + "\r\n0\r\n\r\n", true, readStep},
+		{"one chunk of two steps", "20000\r\n" + strings.Repeat("x", 128<<10) + "\r\n0\r\n\r\n", true, 64 << 10},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

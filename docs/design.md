@@ -264,7 +264,7 @@ reads a good state file. When the file cannot be moved, the daemon does not star
   answers that route with `not_available` in the shape above.
 - A request of the control API has 30 seconds to send its body. The chat route has the
   rule of the gateway. The request log shows a reply that broke off after its head as
-  502 with the code `reply_aborted`. The gateway logs the same code for a reply that an engine broke off, and `gateway_stopping` for a reply that Spork cut when it stopped. The request log of the control API shows `reply_aborted` for that reply too, because it sees only the broken connection.
+  502 with the code `reply_aborted`. The gateway logs the same code for a reply that an engine broke off, and `gateway_stopping` for a reply that Spork cut when it stopped. When that reply cannot end with an error event, the request log of the control API shows `reply_aborted`. It sees only the broken connection.
 - The control listener binds `127.0.0.1` with the control port. With `control.host` set to `0.0.0.0`,
   `control.lan` true and a workbench password set, it binds every IPv4 address of the machine instead. Without
   a password it binds `127.0.0.1`, logs why, and the settings answer reports `lan_fallback`. `control.host` takes a loopback
@@ -512,7 +512,7 @@ reads a good state file. When the file cannot be moved, the daemon does not star
 - A request body has at most 64 MiB, also on the chat route of the workbench. It gets 30
   seconds, plus the time that its received bytes take at 64 KiB per second. A body from
   which no byte arrives for 30 seconds also ends. A chunked body is read in steps of at most
-  64 KiB, and each step has those 30 seconds, unless the chunk ends first. In each case the
+  64 KiB, and each step has those 30 seconds. A step is one read of at most 64 KiB, and it can end before that when less has arrived. In each case the
   gateway answers 408 with the code `request_timeout`.
 - The gateway holds a body once, in chunks, and frees each chunk when it has sent it to
   the engine. All bodies together have at most 256 MiB. A body larger than 1 MiB can use
