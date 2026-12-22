@@ -66,6 +66,39 @@ type Rule struct {
 	FieldNote string
 	// Source names the file and line of the code that the rule follows.
 	Source string
+	// Linux replaces the texts, the action and the field note on Linux. It is
+	// nil when the rule says the same on both systems.
+	Linux *LinuxText
+}
+
+// LinuxText holds what a rule says on Linux. It replaces every one of these
+// fields of the rule, so an empty field is empty on Linux too.
+type LinuxText struct {
+	// Cause is the cause text.
+	Cause string
+	// CauseProbably replaces Cause when the match is not certain.
+	CauseProbably string
+	// NextStep is the next step text.
+	NextStep string
+	// NextStepProbably replaces NextStep when the match is not certain.
+	NextStepProbably string
+	// Action is the one action.
+	Action Action
+	// FieldNote names a field note that says the same about Linux. It is
+	// empty when no note says it.
+	FieldNote string
+}
+
+// on returns the rule with the texts of the system.
+func (r Rule) on(goos string) Rule {
+	if goos != systemLinux || r.Linux == nil {
+		return r
+	}
+	l := *r.Linux
+	r.Cause, r.CauseProbably = l.Cause, l.CauseProbably
+	r.NextStep, r.NextStepProbably = l.NextStep, l.NextStepProbably
+	r.Action, r.FieldNote = l.Action, l.FieldNote
+	return r
 }
 
 // The pattern lists. Each call returns a new slice, so a caller cannot change
@@ -121,7 +154,12 @@ func Rules() []Rule {
 			Cause:     "A library of the engine is built for another processor.",
 			NextStep:  "Install the engine again, from a build for Windows on Arm.",
 			Action:    ActionEngines,
-			Source:    "internal/engine/status.go:179",
+			Linux: &LinuxText{
+				Cause:    "A library of the engine is built for another processor.",
+				NextStep: "Install the engine again, from a build for the processor of this machine.",
+				Action:   ActionEngines,
+			},
+			Source: "internal/engine/status.go:179",
 		},
 		{
 			Code:      "model_not_supported",
@@ -193,7 +231,12 @@ func Rules() []Rule {
 			NextStep:  "Load it again with a shorter context.",
 			Action:    ActionLaunchSettings,
 			FieldNote: "FN-07",
-			Source:    "internal/engine/llamacpp/exit.go:39; internal/engine/vllm/exit.go:46",
+			Linux: &LinuxText{
+				Cause:    "The model and its context probably did not fit in the GPU memory.",
+				NextStep: "Load it again with a shorter context.",
+				Action:   ActionLaunchSettings,
+			},
+			Source: "internal/engine/llamacpp/exit.go:39; internal/engine/vllm/exit.go:46",
 		},
 		{
 			Code:      "vllm_host_memory",
@@ -217,7 +260,13 @@ func Rules() []Rule {
 			NextStep:     "Lower the RAM tier (resident-budget-gib) in the launch settings, and load again.",
 			Action:       ActionLaunchSettings,
 			FieldNote:    "FN-08",
-			Source:       "internal/engine/basalt/exit.go:123",
+			Linux: &LinuxText{
+				Cause:     "The driver refused to lock the RAM that the engine asked for. Under WSL2, the driver limits the RAM that it locks.",
+				NextStep:  "Lower the RAM tier (resident-budget-gib) in the launch settings, and load again.",
+				Action:    ActionLaunchSettings,
+				FieldNote: "FN-78",
+			},
+			Source: "internal/engine/basalt/exit.go:123",
 		},
 		{
 			Code:         "commit_limit",
@@ -229,7 +278,13 @@ func Rules() []Rule {
 			NextStep:     "Read the page file finding. Spork does not change the page file for you.",
 			Action:       ActionDoctor,
 			FieldNote:    "FN-07",
-			Source:       "internal/engine/status.go:218; internal/engine/basalt/exit.go:123",
+			Linux: &LinuxText{
+				Cause:     "The system reached its commit limit, so the engine did not get the memory that it asked for.",
+				NextStep:  "Close programs that use much memory, and read the memory finding in Doctor. Then load the model again.",
+				Action:    ActionDoctor,
+				FieldNote: "FN-78",
+			},
+			Source: "internal/engine/status.go:218; internal/engine/basalt/exit.go:123",
 		},
 		{
 			Code:     "windows_ram",
@@ -239,7 +294,12 @@ func Rules() []Rule {
 			Cause:    "Windows probably ran out of free RAM while the engine loaded the model.",
 			NextStep: "Close programs that use much RAM, and load the model again.",
 			Action:   ActionLoadAgain,
-			Source:   "internal/engine/status.go:218",
+			Linux: &LinuxText{
+				Cause:    "Linux probably ran out of free RAM while the engine loaded the model.",
+				NextStep: "Close programs that use much RAM, and load the model again.",
+				Action:   ActionLoadAgain,
+			},
+			Source: "internal/engine/status.go:218",
 		},
 		{
 			Code:      "python_module_missing",
@@ -263,7 +323,13 @@ func Rules() []Rule {
 			NextStep:    "Install Basalt again. The install puts the two libraries beside the program.",
 			Action:      ActionEngines,
 			FieldNote:   "FN-32",
-			Source:      "internal/engine/basalt/exit.go:184",
+			Linux: &LinuxText{
+				Cause:     "Basalt cannot load its cuBLAS libraries.",
+				NextStep:  "Install the CUDA 13 cuBLAS package of your system, then load the model again. The command ldconfig -p must list libcublas.so.13 and libcublasLt.so.13.",
+				Action:    ActionLoadAgain,
+				FieldNote: "FN-49",
+			},
+			Source: "internal/engine/basalt/exit.go:184",
 		},
 		{
 			Code:             "driver_too_old",
@@ -278,7 +344,15 @@ func Rules() []Rule {
 			NextStepProbably: "If Doctor also marks the driver, update the NVIDIA driver, then load again.",
 			Action:           ActionDoctor,
 			FieldNote:        "FN-32",
-			Source:           "internal/engine/basalt/exit.go:133; internal/doctor/checks_driver.go:14",
+			Linux: &LinuxText{
+				Cause:            "The NVIDIA driver is too old for this engine. Linux needs driver branch R580 or newer.",
+				CauseProbably:    "The NVIDIA driver is probably too old for this engine. Linux needs driver branch R580 or newer.",
+				NextStep:         "Update the NVIDIA driver, restart the system, then load again. Under WSL2, update it on the host system.",
+				NextStepProbably: "If nvidia-smi shows a driver older than R580, update the NVIDIA driver, then load again. Under WSL2, update it on the host system.",
+				Action:           ActionLoadAgain,
+				FieldNote:        "FN-49",
+			},
+			Source: "internal/engine/basalt/exit.go:133; internal/doctor/checks_driver.go:14",
 		},
 
 		// Class: the rules that need only the class of the exit.
@@ -321,7 +395,12 @@ func Rules() []Rule {
 			Cause:    "The engine probably could not load a library that it needs.",
 			NextStep: "Install the engine again.",
 			Action:   ActionEngines,
-			Source:   "internal/engine/status.go:201; internal/engine/status.go:227",
+			Linux: &LinuxText{
+				Cause:    "The engine probably could not load a library that it needs.",
+				NextStep: "Install the engine again. If the load fails again, install the library that the engine log names on your system.",
+				Action:   ActionEngines,
+			},
+			Source: "internal/engine/status.go:201; internal/engine/status.go:227",
 		},
 		{
 			Code:          "setting_refused",
@@ -395,7 +474,7 @@ func (r Rule) match(in Input, v view) (pos int, certain, ok bool) {
 		if at, found := r.logPos(v.text); found {
 			return at, r.Certain, true
 		}
-		if r.ByDriver && driverTooOld(in.Facts) {
+		if r.ByDriver && driverTooOld(in.GOOS, in.Facts) {
 			return -1, false, true
 		}
 		return -1, false, false
