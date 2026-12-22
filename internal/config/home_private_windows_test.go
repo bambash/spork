@@ -62,6 +62,10 @@ func TestHomePrivateAndBackOnWindows(t *testing.T) {
 	if after := accessOf(t, l.Home); !reflect.DeepEqual(after, before) {
 		t.Errorf("list after the restore = %s, want %s", fmt.Sprintf("%+v", after), fmt.Sprintf("%+v", before))
 	}
+	// The record of the restored folder is the record of before. It is never printed.
+	if again, err := p.Record(l.Home); err != nil || again != record {
+		t.Error("the record after the restore differs from the record before the change")
+	}
 }
 
 // TestHomePrivateRefusesAJunction makes sure that a junction as the home is

@@ -3,6 +3,7 @@ package config
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -365,6 +366,49 @@ func TestHomePrivacyRefusesAnotherFolder(t *testing.T) {
 	if f.protects != 0 || f.records != 0 || len(f.restores) != 0 {
 		t.Errorf("a step ran for another folder: protects %d, records %d, restores %d", f.protects, f.records, len(f.restores))
 	}
+
+	// A linked home is refused too. The list that State and Restore read is
+	// the list of the link, and a restore through it would change the wrong
+	// folder.
+	f.ops.link = func(string) (bool, error) { return true, nil }
+	p = newHomePrivacy(l, f.ops)
+	if _, err := p.State(l.Home); err == nil {
+		t.Error("State of a linked home: no error")
+	}
+	if err := p.Restore(l.Home, "fake:before"); err == nil {
+		t.Error("Restore of a linked home: no error")
+	}
+	if len(f.restores) != 0 {
+		t.Errorf("restore ran for a linked home: %d calls", len(f.restores))
+	}
+}
+
+// errListShape is an error of the shape that winsys gives a restore whose list
+// differs from the record: a wrapper that names the path, and a reason that
+// names no path.
+var errListShape = errors.New("the access list differs from the record")
+
+// TestRestoreFailureMessageHoldsNoPath checks that a failed restore, in an undo
+// or in a change, never puts the path of the home into its message.
+func TestRestoreFailureMessageHoldsNoPath(t *testing.T) {
+	l := knownHome(t)
+	f := newFakePrivacy(t)
+	f.ops.restore = func(path, record string) error {
+		return fmt.Errorf("restore access list of %q: %w", path, errListShape)
+	}
+	p := newHomePrivacy(l, f.ops)
+	err := p.Restore(l.Home, "fake:before")
+	if err == nil {
+		t.Fatal("Restore: no error")
+	}
+	noPath(t, err, l)
+
+	f.ops.protect = func(string) error { return errors.New("access is denied") }
+	err = p.MakePrivate(context.Background(), l.Home)
+	if !errors.Is(err, ErrHomeNotRestored) {
+		t.Fatalf("MakePrivate with a failed restore: error = %v, want ErrHomeNotRestored", err)
+	}
+	noPath(t, err, l)
 }
 
 func TestRestoreRefusesARecordOfAnotherSystem(t *testing.T) {

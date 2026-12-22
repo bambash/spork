@@ -385,6 +385,15 @@ func (p *HomePrivacy) target(folder string) error {
 	if p.fold(filepath.Clean(folder)) != p.fold(home) {
 		return refuse("The undo journal names another folder than the home directory that Spork uses now. Spork changed nothing. Set SPORK_HOME to the folder of the fix, then run the undo again.", nil)
 	}
+	// A link at the home reads the list of the link itself. Changing or
+	// restoring through it would touch a folder that the fix did not name.
+	link, err := p.ops.link(home)
+	switch {
+	case err != nil && !errors.Is(err, fs.ErrNotExist):
+		return notReadable(err)
+	case err == nil && link:
+		return refuse("The home directory is a link, and Spork does not change the access rights of a link or of the folder behind it. Spork changed nothing.", nil)
+	}
 	return nil
 }
 
