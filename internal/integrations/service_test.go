@@ -426,6 +426,9 @@ func TestNoModelRefusesPreview(t *testing.T) {
 	if codeOf(err) != apitypes.CodeIntegrationNoModel {
 		t.Fatalf("preview error = %v, want %s", err, apitypes.CodeIntegrationNoModel)
 	}
+	if !strings.Contains(err.Error(), "on the Models page") {
+		t.Errorf("message = %q, want it to name the Models page", err.Error())
+	}
 }
 
 func TestApplyNeedsThePreviewToken(t *testing.T) {

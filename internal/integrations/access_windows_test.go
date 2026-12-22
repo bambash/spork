@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -144,5 +145,34 @@ func TestFailedRestoreLeavesOwnerOnly(t *testing.T) {
 	mustDo(t, err, "read the access list after the failed restore")
 	if !list.OwnerOnly() {
 		t.Error("the file is not owner only after the failed restore")
+	}
+}
+
+// TestUndoAfterAnAccessListChange checks a list that the user changed after the
+// setup. Undo does not give it back: the file stays owner only, and the note
+// says so. The list is changed with icacls on the test file only, and the test
+// skips when the account cannot change it.
+func TestUndoAfterAnAccessListChange(t *testing.T) {
+	skipWithoutAccessLists(t)
+	e := newTestEnv(t)
+	e.install(t)
+	writeFile(t, e.settingsPath(), sampleSettings)
+	e.previewAndApply(t)
+	// The Users group of the system, by its well-known SID. The output of icacls
+	// names the path, so it is not printed.
+	if err := exec.Command("icacls", e.settingsPath(), "/grant", "*S-1-5-32-545:R").Run(); err != nil {
+		t.Skipf("the account cannot change the list of its own file: %v", err)
+	}
+	res, err := e.svc.Undo(context.Background(), "claude-code")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := countNotes(res.Notes, rightsClosed); n != 1 {
+		t.Errorf("rights-closed notes = %d, want 1", n)
+	}
+	list, err := winsys.Access(e.settingsPath())
+	mustDo(t, err, "read the access list after undo")
+	if !list.OwnerOnly() {
+		t.Error("undo left a file that is not owner only")
 	}
 }

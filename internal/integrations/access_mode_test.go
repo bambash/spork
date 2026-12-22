@@ -9,6 +9,39 @@ import (
 	"testing"
 )
 
+// TestCommonMode checks the rights that two records give together. Equal known
+// groups keep the group. Other groups keep a mode only when the group makes no
+// difference, that is when its bits equal the bits for others.
+func TestCommonMode(t *testing.T) {
+	rec := func(mode fs.FileMode, gid uint32) modeRecord {
+		return modeRecord{mode: mode, gid: gid, hasGroup: true}
+	}
+	cases := []struct {
+		name string
+		a, b modeRecord
+		want modeRecord
+		ok   bool
+	}{
+		{"0644 and 0640 with the same group", rec(0o644, 100), rec(0o640, 100), rec(0o640, 100), true},
+		{"0600 and 0644 with the same group", rec(0o600, 100), rec(0o644, 100), rec(0o600, 100), true},
+		{"0640 and 0640 with other groups", rec(0o640, 100), rec(0o640, 200), modeRecord{}, false},
+		{"0644 and 0644 with other groups", rec(0o644, 100), rec(0o644, 200), rec(0o644, 200), true},
+		{"0644 and a record without a group", rec(0o644, 100), modeRecord{mode: 0o644}, modeRecord{mode: 0o644}, true},
+		{"0640 and a record without a group", rec(0o640, 100), modeRecord{mode: 0o640}, modeRecord{}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got, ok := commonMode(c.a, c.b)
+			if ok != c.ok {
+				t.Fatalf("ok = %v, want %v", ok, c.ok)
+			}
+			if ok && got != c.want {
+				t.Errorf("commonMode gave mode %o, want %o", got.mode, c.want.mode)
+			}
+		})
+	}
+}
+
 // TestModeRecordText checks the form of a record of a mode and a group. A
 // record with a group round-trips, and so does one without. Every other text
 // is errUnknownRecord.

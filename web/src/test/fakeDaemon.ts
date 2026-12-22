@@ -62,6 +62,7 @@ import {
 import type { ControlSettings, DoctorFinding, DoctorFix, DoctorReport, UpdateSettings } from "../api/types.gen";
 import type { Integration, IntegrationList, IntegrationTestResult } from "../api/types.gen";
 import type { MachineProfile } from "../api/types.gen";
+import type { GatewayKeyList, PrepOverview } from "../api/types.gen";
 import {
   EngineRepoAccepted,
   EngineRepoNotAccepted,
@@ -843,6 +844,10 @@ export class FakeDaemon {
   unloadTo: "stopping" | "stopped" = "stopping";
   /** "off" answers the gateway settings route with 503 not_available. */
   gatewaySettingsService: "on" | "off" = "on";
+  /** The answer of GET /api/v1/gateway/keys. Null answers 404, as a daemon without the route. */
+  gatewayKeys: GatewayKeyList | null = null;
+  /** The answer of GET /api/v1/prep. Null answers 404, as a daemon without the route. */
+  prep: PrepOverview | null = null;
   /** "off" answers every Hub route with 503 not_available. */
   hubService: "on" | "off" = "on";
   /** "off" answers the notification routes with 503 not_available. */
@@ -1279,6 +1284,14 @@ export class FakeDaemon {
         });
       case "GET /api/v1/settings/gateway":
         return this.#service(this.gatewaySettingsService, "gateway", () => json(200, this.gatewaySettings));
+      case "GET /api/v1/gateway/keys":
+        return this.gatewayKeys === null
+          ? error(404, "not_found", "The admin API has no such route.")
+          : json(200, this.gatewayKeys);
+      case "GET /api/v1/prep":
+        return this.prep === null
+          ? error(404, "not_found", "The admin API has no such route.")
+          : json(200, this.prep);
       case "POST /api/v1/usage/clear":
         return this.#usage(() => {
           this.usageClears += 1;

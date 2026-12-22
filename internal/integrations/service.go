@@ -292,7 +292,7 @@ func (s *Service) settings(ctx context.Context, key string, needModel bool) (Set
 		out.Model, out.ContextLength = servedName(in), in.ContextLength
 	} else if needModel {
 		return Settings{}, &Error{Code: apitypes.CodeIntegrationNoModel,
-			Message: "No model is loaded, so Spork has no model name to write. Load a model on the Serve page, then preview again."}
+			Message: "No model is loaded, so Spork has no model name to write. Load a model on the Models page, then preview again."}
 	}
 	if needModel && out.Origin == "" {
 		return Settings{}, &Error{Code: apitypes.CodeIntegrationCannotApply,
@@ -438,7 +438,7 @@ func (s *Service) notes(ctx context.Context, v view) []string {
 		}
 	}
 	if t.KeyInFile && v.exists {
-		out = append(out, "Only your account can open the file while it holds the key. Undo puts the old access rights back.")
+		out = append(out, "Only your account can open the file while it holds the key. Undo puts the old access rights back when that is safe.")
 	}
 	return out
 }
@@ -550,11 +550,12 @@ func (s *Service) Apply(ctx context.Context, id, token string) (apitypes.Integra
 	entry := journalEntry{Integration: id, Path: v.path, Backup: backup, Created: !v.exists,
 		CreatedDirs: dirs, AppliedAt: s.now().UTC()}
 	if t.KeyInFile {
-		// A file with a key is owner only until undo. The record that
-		// Apply kept first is the true one, so a second apply keeps it.
+		// A file with a key is owner only until undo. A second apply keeps
+		// the rights that Undo may give back: the first record, or what both
+		// records give.
 		entry.Access = rights
 		if v.applied && v.entry.Access != "" {
-			entry.Access = v.entry.Access
+			entry.Access = s.undoRecord(id, v.path, v.entry.Access, rights, known)
 		}
 	}
 	written := masked
@@ -712,19 +713,24 @@ func (s *Service) Undo(ctx context.Context, id string) (apitypes.IntegrationResu
 		if err != nil {
 			return apitypes.IntegrationResult{}, fmt.Errorf("read the copy %s: %w", entry.Backup, err)
 		}
-		// The rights of the file come back after the content. An entry of an
-		// older version has no record, so the current rights stay.
-		record, known := entry.Access, true
-		if record == "" {
-			record, known = s.recordRights(id, path)
-		}
+		// The record is chosen before the write. undoRecord reads the rights
+		// that the file has now, and the write makes the file owner only.
+		now, known := s.recordRights(id, path)
+		record := s.undoRecord(id, path, entry.Access, now, known)
+		keyed := holdsKey(t, old)
 		if err := store.WriteSecretFile(path, old); err != nil {
 			return apitypes.IntegrationResult{}, fmt.Errorf("put back %s: %w", path, err)
 		}
-		if known {
+		switch {
+		case keyed:
+			// The copy may hold a key that Apply wrote. The file stays owner
+			// only whatever the record says.
+			lost = s.restoreRights(id, path, ownerOnlyRecord, old)
+		case !known || now == "":
+			// Spork cannot say who can open the file that it wrote.
+			lost = rightsNotKnown
+		default:
 			lost = s.restoreRights(id, path, record, old)
-		} else {
-			lost = rightsLost
 		}
 		_ = os.Remove(entry.Backup)
 	}
@@ -771,7 +777,7 @@ func (s *Service) Test(ctx context.Context, id string) (apitypes.IntegrationTest
 	}
 	if _, ok := s.loaded(target.Model); !ok {
 		return apitypes.IntegrationTestResult{Model: target.Model,
-			Message: fmt.Sprintf("The model %s is not loaded. Load it on the Serve page, then test again.", target.Model)}, nil
+			Message: fmt.Sprintf("The model %s is not loaded. Load it on the Models page, then test again.", target.Model)}, nil
 	}
 	key := target.Key
 	if key == "" {
@@ -866,4 +872,39 @@ func scrub(text, key string) string {
 func digest(b []byte) string {
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
+}
+
+// holdsKey reports whether content may hold a gateway key that Apply wrote. It
+// is true when the key field of the tool has any value, including an empty
+// text, null or a reference, or when the content has the prefix of a gateway
+// key anywhere. Content that cannot be parsed counts as holding a key. A key
+// that is in another field and has no such prefix is not seen.
+func holdsKey(t Tool, content []byte) bool {
+	if bytes.Contains(content, []byte(gateway.KeyPrefix)) {
+		return true
+	}
+	if !t.KeyInFile {
+		return false
+	}
+	if checkFormat(t.Format, content) != nil {
+		return true
+	}
+	for _, e := range t.Edits(Settings{Key: MaskedKey, Model: SnippetModel}) {
+		if !strings.Contains(e.Value, MaskedKey) {
+			continue
+		}
+		var found bool
+		switch t.Format {
+		case FormatJSON, FormatJSONC:
+			_, found = getJSON(content, e.Path)
+		case FormatTOML:
+			_, found = getTOML(content, e.Table, e.Path[0])
+		case FormatYAML:
+			_, found = getYAML(content, e.Path)
+		}
+		if found {
+			return true
+		}
+	}
+	return false
 }

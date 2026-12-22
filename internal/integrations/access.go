@@ -23,7 +23,19 @@ type accessRights struct {
 	// After an error the file is owner only, unless the error wraps
 	// errRightsNotKnown.
 	restore func(path, record string, content []byte) error
+	// ownerOnly reports whether the file at path admits only its owner: the
+	// rights that Spork gives a file with a key.
+	ownerOnly func(path string) (bool, error)
+	// common returns the rights that both records give. false says that this
+	// cannot be told.
+	common func(a, b string) (string, bool)
 }
+
+// ownerOnlyRecord is the record of a file that stays owner only. A second
+// apply writes it to the journal when the first record cannot be kept, and
+// Undo then gives no rights back. An older build refuses it as an unknown
+// record, and the file stays owner only.
+const ownerOnlyRecord = "owner-only"
 
 // errUnknownRecord says that a record of access rights is not of a form that
 // this system writes.
@@ -45,6 +57,10 @@ const rightsLost = "Spork could not keep the access rights of the settings file.
 // rightsNotKnown is the note for a file whose rights Spork cannot prove.
 const rightsNotKnown = "Spork could not check who can open the settings file. Check its access rights."
 
+// rightsClosed is the note for an Undo that does not put the old rights back.
+// The file stays owner only, as the write left it.
+const rightsClosed = "Spork did not put back the old access rights of the settings file. Only your account can open it now."
+
 // recordRights returns the rights of a file. ok is false when they cannot be
 // read.
 func (s *Service) recordRights(id, path string) (record string, ok bool) {
@@ -63,6 +79,10 @@ func (s *Service) restoreRights(id, path, record string, content []byte) string 
 	if record == "" {
 		return ""
 	}
+	if record == ownerOnlyRecord {
+		// The write made the file owner only already, so nothing is set.
+		return rightsClosed
+	}
 	err := s.rights.restore(path, record, content)
 	if err == nil {
 		return ""
@@ -72,6 +92,36 @@ func (s *Service) restoreRights(id, path, record string, content []byte) string 
 		return rightsNotKnown
 	}
 	return rightsLost
+}
+
+// undoRecord returns the record that a write keeps for a file: the rights that
+// both the first record and the rights that the file has now give. A file that
+// is owner only as Spork left it gets the first record. first is the record of
+// the first setup, and now is the record of the rights that the file has. known
+// is false when now could not be read. Whenever something cannot be read or
+// compared, the answer is ownerOnlyRecord.
+func (s *Service) undoRecord(id, path, first, now string, known bool) string {
+	if first == "" {
+		return now
+	}
+	if first == ownerOnlyRecord || !known || now == "" {
+		return ownerOnlyRecord
+	}
+	if now == first {
+		return first
+	}
+	owner, err := s.rights.ownerOnly(path)
+	if err != nil {
+		s.log.Warn("the access rights of an integration file cannot be compared", "integration", id, "path", path, "error", err)
+		return ownerOnlyRecord
+	}
+	if owner {
+		return first
+	}
+	if both, ok := s.rights.common(first, now); ok {
+		return both
+	}
+	return ownerOnlyRecord
 }
 
 // openWritten opens the file at path without following a link. It checks that
