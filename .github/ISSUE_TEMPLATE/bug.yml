@@ -31,7 +31,7 @@ body:
       description: The commands that you ran or the pages and buttons that you used, in order.
       placeholder: |
         1. Run `spork start`.
-        2. Open the Serve page.
+        2. Open the Models page.
         3. Select Load on a model.
     validations:
       required: true
