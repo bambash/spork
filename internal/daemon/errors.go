@@ -7,6 +7,7 @@ import (
 
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/gateway"
+	"github.com/bambash/spork/internal/store"
 )
 
 // The stable codes of the errors of Run. They reach the user, so they never
@@ -23,9 +24,10 @@ const (
 	// CodeInvalidConfig: the settings, with the port overrides, have
 	// problems. Detail holds "problems", the list of their messages.
 	CodeInvalidConfig = "invalid_config"
-	// CodeStateUnreadable: the state file of the fleet exists and cannot be
-	// read. Nothing was removed. Detail holds "file", its name in the home.
-	// The code is the one that the API uses for every file that cannot be read.
+	// CodeStateUnreadable: the state file of the fleet, or the admin token
+	// file, exists and cannot be read. Nothing was removed. Detail holds
+	// "file", its name in the home. The code is the one that the API uses for
+	// every file that cannot be read.
 	CodeStateUnreadable = apitypes.CodeStateUnreadable
 )
 
@@ -74,6 +76,38 @@ func stateUnreadable(cause error) *Error {
 			"Spork removed nothing, and a loaded model keeps running. Wait a minute and run 'spork start' again. "+
 			"If this error comes back, close the program that holds the file, or check its access rights. Do not delete the file.", file),
 		Detail: map[string]any{"file": file},
+		Err:    cause,
+	}
+}
+
+// adminTokenFile is the admin token file, by its place in the home folder.
+var adminTokenFile = filepath.Join("run", "admin.token")
+
+// startError returns the error of Run for the cause of a failed start. A
+// token file that cannot be read gets the code of a state file that cannot be
+// read. Every other error is returned as it is.
+func startError(err error) error {
+	var e *Error
+	if errors.As(err, &e) {
+		return err
+	}
+	var unread *store.NotReadError
+	if errors.As(err, &unread) && unread.File == adminTokenFile {
+		return tokenUnreadable(err)
+	}
+	return err
+}
+
+// tokenUnreadable is the error for an admin token file that cannot be read.
+// Spork writes no new token: a new token would end every session.
+func tokenUnreadable(cause error) *Error {
+	return &Error{
+		Code: CodeStateUnreadable,
+		Message: fmt.Sprintf("Spork did not start, because it cannot read the file %s in its home folder. "+
+			"The file holds the admin token. Another program may hold it, or your account may not have the right to read it. "+
+			"Spork did not change the file. Wait a minute and run 'spork start' again. "+
+			"If this error comes back, close the program that holds the file, or check its access rights.", adminTokenFile),
+		Detail: map[string]any{"file": adminTokenFile},
 		Err:    cause,
 	}
 }

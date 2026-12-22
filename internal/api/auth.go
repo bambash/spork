@@ -30,6 +30,9 @@ const (
 	tokenBytes = 32
 	// maxTokenFile is more than a token file ever holds.
 	maxTokenFile = 4096
+	// tokenReadGap is the least time between two reads of the token file by
+	// a request. A request within it gets the answer of the last read.
+	tokenReadGap = 250 * time.Millisecond
 
 	// nonceLife is the time for which a login code works.
 	nonceLife = 60 * time.Second
@@ -89,6 +92,9 @@ type authenticator struct {
 
 	// tokenMatches compares a token with the admin token in constant time.
 	tokenMatches func(token string) bool
+	// adminFile is the token file. A request that presents a token is
+	// answered only while the file can be read.
+	adminFile *tokenFile
 	// prove answers a challenge of the ping route for the host of the
 	// request. It returns false for a value that is not a challenge.
 	prove func(challenge, host string) (proof string, ok bool)
@@ -117,8 +123,13 @@ type nonce struct {
 // this daemon makes a new admin token: the holder of a session got it from a
 // holder of the old token.
 func newAuthenticator(layout config.Layout, endSessions bool, now func() time.Time, random io.Reader, log *slog.Logger, seams storeSeams) (*authenticator, error) {
-	tokenFile := layout.AdminTokenFile()
-	token, err := loadToken(tokenFile)
+	// The clock of the sessions and the login codes is the clock on the
+	// wall. Round takes the monotonic reading off a time: that reading
+	// stands still while the machine sleeps, and a login code must not
+	// outlive a night in a closed laptop.
+	wall := func() time.Time { return now().Round(0) }
+	adminFile := tokenStore(layout.AdminTokenFile(), seams.readToken, wall)
+	token, err := loadToken(adminFile)
 	newToken := false
 	switch {
 	case err == nil:
@@ -141,11 +152,6 @@ func newAuthenticator(layout config.Layout, endSessions bool, now func() time.Ti
 		endAll = "the daemon asked for it"
 	}
 
-	// The clock of the sessions and the login codes is the clock on the
-	// wall. Round takes the monotonic reading off a time: that reading
-	// stands still while the machine sleeps, and a login code must not
-	// outlive a night in a closed laptop.
-	wall := func() time.Time { return now().Round(0) }
 	// The sessions end before the new token is written. A daemon that
 	// stops between the two steps starts again without a token file, and
 	// ends the sessions again.
@@ -156,7 +162,7 @@ func newAuthenticator(layout config.Layout, endSessions bool, now func() time.Ti
 	passwords := newPasswordGate(layout.WorkbenchPasswordFile(), wall)
 	sessions.stamp = passwords.stamp
 	if newToken {
-		if token, err = createToken(tokenFile, random); err != nil {
+		if token, err = createToken(adminFile.file, random); err != nil {
 			return nil, err
 		}
 	}
@@ -178,6 +184,7 @@ func newAuthenticator(layout config.Layout, endSessions bool, now func() time.Ti
 			sum := sha256.Sum256([]byte(candidate))
 			return subtle.ConstantTimeCompare(sum[:], digest[:]) == 1
 		},
+		adminFile: adminFile,
 		prove:     key.Prove,
 		sessions:  sessions,
 		passwords: passwords,
@@ -188,55 +195,147 @@ func newAuthenticator(layout config.Layout, endSessions bool, now func() time.Ti
 // wrappers say why, and never quote the file.
 var errUnusableToken = errors.New("the admin token file is not usable")
 
-// loadToken reads the admin token from its file. The error is
-// fs.ErrNotExist when there is no file, and errUnusableToken when the file
-// does not hold a token of the right form or is open to other users.
-func loadToken(path string) (string, error) {
+// errNotAFile is the cause of a token path that is not a regular file. A
+// folder is not damaged: it cannot be replaced by a token file.
+var errNotAFile = errors.New("it is not a file")
+
+// tokenFile is the admin token file. The start reads it and waits for a file
+// that another program holds. A request that presents a token reads it at
+// most once every tokenReadGap, and does not wait.
+type tokenFile struct {
+	// file is the store of the file. Its content is the token.
+	file *store.File
+	// now is the clock of the checks of a request.
+	now func() time.Time
+	// read reads the file once and does not wait. It is readFile, or a test
+	// read.
+	read func(path string) ([]byte, error)
+	// mode is the mode of the file that readFile read last. Windows has no
+	// file modes, so there it is ignored.
+	mode fs.FileMode
+
+	// mu guards checked and unread.
+	mu sync.Mutex
+	// checked is the time of the last check of a request.
+	checked time.Time
+	// unread is the answer of that check: nil, or a *store.NotReadError.
+	unread error
+}
+
+// tokenStore returns the admin token file at path. read reads the file, and
+// nil means readFile. now is the clock of the checks of a request.
+func tokenStore(path string, read func(path string) ([]byte, error), now func() time.Time) *tokenFile {
+	t := &tokenFile{now: now}
+	if read == nil {
+		read = t.readFile
+	}
+	t.read = read
+	t.file = store.NewFile(path, store.FileOptions{Damaged: store.ReplaceDamaged, MaxBytes: maxTokenFile, Now: now, ReadFile: read})
+	return t
+}
+
+// readFile reads the token file, and keeps its mode for decodeToken. It makes
+// one try and does not wait. Its errors name no path.
+func (t *tokenFile) readFile(path string) ([]byte, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return "", fmt.Errorf("read the admin token file: %w", err)
+		return nil, err
 	}
 	defer f.Close()
-
 	info, err := f.Stat()
 	if err != nil {
-		return "", fmt.Errorf("read the admin token file: %w", err)
+		return nil, err
 	}
-	// A folder cannot be replaced by a new token file, so this is not
-	// errUnusableToken.
 	if !info.Mode().IsRegular() {
-		return "", fmt.Errorf("read the admin token file: %s is not a file", path)
+		return nil, errNotAFile
 	}
+	t.mode = info.Mode()
+	// One byte more than a token file holds, so the store sees a file that is
+	// too large.
+	return io.ReadAll(io.LimitReader(f, maxTokenFile+1))
+}
+
+// check reports whether a request that presents a token may be answered. It
+// returns nil, or the *store.NotReadError of a file that cannot be read now.
+// It reads the file once every tokenReadGap, and keeps the answer between the
+// reads. The read does not wait, and it holds no lock of the store.
+func (t *tokenFile) check() error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	now := t.now()
+	if d := now.Sub(t.checked); !t.checked.IsZero() && d >= 0 && d < tokenReadGap {
+		return t.unread
+	}
+	t.checked = now
+	t.unread = nil
+	if _, err := t.read(t.file.Path()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		t.unread = &store.NotReadError{File: t.file.Name(), Err: unreadCause(err)}
+	}
+	return t.unread
+}
+
+// unreadCause returns the cause of a failed read without its path.
+func unreadCause(err error) error {
+	var path *fs.PathError
+	if errors.As(err, &path) {
+		return path.Err
+	}
+	return err
+}
+
+// loadToken reads the admin token from its file. The error is
+// fs.ErrNotExist when there is no file, errUnusableToken when the file does
+// not hold a token of the right form or is open to other users, and a
+// *store.NotReadError when the file cannot be read.
+func loadToken(t *tokenFile) (string, error) {
+	var token string
+	err := t.file.Read(func(data []byte) error {
+		var err error
+		token, err = decodeToken(data, t.mode)
+		return err
+	})
+	var damaged *store.DamagedError
+	switch {
+	case err == nil:
+		return token, nil
+	case errors.Is(err, fs.ErrNotExist):
+		return "", err
+	case errors.As(err, &damaged):
+		// The reason names no part of the token.
+		return "", fmt.Errorf("%w: %w", errUnusableToken, damaged.Err)
+	}
+	return "", fmt.Errorf("read the admin token file: %w", err)
+}
+
+// decodeToken checks the content of a token file and returns the token. The
+// errors give the reason and never the content.
+func decodeToken(data []byte, mode fs.FileMode) (string, error) {
 	// Windows has no file modes. There the file has the access rules of its
 	// folder.
-	if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
-		return "", fmt.Errorf("%w: other users of the machine can read it (mode %o)", errUnusableToken, info.Mode().Perm())
-	}
-	data, err := io.ReadAll(io.LimitReader(f, maxTokenFile+1))
-	if err != nil {
-		return "", fmt.Errorf("read the admin token file: %w", err)
-	}
-	if len(data) > maxTokenFile {
-		return "", fmt.Errorf("%w: it is larger than a token", errUnusableToken)
+	if runtime.GOOS != "windows" && mode.Perm()&0o077 != 0 {
+		return "", fmt.Errorf("other users of the machine can read it (mode %o)", mode.Perm())
 	}
 	token := strings.TrimSpace(string(data))
 	// The decoder of package base64 skips line breaks, and a token with a
 	// line break fits in no header. The length of the text rules it out.
 	raw, err := base64.RawURLEncoding.Strict().DecodeString(token)
 	if err != nil || len(raw) != tokenBytes || len(token) != base64.RawURLEncoding.EncodedLen(tokenBytes) {
-		return "", fmt.Errorf("%w: it does not hold %d bytes in base64url", errUnusableToken, tokenBytes)
+		return "", fmt.Errorf("it does not hold %d bytes in base64url", tokenBytes)
 	}
 	return token, nil
 }
 
 // createToken makes a new admin token and writes it to the token file, in
-// place of any old file.
-func createToken(path string, random io.Reader) (string, error) {
+// place of any old file. The store has settled the file: it is missing or
+// damaged, and it is not one that cannot be read.
+func createToken(file *store.File, random io.Reader) (string, error) {
 	token, err := randomText(random)
 	if err != nil {
 		return "", fmt.Errorf("make the admin token: %w", err)
 	}
-	if err := store.WriteSecretFile(path, []byte(token+"\n")); err != nil {
+	if err := file.Save(func(path string) error {
+		return store.WriteSecretFile(path, []byte(token+"\n"))
+	}); err != nil {
 		return "", fmt.Errorf("write the admin token file: %w", err)
 	}
 	return token, nil
@@ -263,6 +362,11 @@ func (a *authenticator) identify(r *http.Request) caller {
 		return caller{}
 	}
 	if a.tokenMatches(token) {
+		// The admin token works only while its file can be read. A
+		// request that presents it gets 503 for the file, and never 200.
+		if err := a.adminFile.check(); err != nil {
+			return caller{unread: err}
+		}
 		return caller{how: byToken}
 	}
 	id, found, err := a.sessions.use(token, r.Host)
@@ -273,6 +377,12 @@ func (a *authenticator) identify(r *http.Request) caller {
 	if found {
 		network, overTLS := a.sessions.madeBy(id)
 		return caller{how: bySession, session: id, network: network, limited: network && !overTLS}
+	}
+	// A token that is no session may be the admin token that this daemon
+	// cannot check now. It gets the same 503 and not 401, so that the
+	// workbench does not sign out on a file that cannot be read.
+	if err := a.adminFile.check(); err != nil {
+		return caller{unread: err}
 	}
 	return caller{}
 }

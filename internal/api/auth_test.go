@@ -11,12 +11,15 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/store"
 )
 
 // wantSignedIn checks that the request gets the answer of the meta route. The
@@ -850,4 +853,116 @@ func TestASessionSetsNoCookie(t *testing.T) {
 	onlyCookie := h.serve(request(http.MethodGet, "/api/v1/meta", withRemote(testLocal), withTLS(),
 		withCookie(&http.Cookie{Name: "spork_session", Value: token})))
 	wantError(t, onlyCookie, http.StatusUnauthorized, apitypes.CodeUnauthorized)
+}
+
+// An admin token file that cannot be read stops the start with a
+// *store.NotReadError. Neither file changes, and the error names neither the
+// path nor the token. The next start works with the same token.
+func TestAnUnreadAdminTokenIsKept(t *testing.T) {
+	first := newHarness(t)
+	first.signInToken()
+	tokenBefore := mustReadAuthFile(t, first.layout.AdminTokenFile())
+	sessionsBefore := mustReadAuthFile(t, first.sessionsPath())
+
+	var held atomic.Bool
+	held.Store(true)
+	_, err := New(Options{Layout: first.layout, ControlPort: testPort,
+		seams: storeSeams{readToken: heldStoreReads(&held)}})
+	if err == nil {
+		t.Fatal("New built a server while the admin token file cannot be read")
+	}
+	var unread *store.NotReadError
+	if !errors.As(err, &unread) {
+		t.Fatalf("error = %v, want a *store.NotReadError", err)
+	}
+	if want := filepath.Join("run", "admin.token"); unread.File != want {
+		t.Errorf("file = %q, want %q", unread.File, want)
+	}
+	if strings.Contains(err.Error(), first.layout.Home) {
+		t.Error("the error names the home folder")
+	}
+	if strings.Contains(err.Error(), first.token) {
+		t.Error("the error holds the admin token")
+	}
+	if got := mustReadAuthFile(t, first.layout.AdminTokenFile()); !bytes.Equal(got, tokenBefore) {
+		t.Error("the token file changed while it cannot be read")
+	}
+	if got := mustReadAuthFile(t, first.sessionsPath()); !bytes.Equal(got, sessionsBefore) {
+		t.Error("the session file changed while the token file cannot be read")
+	}
+
+	held.Store(false)
+	srv, err := New(Options{Layout: first.layout, ControlPort: testPort})
+	if err != nil {
+		t.Fatalf("the next start: %v", err)
+	}
+	srv.Close()
+}
+
+// mustReadAuthFile returns the bytes of a file of the test home.
+func mustReadAuthFile(t *testing.T, path string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+// While the admin token file cannot be read, a request that presents a token
+// gets 503 state_unreadable: the right token, a wrong one and a token that is no
+// session. A session works, and a request without a token gets 401 as before.
+// The file is read at most once every tokenReadGap. The answer comes back when
+// the file reads again, and a missing file does not stop the token.
+func TestAnUnreadAdminTokenAnswers503ToATokenRequest(t *testing.T) {
+	first := newHarness(t)
+	signIn := first.signInToken()
+	var held atomic.Bool
+	var reads atomic.Int32
+	h := newHarnessIn(t, first.layout, func(o *Options) {
+		o.seams = storeSeams{readToken: func(path string) ([]byte, error) {
+			reads.Add(1)
+			return heldStoreReads(&held)(path)
+		}}
+	})
+	session := h.credential(signIn, h.host)
+	wantFile := filepath.Join("run", "admin.token")
+	held.Store(true)
+
+	for _, c := range []struct{ name, token string }{
+		{"the admin token", h.token},
+		{"a token that is no session", "invented-wrong-token"},
+	} {
+		rec := h.serve(request(http.MethodGet, "/api/v1/meta", withRemote(testLocal), withBearer(c.token)))
+		info := wantError(t, rec, http.StatusServiceUnavailable, apitypes.CodeStateUnreadable)
+		if got := info.Detail["file"]; got != wantFile {
+			t.Errorf("%s: detail file = %v, want %q", c.name, got, wantFile)
+		}
+		if strings.Contains(rec.Body.String(), h.token) {
+			t.Errorf("%s: the answer holds the admin token", c.name)
+		}
+	}
+	if !h.use(session) {
+		t.Error("a session does not work while the admin token file cannot be read")
+	}
+	wantSignedOut(t, h)
+
+	// Within the gap, the last answer stays and the file is not read again.
+	held.Store(false)
+	before := reads.Load()
+	h.clock.Advance(tokenReadGap / 2)
+	rec := h.serve(request(http.MethodGet, "/api/v1/meta", withRemote(testLocal), withBearer(h.token)))
+	wantError(t, rec, http.StatusServiceUnavailable, apitypes.CodeStateUnreadable)
+	if got := reads.Load(); got != before {
+		t.Errorf("the file was read %d more times within the gap, want none", got-before)
+	}
+
+	h.clock.Advance(tokenReadGap)
+	wantSignedIn(t, h, withBearer(h.token))
+
+	if err := os.Remove(h.layout.AdminTokenFile()); err != nil {
+		t.Fatal(err)
+	}
+	h.clock.Advance(tokenReadGap)
+	wantSignedIn(t, h, withBearer(h.token))
 }
