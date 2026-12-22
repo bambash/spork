@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -98,12 +99,17 @@ func (b *endBody) Read(p []byte) (int, error) {
 }
 
 // watchEnd is the ModifyResponse of the proxy. It refuses a switch of
-// protocols, and marks the end of the body of the reply, so forward can
-// tell a whole reply from a cut one.
+// protocols, removes the CORS headers of the engine, and marks the end of
+// the body of the reply, so forward can tell a whole reply from a cut one.
 func watchEnd(res *http.Response) error {
 	if err := refuseUpgrade(res); err != nil {
 		return err
 	}
+	// An engine may allow every origin. A browser must never read a reply of
+	// the gateway, so no CORS header of an engine passes.
+	maps.DeleteFunc(res.Header, func(name string, _ []string) bool {
+		return strings.HasPrefix(name, "Access-Control-")
+	})
 	if f, ok := res.Request.Context().Value(flowKey{}).(*flow); ok {
 		res.Body = &endBody{ReadCloser: res.Body, f: f}
 	}
