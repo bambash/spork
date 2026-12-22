@@ -4,7 +4,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { childEnv, lastLines, parseRunFile, platformRefusal, RESERVED_PORTS, WINDOWS_REFUSAL } from "./spawn.mjs";
+import { EventEmitter } from "node:events";
+
+import { childEnv, guardRun, lastLines, parseRunFile, PLATFORM_REFUSAL, platformRefusal, RESERVED_PORTS } from "./spawn.mjs";
 
 const runFile = (addr) => JSON.stringify({ control_addr: addr, pid: 1 });
 
@@ -67,8 +69,84 @@ test("lastLines removes a login code from the text of an error", () => {
   assert.match(lastLines(text), /#code=\[removed\]/);
 });
 
-test("a run on Windows is refused before it starts, and a run on Linux may start", () => {
-  assert.equal(platformRefusal("win32"), WINDOWS_REFUSAL);
+test("only Linux may start the run: every other platform is refused before it starts", () => {
   assert.equal(platformRefusal("linux"), null);
-  assert.equal(platformRefusal("darwin"), null);
+  for (const platform of ["win32", "darwin", "freebsd", "sunos", "aix"]) {
+    assert.equal(platformRefusal(platform), PLATFORM_REFUSAL, platform);
+  }
+  assert.match(PLATFORM_REFUSAL, /Linux only/);
+});
+
+/** A fake child: a handle with a kill that is recorded, and no process behind it. */
+function fakeChild() {
+  const child = new EventEmitter();
+  child.exitCode = null;
+  child.signalCode = null;
+  child.kills = [];
+  child.kill = (signal) => {
+    child.kills.push(signal);
+    return true;
+  };
+  return child;
+}
+
+/** A fake process: listeners and a recorded exit, and no real handler. */
+function fakeProcess() {
+  const proc = new EventEmitter();
+  proc.exits = [];
+  return proc;
+}
+
+test("a signal stops the child by its handle, removes the folder, and leaves with a code other than 0", () => {
+  for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) {
+    const child = fakeChild();
+    const proc = fakeProcess();
+    const removed = [];
+    const guard = guardRun({
+      getChild: () => child,
+      root: "/tmp/csp-root",
+      proc,
+      remove: (path) => removed.push(path),
+      leave: (exitCode) => proc.exits.push(exitCode),
+    });
+    proc.emit(signal);
+    assert.deepEqual(child.kills, ["SIGKILL"], signal);
+    assert.deepEqual(removed, ["/tmp/csp-root"], signal);
+    assert.deepEqual(proc.exits, [code], signal);
+    assert.notEqual(code, 0);
+    guard.release();
+  }
+});
+
+test("an exit of Node kills the child by its handle and removes the folder", () => {
+  const child = fakeChild();
+  const proc = fakeProcess();
+  const removed = [];
+  const guard = guardRun({ getChild: () => child, root: "/tmp/csp-root", proc, remove: (path) => removed.push(path), leave: () => {} });
+  proc.emit("exit", 0);
+  assert.deepEqual(child.kills, ["SIGKILL"]);
+  assert.deepEqual(removed, ["/tmp/csp-root"]);
+  guard.release();
+});
+
+test("a child that already ended is not killed again", () => {
+  const child = fakeChild();
+  child.exitCode = 0;
+  const proc = fakeProcess();
+  const guard = guardRun({ getChild: () => child, root: "/tmp/csp-root", proc, remove: () => {}, leave: () => {} });
+  proc.emit("SIGTERM");
+  assert.deepEqual(child.kills, []);
+  guard.release();
+});
+
+test("release removes every handler of the guard", () => {
+  const proc = fakeProcess();
+  const guard = guardRun({ getChild: () => null, root: null, proc, remove: () => {}, leave: () => {} });
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP", "exit"]) {
+    assert.equal(proc.listenerCount(signal), 1, signal);
+  }
+  guard.release();
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP", "exit"]) {
+    assert.equal(proc.listenerCount(signal), 0, signal);
+  }
 });

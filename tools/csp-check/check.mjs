@@ -45,6 +45,7 @@ import {
 import { EXTRA, PAGE_READY, pagesFor } from "./pages.mjs";
 import { PASSWORD_FORM, realDaemonStates, signInStates, stateAddress, stateFailures } from "./states.mjs";
 import { platformRefusal, startDaemon } from "./spawn.mjs";
+import { closeWithin, endRun, runVerdict } from "./runend.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, "..", "..");
@@ -656,15 +657,15 @@ export async function bundleDaemon(out) {
  * Runs the check against a daemon that is not a demo. The binary starts in a
  * temporary home, with no engine and no model (see spawn.mjs). Its header must
  * be the policy of the Go source. Then the sign-in, every page in linen, and
- * the probes run. The search form is not submitted. Every line names a state
- * or a page, never an address, because a login address holds a code.
+ * the probes run. The search form is not submitted. The daemon stops first,
+ * then the browser closes (see runend.mjs). Every line names a state or a
+ * page, never an address, because a login address holds a code.
  */
 async function runDaemonBin(binary) {
   const failures = [];
   const tally = { count: 0, routes: new Set() };
   const policy = readPolicy();
-  let bad = 0;
-  let daemon = null;
+  let daemon;
   try {
     daemon = await startDaemon(binary);
   } catch (error) {
@@ -672,60 +673,51 @@ async function runDaemonBin(binary) {
     return 1;
   }
   let browser = null;
-  let code = 1;
-  try {
-    // The header of the daemon must be the policy that the Go source names.
-    const home = await fetch(`${daemon.origin}/`);
-    await home.text();
-    if (!policyMatches(home.headers.get("content-security-policy"), policy)) {
-      bad++;
-      console.log("FAIL policy: the header of the daemon is not the policy of middleware.go");
-    }
-    browser = await startBrowser(connectRecording(failures));
-    bad += await checkStates(browser, daemon.origin, null, realDaemonStates(), failures);
-    // The login address holds a code that lasts 60 seconds, so it is read just before it is opened.
-    let login;
-    try {
-      login = await daemon.loginAddress();
-      await browser.open(login, { width: 1280, height: 800 });
-    } catch (error) {
-      console.log(`FAIL login: the login address did not open: ${cut(error.message)}`);
-      return finishDaemonRun(bad + 1, 0);
-    }
-    try {
-      await browser.waitFor(`location.hash === "" && ${HEADING}`, 30000);
-      await waitSignedIn(browser);
-    } catch {
-      report("login", "sign-in", reportOrder(failures));
-      console.log("FAIL sign-in: the navigation rail did not appear after the login");
-      return finishDaemonRun(bad + 1, 0);
-    }
-    const pages = pagesFor("daemon");
-    bad += await checkPages(browser, daemon.origin, failures, tally, "daemon", pages, ["linen"]);
-    bad += await checkProbes(browser, daemon.origin, failures, tally, "daemon");
-    code = finishDaemonRun(bad, pages.length);
-    return code;
-  } finally {
-    await browser?.close();
-    try {
-      await daemon.stop();
-    } catch (error) {
-      console.log(`FAIL daemon: ${cut(error.message)}`);
-      code = 1;
-    }
-  }
+  const run = await endRun({
+    work: async () => {
+      browser = await startBrowser(connectRecording(failures));
+      return checkDaemon(daemon, browser, failures, tally, policy);
+    },
+    stop: () => daemon.stop(),
+    close: () => closeWithin(() => browser?.close()),
+    log: (line) => console.log(cut(line)),
+  });
+  const verdict = runVerdict(run);
+  console.log(verdict.line);
+  return verdict.code;
 }
 
-/** The last line of the daemon run. Returns 0 when nothing failed, else 1. */
-function finishDaemonRun(bad, pages) {
-  if (bad > 0) {
-    console.log(`csp-check failed: ${bad} check(s) of ${pages} pages, the sign-in and the probes`);
-    return 1;
+/** The checks of a daemon that is not a demo. Returns the count of failures and the pages it opened. */
+async function checkDaemon(daemon, browser, failures, tally, policy) {
+  let bad = 0;
+  // The header of the daemon must be the policy that the Go source names.
+  const home = await fetch(`${daemon.origin}/`);
+  await home.text();
+  if (!policyMatches(home.headers.get("content-security-policy"), policy)) {
+    bad++;
+    console.log("FAIL policy: the header of the daemon is not the policy of middleware.go");
   }
-  console.log(
-    `csp-check passed: ${pages} page loads of a daemon that is not a demo, the sign-in states and the probes, with no violation and no error`,
-  );
-  return 0;
+  bad += await checkStates(browser, daemon.origin, null, realDaemonStates(), failures);
+  // The login address holds a code that lasts 60 seconds, so it is read just before it is opened.
+  try {
+    const login = await daemon.loginAddress();
+    await browser.open(login, { width: 1280, height: 800 });
+  } catch (error) {
+    console.log(`FAIL login: the login address did not open: ${cut(error.message)}`);
+    return { bad: bad + 1, pages: 0 };
+  }
+  try {
+    await browser.waitFor(`location.hash === "" && ${HEADING}`, 30000);
+    await waitSignedIn(browser);
+  } catch {
+    report("login", "sign-in", reportOrder(failures));
+    console.log("FAIL sign-in: the navigation rail did not appear after the login");
+    return { bad: bad + 1, pages: 0 };
+  }
+  const pages = pagesFor("daemon");
+  bad += await checkPages(browser, daemon.origin, failures, tally, "daemon", pages, ["linen"]);
+  bad += await checkProbes(browser, daemon.origin, failures, tally, "daemon");
+  return { bad, pages: pages.length };
 }
 
 async function main() {

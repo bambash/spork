@@ -3,13 +3,15 @@
 // no update check. Its ports come from the system. The check reads the login
 // code of the daemon in this process and never prints it.
 //
-// The check runs on Linux only: on Windows, the home folder does not keep the
-// daemon away from the profile of the user, the engines, or the tool settings.
-// Nothing here looks a process up by name or by port. A stop signals the
-// process that this module started, and no other.
+// The check runs on Linux only. Other systems do not keep the daemon away from
+// the profile of the user, the engines, or the tool settings, so the run
+// refuses them before it starts anything. Nothing here looks a process up by
+// name, by port or by process group. A stop signals the child that this module
+// started, through its handle, and no other process.
 
 import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -22,13 +24,20 @@ const STARTUP_LIMIT_MS = 30000;
 const STOP_LIMIT_MS = 20000;
 const POLL_MS = 200;
 
-// The message of a run on Windows. The run refuses that platform before it does anything.
-export const WINDOWS_REFUSAL =
-  "run this mode on Linux: on Windows the home folder does not keep the daemon away from the profile of the user, the engines and the tool settings. CI runs it.";
+// The signals that end the check, and the exit code that each one leaves with.
+export const SIGNAL_EXIT_CODES = new Map([
+  ["SIGINT", 130],
+  ["SIGTERM", 143],
+  ["SIGHUP", 129],
+]);
 
-/** The refusal for a platform, or null when the run may start. */
+// The message of a run on another system. The run refuses it before it starts anything.
+export const PLATFORM_REFUSAL =
+  "run this mode on Linux only: other systems do not keep the daemon away from the profile of the user, the engines and the tool settings. CI runs it.";
+
+/** The refusal for a platform, or null when the run may start. Only Linux may start. */
 export function platformRefusal(platform) {
-  return platform === "win32" ? WINDOWS_REFUSAL : null;
+  return platform === "linux" ? null : PLATFORM_REFUSAL;
 }
 
 /**
@@ -81,12 +90,63 @@ export function lastLines(text, count = 10) {
 }
 
 /**
- * Runs one config command of the daemon's binary, with the environment of the
- * run. The command's output is kept for the error only.
+ * Guards the child of a run against the end of the check. A signal, or an
+ * exit of Node, kills the child through its handle, removes the folder of the
+ * run, and leaves with a code other than 0. `release` removes every handler.
+ * The process and the removal are parameters, so a test can use fakes.
  */
-function runConfig(binary, args, env, cwd) {
+export function guardRun({ getChild, root, proc = process, remove = rmSync, leave = (code) => proc.exit(code) }) {
+  const killChild = () => {
+    const child = getChild();
+    if (child !== null && child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+  };
+  const removeRoot = () => {
+    if (root !== null) remove(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  };
+  const onExit = () => {
+    killChild();
+    removeRoot();
+  };
+  const handlers = [...SIGNAL_EXIT_CODES].map(([signal, code]) => {
+    const handler = () => {
+      killChild();
+      removeRoot();
+      leave(code);
+    };
+    proc.on(signal, handler);
+    return [signal, handler];
+  });
+  proc.on("exit", onExit);
+  return {
+    release() {
+      for (const [signal, handler] of handlers) proc.off(signal, handler);
+      proc.off("exit", onExit);
+    },
+  };
+}
+
+/** Runs a promise with a time limit. The limit rejects with the message. */
+async function within(promise, ms, message) {
+  let timer;
+  const limit = new Promise((_, fail) => {
+    timer = setTimeout(() => fail(new Error(message)), ms);
+  });
+  try {
+    return await Promise.race([promise, limit]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Runs one config command of the daemon's binary, with the environment of the
+ * run. The command's output is kept for the error only. The child is handed to
+ * `track`, so a signal can stop it too.
+ */
+function runConfig(binary, args, env, cwd, track) {
   return new Promise((done, fail) => {
     const child = spawn(binary, ["config", "set", ...args], { env, cwd, stdio: ["ignore", "ignore", "pipe"] });
+    track(child);
     let stderr = "";
     child.stderr.on("data", (chunk) => {
       stderr += chunk;
@@ -96,7 +156,7 @@ function runConfig(binary, args, env, cwd) {
       clearTimeout(limit);
       fail(error);
     });
-    child.once("exit", (code) => {
+    child.once("close", (code) => {
       clearTimeout(limit);
       if (code === 0) done();
       else fail(new Error(`config set ${args[0]} ended with exit code ${code}: ${lastLines(stderr)}`));
@@ -108,27 +168,35 @@ function runConfig(binary, args, env, cwd) {
  * Starts the daemon of the binary. It returns the origin, a function that
  * makes a login address for the browser, and a stop function. The login
  * address holds a code that lasts 60 seconds, so the caller asks for it just
- * before it uses it.
+ * before it uses it. Until the stop, a signal or an exit of Node stops the
+ * child and removes the folder.
  */
 export async function startDaemon(binary) {
   const root = await mkdtemp(join(tmpdir(), "spork-csp-run-"));
   const env = childEnv(root);
   const models = join(root, "models");
+  // The child of the run: the config command, then the daemon.
+  let current = null;
   let child = null;
   let exited = null;
+  let closed = null;
   let stderrTail = [];
   // The error lines of the log of the daemon. A run that logs one fails at the stop.
   let errorLines = [];
+  const guard = guardRun({ getChild: () => current, root });
+
   const stop = async () => {
     try {
       if (child !== null && exited === null) {
         child.kill("SIGTERM");
         const timer = setTimeout(() => child.kill("SIGKILL"), STOP_LIMIT_MS);
-        await new Promise((done) => {
-          child.once("exit", done);
-          if (exited !== null) done();
-        });
-        clearTimeout(timer);
+        try {
+          await within(closed, STOP_LIMIT_MS + 5000, "the daemon did not close after the kill");
+        } finally {
+          clearTimeout(timer);
+        }
+      } else if (child !== null) {
+        await within(closed, STOP_LIMIT_MS, "the daemon did not close after its exit");
       }
       if (exited !== null && exited.code !== 0) {
         throw new Error(`the daemon did not end with exit code 0 after the stop: exit code ${exited.code}, signal ${exited.signal}`);
@@ -137,7 +205,9 @@ export async function startDaemon(binary) {
         throw new Error(`the daemon logged ${errorLines.length} error(s): ${lastLines(errorLines.join("\n"), 5)}`);
       }
     } finally {
-      await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      // The guard stays until the child has closed, so a signal during the stop still stops it.
+      guard.release();
+      rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
   };
 
@@ -146,22 +216,40 @@ export async function startDaemon(binary) {
     await mkdir(join(root, "tmp"), { recursive: true });
     await mkdir(models, { recursive: true });
     // The updates check reads the release feeds of the publisher. It is off here.
-    await runConfig(binary, ["updates.check", "false"], env, root);
+    await runConfig(binary, ["updates.check", "false"], env, root, (c) => {
+      current = c;
+    });
     // An empty folder: the pages show a main folder with no model.
-    await runConfig(binary, ["models.dir", models], env, root);
+    await runConfig(binary, ["models.dir", models], env, root, (c) => {
+      current = c;
+    });
 
     child = spawn(binary, ["serve", "--control-port", "0", "--gateway-port", "0"], {
       env,
       cwd: root,
       stdio: ["ignore", "ignore", "pipe"],
     });
-    child.stderr.on("data", (chunk) => {
-      const lines = String(chunk).split(/\r?\n/);
-      stderrTail = [...stderrTail, ...lines].slice(-40);
-      errorLines = [...errorLines, ...lines.filter((line) => /level=ERROR/.test(line))];
+    current = child;
+    closed = new Promise((done) => {
+      child.once("close", () => done());
     });
     child.once("exit", (code, signal) => {
       exited = { code, signal };
+    });
+    // A line can be split across two chunks, so the pending part waits for its end.
+    let pending = "";
+    child.stderr.on("data", (chunk) => {
+      const lines = (pending + String(chunk)).split(/\r?\n/);
+      pending = lines.pop() ?? "";
+      stderrTail = [...stderrTail, ...lines].slice(-40);
+      errorLines = [...errorLines, ...lines.filter((line) => /level=ERROR/.test(line))];
+    });
+    child.stderr.on("end", () => {
+      if (pending !== "") {
+        stderrTail = [...stderrTail, pending].slice(-40);
+        if (/level=ERROR/.test(pending)) errorLines = [...errorLines, pending];
+        pending = "";
+      }
     });
 
     const runFile = join(root, "home", "run", "daemon.json");
@@ -172,9 +260,25 @@ export async function startDaemon(binary) {
         throw new Error(`the daemon ended before it answered: exit code ${exited.code}: ${lastLines(stderrTail.join("\n"))}`);
       }
       if (Date.now() > deadline) throw new Error("the daemon did not write its run file in 30 seconds");
+      // Only a missing or a partial file waits. A refusal of the file ends the start here.
+      let text = null;
       try {
-        origin = parseRunFile(await readFile(runFile, "utf8")).origin;
-      } catch {
+        text = await readFile(runFile, "utf8");
+      } catch (error) {
+        if (error?.code !== "ENOENT") throw error;
+      }
+      let complete = false;
+      if (text !== null) {
+        try {
+          const info = JSON.parse(text);
+          complete = typeof info?.control_addr === "string" && info.control_addr !== "";
+        } catch {
+          complete = false;
+        }
+      }
+      if (complete) {
+        origin = parseRunFile(text).origin;
+      } else {
         await sleep(POLL_MS);
       }
     }

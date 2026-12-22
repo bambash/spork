@@ -10,8 +10,8 @@
 #                                   content security policy, in a headless
 #                                   browser (needs the build and SITE_BROWSER)
 #   bash tools/ci.sh web-csp-daemon the same check against a spork binary that
-#                                   runs in a temporary home, not a demo (Linux,
-#                                   needs Go, the build and SITE_BROWSER)
+#                                   runs in a temporary home, not a demo (Linux
+#                                   only; needs Go, the build and SITE_BROWSER)
 #   bash tools/ci.sh web-audit      npm audit of the packages that the
 #                                   workbench ships
 #   bash tools/ci.sh site           the brochure site: install, tests, build,
@@ -81,14 +81,22 @@ step_web_csp() {
 }
 
 step_web_csp_daemon() {
+    # The run refuses every system but Linux. Refuse here too, before the compile.
+    if [ "$(uname -s)" != "Linux" ]; then
+        echo "web-csp-daemon runs on Linux only. CI runs it on the Linux runner." >&2
+        exit 1
+    fi
     node --version
-    local out
     # The binary embeds the built workbench, so the build of the web step comes first.
-    test -f internal/webui/dist/index.html
+    if [ ! -f internal/webui/dist/index.html ]; then
+        echo "The workbench is not built: run bash tools/ci.sh web first, then this step." >&2
+        exit 1
+    fi
+    local out
     out="$(mktemp -d)"
     # The trap expands the folder now: a local variable is gone when the script exits.
     trap "rm -rf \"$out\"" EXIT
-    retry env CGO_ENABLED=0 go build -trimpath -o "$out/spork" ./cmd/spork
+    CGO_ENABLED=0 go build -trimpath -o "$out/spork" ./cmd/spork
     node tools/csp-check/check.mjs --daemon-bin "$out/spork"
 }
 

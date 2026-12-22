@@ -80,8 +80,13 @@ jobs:
               - 'README.md'
               - 'docs/non-affiliation.txt'
               - 'internal/api/middleware.go'
+              # The Go code that sets the policy header and serves the workbench. The daemon check reads both.
+              - 'internal/api/api.go'
+              - 'internal/api/routes.go'
               # The Go build embeds the built workbench from here, so the daemon check reads it.
               - 'internal/webui/**'
+              # The setup action builds the binary of the daemon check.
+              - '.github/actions/setup-go/**'
               - 'tools/csp-check/**'
               - 'tools/site-shots/workbench/seed.ts'
               - 'site/lib/browser.mjs'
