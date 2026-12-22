@@ -226,7 +226,10 @@ the model cannot be read, before anything stops. The facts do not block a load, 
 none of them. A probe of an engine copy stays in memory until the records can be read. The sessions
 stay in memory and join the file when it can be read. A damaged file is moved aside as
 `<stem>.unreadable-<UTC time><ext>`, except the sessions and the setup choices, which are replaced.
-Other stores do not follow this rule yet.
+The notifications, the usage of each day and the last use of each model and key follow the same
+rule. A held file is read again at the next use, without a wait. A usage day that is not read keeps
+its counts in memory until the file can be read. A usage day or a last-use file that is damaged is
+replaced. The Doctor check `stores-readable` reads these files and names each one that cannot be read.
 
 The key file of a ready engine follows the same rule. While it exists and cannot be read, the engine keeps running, its instance has the state `starting`, and the fleet tries the file again every 2 seconds. The key check of a gateway request reads the API key file once and does not wait.
 

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/store"
 )
 
 // testClock is a clock that a test moves.
@@ -432,8 +433,14 @@ func TestADamagedFileStartsEmpty(t *testing.T) {
 			if n := len(c.List(t.Context()).Notifications); n != 0 {
 				t.Errorf("list has %d entries, want 0", n)
 			}
-			if !strings.Contains(f.logs.String(), "the notifications cannot be read") {
+			if !strings.Contains(f.logs.String(), "the notification file is damaged") {
 				t.Errorf("log = %q, want the warning", f.logs.String())
+			}
+			if _, err := os.Stat(f.path); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("the damaged file is still in place: %v", err)
+			}
+			if matches, _ := filepath.Glob(filepath.Join(filepath.Dir(f.path), "notifications.unreadable-*.json")); len(matches) != 1 {
+				t.Errorf("the files moved aside = %v, want one", matches)
 			}
 			if _, _, err := c.Raise(t.Context(), failed(1)); err != nil {
 				t.Fatal(err)
@@ -643,5 +650,134 @@ func TestTheWorkbenchHTTPSNoticeHasItsRule(t *testing.T) {
 		if _, _, err := c.Raise(t.Context(), missing); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%s without a fingerprint: err = %v, want ErrInvalid", kind, err)
 		}
+	}
+}
+
+// heldReader returns a reader that fails while *held is true, as a file that
+// another program holds fails.
+func heldReader(held *bool) func(string) ([]byte, error) {
+	return func(p string) ([]byte, error) {
+		if *held {
+			return nil, &fs.PathError{Op: "open", Path: p, Err: errors.New("held by another program")}
+		}
+		return os.ReadFile(p)
+	}
+}
+
+// openHeld opens the list on the fixture's file, with a read that fails while
+// held is true.
+func (f *fixture) openHeld(held *bool, joinHook func()) *Center {
+	file := store.NewFile(f.path, store.FileOptions{Damaged: store.MoveDamagedAside, MaxBytes: maxFileBytes,
+		Now: f.clock.Now, ReadFile: heldReader(held)})
+	c := openWith(file, Options{Events: f.events, Now: f.clock.Now, Rand: &counter{n: 0x1000},
+		Logger: slog.New(slog.NewTextHandler(f.logs, nil))})
+	c.joinHook = joinHook
+	return c
+}
+
+// TestNotificationsThatCannotBeReadAreKept proves that a file which cannot be
+// read is not written, that the changes stay in memory, and that they join the
+// file when a read succeeds.
+func TestNotificationsThatCannotBeReadAreKept(t *testing.T) {
+	f := newFixture(t)
+	c := f.open()
+	one, _, err := c.Raise(t.Context(), failed(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(f.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	held := true
+	h := f.openHeld(&held, nil)
+	if n := len(h.List(t.Context()).Notifications); n != 0 {
+		t.Fatalf("the list shows %d entries of a file that was not read, want 0", n)
+	}
+	if _, raised, err := h.Raise(t.Context(), failed(2)); err != nil || !raised {
+		t.Fatalf("raise while the file is not read = %v, %v; want a new notification", raised, err)
+	}
+	if got, _ := os.ReadFile(f.path); !bytes.Equal(got, before) {
+		t.Error("the file changed while it could not be read")
+	}
+	if !strings.Contains(f.logs.String(), "the notification file cannot be read") {
+		t.Errorf("log = %q, want the warning", f.logs.String())
+	}
+
+	held = false
+	f.clock.add(2 * time.Second)
+	list := h.List(t.Context())
+	if len(list.Notifications) != 2 || !hasID(list, one.ID) {
+		t.Fatalf("after the read, the list = %+v, want the file's notice and the new one", list)
+	}
+	if n := len(f.open().List(t.Context()).Notifications); n != 2 {
+		t.Errorf("the file holds %d entries after the read, want 2", n)
+	}
+}
+
+// TestOldNotificationsJoinTheNewOnes proves that a dismissed key stays
+// dismissed when the file joins the list, and that no key repeats.
+func TestOldNotificationsJoinTheNewOnes(t *testing.T) {
+	f := newFixture(t)
+	c := f.open()
+	one, _, err := c.Raise(t.Context(), failed(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := c.Raise(t.Context(), failed(2)); err != nil {
+		t.Fatal(err)
+	}
+
+	held := true
+	h := f.openHeld(&held, nil)
+	again, raised, err := h.Raise(t.Context(), failed(2))
+	if err != nil || !raised {
+		t.Fatalf("raise of the key of the file = %v, %v; want a new notification in memory", raised, err)
+	}
+	if _, err := h.Dismiss(t.Context(), again.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	held = false
+	f.clock.add(2 * time.Second)
+	list := h.List(t.Context())
+	if len(list.Notifications) != 1 || !hasID(list, one.ID) {
+		t.Fatalf("after the join, the list = %+v, want only the notice of key 1", list)
+	}
+	if _, raised, _ := h.Raise(t.Context(), failed(2)); raised {
+		t.Error("the dismissed key came back when the file joined")
+	}
+	if n := len(f.open().List(t.Context()).Notifications); n != 1 {
+		t.Errorf("the file holds %d entries, want 1", n)
+	}
+}
+
+// TestTheFileCountsAsReadOnlyAfterItsNoticesJoin proves the order of the join:
+// a request that finds the file read sees the notices of the file.
+func TestTheFileCountsAsReadOnlyAfterItsNoticesJoin(t *testing.T) {
+	f := newFixture(t)
+	c := f.open()
+	one, _, err := c.Raise(t.Context(), failed(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := true
+	h := f.openHeld(&held, nil)
+	result := make(chan bool, 1)
+	// The hook runs under the lock of the file, before the notices join. A
+	// request that waits for the file must see the notice once the file counts
+	// as read.
+	h.joinHook = func() {
+		go func() {
+			readOK := h.file.Unread() == nil
+			result <- readOK && hasID(h.List(t.Context()), one.ID)
+		}()
+	}
+	held = false
+	f.clock.add(2 * time.Second)
+	h.List(t.Context())
+	if !<-result {
+		t.Error("the file counted as read before its notice joined the list")
 	}
 }

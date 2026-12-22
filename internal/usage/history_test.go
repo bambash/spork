@@ -4,7 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
 	"math"
 	"os"
 	"path/filepath"
@@ -14,6 +18,7 @@ import (
 	"time"
 
 	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/store"
 	"github.com/bambash/spork/internal/usage"
 )
 
@@ -479,5 +484,138 @@ func TestAddSatAtTheLimit(t *testing.T) {
 		if got := h.Hours[0].OutputTokens; got != tt.want {
 			t.Errorf("sum of %d and %d = %d, want %d", tt.a, tt.b, got, tt.want)
 		}
+	}
+}
+
+// heldRead returns a reader that fails while *held is true, as a file that
+// another program holds fails.
+func heldRead(held *bool) func(string) ([]byte, error) {
+	return func(p string) ([]byte, error) {
+		if *held {
+			return nil, &fs.PathError{Op: "open", Path: p, Err: errors.New("held by another program")}
+		}
+		return os.ReadFile(p)
+	}
+}
+
+// newRecorderReading builds a recorder with the history on, and a read of the
+// history files that is the function read.
+func newRecorderReading(t *testing.T, dir string, c *clock, read func(string) ([]byte, error)) *usage.Recorder {
+	t.Helper()
+	rec, err := usage.New(usage.Options{
+		Dir: dir, Enabled: true, Now: c.Now, ReadFile: read,
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	if err != nil {
+		t.Fatalf("build the recorder: %v", err)
+	}
+	return rec
+}
+
+// oneRequest returns a request of the model at the time.
+func oneRequest(at time.Time, model string) usage.Record {
+	return usage.Record{Time: at, Model: model, Route: "/v1/chat/completions", Status: 200,
+		TokensKnown: true, PromptTokens: 3, OutputTokens: 5, Total: time.Second}
+}
+
+// requestsOf returns the requests of the model in the history of the day.
+func requestsOf(t *testing.T, rec *usage.Recorder, model string) int64 {
+	t.Helper()
+	h, err := rec.History(base.Add(-time.Hour), base.Add(24*time.Hour))
+	if err != nil {
+		t.Fatalf("History: %v", err)
+	}
+	var n int64
+	for _, row := range h.Hours {
+		if row.Model == model {
+			n += row.Requests
+		}
+	}
+	return n
+}
+
+// TestADayThatCannotBeReadIsKept proves that a day file which cannot be read
+// is not written, and that the requests of the run wait in memory for it.
+func TestADayThatCannotBeReadIsKept(t *testing.T) {
+	dir := t.TempDir()
+	c := &clock{now: base}
+	first := newRecorder(t, dir, true, 0, c)
+	first.Add(oneRequest(base, "tern-9b"))
+	if err := first.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "usage-2031-03-04.jsonl")
+	before, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	held := true
+	second := newRecorderReading(t, dir, c, heldRead(&held))
+	second.Add(oneRequest(base.Add(time.Minute), "tern-9b"))
+	c.now = c.now.Add(2 * time.Second)
+	if err := second.Close(t.Context()); err != nil {
+		t.Fatalf("Close while the day is held: %v", err)
+	}
+	if got, _ := os.ReadFile(file); !bytes.Equal(got, before) {
+		t.Error("the day file changed while it could not be read")
+	}
+}
+
+// TestTheCountsAreAddedWhenTheDayCanBeRead proves that the rows of the file
+// are added once: a later read or flush adds nothing again.
+func TestTheCountsAreAddedWhenTheDayCanBeRead(t *testing.T) {
+	dir := t.TempDir()
+	c := &clock{now: base}
+	first := newRecorder(t, dir, true, 0, c)
+	first.Add(oneRequest(base, "tern-9b"))
+	if err := first.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	held := true
+	second := newRecorderReading(t, dir, c, heldRead(&held))
+	second.Add(oneRequest(base.Add(time.Minute), "tern-9b"))
+	c.now = c.now.Add(2 * time.Second)
+	_ = second.Close(t.Context())
+
+	held = false
+	c.now = c.now.Add(2 * time.Second)
+	if err := second.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := second.Close(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if got := requestsOf(t, second, "tern-9b"); got != 2 {
+			t.Fatalf("the requests of the day = %d, want 2: the file's row and the run's row, once each", got)
+		}
+	}
+	if got := requestsOf(t, newRecorder(t, dir, true, 0, c), "tern-9b"); got != 2 {
+		t.Errorf("the file holds %d requests, want 2", got)
+	}
+}
+
+// TestHistoryReportsADayThatCannotBeRead proves that a sum without a day that
+// was not read is an error, not a partial sum.
+func TestHistoryReportsADayThatCannotBeRead(t *testing.T) {
+	dir := t.TempDir()
+	c := &clock{now: base}
+	first := newRecorder(t, dir, true, 0, c)
+	first.Add(oneRequest(base, "tern-9b"))
+	if err := first.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	held := true
+	second := newRecorderReading(t, dir, c, heldRead(&held))
+	second.Add(oneRequest(base.Add(time.Minute), "tern-9b"))
+	_, err := second.History(base.Add(-time.Hour), base.Add(24*time.Hour))
+	var unread *store.NotReadError
+	if !errors.As(err, &unread) {
+		t.Fatalf("History error = %v, want a *store.NotReadError", err)
+	}
+	if unread.File != `history\usage-2031-03-04.jsonl` && filepath.Base(unread.File) != "usage-2031-03-04.jsonl" {
+		t.Errorf("the error names %q, want the day file", unread.File)
 	}
 }

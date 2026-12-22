@@ -262,3 +262,54 @@ func TestIsLANHost(t *testing.T) {
 		}
 	}
 }
+
+// TestTheLastUsesAreKeptWhenTheyCannotBeRead proves that a last-use file which
+// cannot be read is not written over, and that the uses made meanwhile join it
+// later, the later time of each key winning. A folder in the place of the file
+// makes the read fail, as a held file does. The store is opened while the
+// folder is there: a store that has read its file does not read it again.
+func TestTheLastUsesAreKeptWhenTheyCannotBeRead(t *testing.T) {
+	dir := t.TempDir()
+	clock := &manualNow{at: time.Date(2031, 3, 4, 5, 6, 7, 0, time.UTC)}
+	t0 := clock.now()
+	first := newKeysIn(dir, clock.now)
+	_, value := mustCreate(t, first, "ci-runner", gateway.ScopeInference)
+	if _, verdict, err := first.Check(value); err != nil || verdict != gateway.KeyMatched {
+		t.Fatalf("Check at t0: %v, %v", verdict, err)
+	}
+	used := filepath.Join(dir, "keys-used.json")
+	before, err := os.ReadFile(used)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.Remove(used); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(used, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	daemon := newKeysIn(dir, clock.now)
+	clock.add(61 * time.Second)
+	if _, verdict, err := daemon.Check(value); err != nil || verdict != gateway.KeyMatched {
+		t.Fatalf("Check while the last-use file cannot be read: %v, %v; want the key to match", verdict, err)
+	}
+	if info, err := os.Stat(used); err != nil || !info.IsDir() {
+		t.Fatalf("the last-use file was replaced while it could not be read: %v", err)
+	}
+
+	if err := os.Remove(used); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(used, before, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	clock.add(2 * time.Second)
+	list, err := daemon.List()
+	if err != nil || len(list) != 1 {
+		t.Fatalf("List = %+v, %v", list, err)
+	}
+	if got := list[0].LastUsed; !got.Equal(t0.Add(61 * time.Second)) {
+		t.Errorf("last use after the file can be read = %v, want the later use %v", got, t0.Add(61*time.Second))
+	}
+}

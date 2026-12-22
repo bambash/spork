@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"math"
 	"os"
 	"path/filepath"
@@ -30,6 +31,9 @@ type day struct {
 	rows map[rowKey]*apitypes.UsageHour
 	// dirty says that the totals changed since the file was written.
 	dirty bool
+	// file is the history file of the day. A damaged file is replaced by the
+	// next write, as the totals of a day cannot be kept aside.
+	file *store.File
 }
 
 // rowKey names one row: the start of the hour as Unix seconds, and the
@@ -47,6 +51,45 @@ func (d *day) sorted() []apitypes.UsageHour {
 	}
 	sortHours(out)
 	return out
+}
+
+// join adds the rows of the file to the rows in memory. It runs under the lock
+// of the file, and the caller holds the lock of the recorder. A row of the
+// file is added once: the file counts as read after this, so no second read
+// adds it again. A file that does not decode returns its error, and the rows
+// stay.
+func (d *day) join(data []byte) error {
+	rows, err := parseDay(data)
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		key := rowKey{row.Hour.Unix(), row.Model}
+		if dst, ok := d.rows[key]; ok {
+			addRow(dst, row)
+			continue
+		}
+		d.rows[key] = &row
+	}
+	if len(rows) > 0 {
+		d.dirty = true
+	}
+	return nil
+}
+
+// addRow adds the counts of src to dst. The hour and the model are the same in
+// both rows, so they are left as they are.
+func addRow(dst *apitypes.UsageHour, src apitypes.UsageHour) {
+	dst.Requests = addSat(dst.Requests, src.Requests)
+	dst.Errors = addSat(dst.Errors, src.Errors)
+	dst.PromptTokens = addSat(dst.PromptTokens, src.PromptTokens)
+	dst.CachedTokens = addSat(dst.CachedTokens, src.CachedTokens)
+	dst.OutputTokens = addSat(dst.OutputTokens, src.OutputTokens)
+	dst.UncountedRequests = addSat(dst.UncountedRequests, src.UncountedRequests)
+	dst.DecodeRequests = addSat(dst.DecodeRequests, src.DecodeRequests)
+	dst.DecodeTokens = addSat(dst.DecodeTokens, src.DecodeTokens)
+	dst.Seconds += src.Seconds
+	dst.DecodeSeconds += src.DecodeSeconds
 }
 
 func sortHours(hours []apitypes.UsageHour) {
@@ -105,34 +148,58 @@ func (r *Recorder) addHourLocked(rec Record) {
 	d.dirty = true
 }
 
-// dayLocked returns the totals of a day. On the first use it reads them
-// from the file of the day, so that new requests add to them.
+// dayLocked returns the totals of a day. On the first use it makes one try to
+// read the file of the day, without a wait, so that new requests add to the
+// rows of the file. The caller holds r.mu.
 func (r *Recorder) dayLocked(name string) *day {
 	if d, ok := r.days[name]; ok {
 		return d
 	}
-	d := &day{rows: map[rowKey]*apitypes.UsageHour{}}
-	rows, err := readDay(r.path(name))
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		r.log.Warn("a usage history file could not be read, so its day starts again from zero", "error", err)
-	}
-	for _, row := range rows {
-		// Each iteration has its own row, so the pointer is safe.
-		d.rows[rowKey{row.Hour.Unix(), row.Model}] = &row
+	d := &day{
+		rows: map[rowKey]*apitypes.UsageHour{},
+		file: store.NewFile(r.path(name), store.FileOptions{Damaged: store.ReplaceDamaged, Now: r.now, ReadFile: r.readFile}),
 	}
 	r.days[name] = d
+	r.settleDayLocked(d, true)
 	return d
 }
 
+// settleDayLocked tries to read the file of a day that was not read, without a
+// wait. When the read settles, the rows of the file join the rows in memory. The
+// first try logs a file that was not read; a later try logs only a read that
+// succeeds, so the log has one line for each change of state. It returns at
+// once when the file is read, and when the last try is less than a second ago.
+// The caller holds r.mu.
+func (r *Recorder) settleDayLocked(d *day, first bool) {
+	if d.file.Unread() == nil {
+		return
+	}
+	settled, err := d.file.Retry(d.join)
+	if !settled {
+		if first {
+			logRead(r.log, d.file, err, false)
+		}
+		return
+	}
+	logRead(r.log, d.file, err, !first)
+}
+
 // flushLocked writes the file of each day that changed, forgets the days
-// before today, and removes the files of the days before the retention.
+// before today that have no change to write, and removes the files of the days
+// before the retention. A day whose file is not read keeps its totals in
+// memory, and it is tried again at the next flush. The caller holds r.mu.
 func (r *Recorder) flushLocked(now time.Time) error {
 	var errs []error
 	today := now.UTC().Format(dayLayout)
 	for name, d := range r.days {
+		r.settleDayLocked(d, false)
 		if d.dirty {
-			if err := writeDay(r.path(name), d); err != nil {
-				errs = append(errs, err)
+			if err := writeDay(d.file, d); err != nil {
+				// A file that was not read keeps its totals in memory, and the
+				// warning came at the read: no error is logged each minute.
+				if !unreadErr(err) {
+					errs = append(errs, err)
+				}
 				continue
 			}
 			d.dirty = false
@@ -146,6 +213,12 @@ func (r *Recorder) flushLocked(now time.Time) error {
 	}
 	r.flushed = now
 	return errors.Join(errs...)
+}
+
+// unreadErr reports whether err says that a file exists and was not read.
+func unreadErr(err error) bool {
+	var unread *store.NotReadError
+	return errors.As(err, &unread)
 }
 
 // pruneLocked removes the files and the totals of the days before the
@@ -200,12 +273,21 @@ func (r *Recorder) dayNames() ([]string, error) {
 	return names, nil
 }
 
-// readDay reads the rows of a history file.
+// readDay reads the rows of a history file that is not in memory.
 func readDay(path string) ([]apitypes.UsageHour, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("read the usage history: %w", err)
 	}
+	rows, err := parseDay(data)
+	if err != nil {
+		return nil, fmt.Errorf("read the usage history %s: %w", filepath.Base(path), err)
+	}
+	return rows, nil
+}
+
+// parseDay decodes the lines of a history file. It holds no name of the file.
+func parseDay(data []byte) ([]apitypes.UsageHour, error) {
 	var rows []apitypes.UsageHour
 	for line := range bytes.Lines(data) {
 		line = bytes.TrimSpace(line)
@@ -214,15 +296,16 @@ func readDay(path string) ([]apitypes.UsageHour, error) {
 		}
 		var row apitypes.UsageHour
 		if err := json.Unmarshal(line, &row); err != nil {
-			return nil, fmt.Errorf("read the usage history %s: %w", filepath.Base(path), err)
+			return nil, err
 		}
 		rows = append(rows, row)
 	}
 	return rows, nil
 }
 
-// writeDay writes the file of a day whole, in one step.
-func writeDay(path string, d *day) error {
+// writeDay writes the file of a day whole, in one step. A file that was not
+// read is not written, and its error is a *store.NotReadError.
+func writeDay(file *store.File, d *day) error {
 	var buf bytes.Buffer
 	for _, row := range d.sorted() {
 		line, err := json.Marshal(row)
@@ -232,14 +315,17 @@ func writeDay(path string, d *day) error {
 		buf.Write(line)
 		buf.WriteByte('\n')
 	}
-	if err := store.WriteFileAtomic(path, buf.Bytes(), 0o600); err != nil {
-		return fmt.Errorf("write the usage history %s: %w", filepath.Base(path), err)
+	err := file.Save(func(path string) error { return store.WriteFileAtomic(path, buf.Bytes(), 0o600) })
+	if err != nil {
+		return fmt.Errorf("write the usage history %s: %w", file.Name(), err)
 	}
 	return nil
 }
 
 // History returns the totals of each model in each hour from the hour of
-// from up to to, oldest first. With the history off it has no hours.
+// from up to to, oldest first. With the history off it has no hours. A day in
+// memory whose file is not read is an error: a sum without that file looks
+// like a loss.
 func (r *Recorder) History(from, to time.Time) (apitypes.UsageHistoryResponse, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -264,6 +350,10 @@ func (r *Recorder) History(from, to time.Time) (apitypes.UsageHistoryResponse, e
 		seen[name] = true
 		var rows []apitypes.UsageHour
 		if d, ok := r.days[name]; ok {
+			r.settleDayLocked(d, false)
+			if err := d.file.Unread(); err != nil {
+				return out, err
+			}
 			rows = d.sorted()
 		} else if rows, err = readDay(r.path(name)); err != nil {
 			return out, err
@@ -300,4 +390,22 @@ func (r *Recorder) Clear() error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// logRead writes the line of a read of a history file: a warning when the file
+// was not read or was damaged, and an information line when a later read
+// succeeded. A file that does not exist writes nothing.
+func logRead(log *slog.Logger, file *store.File, err error, again bool) {
+	var unread *store.NotReadError
+	var damaged *store.DamagedError
+	switch {
+	case errors.As(err, &unread):
+		log.Warn("the usage history file cannot be read, so Spork changes nothing in the file until it can",
+			"file", file.Name(), "error", unread.Err.Error())
+	case errors.As(err, &damaged):
+		log.Warn("the usage history file is damaged, so the next write replaces it",
+			"file", file.Name(), "error", damaged.Err.Error())
+	case err == nil && again:
+		log.Info("the usage history file can be read now", "file", file.Name())
+	}
 }
