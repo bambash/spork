@@ -9,10 +9,19 @@
   vertical-align: top;
 }
 
-.name {
-  min-width: 0;
+/* Two classes, so these win over the rule of the Table that keeps a cell on one line.
+   A long name or a long engine wraps at every width, and never widens the table. */
+.row > .name,
+.row > .state,
+.row > .fit,
+.row > .size,
+.row > .engine {
   white-space: normal;
   overflow-wrap: anywhere;
+}
+
+.row > .name {
+  min-width: 0;
 }
 
 .nameText {
@@ -60,12 +69,6 @@
   align-items: center;
 }
 
-.fit,
-.size,
-.engine {
-  white-space: normal;
-}
-
 .actionRow {
   display: flex;
   flex-wrap: wrap;
@@ -94,6 +97,12 @@
 /* Below 46rem, each row is a card. The engine is still read by a screen
    reader, and the eye does not see it. The row is a grid of two columns. */
 @container (max-width: 46rem) {
+  /* The Table stacks below 36rem by itself. Between 36rem and 46rem these rules repeat its block layout. */
+  .table table,
+  .table tbody {
+    display: block;
+  }
+
   .table thead {
     position: absolute;
     width: 1px;
@@ -137,5 +146,6 @@
   .table .row > th {
     padding: 0;
     text-align: left;
+    white-space: normal;
   }
 }

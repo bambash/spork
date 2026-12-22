@@ -104,6 +104,24 @@ describe("ModelTable", () => {
   });
 });
 
+// The style sheet of the table, as text. The rules that keep a long name on one line are the ones under test.
+const sheet = import.meta.glob<string>("./ModelTable.module.css", { query: "?raw", import: "default", eager: true });
+const css = Object.values(sheet)[0] ?? "";
+
+describe("the layout of the table", () => {
+  test("a long name, state, fit, size and engine wrap with two-class selectors, which beat the rule of the Table", () => {
+    expect(css).toMatch(/\.row > \.name,[\s\S]*?\{\s*white-space: normal;/);
+    expect(css).toMatch(/\.row > \.engine[\s\S]*?\{\s*white-space: normal;/);
+    expect(css).not.toMatch(/(^|\n)\s*\.name \{/);
+  });
+
+  test("the card block shows the table and its body as blocks, and its cells wrap", () => {
+    const card = css.slice(css.indexOf("@container (max-width: 46rem)"));
+    expect(card).toMatch(/\.table table,\s*\.table tbody \{\s*display: block;/);
+    expect(card).toMatch(/\.table \.row > td,\s*\.table \.row > th \{[\s\S]*?white-space: normal;/);
+  });
+});
+
 describe("RowProgress", () => {
   test("has no value when the engine reports none", () => {
     render(<RowProgress label="Loading" value={null} />);
