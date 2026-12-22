@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"io"
 	"maps"
@@ -81,6 +82,11 @@ type flowKey struct{}
 type flow struct {
 	// ended is set when the body of the reply was read to its end.
 	ended atomic.Bool
+	// call is the record of the request.
+	call *call
+	// started says that the head of the stream was sent before the engine
+	// answered.
+	started bool
 }
 
 // endBody marks its flow when the body of the reply reaches its end.
@@ -111,8 +117,39 @@ func watchEnd(res *http.Response) error {
 		return strings.HasPrefix(name, "Access-Control-")
 	})
 	if f, ok := res.Request.Context().Value(flowKey{}).(*flow); ok {
+		if f.started && res.StatusCode >= http.StatusBadRequest {
+			if err := frameEngineError(res); err != nil {
+				return err
+			}
+			f.call.failed = res.StatusCode
+		}
 		res.Body = &endBody{ReadCloser: res.Body, f: f}
 	}
+	return nil
+}
+
+// maxEngineError is the largest error body of an engine that becomes an event.
+const maxEngineError = 64 << 10
+
+// frameEngineError turns the JSON error of an engine into one event. The head
+// of the stream is sent, so the client reads events and skips plain JSON.
+func frameEngineError(res *http.Response) error {
+	data, err := io.ReadAll(io.LimitReader(res.Body, maxEngineError+1))
+	_ = res.Body.Close()
+	if err != nil {
+		return errors.New("read the error of the engine")
+	}
+	if len(data) > maxEngineError {
+		return errors.New("the error of the engine is too large")
+	}
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, data); err != nil {
+		return errors.New("the error of the engine is not JSON")
+	}
+	res.Body = io.NopCloser(strings.NewReader(eventPrefix(res.Request.URL.Path) + compact.String() + "\n\n"))
+	res.ContentLength = -1
+	res.Header.Del("Content-Length")
+	res.Header.Set("Content-Type", "text/event-stream")
 	return nil
 }
 

@@ -95,6 +95,15 @@ model and waits:
 - A request that waits for a load, or for a replacement of the model, holds its body for the whole
   wait. The body counts against the 256 MiB of request bodies. A replacement can wait up to 30 minutes.
 
+When the load fails:
+
+- A stream has its status 200 already. Its last event holds the error with the code
+  `model_load_failed`: a `data:` line in the OpenAI API, and an `event: error` in the Anthropic API.
+  No `[DONE]` follows, so read the events of a stream, not its status alone, to find a failure.
+- Another request gets the status 503 with the same error.
+- Each request that waits for the same load gets the same error.
+- If the load replaced a model, Spork loads that model again, and that model does not answer the request.
+
 A client that goes away does not stop the load.
 
 ### Streaming
@@ -112,7 +121,8 @@ a `data:` line in the OpenAI API, and an `event: error` in the Anthropic API.
 ### Errors
 
 The gateway writes its own errors in the shape of the API of the path. An error of the engine passes
-through unchanged.
+through unchanged. After a load on demand, a stream gets an error of the engine as its last
+event.
 
 OpenAI paths:
 
@@ -223,6 +233,8 @@ where the table says otherwise. The wire types are in
 A route of a service that this daemon does not have answers 503 with the code `not_available`.
 
 A change that needs the prep state, the engine records, the saved launch settings, the facts, the setup choices or the download list while Spork cannot read that file answers 503 with the code `state_unreadable`. `detail.file` names the file. Nothing changes.
+
+While the prep state cannot be read, `GET /api/v1/prep`, `GET /api/v1/prep/jobs`, `POST /api/v1/prep/plan`, and `POST /api/v1/prep/jobs/{id}/cancel` answer the same way. They do not show an empty list.
 
 `GET /api/v1/usage/history` answers the same way while Spork cannot read a day of the span.
 
