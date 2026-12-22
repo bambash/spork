@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/config"
@@ -17,8 +19,10 @@ import (
 const (
 	// fleetStateName is the name of the state file in the state folder.
 	fleetStateName = "fleet.json"
-	// fleetAsidePattern matches a state file that the fleet moved aside.
-	fleetAsidePattern = "fleet.unreadable-*.json"
+	// fleetAsidePrefix and fleetAsideSuffix frame the name of a state file that
+	// the fleet moved aside.
+	fleetAsidePrefix = "fleet.unreadable-"
+	fleetAsideSuffix = ".json"
 	// fleetStateVersion is the version that the fleet reads and writes.
 	fleetStateVersion = 1
 )
@@ -48,16 +52,22 @@ func fleetState(layout config.Layout) Check {
 				// No state file. An earlier file that was moved aside still counts.
 			case err != nil && !errors.As(err, &damaged):
 				return Result{Status: apitypes.DoctorFail, Summary: "Spork cannot read the record of the loaded model.",
-					Explanation: "Spork does not start without it. Close the program that holds the file, or check its access rights, then run `spork start`. Do not delete the file.",
+					Explanation: "Spork does not start without it. Close the program that holds the file, or check its access rights, then run 'spork start'. Do not delete the file.",
 					Evidence:    append(evidence, apitypes.DoctorEvidence{Label: "error", Value: unreadCause(err).Error()})}
 			case err != nil || head.Version != fleetStateVersion:
 				return Result{Status: apitypes.DoctorWarn, Summary: "The record of the loaded model is damaged, or has another version.",
-					Explanation: "The next start moves the file aside. A model that runs can keep its memory: end its process, or restart the computer.",
+					Explanation: "The next start moves the file aside. A model that runs can keep its memory. Restart the computer to free it.",
 					Evidence:    evidence}
 			}
-			if name, ok := asideFile(layout); ok {
+			name, found, lerr := asideFile(layout)
+			if lerr != nil {
+				return Result{Status: apitypes.DoctorWarn, Summary: "Spork cannot look for an earlier record of the loaded model.",
+					Explanation: "Check that your account can read the state folder in the home directory.",
+					Evidence:    append(evidence, apitypes.DoctorEvidence{Label: "error", Value: unreadCause(lerr).Error()})}
+			}
+			if found {
 				return Result{Status: apitypes.DoctorWarn, Summary: "An earlier record of the loaded model was damaged.",
-					Explanation: "A model of that time can still run and use memory. End its process or restart the computer, then delete the file that is named here.",
+					Explanation: "A model of that time can still run and use memory. Restart the computer to free it, then delete the file that is named here.",
 					Evidence:    []apitypes.DoctorEvidence{{Label: "file", Value: filepath.Join("state", name)}}}
 			}
 			if errors.Is(err, fs.ErrNotExist) {
@@ -68,14 +78,36 @@ func fleetState(layout config.Layout) Check {
 	}
 }
 
+// errStateNotFolder is the error for a state folder that is a file.
+var errStateNotFolder = errors.New("the state folder is a file, not a folder")
+
 // asideFile returns the name of a state file that the fleet moved aside, and
-// whether there is one. A folder that cannot be listed has no such file.
-func asideFile(layout config.Layout) (string, bool) {
-	matches, err := filepath.Glob(filepath.Join(layout.StateDir(), fleetAsidePattern))
-	if err != nil || len(matches) == 0 {
-		return "", false
+// whether there is one. A state folder that does not exist has no such file.
+// A folder that exists and cannot be listed is an error: the check must not
+// read it as no file. The names are matched in Go, not as a glob pattern, so
+// a home folder with brackets in its name does not hide the file.
+func asideFile(layout config.Layout) (string, bool, error) {
+	info, err := os.Stat(layout.StateDir())
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", false, nil
 	}
-	return filepath.Base(matches[0]), true
+	if err != nil {
+		return "", false, err
+	}
+	if !info.IsDir() {
+		return "", false, errStateNotFolder
+	}
+	entries, err := os.ReadDir(layout.StateDir())
+	if err != nil {
+		return "", false, err
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if strings.HasPrefix(name, fleetAsidePrefix) && strings.HasSuffix(name, fleetAsideSuffix) {
+			return name, true, nil
+		}
+	}
+	return "", false, nil
 }
 
 // unreadCause returns the cause of a failed read without the path, which

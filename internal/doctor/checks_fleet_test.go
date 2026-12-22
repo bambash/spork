@@ -68,6 +68,41 @@ func TestFleetStateCheck(t *testing.T) {
 	}
 }
 
+// TestFleetStateFindsTheFileInAFolderWithBrackets gives a home folder whose
+// name has brackets, which a glob pattern would read as a class. The moved
+// aside file must still be found.
+func TestFleetStateFindsTheFileInAFolderWithBrackets(t *testing.T) {
+	layout := config.Layout{Home: filepath.Join(t.TempDir(), "home[1]")}
+	if err := os.MkdirAll(layout.StateDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	name := "fleet.unreadable-20261222T080000Z.json"
+	moveAside(name, "")(t, layout.StateDir())
+	r := fleetState(layout).Run(context.Background())
+	if r.Status != apitypes.DoctorWarn || !hasEvidence(r, filepath.Join("state", name)) {
+		t.Errorf("status = %s, evidence = %v; want warn with the file %s", r.Status, r.Evidence, name)
+	}
+}
+
+// TestFleetStateWarnsWhenTheStateFolderIsAFile gives a state folder that is a
+// file. The check cannot look for an earlier record, so it warns and says so,
+// and it does not read that as no record.
+func TestFleetStateWarnsWhenTheStateFolderIsAFile(t *testing.T) {
+	layout := config.Layout{Home: t.TempDir()}
+	if err := os.WriteFile(layout.StateDir(), []byte("not a folder"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := fleetState(layout).Run(context.Background())
+	if r.Status != apitypes.DoctorWarn || r.Summary != "Spork cannot look for an earlier record of the loaded model." {
+		t.Errorf("status = %s, summary = %q; want the warn for the state folder", r.Status, r.Summary)
+	}
+	for _, e := range r.Evidence {
+		if strings.Contains(e.Value, layout.Home) {
+			t.Errorf("evidence %s = %q names the home folder", e.Label, e.Value)
+		}
+	}
+}
+
 // writeStateFile returns a step that writes the content to the state file.
 func writeStateFile(content string) func(t *testing.T, state string) {
 	return func(t *testing.T, state string) {
