@@ -479,3 +479,59 @@ func TestAPersonUnloadsTheOldModelDuringTheWait(t *testing.T) {
 		t.Fatalf("%d stops, want 1: the person's stop only", n)
 	}
 }
+
+func TestTheOldEngineDyingDuringTheWaitStartsTheLoad(t *testing.T) {
+	h, rig := newReplaceRig(t)
+	old := h.readyDemo()
+	oldProc := h.procs.last()
+	rig.inFlight.Store(1)
+	queued, err := h.replaceWith(otherModel, old.ID)
+	if err != nil {
+		t.Fatalf("replace: %v", err)
+	}
+	// The engine crashes while its replies are waited for. Nothing is stopped
+	// for it, and the load goes on at once.
+	h.procs.exit(oldProc.id, 1)
+	h.until("the new model is ready", func() bool {
+		in, ok := h.m.Get(queued.ID)
+		return ok && in.State == apitypes.InstanceReady
+	})
+	if n := len(h.procs.stops()); n != 0 {
+		t.Fatalf("%d stops, want none: the engine ended by itself", n)
+	}
+	if got := h.get(queued.ID); got.Replaces == nil || got.Replaces.Unload != apitypes.ReplaceUnloadNotStarted {
+		t.Fatalf("unload = %+v, want not started: this load unloaded nothing", got.Replaces)
+	}
+}
+
+func TestCancelDuringTheUnloadLoadsNothing(t *testing.T) {
+	h, _ := newReplaceRig(t)
+	old := h.readyDemo()
+	// The stop of the old model waits at the gate, so the unload is under way
+	// when the cancel comes.
+	gate := make(chan struct{})
+	h.procs.set(func(p *fakeProcs) { p.stopGate = gate })
+	t.Cleanup(func() { releaseStopGate(h) })
+
+	queued, err := h.replaceWith(otherModel, old.ID)
+	if err != nil {
+		t.Fatalf("replace: %v", err)
+	}
+	h.eventually("the stop of the old model", func() bool { return len(h.procs.stops()) == 1 })
+	if _, err := h.m.RequestStop(queued.ID); err != nil {
+		t.Fatalf("cancel during the unload: %v", err)
+	}
+	releaseStopGate(h)
+
+	ended := h.untilState(queued.ID, apitypes.InstanceStopped)
+	if ended.Failure != nil {
+		t.Fatalf("failure = %+v, want none for a cancel", ended.Failure)
+	}
+	if ended.Replaces == nil || ended.Replaces.Unload != apitypes.ReplaceUnloadDone {
+		t.Fatalf("unload = %+v, want done: the unload finishes once it has begun", ended.Replaces)
+	}
+	if n := len(h.procs.specs()); n != 1 {
+		t.Fatalf("%d engine processes started, want 1: the new model did not load", n)
+	}
+	h.wantNoQueued(nil)
+}
