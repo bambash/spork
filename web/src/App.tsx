@@ -12,6 +12,7 @@ import { NotificationsProvider } from "./notify/NotificationsProvider";
 import { PopupRegion } from "./notify/PopupRegion";
 import { useNotificationsEnabled } from "./notify/notifyData";
 import { ChatDraftProvider } from "./pages/chat/chatDraft";
+import { HistoryStepProvider } from "./pages/models/historyStep";
 import { modelsTabOf } from "./pages/models/tabs";
 import { isActive, useFleet } from "./pages/serve/fleet";
 import { InstanceTicket } from "./pages/serve/InstanceTicket";
@@ -85,7 +86,8 @@ function RoutePage({ route }: { readonly route: RouteEntry }) {
  * it. A change of tab keeps the scroll: the tab panels of the Models page have
  * a minimum height, so the page stays long while a view reads its data. Back and
  * Forward leave the focus on the title, because the tab that has the focus is
- * then no longer open.
+ * then no longer open. The Engines tab follows the same rule for the engine
+ * that an address names (D1429).
  */
 function useFocusOnNavigation(): void {
   const [location] = useLocation();
@@ -237,7 +239,9 @@ export function App({ api }: AppProps) {
           <LinuxWords>
             <DraftScope>
               <SessionGate>
-                <Workbench />
+                <HistoryStepProvider>
+                  <Workbench />
+                </HistoryStepProvider>
               </SessionGate>
             </DraftScope>
           </LinuxWords>

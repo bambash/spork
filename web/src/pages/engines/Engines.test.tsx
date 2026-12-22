@@ -110,23 +110,32 @@ function llamaReleases(releases: EngineRelease[]): EngineReleases {
   };
 }
 
-/** A fetch that holds one read of one engine until release is called. Invented values. */
-function holdRead(
+/** A fetch that holds the given paths under /api/v1 until release is called. Invented values. */
+function holdPaths(
   daemon: FakeDaemon,
-  engine: string,
-  part: "releases" | "repository" | "installs",
+  paths: readonly string[],
 ): { fetch: (input: string, init: RequestInit) => Promise<Response>; release: () => void } {
   let release: () => void = () => undefined;
   const gate = new Promise<void>((resolve) => {
     release = resolve;
   });
   const fetch = async (input: string, init: RequestInit): Promise<Response> => {
-    if (new URL(input, "http://localhost").pathname === `/api/v1/engines/${engine}/${part}`) {
+    const path = new URL(input, "http://localhost").pathname;
+    if (paths.some((held) => path === `/api/v1${held}`)) {
       await gate;
     }
     return daemon.fetch(input, init);
   };
   return { fetch, release: () => release() };
+}
+
+/** A fetch that holds one read of one engine until release is called. Invented values. */
+function holdRead(
+  daemon: FakeDaemon,
+  engine: string,
+  part: "releases" | "repository" | "installs",
+): { fetch: (input: string, init: RequestInit) => Promise<Response>; release: () => void } {
+  return holdPaths(daemon, [`/engines/${engine}/${part}`]);
 }
 
 function holdReleases(daemon: FakeDaemon, engine: string) {
@@ -149,7 +158,7 @@ async function renderHeld(daemon: FakeDaemon, fetch: (input: string, init: Reque
       </PrefsProvider>
     </Router>,
   );
-  return { history: location.history ?? [] };
+  return { history: location.history ?? [], navigate: location.navigate };
 }
 
 /** Waits until the recommended card has read its releases: it then says that the repository has none to install. */
@@ -170,7 +179,7 @@ async function renderHeldAddress(path = "/models/engines?engine=llamacpp") {
   return held;
 }
 
-describe("the address moves the view once more when the card above settles", () => {
+describe("the address moves the view once more when the page settles", () => {
   // jsdom has no layout, so the rule is tested with a spy on the scroll of an element.
   const scroll = vi.fn();
   const element = Element.prototype as { scrollIntoView?: unknown };
@@ -244,6 +253,94 @@ describe("the address moves the view once more when the card above settles", () 
     await waitFor(() => expect(row).toHaveAttribute("aria-expanded", "false"));
     held.release();
     await settledCard();
+    expect(scroll).toHaveBeenCalledTimes(1);
+  });
+
+  test("the second move waits for the reads of every engine", async () => {
+    element.scrollIntoView = scroll;
+    const daemon = machineDaemon();
+    daemon.meta = { ...fakeMeta, features: [...fakeMeta.features, "engine_install"] };
+    daemon.engineReleases.basalt = { ...llamaReleases([]), engine: "basalt", repository: "example/basalt", checked_at: "2026-01-01T00:00:00Z" };
+    // Two gates. The first holds the repository and the installs of both rows; the second holds the releases of vLLM alone, so only that read is out after the first gate opens.
+    const first = holdPaths(daemon, ["/engines/llamacpp/repository", "/engines/llamacpp/installs", "/engines/vllm/installs"]);
+    const second = holdPaths(daemon, ["/engines/vllm/releases"]);
+    const fetch = (input: string, init: RequestInit): Promise<Response> =>
+      new URL(input, "http://localhost").pathname === "/api/v1/engines/vllm/releases" ? second.fetch(input, init) : first.fetch(input, init);
+    await renderHeld(daemon, fetch, "/models/engines?engine=vllm");
+    const row = await screen.findByRole("button", { name: /^vLLM/ });
+    await waitFor(() => expect(row).toHaveFocus());
+    await settledCard();
+    expect(scroll).toHaveBeenCalledTimes(1);
+
+    // The other reads answer, and the releases of vLLM are still out: no second move yet.
+    first.release();
+    await waitFor(() => expect(["success", "error"]).toContain(current?.api.queries.getQueryState(["engines.repository", "llamacpp"])?.status));
+    await waitFor(() => expect(["success", "error"]).toContain(current?.api.queries.getQueryState(["engines.installs", "vllm"])?.status));
+    await act(async () => {});
+    expect(scroll).toHaveBeenCalledTimes(1);
+
+    second.release();
+    await waitFor(() => expect(scroll).toHaveBeenCalledTimes(2));
+  });
+
+  test("the second move comes after a row above has opened on a problem", async () => {
+    element.scrollIntoView = scroll;
+    const daemon = machineDaemon();
+    daemon.meta = { ...fakeMeta, features: [...fakeMeta.features, "engine_install"] };
+    daemon.engineRepositories.llamacpp = {
+      ...(daemon.engineRepositories.llamacpp as EngineRepository),
+      problem: "The config file names a repository for llamacpp that Spork cannot follow.",
+    };
+    const held = holdPaths(daemon, ["/engines/llamacpp/repository"]);
+    // The record of the row above, read at each scroll of the page.
+    const llamaAtScroll: (string | null)[] = [];
+    scroll.mockImplementation(() => {
+      llamaAtScroll.push(document.getElementById("engine-llamacpp-button")?.getAttribute("aria-expanded") ?? null);
+    });
+    await renderHeld(daemon, held.fetch, "/models/engines?engine=vllm");
+    const llamaRow = await screen.findByRole("button", { name: /^llama\.cpp/ });
+    const vllmRow = await screen.findByRole("button", { name: /^vLLM/ });
+    await waitFor(() => expect(vllmRow).toHaveFocus());
+
+    held.release();
+    await waitFor(() => expect(llamaRow).toHaveAttribute("aria-expanded", "true"));
+    await act(async () => {});
+    expect(llamaAtScroll.at(-1)).toBe("true");
+  });
+
+  test.each(["/meta", "/models"] as const)("the second move waits for the answer of %s", async (path) => {
+    element.scrollIntoView = scroll;
+    const daemon = machineDaemon();
+    daemon.meta = { ...fakeMeta, features: [...fakeMeta.features, "engine_install"] };
+    daemon.engineReleases.basalt = { ...llamaReleases([]), engine: "basalt", repository: "example/basalt", checked_at: "2026-01-01T00:00:00Z" };
+    const held = holdPaths(daemon, [path]);
+    await renderHeld(daemon, held.fetch, "/models/engines?engine=llamacpp");
+    const row = await screen.findByRole("button", { name: /^llama\.cpp/ });
+    await waitFor(() => expect(row).toHaveFocus());
+    if (path === "/meta") {
+      await screen.findByText(/Models on this machine for this engine: 2/);
+    } else {
+      await settledCard();
+    }
+    expect(scroll).toHaveBeenCalledTimes(1);
+
+    held.release();
+    await waitFor(() => expect(scroll).toHaveBeenCalledTimes(2), { timeout: 4000 });
+  });
+
+  test("reads that are already made give one move", async () => {
+    element.scrollIntoView = scroll;
+    const daemon = machineDaemon();
+    daemon.meta = { ...fakeMeta, features: [...fakeMeta.features, "engine_install"] };
+    daemon.engineReleases.basalt = { ...llamaReleases([]), engine: "basalt", repository: "example/basalt", checked_at: "2026-01-01T00:00:00Z" };
+    const page = await renderHeld(daemon, holdPaths(daemon, []).fetch, "/models/engines");
+    await settledCard();
+    // The reads of the rows are made too: the address comes once they have all answered.
+    await waitFor(() => expect(current?.api.queries.isFetching()).toBe(0));
+    act(() => page.navigate("/models/engines?engine=llamacpp"));
+    const row = await screen.findByRole("button", { name: /^llama\.cpp/ });
+    await waitFor(() => expect(row).toHaveFocus());
+    await act(async () => {});
     expect(scroll).toHaveBeenCalledTimes(1);
   });
 });
@@ -703,8 +800,9 @@ describe("the default view", () => {
   test("llama.cpp and vLLM are rows under Other engines that open in place", async () => {
     const daemon = machineDaemon();
     daemon.meta = { ...fakeMeta, features: [...fakeMeta.features, "engine_install"] };
-    // llama.cpp is accepted, so its row starts closed and counts nothing.
+    // llama.cpp is accepted, so its row starts closed and counts nothing. Its releases are read too: a read that fails would open the row.
     daemon.engineRepositories.llamacpp = { ...(daemon.engineRepositories.llamacpp as EngineRepository), has_channel: true, trust: "accepted" };
+    daemon.engineReleases.llamacpp = llamaReleases([]);
     const user = userEvent.setup();
     await renderEngines(daemon, false);
     const others = await screen.findByRole("region", { name: "Other engines" });

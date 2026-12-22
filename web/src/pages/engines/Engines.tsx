@@ -23,6 +23,7 @@ import { Section } from "../../ui/Section";
 import { Spinner } from "../../ui/Spinner";
 import { isNotAvailable, useModels } from "../serve/fleet";
 import { messageOf } from "../serve/Serve";
+import { useHistoryStep } from "../models/historyStep";
 import { tabAddress } from "../models/tabs";
 import { CopyList } from "./CopyList";
 import { engineAddressOf, namesOtherVersion } from "./engineAddress";
@@ -43,6 +44,7 @@ import {
   newestRelease,
   useCancelInstall,
   useEngineInstalls,
+  useEngineReadsAnswered,
   useEngineReleases,
 } from "./installData";
 import { InstallProgress, InstallResult } from "./InstallViews";
@@ -456,7 +458,8 @@ function goToEngine(id: string, focus = true): void {
  * The Engines tab: the recommended engine first, with its one primary
  * action, then the other engines as rows, then the engine folders, closed
  * until a person opens them. An address that names an engine opens its row
- * or card and moves the focus to it.
+ * or card and moves the focus to it. Back and Forward open the row and move
+ * nothing.
  */
 export function Engines() {
   const t = useT();
@@ -475,19 +478,27 @@ export function Engines() {
   const askedEngine = asked === null ? undefined : engines.data?.engines.find((engine) => engine.id === asked.engine);
   const askedId = askedEngine?.id ?? null;
   const unknownAsked = loaded && asked !== null && askedId === null;
-  // The recommended card sits above the row, and it grows as its reads come: the repository and the releases for the release lines, the installs for a running install, the models for the count. They push the row down, so the page scrolls to the row once more when all of them have settled.
-  const listed = engines.data?.engines;
-  const card = listed?.find((engine) => engine.id === DEMO_ENGINE) ?? listed?.find((engine) => engine.id === RECOMMENDED_ENGINE);
-  // The reads are asked only for an address. Without one, the observers hold no card's key, so they share no state with the card.
-  const cardId = installs && askedId !== null && card !== undefined ? card.id : "";
-  const cardRepo = useEngineRepository(cardId, cardId !== "");
-  const cardReleases = useEngineReleases(cardId, cardId !== "");
-  const cardInstalls = useEngineInstalls(cardId, cardId !== "");
-  // The features say whether a card reads at all, so nothing is settled before they are known. A failed read counts as settled: nothing more comes from it.
+  // Every engine on the tab can change its height as its reads come: the card grows, a row opens on a problem, and an install shows above its row. The page then scrolls to the row once more, when all reads have answered.
+  const readsAnswered = useEngineReadsAnswered((engines.data?.engines ?? []).map((engine) => engine.id));
+  // The features say whether an engine reads at all, so nothing is settled before they are known. A failed read counts: nothing more comes from it.
   const answered = (read: { readonly isSuccess: boolean; readonly isError: boolean }): boolean => read.isSuccess || read.isError;
-  const cardReads = !installs || card === undefined || (answered(cardRepo) && answered(cardReleases) && answered(cardInstalls));
-  const cardSettled = answered(meta) && answered(models) && cardReads;
-  const settledRef = useRef(cardSettled);
+  const settled = loaded && answered(meta) && answered(models) && (!installs || readsAnswered);
+  // One render later: a row that opens on a problem opens in an effect after its read.
+  const [drawn, setDrawn] = useState(settled);
+  const drawnRef = useRef(drawn);
+  useEffect(() => {
+    // The microtask runs after the effects of the rows, so a row that opens on a problem renders in the same pass.
+    let live = true;
+    queueMicrotask(() => {
+      if (live) {
+        setDrawn(settled);
+      }
+    });
+    return () => {
+      live = false;
+    };
+  }, [settled]);
+  const historyStep = useHistoryStep();
   // A press, a key, a wheel or a touch after the first move means the person is in control: the page does not scroll again.
   const interacted = useRef(false);
   const waitingSettle = useRef(false);
@@ -511,7 +522,7 @@ export function Engines() {
   };
 
   useEffect(() => {
-    settledRef.current = cardSettled;
+    drawnRef.current = drawn;
   });
 
   // The page listens for the person's own input after the first move of an address. The listeners go when the address changes, or after the second move.
@@ -546,10 +557,15 @@ export function Engines() {
     let live = true;
     queueMicrotask(() => {
       if (live) {
+        // Back and Forward keep the scroll of the browser, and the focus stays where it is (D1429).
+        if (historyStep.current) {
+          stopWatching.current();
+          return;
+        }
         interacted.current = false;
         goToEngine(askedId);
-        // A move made while the card still reads is repeated once its reads have settled. Otherwise nothing waits, and the listeners go.
-        waitingSettle.current = !settledRef.current;
+        // A move made while an engine still reads is repeated once the reads have settled. Otherwise nothing waits, and the listeners go.
+        waitingSettle.current = !drawnRef.current;
         if (!waitingSettle.current) {
           stopWatching.current();
         }
@@ -558,11 +574,11 @@ export function Engines() {
     return () => {
       live = false;
     };
-  }, [askedId, loaded]);
+  }, [askedId, loaded, historyStep]);
 
-  // The second move: the reads of the card above the row have settled, and the person has not taken over the page.
+  // The second move: the reads of every engine have settled, and the person has not taken over the page.
   useEffect(() => {
-    if (askedId === null || !cardSettled || !waitingSettle.current) {
+    if (askedId === null || !drawn || !waitingSettle.current) {
       return;
     }
     waitingSettle.current = false;
@@ -570,7 +586,7 @@ export function Engines() {
       goToEngine(askedId, false);
     }
     stopWatching.current();
-  }, [askedId, cardSettled]);
+  }, [askedId, drawn]);
 
   // The hash can change while the page is mounted: a link to #folders opens the folders again.
   useEffect(() => {

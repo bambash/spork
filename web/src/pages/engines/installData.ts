@@ -1,7 +1,8 @@
 // The releases of an engine and its install jobs, as the Engines tab reads
 // and starts them.
 
-import { useMutation, useQuery, useQueryClient, type UseMutationResult, type UseQueryResult } from "@tanstack/react-query";
+import { notifyManager, useMutation, useQuery, useQueryClient, type UseMutationResult, type UseQueryResult } from "@tanstack/react-query";
+import { useCallback, useSyncExternalStore } from "react";
 
 import { ApiError } from "../../api/errors";
 import { useApiClient, useSessionState } from "../../api/provider";
@@ -87,6 +88,28 @@ export function useEngineInstalls(engineId: string, enabled = true): UseQueryRes
     queryFn: ({ signal }) => client.request<EngineInstallList>("GET", `${enginePath(engineId)}/installs`, { signal }),
     enabled: enabled && state.kind === "signedIn",
   });
+}
+
+/**
+ * Reports whether the repository, the releases and the installs of every
+ * given engine have answered or failed. It only looks at the cache and asks
+ * for nothing: the rows and the card make the reads. A read that is absent,
+ * pending or disabled holds the report, so nothing settles before it was asked
+ * and answered.
+ */
+export function useEngineReadsAnswered(engineIds: readonly string[]): boolean {
+  const queryClient = useQueryClient();
+  const cache = queryClient.getQueryCache();
+  // The batch puts this change in the same render as the rows that show the read.
+  const subscribe = useCallback((onChange: () => void) => cache.subscribe(notifyManager.batchCalls(onChange)), [cache]);
+  return useSyncExternalStore(subscribe, () =>
+    engineIds.every((id) =>
+      [queryKeys.engineRepository, queryKeys.engineReleases, queryKeys.engineInstalls].every((key) => {
+        const status = queryClient.getQueryState([...key, id])?.status;
+        return status === "success" || status === "error";
+      }),
+    ),
+  );
 }
 
 /**

@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { Router } from "wouter";
+import { Link, Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 
 import type { Engine } from "../../api/types.gen";
@@ -277,6 +277,178 @@ describe("the Models page", () => {
     await waitFor(() => expect(tabNamed("Engines")).toHaveAttribute("aria-selected", "true"));
     await waitFor(() => expect(document.getElementById("engine-llamacpp-button")).toHaveFocus());
     expect(document.getElementById("engine-llamacpp-button")).toHaveAttribute("aria-expanded", "true");
+  });
+
+  describe("a step through the history", () => {
+    // jsdom has no layout. The spy records each move that the page makes to an engine.
+    const scrollIntoView = vi.fn();
+    const element = Element.prototype as { scrollIntoView?: unknown };
+
+    beforeEach(() => {
+      scrollIntoView.mockClear();
+      element.scrollIntoView = scrollIntoView;
+    });
+
+    afterEach(() => {
+      delete element.scrollIntoView;
+    });
+
+    test("Back to an engine address opens the row, and the title takes the focus", async () => {
+      current.daemon.engines = [fakeEngine, llama];
+      renderBrowserAt("/models/engines?engine=llamacpp");
+      await waitFor(() => expect(document.getElementById("engine-llamacpp-button")).toHaveFocus());
+
+      fireEvent.click(screen.getByRole("link", { name: "Doctor" }));
+      await waitFor(() => expect(window.location.pathname).not.toBe("/models/engines"));
+      scrollIntoView.mockClear();
+
+      act(() => {
+        window.history.back();
+      });
+      await waitFor(() =>
+        expect(document.getElementById("engine-llamacpp-button")).toHaveAttribute("aria-expanded", "true"),
+      );
+      await act(async () => {});
+      expect(pageHeading()).toHaveFocus();
+      expect(scrollIntoView).not.toHaveBeenCalled();
+    });
+
+    test("Back between two engine addresses leaves the focus", async () => {
+      current.daemon.engines = [fakeEngine, llama];
+      renderBrowserAt("/models/engines");
+      await screen.findByRole("button", { name: /^llama\.cpp/ });
+
+      act(() => {
+        window.history.pushState(null, "", "/models/engines?engine=llamacpp");
+      });
+      await waitFor(() => expect(document.getElementById("engine-llamacpp-button")).toHaveFocus());
+      act(() => {
+        window.history.pushState(null, "", "/models/engines?engine=fake");
+      });
+      const card = document.getElementById("engine-fake");
+      await waitFor(() => expect(card).toHaveFocus());
+
+      act(() => {
+        window.history.back();
+      });
+      // The row is open before and after the step, so the address is what shows the step.
+      await waitFor(() => expect(window.location.search).toBe("?engine=llamacpp"));
+      await act(async () => {});
+      expect(document.getElementById("engine-llamacpp-button")).toHaveAttribute("aria-expanded", "true");
+      expect(card).toHaveFocus();
+    });
+
+    test("a link, then a Back whose popstate listeners run in the order they were added, moves neither the view nor the focus", async () => {
+      // Edge runs the listeners of one popstate in the order in which they were added, and it runs
+      // microtasks between them. The router's listener is added before the page mounts. This test records
+      // the listeners in that order, then calls each one in its own act, so that the render and the effects
+      // of the page run before the next listener.
+      current.daemon.engines = [fakeEngine, llama];
+      const added: EventListener[] = [];
+      const spy = vi.spyOn(window, "addEventListener");
+      try {
+        renderBrowserAt("/models");
+        for (const call of spy.mock.calls) {
+          const [type, listener] = call as [string, EventListener];
+          if (type === "popstate") {
+            added.push(listener);
+          }
+        }
+      } finally {
+        spy.mockRestore();
+      }
+      render(<Link href="/models/engines?engine=llamacpp">Open llama.cpp</Link>);
+      fireEvent.click(screen.getByRole("link", { name: "Open llama.cpp" }));
+      await waitFor(() => expect(document.getElementById("engine-llamacpp-button")).toHaveFocus());
+      render(<Link href="/models">Models home</Link>);
+      fireEvent.click(screen.getByRole("link", { name: "Models home" }));
+      await waitFor(() => expect(window.location.pathname).toBe("/models"));
+      await act(async () => {});
+      scrollIntoView.mockClear();
+
+      // The address changes as a step does, with no event, and then the listeners of the step run in turn.
+      History.prototype.replaceState.call(window.history, null, "", "/models/engines?engine=llamacpp");
+      for (const listener of added) {
+        await act(async () => {
+          listener(new PopStateEvent("popstate"));
+        });
+      }
+      await act(async () => {});
+      expect(scrollIntoView).not.toHaveBeenCalled();
+      expect(document.getElementById("engine-llamacpp-button")).not.toHaveFocus();
+    });
+
+    test("a link to an engine address, then Back to it, moves neither the view nor the focus", async () => {
+      current.daemon.engines = [fakeEngine, llama];
+      renderBrowserAt("/models");
+      // The product has no link to an engine address, so the test renders one beside the page.
+      render(<Link href="/models/engines?engine=llamacpp">Open llama</Link>);
+      fireEvent.click(screen.getByRole("link", { name: "Open llama" }));
+      await waitFor(() => expect(document.getElementById("engine-llamacpp-button")).toHaveFocus());
+      fireEvent.click(screen.getByRole("link", { name: "Doctor" }));
+      await waitFor(() => expect(window.location.pathname).not.toBe("/models/engines"));
+      scrollIntoView.mockClear();
+
+      act(() => {
+        window.history.back();
+      });
+      await waitFor(() => expect(window.location.search).toBe("?engine=llamacpp"));
+      await act(async () => {});
+      expect(scrollIntoView).not.toHaveBeenCalled();
+      expect(pageHeading()).toHaveFocus();
+    });
+
+    test("a View link from one engine to another, then Back, moves neither the view nor the focus", async () => {
+      current.daemon.engines = [fakeEngine, llama];
+      renderBrowserAt("/models/engines?engine=fake");
+      await waitFor(() => expect(document.getElementById("engine-fake")).toHaveFocus());
+      render(<Link href="/models/engines?engine=llamacpp">View llama</Link>);
+      fireEvent.click(screen.getByRole("link", { name: "View llama" }));
+      await waitFor(() => expect(document.getElementById("engine-llamacpp-button")).toHaveFocus());
+      scrollIntoView.mockClear();
+
+      act(() => {
+        window.history.back();
+      });
+      await waitFor(() => expect(window.location.search).toBe("?engine=fake"));
+      await act(async () => {});
+      expect(scrollIntoView).not.toHaveBeenCalled();
+      expect(document.getElementById("engine-llamacpp-button")).toHaveFocus();
+    });
+
+    test("a View link moves the view and the focus to its engine", async () => {
+      current.daemon.engines = [fakeEngine, llama];
+      renderBrowserAt("/models/engines");
+      await screen.findByRole("button", { name: /^llama\.cpp/ });
+      render(<Link href="/models/engines?engine=llamacpp">View llama</Link>);
+      fireEvent.click(screen.getByRole("link", { name: "View llama" }));
+      await waitFor(() => expect(document.getElementById("engine-llamacpp-button")).toHaveFocus());
+      await act(async () => {});
+      expect(scrollIntoView).toHaveBeenCalled();
+    });
+
+    test("a link to another engine address after a Back moves the view and the focus again", async () => {
+      current.daemon.engines = [fakeEngine, llama];
+      renderBrowserAt("/models/engines?engine=llamacpp");
+      await waitFor(() => expect(document.getElementById("engine-llamacpp-button")).toHaveFocus());
+      fireEvent.click(screen.getByRole("link", { name: "Doctor" }));
+      await waitFor(() => expect(window.location.pathname).not.toBe("/models/engines"));
+
+      act(() => {
+        window.history.back();
+      });
+      await waitFor(() => expect(window.location.search).toBe("?engine=llamacpp"));
+      await act(async () => {});
+      scrollIntoView.mockClear();
+
+      // The product has no link to an engine address, so the test renders one beside the page.
+      render(<Link href="/models/engines?engine=fake">Go to the fake engine</Link>);
+      fireEvent.click(screen.getByRole("link", { name: "Go to the fake engine" }));
+      await waitFor(() => expect(window.location.search).toBe("?engine=fake"));
+      await waitFor(() => expect(document.getElementById("engine-fake")).toHaveFocus());
+      await act(async () => {});
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    });
   });
 
   test("an address below the Models page that no tab has says that no page has this address", () => {

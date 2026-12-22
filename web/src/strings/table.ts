@@ -1440,7 +1440,7 @@ export const table = {
   "discover.download.noFolder": "Choose a main folder for models first.",
   "discover.noEngine": "These models need an engine to run. Install Basalt on the Engines tab.",
   "discover.search.privacy":
-    "Spork sends the search text and the filters to the Hugging Face Hub when you press Search, and nothing else.",
+    "Spork sends the search text and the filters to the Hugging Face Hub when you press Search, and the name of a repo when you open it.",
   "discover.search.error": "The search did not work.",
   "discover.format.any": "Any",
   "discover.format.pack": "Pack",
@@ -1456,7 +1456,7 @@ export const table = {
   "discover.results.title": "Results",
   "discover.results.caption": "Repos on the Hugging Face Hub",
   "discover.results.idle.title": "No search yet",
-  "discover.results.idle.hint": "Type a search, pick a format, and press Search. Spork asks the Hub when you search or open a repo.",
+  "discover.results.idle.hint": "Type a search, pick a format, and press Search.",
   "discover.results.searching": "Searching the Hub",
   "discover.results.empty.title": "No repo matches",
   "discover.results.empty.hint": "Try fewer words, or another format.",

@@ -135,6 +135,15 @@ describe("Dialog", () => {
     expect(opener).toHaveFocus();
   });
 
+  test("gives the focus back without a scroll", async () => {
+    const { user, opener } = await openDialog();
+    const focus = vi.spyOn(opener, "focus");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
+    expect(opener).toHaveFocus();
+  });
+
   test("closes when the browser asks to cancel", async () => {
     const onClose = vi.fn();
     await openDialog({ onClose });
