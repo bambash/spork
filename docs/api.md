@@ -321,6 +321,16 @@ An instance in the state `stopped` has a `failure` only with one of these codes:
 
 After a restart of the daemon, an instance can have the state `starting` with a `ready_at`. Spork then cannot read the key file of the running engine, and `detail` says so. The instance becomes `ready` when the file can be read.
 
+### Fields of the workbench address
+
+`GET` and `PUT /api/v1/settings/control` read and save the workbench address. A change takes effect
+at the next start of Spork. A `PUT` without `addresses` keeps the saved list, and `addresses` is `[]`
+when the list is empty.
+
+| Field | Meaning |
+|---|---|
+| `addresses` | `network.addresses`: the other IPv4 addresses at which other devices reach this machine, such as the address of Windows in front of WSL2. Each is a private address, and there are at most 8. A `PUT` with a list that the rules refuse gets `400`, the code of the rule, such as `invalid_address`, and the detail `field` set to `addresses`. Nothing is saved. |
+
 ### Fields of the usage history
 
 `GET /api/v1/usage/history` returns the totals of each model in each hour. The fields below count replies without token counts, and streamed replies with a speed. An hour that an older build wrote has `0` in each of them.

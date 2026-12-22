@@ -261,6 +261,164 @@ func TestSettingsWritersKeepEachOthersChanges(t *testing.T) {
 	}
 }
 
+// putControl sends PUT /api/v1/settings/control with the admin token.
+func putControl(h *harness, body string) *httptest.ResponseRecorder {
+	return h.serve(request(http.MethodPut, "/api/v1/settings/control", withBearer(h.token), withJSON(body)))
+}
+
+// decodeControlSettings reads the answer of the settings route.
+func decodeControlSettings(t *testing.T, rec *httptest.ResponseRecorder) apitypes.ControlSettings {
+	t.Helper()
+	var got apitypes.ControlSettings
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+// savedAddresses reads network.addresses from the config file.
+func savedAddresses(t *testing.T, h *harness) []string {
+	t.Helper()
+	cfg, err := config.Load(h.layout.ConfigFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cfg.Network.Addresses
+}
+
+// TestControlSettingsAddressesKeepAbsentAndEmpty: a PUT with a list saves it.
+// A PUT without the field keeps the saved list. A PUT with [] empties it, and
+// the answer holds [] and never null.
+func TestControlSettingsAddressesKeepAbsentAndEmpty(t *testing.T) {
+	h := newHarness(t)
+	want := []string{"192.168.1.20", "10.0.0.5"}
+
+	rec := putControl(h, `{"host":"127.0.0.1","port":7780,"addresses":["192.168.1.20","10.0.0.5"]}`)
+	wantStatus(t, rec, http.StatusOK)
+	if got := decodeControlSettings(t, rec).Addresses; !equalStrings(got, want) {
+		t.Errorf("answer addresses = %q, want %q", got, want)
+	}
+	if got := savedAddresses(t, h); !equalStrings(got, want) {
+		t.Errorf("config file addresses = %q, want %q", got, want)
+	}
+
+	rec = putControl(h, `{"host":"127.0.0.1","port":7780}`)
+	wantStatus(t, rec, http.StatusOK)
+	if got := savedAddresses(t, h); !equalStrings(got, want) {
+		t.Errorf("a PUT without addresses changed the list to %q, want %q", got, want)
+	}
+
+	rec = putControl(h, `{"host":"127.0.0.1","port":7780,"addresses":[]}`)
+	wantStatus(t, rec, http.StatusOK)
+	if !strings.Contains(rec.Body.String(), `"addresses":[]`) {
+		t.Errorf("answer of an empty list = %s, want \"addresses\":[]", rec.Body.String())
+	}
+	if got := savedAddresses(t, h); len(got) != 0 {
+		t.Errorf("config file addresses = %q after [], want none", got)
+	}
+
+	rec = h.serve(request(http.MethodGet, "/api/v1/settings/control", withBearer(h.token)))
+	wantStatus(t, rec, http.StatusOK)
+	if !strings.Contains(rec.Body.String(), `"addresses":[]`) {
+		t.Errorf("GET of an empty list = %s, want \"addresses\":[]", rec.Body.String())
+	}
+}
+
+// TestControlSettingsPutRefusesABadAddress: a list that the config rules
+// refuse gets 400 with the field addresses. Nothing is saved, and the port of
+// the same request is not saved either.
+func TestControlSettingsPutRefusesABadAddress(t *testing.T) {
+	nine := `"10.0.0.1","10.0.0.2","10.0.0.3","10.0.0.4","10.0.0.5","10.0.0.6","10.0.0.7","10.0.0.8","10.0.0.9"`
+	tests := []struct {
+		name string
+		list string
+		code string
+	}{
+		{"a public address", `"192.0.2.10"`, config.CodeInvalidAddress},
+		{"a host name", `"pc.example"`, config.CodeInvalidAddress},
+		{"an address with a port", `"192.168.1.20:7775"`, config.CodeInvalidAddress},
+		{"a loopback address", `"127.0.0.1"`, config.CodeInvalidAddress},
+		{"a repeat", `"192.168.1.20","192.168.1.20"`, config.CodeRepeatedEntry},
+		{"nine entries", nine, config.CodeTooManyEntries},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHarness(t)
+			body := `{"host":"127.0.0.1","port":7780,"addresses":[` + tt.list + `]}`
+			rec := putControl(h, body)
+			info := wantError(t, rec, http.StatusBadRequest, tt.code)
+			if info.Detail["field"] != apitypes.ControlFieldAddresses {
+				t.Errorf("field = %v, want %q", info.Detail["field"], apitypes.ControlFieldAddresses)
+			}
+			if !strings.Contains(info.Message, "network.addresses") {
+				t.Errorf("message = %q, want it to name network.addresses", info.Message)
+			}
+			cfg, err := config.Load(h.layout.ConfigFile())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.Control != config.Default().Control || len(cfg.Network.Addresses) != 0 {
+				t.Errorf("the config file changed: control %+v, addresses %q", cfg.Control, cfg.Network.Addresses)
+			}
+		})
+	}
+}
+
+// TestControlSettingsAddressesNeedALocalSession: a session of the network that
+// signed in over plain HTTP may not change the list, as it may not change the
+// other control settings. The file keeps its list.
+func TestControlSettingsAddressesNeedALocalSession(t *testing.T) {
+	m := newNetworkMachine()
+	h := newHarness(t, onEveryAddress(m))
+	fastPasswords(h)
+	plain := h.plainNetworkSession()
+
+	rec := h.serve(request(http.MethodPut, "/api/v1/settings/control",
+		withBearer(plain), withRemote(testLocal), withJSON(`{"host":"0.0.0.0","port":7780,"addresses":["192.168.1.20"]}`)))
+	wantError(t, rec, http.StatusForbidden, apitypes.CodeLocalSessionRequired)
+	if got := savedAddresses(t, h); len(got) != 0 {
+		t.Errorf("config file addresses = %q after a refused session, want none", got)
+	}
+}
+
+// TestControlSettingsBadListInFileDoesNotBlockOtherSaves: a bad entry that is
+// already in the file does not refuse a save of the port or the host, as on the
+// main line. A request with the list refuses the same entry, and the file keeps
+// its values.
+func TestControlSettingsBadListInFileDoesNotBlockOtherSaves(t *testing.T) {
+	h := newHarness(t)
+	const bad = "[network]\naddresses = [\"192.0.2.10\"]\n"
+	if err := os.WriteFile(h.layout.ConfigFile(), []byte(bad), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := putControl(h, `{"host":"127.0.0.1","port":7780}`)
+	wantStatus(t, rec, http.StatusOK)
+	saved, err := config.Load(h.layout.ConfigFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Control.Port != 7780 {
+		t.Errorf("control.port = %d, want 7780", saved.Control.Port)
+	}
+	if got := savedAddresses(t, h); !equalStrings(got, []string{"192.0.2.10"}) {
+		t.Errorf("config file addresses = %q, want the bad list kept", got)
+	}
+
+	rec = putControl(h, `{"host":"127.0.0.1","port":7780,"addresses":["192.0.2.10"]}`)
+	info := wantError(t, rec, http.StatusBadRequest, config.CodeInvalidAddress)
+	if info.Detail["field"] != apitypes.ControlFieldAddresses {
+		t.Errorf("field = %v, want %q", info.Detail["field"], apitypes.ControlFieldAddresses)
+	}
+	after, err := config.Load(h.layout.ConfigFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Control.Port != 7780 || !equalStrings(after.Network.Addresses, []string{"192.0.2.10"}) {
+		t.Errorf("the refused save changed the file: port %d, addresses %q", after.Control.Port, after.Network.Addresses)
+	}
+}
+
 // equalSettings compares two answers of the settings route field by field.
 func equalSettings(a, b apitypes.ControlSettings) bool {
 	return a.Host == b.Host && a.Port == b.Port && a.LAN == b.LAN && a.BoundAddr == b.BoundAddr &&

@@ -20,7 +20,12 @@ Under WSL2: see [Reach Spork under WSL2 from another device](install.md#reach-sp
 1. On the laptop, run `spork password set`. Type the password twice.
 2. On the **Settings** page, open **Gateway and network settings**.
 3. Set **Workbench address** to **Every network address**, and select **Save**.
-4. Run `spork restart`. The change takes effect at the next start.
+4. If another device reaches this machine through a forwarded port, such as Windows in front of WSL2,
+   type the address of the forward in **Other addresses of this machine (optional)**, and select **Save**.
+   The field appears only when **Every network address** is selected, which also turns on the network for
+   the workbench. If you forward only the gateway, run `spork config set network.addresses 192.168.1.20`
+   instead, as described in [Reach Spork under WSL2 from another device](install.md#reach-spork-under-wsl2-from-another-device).
+5. Run `spork restart`. The change takes effect at the next start.
 
 To set the address in a terminal instead, run `spork config set control.lan true`, then run `spork config set control.host 0.0.0.0`.
 

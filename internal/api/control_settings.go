@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -19,7 +20,7 @@ func (s *Server) handleControlSettings(w http.ResponseWriter, r *http.Request) {
 		writeControlSettingsError(w, err, "Spork could not read the workbench address.")
 		return
 	}
-	WriteJSON(w, http.StatusOK, s.controlSettingsOf(cfg.Control, callerOf(r)))
+	WriteJSON(w, http.StatusOK, s.controlSettingsOf(cfg, callerOf(r)))
 }
 
 // handleControlSettingsPut saves the workbench address for the next start
@@ -45,7 +46,14 @@ func (s *Server) handleControlSettingsPut(w http.ResponseWriter, r *http.Request
 	saved, err := config.Update(r.Context(), s.configFile, func(c *config.Config) error {
 		same := c.Control.Host == host && c.Control.Port == in.Port && c.Control.LAN == lan
 		c.Control.Host, c.Control.Port, c.Control.LAN = host, in.Port, lan
-		refused = controlProblems(*c, gatewayPort)
+		// An absent list keeps the saved one, so a client that does not send
+		// the field never clears it.
+		if in.Addresses != nil {
+			addresses := addressesOf(*in.Addresses)
+			same = same && slices.Equal(c.Network.Addresses, addresses)
+			c.Network.Addresses = addresses
+		}
+		refused = controlProblems(*c, gatewayPort, in.Addresses != nil)
 		if refused != nil {
 			return refused
 		}
@@ -67,21 +75,28 @@ func (s *Server) handleControlSettingsPut(w http.ResponseWriter, r *http.Request
 		s.log.InfoContext(r.Context(), "the workbench address is saved; the next start of Spork uses it",
 			"host", host, "port", in.Port)
 	}
-	WriteJSON(w, http.StatusOK, s.controlSettingsOf(saved.Control, callerOf(r)))
+	WriteJSON(w, http.StatusOK, s.controlSettingsOf(saved, callerOf(r)))
+}
+
+// addressesOf returns a copy of a list of addresses. It is never nil, so an
+// answer holds [] and not null, and the config file holds an empty list.
+func addressesOf(list []string) []string {
+	return append([]string{}, list...)
 }
 
 // controlSettingsOf is the answer of the two routes for the saved values.
-func (s *Server) controlSettingsOf(saved config.Control, who caller) apitypes.ControlSettings {
+func (s *Server) controlSettingsOf(saved config.Config, who caller) apitypes.ControlSettings {
 	out := apitypes.ControlSettings{
-		Host:              saved.Host,
-		Port:              saved.Port,
-		LAN:               saved.LAN,
+		Host:              saved.Control.Host,
+		Port:              saved.Control.Port,
+		LAN:               saved.Control.LAN,
 		BoundAddr:         net.JoinHostPort(s.controlHost, strconv.Itoa(s.controlPort)),
 		WorkbenchURLs:     s.hosts.workbenchURLs(),
 		LANFallback:       s.controlFallback,
 		LANFallbackReason: s.controlFallbackReason,
 		PasswordSet:       s.auth.passwords.isSet(),
 		CanChange:         who.how == byToken || (who.how == bySession && !who.limited),
+		Addresses:         addressesOf(saved.Network.Addresses),
 	}
 	if s.certs != nil {
 		cert := s.certs.WorkbenchCertificate()
@@ -100,10 +115,12 @@ func (s *Server) gatewayPort() int {
 
 // controlProblems checks a config with a new workbench address. It runs
 // Validate on the config as the file will hold it, and again with the port
-// that the gateway holds now. Only the problems of the control settings
-// count, and the clash of the two ports. It returns nil, or the problems
+// that the gateway holds now. It counts the problems of the control settings
+// and the clash of the two ports. It counts a problem of network.addresses
+// only when withAddresses is true, so a bad list in the file does not refuse
+// a save that does not change the list. It returns nil, or the problems
 // joined.
-func controlProblems(cfg config.Config, gatewayPort int) error {
+func controlProblems(cfg config.Config, gatewayPort int, withAddresses bool) error {
 	live := cfg
 	if gatewayPort != 0 {
 		live.Gateway.Port = gatewayPort
@@ -111,10 +128,11 @@ func controlProblems(cfg config.Config, gatewayPort int) error {
 	var errs []error
 	seen := map[config.Problem]bool{}
 	for _, p := range append(cfg.Validate(), live.Validate()...) {
-		if controlFieldOf(p) != "" && !seen[p] {
-			seen[p] = true
-			errs = append(errs, p)
+		if controlFieldOf(p) == "" || (p.Key == "network.addresses" && !withAddresses) || seen[p] {
+			continue
 		}
+		seen[p] = true
+		errs = append(errs, p)
 	}
 	return errors.Join(errs...)
 }
@@ -127,6 +145,8 @@ func controlFieldOf(p config.Problem) string {
 		return apitypes.ControlFieldHost
 	case p.Key == "control.port", p.Code == config.CodePortsEqual:
 		return apitypes.ControlFieldPort
+	case p.Key == "network.addresses":
+		return apitypes.ControlFieldAddresses
 	}
 	return ""
 }

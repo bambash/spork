@@ -1,7 +1,39 @@
 import { describe, expect, test } from "vitest";
 
 import { ApiError } from "../../api/errors";
-import { hostOfMode, controlFieldOf, isLocalRefusal, modeOfHost, passwordProblem } from "./workbench";
+import {
+  hostOfMode,
+  controlFieldOf,
+  isLocalRefusal,
+  modeOfHost,
+  passwordProblem,
+  sameAddresses,
+  splitAddresses,
+} from "./workbench";
+
+describe("splitAddresses", () => {
+  test("splits at commas and white space, trims, and leaves out empty entries", () => {
+    expect(splitAddresses(" 192.168.1.20, 10.0.0.5 ,,\t172.16.0.9\n")).toEqual(["192.168.1.20", "10.0.0.5", "172.16.0.9"]);
+  });
+
+  test("gives no entry for an empty or blank text", () => {
+    expect(splitAddresses("")).toEqual([]);
+    expect(splitAddresses(" , ")).toEqual([]);
+  });
+
+  test("keeps an entry the page cannot judge, for the daemon to refuse", () => {
+    expect(splitAddresses("pc.example")).toEqual(["pc.example"]);
+  });
+});
+
+describe("sameAddresses", () => {
+  test("compares the entries in order", () => {
+    expect(sameAddresses(["192.168.1.20"], ["192.168.1.20"])).toBe(true);
+    expect(sameAddresses([], [])).toBe(true);
+    expect(sameAddresses(["10.0.0.5", "192.168.1.20"], ["192.168.1.20", "10.0.0.5"])).toBe(false);
+    expect(sameAddresses([], ["192.168.1.20"])).toBe(false);
+  });
+});
 
 describe("the address choice", () => {
   test("reads 0.0.0.0 as every address and any other host as this machine", () => {
@@ -42,6 +74,11 @@ describe("controlFieldOf and isLocalRefusal", () => {
     expect(controlFieldOf(host)).toBe("host");
     expect(controlFieldOf(new Error("plain"))).toBeNull();
     expect(controlFieldOf(null)).toBeNull();
+  });
+
+  test("name the field of a refusal of the further addresses", () => {
+    const list = new ApiError(400, "invalid_address", "Entry 1 of network.addresses is refused.", { field: "addresses" });
+    expect(controlFieldOf(list)).toBe("addresses");
   });
 
   test("tell a refusal of a session from another device", () => {

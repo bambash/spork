@@ -123,11 +123,14 @@ You run them yourself.
 
 1. In Linux, run `ip -4 addr show eth0`. The address after `inet`, before the `/`, is the address of
    Linux under the default network of WSL2.
-2. In Linux, name the address of Windows:
+2. In Linux, name the address of Windows. Choose one of these ways:
 
-   ```
-   spork config set network.addresses 192.168.1.20
-   ```
+   - Run `spork config set network.addresses 192.168.1.20`. Use this way when you forward only the
+     gateway.
+   - On the **Settings** page, open **Gateway and network settings**, and select **Every network address**
+     in the **Workbench address** card. Type `192.168.1.20` in **Other addresses of this machine
+     (optional)**, and select **Save**. This way also turns on the network for the workbench, so use the
+     command instead when you forward only the gateway.
 
 3. Turn on the network for the [gateway](serving.md#use-the-gateway-from-another-machine), the
    [workbench](network.md#turn-on-network-mode), or both. Then run `spork restart`.
