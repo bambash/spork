@@ -18,12 +18,13 @@ export interface Exchange {
 }
 
 /**
- * The messages of the next request. An exchange goes in only when its reply
- * has text: a reply without text would leave an empty turn, or two user
- * messages in a row. Thinking never goes back to the model.
+ * The messages of the next request. The instructions of the conversation come
+ * first, with the role system, when there are any. An exchange goes in only
+ * when its reply has text: a reply without text would leave an empty turn, or
+ * two user messages in a row. Thinking never goes back to the model.
  */
-export function historyOf(exchanges: readonly Exchange[], next: string): ChatMessage[] {
-  const messages: ChatMessage[] = [];
+export function historyOf(exchanges: readonly Exchange[], next: string, instructions: string): ChatMessage[] {
+  const messages: ChatMessage[] = instructions === "" ? [] : [{ role: "system", content: instructions }];
   for (const exchange of exchanges) {
     const { reply } = splitThinking(exchange.text);
     if (exchange.outcome === "streaming" || reply.trim() === "") {

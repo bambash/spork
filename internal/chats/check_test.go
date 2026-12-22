@@ -2,6 +2,7 @@ package chats
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/bambash/spork/internal/api/apitypes"
@@ -59,7 +60,7 @@ func TestAMessageThatDoesNotFitIsRefused(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := checkRequest(tt.title, tt.model, tt.messages)
+			err := checkRequest(tt.title, tt.model, nil, tt.messages)
 			if errCode(err) != apitypes.CodeInvalidRequest && errCode(err) != apitypes.CodeChatTitleTooLong {
 				t.Fatalf("checkRequest = %v, want a refusal", err)
 			}
@@ -85,9 +86,52 @@ func TestEveryEndIsAccepted(t *testing.T) {
 		apitypes.ConversationEndedFailed,
 	} {
 		msgs := []apitypes.ConversationMessage{{Role: apitypes.ConversationRoleAssistant, Content: "y", Ended: ended}}
-		if err := checkRequest("t", "", msgs); err != nil {
+		if err := checkRequest("t", "", nil, msgs); err != nil {
 			t.Errorf("reply ended %q: %v", ended, err)
 		}
+	}
+}
+
+// TestSettingsOutsideTheirLimitsAreRefused checks the edges of each limit.
+// Each refusal names its field and never its value.
+func TestSettingsOutsideTheirLimitsAreRefused(t *testing.T) {
+	f := func(v float64) *float64 { return &v }
+	n := func(v int) *int { return &v }
+	longest := strings.Repeat("é", apitypes.ConversationInstructionsMax)
+	tests := []struct {
+		name     string
+		settings *apitypes.ConversationSettings
+		field    string // "" means the settings pass
+	}{
+		{name: "nil settings", settings: nil},
+		{name: "empty settings", settings: &apitypes.ConversationSettings{}},
+		{name: "temperature 0", settings: &apitypes.ConversationSettings{Temperature: f(0)}},
+		{name: "temperature 2", settings: &apitypes.ConversationSettings{Temperature: f(2)}},
+		{name: "temperature -0.1", settings: &apitypes.ConversationSettings{Temperature: f(-0.1)}, field: "settings.temperature"},
+		{name: "temperature 2.1", settings: &apitypes.ConversationSettings{Temperature: f(2.1)}, field: "settings.temperature"},
+		{name: "longest reply 1", settings: &apitypes.ConversationSettings{MaxTokens: n(1)}},
+		{name: "longest reply most", settings: &apitypes.ConversationSettings{MaxTokens: n(apitypes.MaxOutputMost)}},
+		{name: "longest reply 0", settings: &apitypes.ConversationSettings{MaxTokens: n(0)}, field: "settings.max_tokens"},
+		{name: "longest reply one over", settings: &apitypes.ConversationSettings{MaxTokens: n(apitypes.MaxOutputMost + 1)}, field: "settings.max_tokens"},
+		{name: "instructions of the limit", settings: &apitypes.ConversationSettings{Instructions: longest}},
+		{name: "instructions one over", settings: &apitypes.ConversationSettings{Instructions: longest + "é"}, field: "settings.instructions"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := checkRequest("t", "", tt.settings, []apitypes.ConversationMessage{})
+			if tt.field == "" {
+				if err != nil {
+					t.Fatalf("checkRequest = %v, want no refusal", err)
+				}
+				return
+			}
+			if got := errDetail2(err, "field"); got != tt.field {
+				t.Fatalf("checkRequest = %v, want a refusal of %q", err, tt.field)
+			}
+			if strings.Contains(err.Error(), "é") {
+				t.Errorf("the refusal holds a value: %v", err)
+			}
+		})
 	}
 }
 
