@@ -352,8 +352,10 @@ export function Models() {
   const [fitDraft, setFitDraft] = useState<FitDraft | null>(null);
   const fitRequest = useMemo(() => (fitDraft !== null && fitDraft.id === openId ? fitDraft : null), [fitDraft, openId]);
   const shownRequest = useDebounced(fitRequest, FIT_DEBOUNCE_MS);
+  // The fleet is part of the key of the list, so the read waits for it: an answer for the wrong state would be asked for twice.
   const fitList = useFitList(
-    servable?.map((model) => model.id),
+    // Only the first answer counts: a retry of a failed read is pending again, and that would empty the list.
+    fleet.isFetched ? servable?.map((model) => model.id) : undefined,
     anyActive,
   );
   useEngineChecks(servable, fitList.data);
@@ -862,13 +864,15 @@ export function Models() {
   return (
     <div className={styles.models}>
       {/* Plain, not primary: a Load or an Unload of a row is the action of the page. The header does not compete with it. */}
-      {/* The first line of the tab, not the page head: the head keeps the same height on every tab. */}
-      {all.length > 0 || jobs.length > 0 ? (
-        <div className={styles.addRow}>
-          <Button onClick={() => navigate("/models/discover")}>{t("action.addModel")}</Button>
-        </div>
-      ) : null}
-      <Section title={t("models.list.title")}>
+      {/* In the heading row of Library, the first line of the tab: the page head keeps the same height on every tab. */}
+      <Section
+        title={t("models.list.title")}
+        aside={
+          all.length > 0 || jobs.length > 0 ? (
+            <Button onClick={() => navigate("/models/discover")}>{t("action.addModel")}</Button>
+          ) : undefined
+        }
+      >
         <div ref={resultRef} tabIndex={-1} className={styles.result}>
           {resultModel !== null && remove.data !== undefined ? (
             <Notice

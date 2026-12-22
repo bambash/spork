@@ -82,8 +82,8 @@ function RoutePage({ route }: { readonly route: RouteEntry }) {
  * browser restores.
  *
  * A tab that opened the address keeps the focus: the arrow keys go on from
- * it. A scrolled page can still return to the top on a change of tab, because
- * the panel of the new tab is empty while its view reads its data. Back and
+ * it. A change of tab keeps the scroll: the tab panels of the Models page have
+ * a minimum height, so the page stays long while a view reads its data. Back and
  * Forward leave the focus on the title, because the tab that has the focus is
  * then no longer open.
  */
@@ -120,7 +120,7 @@ function useFocusOnNavigation(): void {
       throughHistory.current = false;
       return;
     }
-    // A tab that opened the address keeps the focus: the arrow keys go on from it. The page may still return to the top, see above.
+    // A tab that opened the address keeps the focus: the arrow keys go on from it.
     const focused = document.activeElement;
     if (focused?.getAttribute("role") === "tab" && focused.getAttribute("aria-selected") === "true") {
       throughHistory.current = false;

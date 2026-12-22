@@ -5,6 +5,7 @@ import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 
 import { SESSION_KEY } from "../../api/session";
+import { queryKeys } from "../../api/queries";
 import { ApiProvider } from "../../api/provider";
 import {
   FailureStopFailed,
@@ -2756,5 +2757,98 @@ describe("an engine process that Spork left running", () => {
     expect(within(group).queryByRole("alert")).not.toBeInTheDocument();
     expect(within(group).queryByRole("status")).not.toBeInTheDocument();
     expect(group.closest("[aria-live]")).toBeNull();
+  });
+});
+
+describe("the fit list waits for the fleet", () => {
+  test("asks for the fit list once, after the fleet is read", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [fakeInstance({ state: "starting" })];
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let lists = 0;
+    const fetch: FetchOf = async (input, init) => {
+      if (isListRequest(input, init)) {
+        lists += 1;
+        return json(listOf("will_not_fit"));
+      }
+      if (input.endsWith("/fleet")) {
+        await gate;
+      }
+      return daemon.fetch(input, init);
+    };
+    await renderModels(daemon, fetch);
+    const row = await rowOf("Demo Chat 1B");
+    expect(lists).toBe(0);
+    release();
+    await waitFor(() => expect(within(row).getByText("Will not fit")).toBeInTheDocument());
+    expect(lists).toBe(1);
+  });
+
+  test("a fleet that cannot be read still gives the labels", async () => {
+    const daemon = libraryDaemon();
+    const fetch: FetchOf = async (input, init) => {
+      if (isListRequest(input, init)) {
+        return json(listOf("will_not_fit"));
+      }
+      if (input.endsWith("/fleet")) {
+        return new Response(JSON.stringify({ code: "internal_error", message: "The fleet could not be read." }), {
+          status: 500,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return daemon.fetch(input, init);
+    };
+    await renderModels(daemon, fetch);
+    const row = await rowOf("Demo Chat 1B");
+    await waitFor(() => expect(within(row).getByText("Will not fit")).toBeInTheDocument());
+  });
+});
+
+describe("the fit list after a failed fleet read", () => {
+  test("a fleet read that is tried again keeps the labels and asks for no list while it is held", async () => {
+    const daemon = libraryDaemon();
+    let fleetReads = 0;
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let lists = 0;
+    const fetch: FetchOf = async (input, init) => {
+      if (isListRequest(input, init)) {
+        lists += 1;
+        return json(listOf("will_not_fit"));
+      }
+      if (input.endsWith("/fleet")) {
+        fleetReads += 1;
+        if (fleetReads === 1) {
+          return new Response(JSON.stringify({ code: "internal_error", message: "The fleet could not be read." }), {
+            status: 500,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        await gate;
+      }
+      return daemon.fetch(input, init);
+    };
+    await renderModels(daemon, fetch);
+    const row = await rowOf("Demo Chat 1B");
+    await waitFor(() => expect(within(row).getByText("Will not fit")).toBeInTheDocument());
+    expect(lists).toBe(1);
+
+    // Not awaited: the refetch waits for the held answer.
+    act(() => {
+      void current?.api.queries.invalidateQueries({ queryKey: queryKeys.fleet });
+    });
+    await waitFor(() => expect(fleetReads).toBe(2));
+    expect(within(await rowOf("Demo Chat 1B")).getByText("Will not fit")).toBeInTheDocument();
+    expect(lists).toBe(1);
+
+    release();
+    await waitFor(() => expect(fleetReads).toBe(2));
+    expect(within(await rowOf("Demo Chat 1B")).getByText("Will not fit")).toBeInTheDocument();
+    expect(lists).toBe(1);
   });
 });
