@@ -663,22 +663,27 @@ export function Models() {
         />
       ) : null}
       {/* One notice for each process that Spork left running. It is not live: the list is read again on every change. */}
-      {leftRunning(fleet.data?.instances ?? []).map((instance) => (
-        <div key={instance.id} role="group" aria-label={t("serve.leftRunning.title")}>
-          <Notice kind="caution" title={t("serve.leftRunning.title")}>
-            <p className={styles.wrapText}>
-              {t("serve.leftRunning.facts", {
-                model: instance.model_name,
-                engine: instance.engine_name,
-                pid: instance.pid,
-                port: instance.port,
-              })}
-            </p>
-            <p>{t("serve.leftRunning.body")}</p>
-            <p>{t("serve.leftRunning.step")}</p>
-          </Notice>
-        </div>
-      ))}
+      {leftRunning(fleet.data?.instances ?? []).map((instance) => {
+        // The daemon's message names every left process and the step to end it. It is shown as text.
+        // The process ID of the record is only the first process, so it is a fallback for an empty message.
+        const message = instance.failure?.message.trim() ?? "";
+        return (
+          <div key={instance.id} role="group" aria-label={t("serve.leftRunning.label", { model: instance.model_name })}>
+            <Notice kind="caution" title={t("serve.leftRunning.title")}>
+              <p>{t("serve.leftRunning.body")}</p>
+              <p className={styles.wrapText}>
+                {t("serve.leftRunning.facts", { model: instance.model_name, engine: instance.engine_name, port: instance.port })}
+              </p>
+              {message === "" ? (
+                <p className={styles.wrapText}>{t("serve.leftRunning.pid", { pid: instance.pid })}</p>
+              ) : (
+                <p className={styles.wrapText}>{message}</p>
+              )}
+              <p>{t("serve.leftRunning.step")}</p>
+            </Notice>
+          </div>
+        );
+      })}
       {current !== null && current.state === "stopped" && current.failure !== null && current.failure.code !== FailureLeftRunning ? (
         <Notice
           kind="caution"

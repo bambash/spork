@@ -2433,11 +2433,18 @@ describe("the unload and the reads of the running model", () => {
 });
 
 describe("an engine process that Spork left running", () => {
-  const title = "An engine process may still run.";
+  const title = "A process may still hold GPU memory.";
+  // The messages are the wording of the fleet, with invented numbers. One for each reason.
+  const unproven =
+    "Spork left the process 5102 (python) running, because it has no proof that this is the engine that it started. It can still hold GPU memory. If it is the engine, end it with this command: kill 5102";
+  const unchecked =
+    "Spork left the process 5102 (python) running, because it could not check which program runs there. It can still hold GPU memory. If it is the engine, end it with this command: kill 5102";
+  const otherProgram =
+    "Spork left the process 5102 (python) running, because another program than the engine that it started runs there. It can still hold GPU memory. If it is the engine, end it with this command: kill 5102";
   const left = (overrides: Partial<Instance> = {}) =>
     fakeInstance({
-      id: "i-left0001", state: "stopped", pid: 9001, port: 41999,
-      failure: { class: "unknown", code: "left_running", message: "Spork left the process 9001 (python) running.", log_tail: [], advice: null },
+      id: "i-left0001", state: "stopped", pid: 5101, port: 41999,
+      failure: { class: "unknown", code: "left_running", message: unproven, log_tail: [], advice: null },
       ...overrides,
     });
 
@@ -2447,13 +2454,16 @@ describe("an engine process that Spork left running", () => {
     expect(screen.queryByText(title)).not.toBeInTheDocument();
   });
 
-  test("one left process names its model, engine, process ID and port, and drops the old title", async () => {
+  test("one left process names its model, engine and port, shows the message, and drops the old title", async () => {
     const daemon = libraryDaemon();
     daemon.instances = [left()];
     await renderModels(daemon);
-    const group = await screen.findByRole("group", { name: title });
-    expect(within(group).getByText("Demo Chat 1B · Fake engine · process ID 9001 · port 41999")).toBeInTheDocument();
-    expect(within(group).getByText(/can still hold GPU memory/)).toBeInTheDocument();
+    const group = await screen.findByRole("group", { name: "Demo Chat 1B: a process may still hold GPU memory." });
+    expect(within(group).getByText(title)).toBeInTheDocument();
+    expect(within(group).getByText("Spork did not stop a process from an earlier run of this model.")).toBeInTheDocument();
+    expect(within(group).getByText("Demo Chat 1B · Fake engine · port 41999")).toBeInTheDocument();
+    expect(within(group).getByText(unproven)).toBeInTheDocument();
+    expect(within(group).getByText(/The troubleshooting page has the full steps, under "A process was left running"./)).toBeInTheDocument();
     expect(screen.queryByText("The model is not running.")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Unload" })).not.toBeInTheDocument();
     const row = await rowOf("Demo Chat 1B");
@@ -2468,21 +2478,74 @@ describe("an engine process that Spork left running", () => {
       left(),
     ];
     await renderModels(daemon);
-    expect(await screen.findByRole("group", { name: title })).toBeInTheDocument();
-    expect(screen.getByText("Demo Chat 1B · Fake engine · process ID 9001 · port 41999")).toBeInTheDocument();
+    expect(await screen.findByRole("group", { name: "Demo Chat 1B: a process may still hold GPU memory." })).toBeInTheDocument();
+    expect(screen.getByText("Demo Chat 1B · Fake engine · port 41999")).toBeInTheDocument();
   });
 
-  test("two left processes are both named", async () => {
+  test("two left processes of two models are both named, each group with its own name", async () => {
     const daemon = libraryDaemon();
     daemon.instances = [
       left(),
-      left({ id: "i-left0002", pid: 9002, port: 42000 }),
+      left({
+        id: "i-left0002", model: plover.id, model_name: plover.name, pid: 5201, port: 42000,
+        failure: { class: "unknown", code: "left_running", message: otherProgram, log_tail: [], advice: null },
+      }),
     ];
     await renderModels(daemon);
-    const groups = await screen.findAllByRole("group", { name: title });
-    expect(groups).toHaveLength(2);
-    expect(screen.getByText(/process ID 9001 · port 41999/)).toBeInTheDocument();
-    expect(screen.getByText(/process ID 9002 · port 42000/)).toBeInTheDocument();
+    const first = await screen.findByRole("group", { name: "Demo Chat 1B: a process may still hold GPU memory." });
+    const second = await screen.findByRole("group", { name: `${plover.name}: a process may still hold GPU memory.` });
+    expect(first).not.toBe(second);
+    expect(within(first).getByText(unproven)).toBeInTheDocument();
+    expect(within(second).getByText(otherProgram)).toBeInTheDocument();
+    expect(screen.getAllByRole("group", { name: /a process may still hold GPU memory/ })).toHaveLength(2);
+  });
+
+  test("the message names the process to end, not the process ID of the record", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [
+      left({
+        pid: 5101,
+        failure: {
+          class: "unknown", code: "left_running", log_tail: [], advice: null,
+          message: "Spork left the processes 5102 (python), 5103 (python) running, because it has no proof that this is the engine that it started. They can still hold GPU memory. If they belong to the engine, end them with this command: kill 5102 5103",
+        },
+      }),
+    ];
+    await renderModels(daemon);
+    const group = await screen.findByRole("group", { name: "Demo Chat 1B: a process may still hold GPU memory." });
+    expect(within(group).getByText(/kill 5102 5103$/)).toBeInTheDocument();
+    expect(within(group).queryByText(/Process ID 5101/)).not.toBeInTheDocument();
+    expect(within(group).queryByText(/kill 5101/)).not.toBeInTheDocument();
+  });
+
+  test.each([
+    ["no proof", () => unproven],
+    ["the program could not be checked", () => unchecked],
+    ["another program runs there", () => otherProgram],
+  ])("the message of the case %s is shown word for word", async (_case, message) => {
+    const daemon = libraryDaemon();
+    daemon.instances = [left({ failure: { class: "unknown", code: "left_running", message: message(), log_tail: [], advice: null } })];
+    await renderModels(daemon);
+    const group = await screen.findByRole("group", { name: "Demo Chat 1B: a process may still hold GPU memory." });
+    expect(within(group).getByText(message())).toBeInTheDocument();
+  });
+
+  test("an empty message shows the process ID of the record as a fallback", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [left({ failure: { class: "unknown", code: "left_running", message: "", log_tail: [], advice: null } })];
+    await renderModels(daemon);
+    const group = await screen.findByRole("group", { name: "Demo Chat 1B: a process may still hold GPU memory." });
+    expect(within(group).getByText("Process ID 5101")).toBeInTheDocument();
+    expect(within(group).queryByText(/kill /)).not.toBeInTheDocument();
+  });
+
+  test("the message is shown as text, so markup in it stays characters", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [left({ failure: { class: "unknown", code: "left_running", message: "Spork left <b>bold</b> running.", log_tail: [], advice: null } })];
+    await renderModels(daemon);
+    const group = await screen.findByRole("group", { name: "Demo Chat 1B: a process may still hold GPU memory." });
+    expect(within(group).getByText("Spork left <b>bold</b> running.")).toBeInTheDocument();
+    expect(group.querySelector("b")).toBeNull();
   });
 
   test("the notice goes when the record is gone", async () => {
@@ -2490,7 +2553,7 @@ describe("an engine process that Spork left running", () => {
     const instance = left();
     daemon.instances = [instance];
     await renderModels(daemon);
-    expect(await screen.findByRole("group", { name: title })).toBeInTheDocument();
+    expect(await screen.findByRole("group", { name: "Demo Chat 1B: a process may still hold GPU memory." })).toBeInTheDocument();
     daemon.instances = [];
     act(() => {
       daemon.publish(TopicFleetInstance, instance);
@@ -2502,7 +2565,7 @@ describe("an engine process that Spork left running", () => {
     const daemon = libraryDaemon();
     daemon.instances = [left()];
     await renderModels(daemon);
-    const group = await screen.findByRole("group", { name: title });
+    const group = await screen.findByRole("group", { name: "Demo Chat 1B: a process may still hold GPU memory." });
     expect(within(group).queryByRole("alert")).not.toBeInTheDocument();
     expect(within(group).queryByRole("status")).not.toBeInTheDocument();
     expect(group.closest("[aria-live]")).toBeNull();

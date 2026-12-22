@@ -157,8 +157,8 @@ so it did not stop it. The process can still hold GPU memory.
 
 **What to do.**
 
-1. Find the process ID and the program name in the message. `spork ps` shows the message. The
-   **Models** page shows it while no other model is loaded.
+1. Find the process ID and the program name in the message. The **Models** page and `spork ps` show
+   the message.
 2. Check that the process is the engine:
    - On Linux, run `ps -o args= -p PID`, where `PID` is the process ID. For Basalt on Linux,
      the output contains `serve.server`.
