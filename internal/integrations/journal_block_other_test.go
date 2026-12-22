@@ -12,6 +12,10 @@ import (
 // temporary file. The folder is made writable again when the test ends.
 func blockJournalSave(t *testing.T, j journal) {
 	t.Helper()
+	// Root ignores the write bit of a folder, so the save would not fail.
+	if os.Geteuid() == 0 {
+		t.Skip("the test needs an account that a read-only folder stops; root can write to any folder")
+	}
 	dir := j.layout.StateDir()
 	if err := os.Chmod(dir, 0o500); err != nil {
 		t.Fatal(err)

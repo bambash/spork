@@ -363,9 +363,6 @@ func TestSecondApplyKeepsTheFirstRecord(t *testing.T) {
 	}
 }
 
-// TestFailedApplyPutsTheAccessRightsBack checks that a failed apply puts the
-// access rights back, as it puts the content back. The journal is broken, as
-// in TestApplyFailureRevokesTheKeyAndPutsTheFileBack.
 // TestFailedApplyPutsTheAccessRightsBack drives Apply into a failure after its
 // write: the journal can be read, but its save fails. The old content and the
 // old rights must come back. The platform hook blockJournalSave makes the save
