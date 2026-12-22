@@ -181,3 +181,82 @@ func TestReadRunInfoOfADamagedFile(t *testing.T) {
 		})
 	}
 }
+
+// TestReadRunInfoOfAnotherBoot: a run file of another run of the system reads as no
+// daemon. Its content still comes back, for a log. Every other case reads as before.
+func TestReadRunInfoOfAnotherBoot(t *testing.T) {
+	errUnreadable := errors.New("the boot ID file is missing")
+	tests := []struct {
+		name     string
+		saved    string
+		now      string
+		nowErr   error
+		wantNone bool
+	}{
+		{"another boot ID", "boot-a", "boot-b", nil, true},
+		{"equal boot IDs", "boot-a", "boot-a", nil, false},
+		{"boot ID unreadable now", "boot-a", "", errUnreadable, false},
+		{"boot ID empty now", "boot-a", "", nil, false},
+		{"no boot ID saved", "", "boot-b", nil, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			layout := newLayout(t)
+			if err := client.WriteRunInfo(layout, client.RunInfo{PID: 4242, ControlAddr: "127.0.0.1:7776", Boot: tt.saved}); err != nil {
+				t.Fatal(err)
+			}
+			got, err := client.ReadRunInfoWith(layout, func() (string, error) { return tt.now, tt.nowErr })
+			if got.PID != 4242 || got.ControlAddr != "127.0.0.1:7776" {
+				t.Errorf("the content = %+v, want the saved pid and address", got)
+			}
+			if tt.wantNone {
+				if !errors.Is(err, client.ErrNotRunning) {
+					t.Errorf("error = %v, want ErrNotRunning", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Errorf("error = %v, want none", err)
+			}
+		})
+	}
+}
+
+// TestReadRunInfoWithoutABootIDDoesNotAskTheSystem: a run file that names no boot ID
+// is read as before, and the boot ID of the system is not asked for.
+func TestReadRunInfoWithoutABootIDDoesNotAskTheSystem(t *testing.T) {
+	layout := newLayout(t)
+	if err := client.WriteRunInfo(layout, client.RunInfo{PID: 4242}); err != nil {
+		t.Fatal(err)
+	}
+	asked := false
+	if _, err := client.ReadRunInfoWith(layout, func() (string, error) {
+		asked = true
+		return "boot-b", nil
+	}); err != nil {
+		t.Errorf("ReadRunInfo = %v, want none", err)
+	}
+	if asked {
+		t.Error("the boot ID of the system was asked for a run file that names none")
+	}
+}
+
+// TestTheRunFileHoldsTheBootID: the boot ID goes into the file under "boot", and a
+// run file without one has no such field.
+func TestTheRunFileHoldsTheBootID(t *testing.T) {
+	layout := newLayout(t)
+	if err := client.WriteRunInfo(layout, client.RunInfo{PID: 4242, Boot: "boot-a"}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(layout.DaemonFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(data, &fields); err != nil {
+		t.Fatalf("the run file is not JSON: %v", err)
+	}
+	if fields["boot"] != "boot-a" {
+		t.Errorf("field boot = %v, want boot-a", fields["boot"])
+	}
+}
