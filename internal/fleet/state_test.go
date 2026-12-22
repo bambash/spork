@@ -546,8 +546,8 @@ func unreadableFleet(t *testing.T) (*harness, Deps, []byte, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	deps.ReadState = func(path string, _ any) error {
-		return &fs.PathError{Op: "open", Path: path, Err: errors.New("held by another program")}
+	deps.ReadFile = func(path string) ([]byte, error) {
+		return nil, &fs.PathError{Op: "open", Path: path, Err: errors.New("held by another program")}
 	}
 	return h, deps, before, id
 }
@@ -717,6 +717,120 @@ func TestANewFleetReadsARecordWithFieldsOfALaterVersion(t *testing.T) {
 	}
 	if names := h.instanceFolders(); !slices.Equal(names, []string{"i-earlier22"}) {
 		t.Errorf("folders = %q, want the folder of the record", names)
+	}
+}
+
+// damagedFleet returns the fleet of a state file that holds one stopped
+// record, and the dependencies of that fleet. The fleet is closed, and the
+// state file then holds content, which does not decode or has another
+// version.
+func damagedFleet(t *testing.T, content string) (*harness, Deps) {
+	t.Helper()
+	layout := newLayout(t)
+	record := savedRecord(t, layout, "i-earlier22", apitypes.InstanceStopped, 51001)
+	data, err := json.Marshal(stateFile{Version: stateVersion, Instances: []savedInstance{record}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(layout.StateDir(), stateFileName), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var deps Deps
+	h := newHarnessIn(t, layout, func(d *Deps) { deps = *d })
+	h.close()
+	if err := os.WriteFile(h.statePath(), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return h, deps
+}
+
+// takeAsideNames makes every name that a damaged state file can take in the
+// second of the test clock. It returns the paths with their content.
+func takeAsideNames(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	const stamp = "20310304T050607Z"
+	files := map[string]string{}
+	for i := 1; i <= 99; i++ {
+		name := asidePrefix + stamp + ".json"
+		if i > 1 {
+			name = fmt.Sprintf("%s%s-%d.json", asidePrefix, stamp, i)
+		}
+		path := filepath.Join(dir, name)
+		content := "an earlier file moved aside\n"
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		files[path] = content
+	}
+	return files
+}
+
+// A damaged state file that cannot be moved aside stops the start. The file
+// stays, and no folder of an instance or process is touched.
+func TestADamagedStateThatCannotBeMovedStopsTheStart(t *testing.T) {
+	tests := map[string]string{
+		"broken JSON":     "this is not a state file\n",
+		"another version": `{"version": 2, "instances": []}` + "\n",
+	}
+	for name, content := range tests {
+		t.Run(name, func(t *testing.T) {
+			h, deps := damagedFleet(t, content)
+			folders := h.instanceFolders()
+			stops := len(h.procs.stops())
+			earlier := takeAsideNames(t, h.layout.StateDir())
+
+			m, err := New(deps)
+			if m != nil {
+				t.Error("New returned a fleet for a damaged state file that cannot be moved aside")
+			}
+			if !errors.Is(err, ErrStateNotRead) {
+				t.Fatalf("New error = %v, want ErrStateNotRead", err)
+			}
+			if strings.Contains(err.Error(), h.layout.Home) {
+				t.Errorf("error %q names the home folder", err)
+			}
+			if !strings.Contains(err.Error(), filepath.Join("state", stateFileName)) {
+				t.Errorf("error %q does not name the state file", err)
+			}
+			if after, err := os.ReadFile(h.statePath()); err != nil || string(after) != content {
+				t.Errorf("the state file = %q, %v; want the damaged content", after, err)
+			}
+			for path, want := range earlier {
+				if got, err := os.ReadFile(path); err != nil || string(got) != want {
+					t.Errorf("the file moved aside before, %s, = %q, %v; want it kept", filepath.Base(path), got, err)
+				}
+			}
+			if got := h.instanceFolders(); !slices.Equal(got, folders) {
+				t.Errorf("folders = %q after the refusal, want %q", got, folders)
+			}
+			if got := len(h.procs.stops()); got != stops {
+				t.Errorf("%d stops after the refusal, want none", got-stops)
+			}
+		})
+	}
+}
+
+// A damaged state file that is moved aside keeps the file of an earlier move
+// that has the plain name. The new file takes the name with a counter.
+func TestASecondDamagedStateKeepsTheFirstAside(t *testing.T) {
+	layout := newLayout(t)
+	const earlier = "an earlier file moved aside\n"
+	const damaged = "this is not a state file\n"
+	first := filepath.Join(layout.StateDir(), asidePrefix+"20310304T050607Z.json")
+	if err := os.WriteFile(first, []byte(earlier), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(layout.StateDir(), stateFileName), []byte(damaged), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	newHarnessIn(t, layout)
+
+	if got, err := os.ReadFile(first); err != nil || string(got) != earlier {
+		t.Errorf("the file moved aside before = %q, %v; want it kept", got, err)
+	}
+	second := filepath.Join(layout.StateDir(), asidePrefix+"20310304T050607Z-2.json")
+	if got, err := os.ReadFile(second); err != nil || string(got) != damaged {
+		t.Errorf("the file moved aside now = %q, %v; want the damaged content", got, err)
 	}
 }
 
