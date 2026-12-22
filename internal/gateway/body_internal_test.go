@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -30,7 +31,7 @@ func chargedChunks(t *testing.T, sizes ...int) (*bodyBudget, *heldBody) {
 		for i := range c {
 			c[i] = byte(i)
 		}
-		if !b.take(int64(n)) {
+		if !b.take(int64(n), true) {
 			t.Fatalf("the budget refused a chunk of %d", n)
 		}
 		held.chunks = append(held.chunks, c)
@@ -124,15 +125,159 @@ func TestHeldBodyCloseDuringRead(t *testing.T) {
 // bytes would pass the limit.
 func TestBudgetRefusesWithoutWaiting(t *testing.T) {
 	b := &bodyBudget{limit: 100}
-	if !b.take(60) || b.take(41) || b.used != 60 {
+	if !b.take(60, true) || b.take(41, true) || b.used != 60 {
 		t.Fatalf("used = %d after a refused take", b.used)
 	}
-	if !b.take(40) || b.used != 100 {
+	if !b.take(40, true) || b.used != 100 {
 		t.Fatalf("used = %d, want 100", b.used)
 	}
 	b.give(100)
 	if b.used != 0 {
 		t.Fatalf("used = %d after give, want 0", b.used)
+	}
+}
+
+// TestTheReserveIsForSmallBodies checks that a large body stops at the limit
+// less the reserve, and a small body can use all of the limit.
+func TestTheReserveIsForSmallBodies(t *testing.T) {
+	b := &bodyBudget{limit: 100, reserve: 20}
+	if !b.take(80, false) || b.take(1, false) {
+		t.Fatalf("large bodies: used = %d, want 80 and a refusal past it", b.used)
+	}
+	if !b.take(20, true) || b.take(1, true) {
+		t.Fatalf("small bodies: used = %d, want the whole limit", b.used)
+	}
+	b.give(100)
+	if !b.take(50, true) {
+		t.Fatal("a small body of 50 after a full give was refused")
+	}
+	if b.take(31, false) {
+		t.Errorf("a large body of 31 passed with 50 used, want it refused")
+	}
+	if !b.take(30, false) || b.used != 80 {
+		t.Errorf("used = %d, want a large body of 30 to pass to 80", b.used)
+	}
+}
+
+// TestReadBodyCountsASmallBody checks which bodies pass when the budget is
+// nearly full. A large body needs room above the reserve. A body with no
+// length is small until it passes 1 MiB.
+func TestReadBodyCountsASmallBody(t *testing.T) {
+	const mib = 1 << 20
+	tests := []struct {
+		name    string
+		length  int64 // the declared length; -1 for none
+		size    int   // the bytes that the body sends
+		refused bool
+		// before is the bytes that the budget holds before the body.
+		before int64
+		// charged is the bytes that a body that passes holds until it is
+		// closed. A refused body holds none.
+		charged int64
+	}{
+		{"declared 1 MiB passes", mib, mib, false, 14 * mib, mib},
+		{"declared 1 MiB plus one is refused", mib + 1, mib + 1, true, 14 * mib, 0},
+		{"no length and 1 MiB passes", -1, mib, false, 14 * mib, mib},
+		// The byte past 1 MiB is large. With 14 MiB held there is no room for it.
+		{"no length and 1 MiB plus one byte is refused", -1, mib + 1, true, 14 * mib, 0},
+		// With room for a large body, the same body is charged 1 MiB plus one
+		// byte as small, not 1.25 MiB: this row fails without the border clip.
+		{"no length and 1 MiB plus one byte passes with room", -1, mib + 1, false, 12 * mib, mib + 1},
+		{"no length and 2 MiB is refused", -1, 2 * mib, true, 14 * mib, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g, err := New(Options{Targets: noTargets{}, Logger: slog.New(slog.DiscardHandler),
+				BodyLimit: 4 * mib, BufferLimit: 16 * mib})
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The budget holds 14 MiB: the ceiling for a large body is 14 MiB
+			// (16 less the 2 MiB reserve), so a large body has no room.
+			g.buffers.used = tt.before
+			r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(make([]byte, tt.size)))
+			r.ContentLength = tt.length
+			body, p := g.readBody(httptest.NewRecorder(), r)
+			if tt.refused {
+				if p == nil || p.code != codeGatewayBusy {
+					t.Fatalf("readBody = %v, want gateway_busy", p)
+				}
+				if held := HeldBytes(g); held != tt.before {
+					t.Errorf("after the refusal the budget holds %d, want %d", held, tt.before)
+				}
+				return
+			}
+			if p != nil {
+				t.Fatalf("readBody refused a body that fits: %s", p.message)
+			}
+			if held := HeldBytes(g); held != tt.before+tt.charged {
+				t.Errorf("the budget holds %d, want %d before and %d charged", held, tt.before, tt.charged)
+			}
+			_ = body.Close()
+			if held := HeldBytes(g); held != tt.before {
+				t.Errorf("after the close the budget holds %d, want %d", held, tt.before)
+			}
+		})
+	}
+}
+
+// TestADefaultBodyOfTheFullSizePasses checks that one body of the full default
+// size passes an idle gateway. The buffer limit less its reserve must be larger
+// than the body limit for that to hold.
+func TestADefaultBodyOfTheFullSizePasses(t *testing.T) {
+	g, err := New(Options{Targets: noTargets{}, Logger: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const size = DefaultBodyLimit
+	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(make([]byte, size)))
+	body, p := g.readBody(httptest.NewRecorder(), r)
+	if p != nil {
+		t.Fatalf("readBody refused a body of the full size: %s", p.message)
+	}
+	if body.size != size {
+		t.Fatalf("readBody returned %d bytes, want %d", body.size, size)
+	}
+	_ = body.Close()
+	if held := HeldBytes(g); held != 0 {
+		t.Errorf("the budget holds %d after the close, want 0", held)
+	}
+}
+
+// panickingTargets records the bytes that the budget holds when the gateway
+// asks for the targets, and then panics. It stands for a handler that fails
+// while a body is held.
+type panickingTargets struct {
+	g    *Gateway
+	held int64
+}
+
+func (p *panickingTargets) Targets() []Target {
+	p.held = HeldBytes(p.g)
+	panic("a test panic")
+}
+
+// TestAPanicGivesTheBodyBack checks that a panic in a handler gives the body
+// back: the budget holds the body while the handler runs, and nothing after
+// the panic has unwound.
+func TestAPanicGivesTheBodyBack(t *testing.T) {
+	targets := &panickingTargets{}
+	g, err := New(Options{Targets: targets, Logger: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	targets.g = g
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions",
+		strings.NewReader(`{"model":"x","messages":[]}`))
+	func() {
+		defer func() { _ = recover() }()
+		g.Internal().ServeHTTP(httptest.NewRecorder(), req)
+	}()
+	if targets.held <= 0 {
+		t.Fatalf("the budget held %d while the handler ran, want the body", targets.held)
+	}
+	if held := HeldBytes(g); held != 0 {
+		t.Errorf("the budget holds %d after the panic, want 0", held)
 	}
 }
 
