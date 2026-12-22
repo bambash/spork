@@ -3,6 +3,7 @@ package fleet
 import (
 	"errors"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -71,12 +72,13 @@ func (h *harness) keptNow() *fitMachine {
 		return nil
 	}
 	k := *h.m.fitKept
-	return &fitMachine{AvailableRAMBytes: k.AvailableRAMBytes}
+	return &fitMachine{AvailableRAMBytes: k.AvailableRAMBytes, CommitChargeBytes: k.CommitChargeBytes}
 }
 
 // fitMachine holds the part of a kept reading that the tests compare.
 type fitMachine struct {
 	AvailableRAMBytes *int64
+	CommitChargeBytes *int64
 }
 
 // lowRAMSample returns a sample whose free RAM is 1 GiB.
@@ -86,13 +88,142 @@ func lowRAMSample(at time.Time) apitypes.Vitals {
 	return s
 }
 
+// engineSample returns a sample taken while an engine still held its memory:
+// 1 GiB free and 60 GiB committed.
+func engineSample(at time.Time) apitypes.Vitals {
+	s := lowRAMSample(at)
+	*s.Memory.CommitChargeBytes = 60 * fitGiBTest
+	return s
+}
+
+// TestLoadRightAfterAStopKeepsNoEngineMemory checks that a load that starts a
+// second after an instance has stopped does not keep the samples of that
+// engine. The reading from before the first load stays.
+func TestLoadRightAfterAStopKeepsNoEngineMemory(t *testing.T) {
+	h, samples := mixedHarness(t, nil)
+	*samples = append(*samples, fitSample(h.clock.Now(), 16*fitGiBTest))
+	first := h.start(nil)
+	h.untilState(first.ID, apitypes.InstanceReady)
+	if got := h.keptNow(); got == nil || *got.CommitChargeBytes != 10*fitGiBTest {
+		t.Fatalf("the first start kept %+v, want 10 GiB committed", got)
+	}
+	if err := h.m.Stop(t.Context(), first.ID); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	ended := *h.get(first.ID).StoppedAt
+	*samples = append(*samples, engineSample(ended))
+	h.clock.moveTo(ended.Add(time.Second), false)
+
+	h.start(nil)
+	got := h.keptNow()
+	if got == nil || *got.CommitChargeBytes != 10*fitGiBTest {
+		t.Fatalf("the load after the stop kept %+v, want the 10 GiB committed of the first load", got)
+	}
+	if *got.AvailableRAMBytes != 20*fitGiBTest {
+		t.Errorf("the free RAM after the stop is %d, want the 20 GiB of the first load", *got.AvailableRAMBytes)
+	}
+}
+
+// TestLoadAfterTheSettlingTimeTakesAFreshReading checks that a load that starts
+// once the settling time has passed takes a fresh reading from the samples after
+// that time, and not the reading of the first load.
+func TestLoadAfterTheSettlingTimeTakesAFreshReading(t *testing.T) {
+	h, samples := mixedHarness(t, nil)
+	*samples = append(*samples, fitSample(h.clock.Now(), 16*fitGiBTest))
+	first := h.start(nil)
+	h.untilState(first.ID, apitypes.InstanceReady)
+	if err := h.m.Stop(t.Context(), first.ID); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	ended := *h.get(first.ID).StoppedAt
+	*samples = append(*samples, engineSample(ended))
+	h.clock.moveTo(ended.Add(fitSettle), false)
+	fresh := fitSample(h.clock.Now(), 16*fitGiBTest)
+	*fresh.Memory.AvailableBytes = 15 * fitGiBTest
+	*samples = append(*samples, fresh)
+
+	h.start(nil)
+	got := h.keptNow()
+	if got == nil || *got.AvailableRAMBytes != 15*fitGiBTest {
+		t.Fatalf("the load after the settling time kept %+v, want the fresh 15 GiB free", got)
+	}
+	if *got.CommitChargeBytes != 10*fitGiBTest {
+		t.Errorf("the committed memory is %d, want the 10 GiB of the fresh sample", *got.CommitChargeBytes)
+	}
+}
+
+// TestLoadAfterADaemonRestartKeepsNoEngineMemory checks that a load right after
+// a daemon restart that ends an engine keeps no reading of that engine. No
+// reading exists from before the restart, so the first start after the settling
+// time takes the fresh sample.
+func TestLoadAfterADaemonRestartKeepsNoEngineMemory(t *testing.T) {
+	var samples []apitypes.Vitals
+	change := func(d *Deps) {
+		d.Samples = func() []apitypes.Vitals { return slices.Clone(samples) }
+	}
+	h := newHarness(t, change)
+	samples = append(samples, fitSample(h.clock.Now(), 16*fitGiBTest))
+	first := h.start(nil)
+	h = h.restart(change)
+
+	ended := *h.get(first.ID).StoppedAt
+	samples = append(samples, engineSample(ended))
+	h.clock.moveTo(ended.Add(time.Second), false)
+	h.m.keepFitReading("")
+	if h.keptNow() != nil {
+		t.Fatal("the restart kept a reading that holds the ended engine")
+	}
+
+	h.clock.moveTo(ended.Add(fitSettle), false)
+	samples = append(samples, fitSample(h.clock.Now(), 16*fitGiBTest))
+	h.m.keepFitReading("")
+	got := h.keptNow()
+	if got == nil || *got.CommitChargeBytes != 10*fitGiBTest {
+		t.Errorf("after the settling time the kept reading is %+v, want the 10 GiB committed of the fresh sample", got)
+	}
+}
+
+// TestOldReadingIsNotReusedLongAfterTheEnd checks that the reading from before a
+// load is kept for a start up to fitHoldAfterEnd after the end, and is not kept
+// after it.
+func TestOldReadingIsNotReusedLongAfterTheEnd(t *testing.T) {
+	cases := []struct {
+		age  time.Duration
+		kept bool
+	}{
+		{15 * time.Second, true},
+		{16 * time.Second, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.age.String(), func(t *testing.T) {
+			h, samples := mixedHarness(t, nil)
+			now := h.clock.Now()
+			*samples = append(*samples, fitSample(now, 16*fitGiBTest))
+			h.m.keepFitReading("")
+			h.addInstance("i-ended", apitypes.InstanceStopped, &now)
+			h.clock.moveTo(now.Add(tc.age), false)
+			h.m.keepFitReading("")
+			got := h.keptNow()
+			if !tc.kept {
+				if got != nil {
+					t.Errorf("the reading kept %v after the end is %+v, want none", tc.age, got)
+				}
+				return
+			}
+			if got == nil || *got.AvailableRAMBytes != 20*fitGiBTest {
+				t.Errorf("the reading kept %v after the end is %+v, want the 20 GiB of before the load", tc.age, got)
+			}
+		})
+	}
+}
+
 // TestFitGapAfterAnEndedStartGivesNoLabel checks that, in the gap of a plain
 // start, after an earlier instance has ended, the routes give no label. The
 // reading of the earlier instance is cleared before the new one is worked out.
 func TestFitGapAfterAnEndedStartGivesNoLabel(t *testing.T) {
 	h, samples := mixedHarness(t, []ModelEntry{fitEntry(engine.Basalt, fitModelName)})
 	*samples = append(*samples, fitSample(h.clock.Now(), 16*fitGiBTest))
-	stopped := h.clock.Now()
+	stopped := h.clock.Now().Add(-time.Minute)
 	h.addInstance("i-earlier", apitypes.InstanceStopped, &stopped)
 	h.m.keepFitReading("")
 	if h.keptNow() == nil {
@@ -140,7 +271,7 @@ func TestSwapKeepsTheReadingBeforeTheFirstLoad(t *testing.T) {
 func TestSwapOfAnEndedInstanceTakesAFreshReading(t *testing.T) {
 	h, samples := mixedHarness(t, nil)
 	*samples = append(*samples, fitSample(h.clock.Now(), 16*fitGiBTest))
-	stopped := h.clock.Now()
+	stopped := h.clock.Now().Add(-time.Minute)
 	h.addInstance("i-ended", apitypes.InstanceStopped, &stopped)
 	h.m.keepFitReading("")
 	*samples = append(*samples, lowRAMSample(h.clock.Now().Add(time.Second)))
@@ -324,11 +455,12 @@ func TestFitCheckContainsAStageFault(t *testing.T) {
 	}
 }
 
-// TestComebackAfterAFailedSwapTakesAFreshReading checks that a swap whose new
-// model fails stops the running model, and that the comeback of that model
-// starts with a fresh reading. The reading of the first load does not survive
-// the stop, so the comeback's gap shows no stale reading.
-func TestComebackAfterAFailedSwapTakesAFreshReading(t *testing.T) {
+// TestComebackAfterAFailedSwapKeepsTheReadingBeforeTheFirstLoad checks that a
+// swap whose new model fails stops the running model, and that the comeback of
+// that model keeps the reading from before the first load. The comeback's gap
+// shows no stale reading. The sample of 1 GiB free is inside the settling time
+// after the stop, so the comeback does not use it.
+func TestComebackAfterAFailedSwapKeepsTheReadingBeforeTheFirstLoad(t *testing.T) {
 	h, samples := mixedHarness(t, nil)
 	*samples = append(*samples, fitSample(h.clock.Now(), 16*fitGiBTest))
 	first := h.start(nil)
@@ -363,7 +495,7 @@ func TestComebackAfterAFailedSwapTakesAFreshReading(t *testing.T) {
 	if comebackGap != nil {
 		t.Errorf("in the comeback's gap the reading is %+v, want none", comebackGap)
 	}
-	if got := h.keptNow(); got == nil || *got.AvailableRAMBytes != 1*fitGiBTest {
-		t.Errorf("after the comeback the reading is %+v, want the fresh 1 GiB", got)
+	if got := h.keptNow(); got == nil || *got.AvailableRAMBytes != 20*fitGiBTest {
+		t.Errorf("after the comeback the reading is %+v, want the 20 GiB of the first load", got)
 	}
 }

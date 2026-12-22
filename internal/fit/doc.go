@@ -53,8 +53,9 @@
 //     is tight and not over. Only Basalt has soft terms: the cache when the pool
 //     grows with the conversations (FN-47), and the weights then take the GPU
 //     before it; every term of the Windows RAM limit (FN-09); and the commit
-//     charge of the reading (FN-21). The locked-RAM limit has no soft term, and a
-//     refusing term still makes its limit over.
+//     charge of the reading (FN-21, FN-46). A commit charge of an idle machine
+//     can pass the limit for a load that worked (FN-46). The locked-RAM limit
+//     has no soft term, and a refusing term still makes its limit over.
 //
 // # Larger GPU share
 //

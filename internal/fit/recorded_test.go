@@ -287,6 +287,27 @@ func TestRecordedCases(t *testing.T) {
 	}
 }
 
+// TestCommitChargeOfAnIdleMachineDoesNotRefuseALoadThatWorked checks that the
+// commit charge of a Basalt load stays soft. Row 04 loaded with the idle charge
+// of the reference machine, 36,045 MiB, and that charge makes the commit sum pass
+// the limit. A hard charge would give will_not_fit to a load that worked, so the
+// limit is only tight (FN-21, FN-46).
+func TestCommitChargeOfAnIdleMachineDoesNotRefuseALoadThatWorked(t *testing.T) {
+	m := split96()
+	m.CommitChargeBytes = ptr(int64(36045 * mib))
+	s := bigBasalt(8)
+	s.VRAMReserveBytes = ptr(int64(2048 * mib))
+	v := evalChecked(t, Input{Engine: EngineBasalt, Model: bigPack(), Settings: s, Machine: m}, testCoefficients())
+	commit := limitOf(t, v, LimitCommit)
+	if commit.Status != StatusTight || commit.SumBytes <= commit.CapacityBytes {
+		t.Errorf("commit limit %q with sum %d and capacity %d, want tight with the sum above the capacity",
+			commit.Status, commit.SumBytes, commit.CapacityBytes)
+	}
+	if v.Label != LabelTight {
+		t.Errorf("label %q, want %q: the soft commit charge must not refuse the load", v.Label, LabelTight)
+	}
+}
+
 // TestRecordedCasesWithPlan checks row 2 with the engine's plan. The plan of a
 // 13.7 GiB tier turns the tight case into a failure on locked_ram, when the GPU
 // is free. When the GPU is busy, the plan is ignored and the row stays tight.

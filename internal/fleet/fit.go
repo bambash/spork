@@ -20,6 +20,13 @@ const (
 	// fitStaleAfter is how old the newest sample may be before the reading
 	// is taken as settling.
 	fitStaleAfter = 10 * time.Second
+	// fitSettle is how long the samples after the end of an instance are left
+	// out of the reading. Windows gives the memory of an engine back some
+	// seconds after its process has ended (FN-21).
+	fitSettle = 6 * time.Second
+	// fitHoldAfterEnd is how long the reading of an instance stays kept after
+	// its end. A start in this time can find no usable sample yet.
+	fitHoldAfterEnd = fitSettle + fitStaleAfter
 )
 
 // errFitOff is the error of a fit route on a fleet without the table of the
@@ -311,9 +318,15 @@ type fitState struct {
 	lastEnd time.Time
 }
 
+// readingHolds reports whether the reading of the instance that ended at
+// lastEnd may still serve the next start. The zero time gives false.
+func (m *Manager) readingHolds(lastEnd time.Time) bool {
+	return m.clock.Now().Sub(lastEnd) < fitHoldAfterEnd
+}
+
 // fitStateLocked returns the state of the fit route. The caller holds m.mu. It
-// drops the kept reading when no start is under way and no instance may still
-// run, so a reading lives only while an instance runs.
+// drops the kept reading when no start is under way, no instance may still
+// run, and the last end is older than fitHoldAfterEnd.
 func (m *Manager) fitStateLocked() fitState {
 	var st fitState
 	_, st.prepBusy = m.prepRunningLocked()
@@ -326,7 +339,7 @@ func (m *Manager) fitStateLocked() fitState {
 			st.lastEnd = *in.snap.StoppedAt
 		}
 	}
-	if !st.busy {
+	if !st.busy && !m.readingHolds(st.lastEnd) {
 		m.fitKept = nil
 	}
 	if m.fitKept != nil {
@@ -367,8 +380,8 @@ func (m *Manager) fitReadingOf(st fitState) fitReading {
 }
 
 // idleReading returns the worst reading of the window that starts at the later
-// of one minute ago and the end of the last instance. It reports false when the
-// window holds no sample, or when the newest sample is older than
+// of one minute ago and fitSettle after the end of the last instance. It reports
+// false when the window holds no sample, or when the newest sample is older than
 // fitStaleAfter. The samples come from the sampler, so the call holds no lock of
 // the fleet.
 func (m *Manager) idleReading(lastEnd time.Time) (fit.Machine, bool) {
@@ -377,8 +390,8 @@ func (m *Manager) idleReading(lastEnd time.Time) (fit.Machine, bool) {
 	}
 	now := m.clock.Now()
 	since := now.Add(-fitWindow)
-	if lastEnd.After(since) {
-		since = lastEnd
+	if settled := lastEnd.Add(fitSettle); settled.After(since) {
+		since = settled
 	}
 	samples := m.fitSamples()
 	machine, ok := fit.MachineFromSamples(samples, since, apitypes.MachineFolderHome)
@@ -404,7 +417,8 @@ func (m *Manager) idleReading(lastEnd time.Time) (fit.Machine, bool) {
 // The reading that the start replaces is cleared in the first locked section,
 // before the new reading is worked out with the lock released. In that gap the
 // routes answer with no label, and never with the reading of an earlier
-// instance. A replaced instance that has ended gives a fresh reading. The
+// instance. When the last instance ended moments ago and no sample is usable
+// yet, the start keeps the reading from before the load of that instance. The
 // replaced instance is looked up by evict, the ID of the instance a swap stops.
 func (m *Manager) keepFitReading(evict string) {
 	m.mu.Lock()
@@ -415,6 +429,7 @@ func (m *Manager) keepFitReading(evict string) {
 			return
 		}
 	}
+	previous := m.fitKept
 	m.fitKept = nil
 	st := m.fitStateLocked()
 	m.mu.Unlock()
@@ -422,6 +437,11 @@ func (m *Manager) keepFitReading(evict string) {
 		m.fitGap()
 	}
 	machine, ok := m.idleReading(st.lastEnd)
+	if !ok && previous != nil && m.readingHolds(st.lastEnd) {
+		// No sample is free of the ended instance yet. The reading from before
+		// its load is.
+		machine, ok = *previous, true
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if ok {
