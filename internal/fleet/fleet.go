@@ -61,8 +61,9 @@ type Processes interface {
 	// system cannot say.
 	Alive(id proc.Identity) bool
 	// Processes lists the processes that run, with the file name of each
-	// program. The fleet reads it once at start, to check that a saved
-	// engine process still runs the saved program.
+	// program. The fleet reads it once at start, to confirm the saved
+	// identity of an engine process and, where the boot ID does not prove
+	// the process, the saved program.
 	Processes() ([]proc.Info, error)
 }
 
@@ -100,6 +101,9 @@ type Deps struct {
 	// keeps an allow-list of it for the engine process. Nil means
 	// os.Environ.
 	Environ func() []string
+	// BootID returns the text that names this run of the system, or an empty
+	// text when the system needs none. Nil means proc.BootID.
+	BootID func() (string, error)
 	// Logger takes the messages of the fleet. Nil means slog.Default.
 	Logger *slog.Logger
 	// InFlight returns the number of gateway requests that an instance
@@ -184,18 +188,21 @@ type Use struct {
 // Manager starts, watches and stops the instances. New builds it. Its
 // methods are safe for use by several goroutines.
 type Manager struct {
-	engines     *engine.Registry
-	models      ModelSource
-	installs    Installs
-	procs       Processes
-	events      events.Publisher
-	layout      config.Layout
-	ports       config.Engines
-	helper      []string
-	clock       Clock
-	random      io.Reader
-	portFree    func(port int) bool
-	environ     func() []string
+	engines  *engine.Registry
+	models   ModelSource
+	installs Installs
+	procs    Processes
+	events   events.Publisher
+	layout   config.Layout
+	ports    config.Engines
+	helper   []string
+	clock    Clock
+	random   io.Reader
+	portFree func(port int) bool
+	environ  func() []string
+	// boot names this run of the system. It is empty when it is not known.
+	// New sets it, and it never changes.
+	boot        string
 	log         *slog.Logger
 	stopOnClose bool
 	inFlight    func(instanceID string) int
@@ -347,6 +354,9 @@ type instance struct {
 	identity proc.Identity
 	// program is the file name of the program of the engine process.
 	program string
+	// boot names the run of the system in which the process started, or is
+	// empty.
+	boot string
 	// fromStart says that identity is a root that Procs.Start made.
 	fromStart    bool
 	stopRule     engine.StopRule
@@ -450,6 +460,17 @@ func New(deps Deps) (*Manager, error) {
 	if m.log == nil {
 		m.log = slog.Default()
 	}
+	readBoot := deps.BootID
+	if readBoot == nil {
+		readBoot = proc.BootID
+	}
+	boot, err := readBoot()
+	if err != nil {
+		m.log.Warn("the fleet cannot read the boot ID; after a restart of the daemon it checks an engine by its program name",
+			"error", err.Error())
+		boot = ""
+	}
+	m.boot = boot
 	if m.inFlight == nil {
 		m.inFlight = func(string) int { return 0 }
 	}

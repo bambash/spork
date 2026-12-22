@@ -123,7 +123,15 @@ func TestATakenOverEngineIsUnloadedWhenIdle(t *testing.T) {
 // Acceptance: a reused process ID is not re-attached. The process that has
 // the ID now runs the same program, and it is not asked and not stopped.
 func TestARestartDoesNotTakeOverAReusedProcessID(t *testing.T) {
-	first := newHarness(t)
+	for name, boot := range map[string]string{"no boot ID": "", "the same boot ID": "boot-a"} {
+		t.Run(name, func(t *testing.T) { checkReusedProcessIDIsLeftAlone(t, boot) })
+	}
+}
+
+// checkReusedProcessIDIsLeftAlone runs the restart of TestARestartDoesNotTakeOverAReusedProcessID
+// on a system whose runs have the boot ID boot, or on one with no boot ID.
+func checkReusedProcessIDIsLeftAlone(t *testing.T, boot string) {
+	first := newHarness(t, onBoot(boot))
 	ready, _ := readyThenClosed(first)
 	// The engine ends while no daemon runs, and the system gives its process
 	// ID to a new process.
@@ -133,7 +141,7 @@ func TestARestartDoesNotTakeOverAReusedProcessID(t *testing.T) {
 	first.procs.rename(other, filepath.Base(first.self))
 	asked := first.procs.questions()
 
-	second := first.restart()
+	second := first.restart(onBoot(boot))
 	got := second.get(ready.ID)
 	if got.State != apitypes.InstanceStopped {
 		t.Fatalf("state = %s, want stopped", got.State)
@@ -159,23 +167,30 @@ func TestARestartDoesNotTakeOverAReusedProcessID(t *testing.T) {
 // A process whose program the fleet cannot prove is left alone, and the
 // fleet asks nothing of its port.
 func TestARestartLeavesAloneAProcessItCannotProve(t *testing.T) {
-	cases := map[string]func(p *fakeProcs){
-		"another program": func(p *fakeProcs) { p.rename(firstEngine, "another-program.exe") },
-		"an unreadable process table": func(p *fakeProcs) {
-			p.set(func(p *fakeProcs) { p.listErr = errors.New("the pretend system cannot list its processes") })
-		},
+	unreadable := func(p *fakeProcs) {
+		p.set(func(p *fakeProcs) { p.listErr = errors.New("the pretend system cannot list its processes") })
 	}
-	for name, change := range cases {
+	cases := map[string]struct {
+		boot   string
+		change func(p *fakeProcs)
+	}{
+		"another program":                                    {"", func(p *fakeProcs) { p.rename(firstEngine, "another-program.exe") }},
+		"an unreadable process table":                        {"", unreadable},
+		"an unreadable process table, with the same boot ID": {"boot-a", unreadable},
+	}
+	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			first := newHarness(t)
+			first := newHarness(t, onBoot(tc.boot))
 			ready, _ := readyThenClosed(first)
-			change(first.procs)
+			tc.change(first.procs)
 			asked := first.procs.questions()
 
-			second := first.restart()
+			second := first.restart(onBoot(tc.boot))
 			failure := wantFailure(t, second.get(ready.ID), apitypes.FailureEndedWhileAway, engine.ExitUnknown)
-			if !strings.Contains(failure.Message, "left") {
-				t.Errorf("message = %q, want it to say that Spork left the process alone", failure.Message)
+			for _, want := range []string{"left", "GPU memory"} {
+				if !strings.Contains(failure.Message, want) {
+					t.Errorf("message = %q, want it to say that Spork left the process running, with %q", failure.Message, want)
+				}
 			}
 			if n := len(second.procs.stops()); n != 0 {
 				t.Errorf("%d stops, want none", n)
@@ -190,6 +205,172 @@ func TestARestartLeavesAloneAProcessItCannotProve(t *testing.T) {
 				t.Error("the fleet serves a process that it could not prove")
 			}
 		})
+	}
+}
+
+// A launcher can replace itself with another program, as basalt does on Linux.
+// The process ID and the creation stamp stay, and in the same run of the system
+// they prove the process, so the fleet takes the engine over.
+func TestARestartTakesOverAnEngineThatReplacedItsProgram(t *testing.T) {
+	first := newHarness(t, onBoot("boot-a"))
+	ready, _ := readyThenClosed(first)
+	first.procs.rename(firstEngine, "python")
+
+	second := first.restart(onBoot("boot-a"))
+	got := second.get(ready.ID)
+	if got.State != apitypes.InstanceReady || got.PID != ready.PID || got.Port != ready.Port || got.Failure != nil {
+		t.Fatalf("the instance after the restart = %+v, want it ready as it was: %+v\nthe log:\n%s", got, ready, second.logs.String())
+	}
+	if n := len(second.procs.stops()); n != 0 {
+		t.Errorf("%d stops, want none", n)
+	}
+	if serving := second.m.Serving(); len(serving) != 1 || serving[0].InstanceID != ready.ID {
+		t.Errorf("Serving = %d entries, want the taken-over engine", len(serving))
+	}
+	if !strings.Contains(second.logs.String(), "replaced its program") {
+		t.Errorf("the log does not say that the program was replaced:\n%s", second.logs.String())
+	}
+	if boot := second.savedState().Instances[0].Boot; boot != "boot-a" {
+		t.Errorf("the saved boot ID = %q, want %q", boot, "boot-a")
+	}
+
+	third := second.restart(onBoot("boot-a"))
+	if got := third.get(ready.ID); got.State != apitypes.InstanceReady || got.PID != ready.PID || got.Failure != nil {
+		t.Errorf("the instance after the second restart = %+v, want it ready again", got)
+	}
+}
+
+// A renamed process is left alone unless the saved boot ID and the boot ID of
+// now are both known and equal. The fleet asks nothing of the port, and it
+// stops nothing.
+func TestAnotherProgramIsLeftAloneWithoutABootProof(t *testing.T) {
+	cases := map[string]struct{ saved, now string }{
+		"a boot ID only when saved": {"boot-a", ""},
+		"a boot ID only now":        {"", "boot-a"},
+		"no boot ID on either side": {"", ""},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			first := newHarness(t, onBoot(tc.saved))
+			ready, _ := readyThenClosed(first)
+			first.procs.rename(firstEngine, "another-program.exe")
+			asked := first.procs.questions()
+
+			second := first.restart(onBoot(tc.now))
+			failure := wantFailure(t, second.get(ready.ID), apitypes.FailureEndedWhileAway, engine.ExitUnknown)
+			for _, want := range []string{"left it running", "GPU memory"} {
+				if !strings.Contains(failure.Message, want) {
+					t.Errorf("message = %q, want it to say that Spork left the process running, with %q", failure.Message, want)
+				}
+			}
+			if !strings.Contains(second.logs.String(), "runs another program") {
+				t.Errorf("the log does not say that the process runs another program:\n%s", second.logs.String())
+			}
+			if n := len(second.procs.stops()); n != 0 {
+				t.Errorf("%d stops, want none", n)
+			}
+			if !second.procs.Alive(firstEngine) {
+				t.Error("the fleet ended a process that it could not prove")
+			}
+			if n := second.procs.questions(); n != asked {
+				t.Errorf("the fleet asked the port %d times, want no question", n-asked)
+			}
+		})
+	}
+}
+
+// After a restart of the system, the process ID and the start time can repeat
+// for another process. The boot ID then differs, and the fleet asks and stops
+// nothing: the process that has the ID now is not the engine of the record.
+func TestARestartOfTheSystemLeavesTheProcessAlone(t *testing.T) {
+	cases := map[string]struct {
+		state           apitypes.InstanceState
+		program, name   string
+		stopUnconfirmed bool
+	}{
+		"ready with the same program name": {state: apitypes.InstanceReady, program: "fake-engine", name: "fake-engine"},
+		"ready with another name":          {state: apitypes.InstanceReady, program: "fake-engine", name: "python"},
+		"loading":                          {state: apitypes.InstanceLoading, program: "fake-engine", name: "fake-engine"},
+		"stopping":                         {state: apitypes.InstanceStopping, program: "fake-engine", name: "fake-engine"},
+		"a stop that was not confirmed":    {state: apitypes.InstanceStopped, program: "fake-engine", name: "fake-engine", stopUnconfirmed: true},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			layout := newLayout(t)
+			record := savedRecord(t, layout, "i-aaaaaaaa", tc.state, firstEngine.PID)
+			record.Process = firstEngine
+			record.Boot = "boot-a"
+			record.Program = tc.program
+			record.StopUnconfirmed = tc.stopUnconfirmed
+			if tc.state == apitypes.InstanceStopped {
+				ended := testStart().Add(-time.Minute)
+				record.Instance.StoppedAt = &ended
+			}
+			if tc.stopUnconfirmed {
+				record.Instance.Failure = &apitypes.InstanceFailure{
+					Class: string(engine.ExitUnknown), Code: apitypes.FailureStopFailed,
+					Message: "the pretend stop failed", LogTail: []string{},
+				}
+			}
+			writeState(t, layout, record)
+
+			h := newHarnessIn(t, layout, onBoot("boot-b"), func(d *Deps) {
+				p := d.Procs.(*fakeProcs)
+				p.adopt(firstEngine)
+				p.rename(firstEngine, tc.name)
+			})
+			got := h.get(record.Instance.ID)
+			wantFailure(t, got, apitypes.FailureEndedWhileAway, engine.ExitUnknown)
+			if got.State != apitypes.InstanceStopped {
+				t.Errorf("state = %s, want stopped", got.State)
+			}
+			if n := len(h.procs.stops()); n != 0 {
+				t.Errorf("%d stops, want none", n)
+			}
+			if n := h.procs.questions(); n != 0 {
+				t.Errorf("the fleet asked the port %d times, want no question", n)
+			}
+			if !h.procs.Alive(firstEngine) {
+				t.Error("the fleet ended the process that has the ID now")
+			}
+			if names := h.instanceFolders(); len(names) != 0 {
+				t.Errorf("the folder of the instances holds %q, want nothing", names)
+			}
+			if use := h.m.InUse(); len(use) != 0 {
+				t.Errorf("InUse = %+v, want none", use)
+			}
+			if h.savedState().Instances[0].StopUnconfirmed {
+				t.Error("the state file says that a stop is not confirmed")
+			}
+
+			started := h.start(nil)
+			h.untilState(started.ID, apitypes.InstanceReady)
+		})
+	}
+}
+
+// A system whose boot ID cannot be read keeps the rule of the program name:
+// an engine with the same program is taken over, as before the boot ID.
+func TestAFleetThatCannotReadTheBootIDStillChecksTheProgram(t *testing.T) {
+	unreadable := func(d *Deps) {
+		d.BootID = func() (string, error) { return "", errors.New("the pretend system has no boot ID") }
+	}
+	first := newHarness(t, unreadable)
+	ready, _ := readyThenClosed(first)
+	if !strings.Contains(first.logs.String(), "cannot read the boot ID") {
+		t.Errorf("the log does not warn about the boot ID:\n%s", first.logs.String())
+	}
+	if boot := first.savedState().Instances[0].Boot; boot != "" {
+		t.Errorf("the saved boot ID = %q, want none", boot)
+	}
+
+	second := first.restart(unreadable)
+	got := second.get(ready.ID)
+	if got.State != apitypes.InstanceReady || got.PID != ready.PID || got.Failure != nil {
+		t.Errorf("the instance after the restart = %+v, want it ready as it was", got)
+	}
+	if !strings.Contains(second.logs.String(), "cannot read the boot ID") {
+		t.Errorf("the log of the new fleet does not warn about the boot ID:\n%s", second.logs.String())
 	}
 }
 
