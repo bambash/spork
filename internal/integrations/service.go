@@ -550,11 +550,12 @@ func (s *Service) Apply(ctx context.Context, id, token string) (apitypes.Integra
 	entry := journalEntry{Integration: id, Path: v.path, Backup: backup, Created: !v.exists,
 		CreatedDirs: dirs, AppliedAt: s.now().UTC()}
 	if t.KeyInFile {
-		// A file with a key is owner only until undo. The record that
-		// Apply kept first is the true one, so a second apply keeps it.
+		// A file with a key is owner only until undo. A second apply keeps
+		// the rights that Undo may give back: the first record, or what both
+		// records give.
 		entry.Access = rights
 		if v.applied && v.entry.Access != "" {
-			entry.Access = v.entry.Access
+			entry.Access = s.undoRecord(id, v.path, v.entry.Access, rights, known)
 		}
 	}
 	written := masked
@@ -712,19 +713,22 @@ func (s *Service) Undo(ctx context.Context, id string) (apitypes.IntegrationResu
 		if err != nil {
 			return apitypes.IntegrationResult{}, fmt.Errorf("read the copy %s: %w", entry.Backup, err)
 		}
-		// The rights of the file come back after the content. An entry of an
-		// older version has no record, so the current rights stay.
-		record, known := entry.Access, true
-		if record == "" {
-			record, known = s.recordRights(id, path)
-		}
+		// The rights that the file has now are read before the write. The
+		// rights come back after the content, and only those that both the
+		// first record and the rights now give.
+		now, known := s.recordRights(id, path)
 		if err := store.WriteSecretFile(path, old); err != nil {
 			return apitypes.IntegrationResult{}, fmt.Errorf("put back %s: %w", path, err)
 		}
-		if known {
-			lost = s.restoreRights(id, path, record, old)
-		} else {
+		switch {
+		case holdsKey(t, old):
+			// The copy holds a key that Apply wrote. The file stays owner only
+			// whatever the record says, as Apply kept it while the key was in it.
+			lost = s.restoreRights(id, path, ownerOnlyRecord, old)
+		case entry.Access == "" && !known:
 			lost = rightsLost
+		default:
+			lost = s.restoreRights(id, path, s.undoRecord(id, path, entry.Access, now, known), old)
 		}
 		_ = os.Remove(entry.Backup)
 	}
@@ -866,4 +870,35 @@ func scrub(text, key string) string {
 func digest(b []byte) string {
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
+}
+
+// holdsKey reports whether content holds the gateway key that Apply writes into
+// the file of t. The key is the value of the edit that writes MaskedKey, so the
+// check reads the same path that Apply writes. Content that cannot be read is
+// taken to hold the key. A key of another product in the file is not seen.
+func holdsKey(t Tool, content []byte) bool {
+	if !t.KeyInFile {
+		return false
+	}
+	if checkFormat(t.Format, content) != nil {
+		return true
+	}
+	for _, e := range t.Edits(Settings{Key: MaskedKey, Model: SnippetModel}) {
+		if !strings.Contains(e.Value, MaskedKey) {
+			continue
+		}
+		var found bool
+		switch t.Format {
+		case FormatJSON, FormatJSONC:
+			_, found = getJSON(content, e.Path)
+		case FormatTOML:
+			_, found = getTOML(content, e.Table, e.Path[0])
+		case FormatYAML:
+			_, found = getYAML(content, e.Path)
+		}
+		if found {
+			return true
+		}
+	}
+	return false
 }

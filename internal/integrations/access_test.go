@@ -19,8 +19,12 @@ import (
 // without a state is open. restores holds the record of each restore that
 // was asked for, in order, and contents the content that came with it.
 type fakeRights struct {
-	state      map[string]string
+	state map[string]string
+	// commons maps "first+now" to the word of the rights that both give. A
+	// pair that is not in it has no rights in common.
+	commons    map[string]string
 	recordErr  error
+	ownerErr   error
 	restoreErr error
 	restores   []string
 	contents   [][]byte
@@ -29,8 +33,20 @@ type fakeRights struct {
 // fakePrefix marks the records of fakeRights.
 const fakePrefix = "fake:"
 
+// fakeOwner is the word of a file that admits only its owner.
+const fakeOwner = "owner"
+
 func newFakeRights() *fakeRights {
-	return &fakeRights{state: map[string]string{}}
+	return &fakeRights{state: map[string]string{}, commons: map[string]string{}}
+}
+
+// word returns the state of path: "open" for a file without a state.
+func (f *fakeRights) word(path string) string {
+	word, ok := f.state[path]
+	if !ok {
+		return "open"
+	}
+	return word
 }
 
 // rights returns the access rights that use the fake.
@@ -40,11 +56,25 @@ func (f *fakeRights) rights() accessRights {
 			if f.recordErr != nil {
 				return "", f.recordErr
 			}
-			word, ok := f.state[path]
-			if !ok {
-				word = "open"
+			return fakePrefix + f.word(path), nil
+		},
+		ownerOnly: func(path string) (bool, error) {
+			if f.ownerErr != nil {
+				return false, f.ownerErr
 			}
-			return fakePrefix + word, nil
+			return f.word(path) == fakeOwner, nil
+		},
+		common: func(a, b string) (string, bool) {
+			wa, okA := strings.CutPrefix(a, fakePrefix)
+			wb, okB := strings.CutPrefix(b, fakePrefix)
+			if !okA || !okB {
+				return "", false
+			}
+			word, ok := f.commons[wa+"+"+wb]
+			if !ok {
+				return "", false
+			}
+			return fakePrefix + word, true
 		},
 		restore: func(path, record string, content []byte) error {
 			f.restores = append(f.restores, record)
@@ -339,30 +369,113 @@ func TestToolWithoutKeyKeepsTheAccessRights(t *testing.T) {
 	}
 }
 
-// TestSecondApplyKeepsTheFirstRecord checks that a second apply keeps the
-// record of the first one, not the rights that the user gave the file since.
-func TestSecondApplyKeepsTheFirstRecord(t *testing.T) {
-	ctx := context.Background()
-	e, f := rightsEnv(t)
-	e.install(t)
-	writeFile(t, e.settingsPath(), sampleSettings)
-	e.previewAndApply(t)
-	writeFile(t, e.settingsPath(), sampleApplied+"\n")
-	f.state[e.settingsPath()] = "closed"
+// TestSecondApplyChoosesTheRecord checks the record that a second apply keeps.
+// It replaces TestSecondApplyKeepsTheFirstRecord. That test expected the first
+// record in every case. The first record can be wider than the rights that the
+// user gave the file since, so a second apply now keeps the record that
+// undoRecord gives for the rights that the file has before it.
+func TestSecondApplyChoosesTheRecord(t *testing.T) {
+	cases := []struct {
+		name      string
+		older     bool // the first entry has no record, as an older build wrote it
+		now       string
+		commons   map[string]string
+		recordErr bool
+		want      string
+	}{
+		{name: "owner only as Spork left it", now: fakeOwner, want: fakePrefix + "open"},
+		{name: "the same rights", now: "open", want: fakePrefix + "open"},
+		{name: "other rights with common rights", now: "other",
+			commons: map[string]string{"open+other": "mixed"}, want: fakePrefix + "mixed"},
+		{name: "other rights without common rights", now: "other", want: ownerOnlyRecord},
+		// The file looks owner only, so a missing "cannot be read" check would
+		// give the first record and fail this row.
+		{name: "rights that cannot be read", now: fakeOwner, recordErr: true, want: ownerOnlyRecord},
+		{name: "an older entry without a record", older: true, now: "other", want: fakePrefix + "other"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e, f := rightsEnv(t)
+			e.install(t)
+			writeFile(t, e.settingsPath(), sampleSettings)
+			e.previewAndApply(t)
+			if c.older {
+				entry, _, err := e.svc.journal.find("claude-code")
+				if err != nil {
+					t.Fatal(err)
+				}
+				entry.Access = ""
+				if err := e.svc.journal.put(entry); err != nil {
+					t.Fatal(err)
+				}
+			}
+			writeFile(t, e.settingsPath(), sampleApplied+"\n")
+			f.state[e.settingsPath()] = c.now
+			f.commons = c.commons
+			if c.recordErr {
+				f.recordErr = errors.New("the rights cannot be read")
+			}
+			e.previewAndApply(t)
+			entry, _, err := e.svc.journal.find("claude-code")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if entry.Access != c.want {
+				t.Errorf("the second apply kept the wrong record, want the one of the case")
+			}
+		})
+	}
+}
 
-	e.previewAndApply(t)
-	entry, _, err := e.svc.journal.find("claude-code")
-	if err != nil {
-		t.Fatal(err)
+// TestUndoGivesNoMoreThanTheFileHas checks what Undo gives back after one
+// apply. The file has rights that differ from the first record. Undo gives
+// the rights that both have. When they have none, the file stays owner only,
+// with a note. An owner only file gets the first record back, and so does a
+// file whose rights Spork cannot read only as a note.
+func TestUndoGivesNoMoreThanTheFileHas(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		name       string
+		now        string
+		commons    map[string]string
+		unreadable bool
+		want       string // the record that Undo restores; "" for none
+		note       string
+	}{
+		{name: "owner only as Spork left it", now: fakeOwner, want: fakePrefix + "open"},
+		{name: "rights in common", now: "other",
+			commons: map[string]string{"open+other": "mixed"}, want: fakePrefix + "mixed"},
+		{name: "no rights in common", now: "other", note: rightsClosed},
+		// The file looks owner only, so a missing "cannot be read" check would
+		// give the first record and fail this row.
+		{name: "rights that cannot be read", now: fakeOwner, unreadable: true, note: rightsClosed},
 	}
-	if entry.Access != fakePrefix+"open" {
-		t.Errorf("the second apply replaced the first record")
-	}
-	if _, err := e.svc.Undo(ctx, "claude-code"); err != nil {
-		t.Fatal(err)
-	}
-	if f.state[e.settingsPath()] != "open" {
-		t.Errorf("undo did not put back the first record")
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e, f := rightsEnv(t)
+			e.install(t)
+			writeFile(t, e.settingsPath(), sampleSettings)
+			e.previewAndApply(t)
+			f.state[e.settingsPath()] = c.now
+			f.commons = c.commons
+			if c.unreadable {
+				f.recordErr = errors.New("the rights cannot be read")
+			}
+			res, err := e.svc.Undo(ctx, "claude-code")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.want == "" {
+				if len(f.restores) != 0 {
+					t.Errorf("undo restored the rights %d times, want none", len(f.restores))
+				}
+			} else if len(f.restores) != 1 || f.restores[0] != c.want {
+				t.Errorf("undo restored %d records, want the one of the rule", len(f.restores))
+			}
+			if c.note != "" && countNotes(res.Notes, c.note) != 1 {
+				t.Errorf("undo gave the note %d times, want 1", countNotes(res.Notes, c.note))
+			}
+		})
 	}
 }
 
@@ -596,6 +709,86 @@ func TestRestoreRefusesAReplacedFile(t *testing.T) {
 				t.Error("the rights of the other file changed")
 			}
 		})
+	}
+}
+
+// TestUndoAfterASecondApplyKeepsOwnerOnly checks the copy of a second apply. The
+// user edits the file and keeps the gateway key, so the copy holds the key of
+// the first apply. Undo puts that copy back, so the file stays owner only with
+// the note, whatever the first record says.
+func TestUndoAfterASecondApplyKeepsOwnerOnly(t *testing.T) {
+	ctx := context.Background()
+	e, f := rightsEnv(t)
+	e.install(t)
+	writeFile(t, e.settingsPath(), sampleSettings)
+	e.previewAndApply(t)
+	writeFile(t, e.settingsPath(), sampleApplied+"\n")
+	f.state[e.settingsPath()] = fakeOwner
+	e.previewAndApply(t)
+	restores := len(f.restores)
+	res, err := e.svc.Undo(ctx, "claude-code")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.restores) != restores {
+		t.Errorf("undo restored the rights %d times, want none for a copy with a key", len(f.restores)-restores)
+	}
+	if n := countNotes(res.Notes, rightsClosed); n != 1 {
+		t.Errorf("rights-closed notes = %d, want 1", n)
+	}
+	if got := readFile(t, e.settingsPath()); got != sampleApplied+"\n" {
+		t.Error("undo did not put back the copy of the second apply")
+	}
+}
+
+// TestUndoAfterASecondApplyWithoutTheKey checks a second apply over a file in
+// which the user removed the key. The copy holds no key, so Undo gives what
+// undoRecord gives: the first record, with no note.
+func TestUndoAfterASecondApplyWithoutTheKey(t *testing.T) {
+	ctx := context.Background()
+	e, f := rightsEnv(t)
+	e.install(t)
+	writeFile(t, e.settingsPath(), sampleSettings)
+	e.previewAndApply(t)
+	writeFile(t, e.settingsPath(), sampleSettings+"\n")
+	f.state[e.settingsPath()] = fakeOwner
+	e.previewAndApply(t)
+	restores := len(f.restores)
+	res, err := e.svc.Undo(ctx, "claude-code")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.restores) != restores+1 || f.restores[len(f.restores)-1] != fakePrefix+"open" {
+		t.Errorf("undo restored %d records, want the first record", len(f.restores)-restores)
+	}
+	if n := countNotes(res.Notes, rightsClosed); n != 0 {
+		t.Errorf("rights-closed notes = %d, want none", n)
+	}
+}
+
+// TestHoldsKeyReadsTheKeyField checks the content check that Undo uses. A file
+// with the key field holds a key. A file without it holds none, and a file
+// that cannot be read is taken to hold one.
+func TestHoldsKeyReadsTheKeyField(t *testing.T) {
+	tool := toolByID(t, "claude-code")
+	tests := []struct {
+		name    string
+		content string
+		want    bool
+	}{
+		{"the key field", sampleApplied, true},
+		{"no key field", sampleSettings, false},
+		{"unreadable", "{not json", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := holdsKey(tool, []byte(tt.content)); got != tt.want {
+				t.Errorf("holdsKey = %v, want %v", got, tt.want)
+			}
+		})
+	}
+	if holdsKey(toolByID(t, "pi"), []byte(sampleApplied)) {
+		t.Error("a tool without a key in its file holds a key")
 	}
 }
 

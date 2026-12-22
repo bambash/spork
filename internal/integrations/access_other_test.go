@@ -117,7 +117,9 @@ func TestRestoreRefusesAnUnknownRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	rights := systemRights()
-	for i, record := range []string{"", "sddl:x", "mode:9", "mode:7777", "mode:0640 gid:x"} {
+	// owner-only is the record that Undo writes for a file that stays owner
+	// only. An older build reads it as an unknown record, so it refuses it.
+	for i, record := range []string{"", "sddl:x", "mode:9", "mode:7777", "mode:0640 gid:x", ownerOnlyRecord} {
 		if err := rights.restore(path, record, []byte(content)); err == nil {
 			t.Errorf("record %d was accepted", i)
 		}
@@ -205,6 +207,77 @@ func TestGroupOfASettingsFile(t *testing.T) {
 	}
 	if got := modeOf(t, path); got != 0o640 {
 		t.Errorf("mode after undo = %o, want 640", got)
+	}
+}
+
+// TestRightsAfterTwoApplies checks the mode that Undo gives back, with real
+// modes. The first record is 0644. When the user then sets 0640 and keeps the
+// group, Undo gives 0640: the rights that both have. When the user changed
+// nothing, the file is owner only as Spork left it, and Undo gives 0644.
+func TestRightsAfterTwoApplies(t *testing.T) {
+	ctx := context.Background()
+	skipWithoutAccessLists(t)
+	setup := func(t *testing.T) *testEnv {
+		e := newTestEnv(t)
+		e.install(t)
+		writeFile(t, e.settingsPath(), sampleSettings)
+		if err := os.Chmod(e.settingsPath(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		e.previewAndApply(t)
+		return e
+	}
+	t.Run("the user set 0640 with the same group", func(t *testing.T) {
+		e := setup(t)
+		if err := os.Chmod(e.settingsPath(), 0o640); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.svc.Undo(ctx, "claude-code"); err != nil {
+			t.Fatal(err)
+		}
+		if got := modeOf(t, e.settingsPath()); got != 0o640 {
+			t.Errorf("mode after undo = %o, want 640", got)
+		}
+	})
+	t.Run("the user changed nothing", func(t *testing.T) {
+		e := setup(t)
+		if _, err := e.svc.Undo(ctx, "claude-code"); err != nil {
+			t.Fatal(err)
+		}
+		if got := modeOf(t, e.settingsPath()); got != 0o644 {
+			t.Errorf("mode after undo = %o, want 644", got)
+		}
+	})
+}
+
+// TestKeyCopyKeepsOwnerOnly checks with real modes the copy of a second apply
+// that holds the key of the first. The first record is 0644. The user keeps
+// the key, sets 0644 again and applies a second time. Undo puts the copy back
+// and leaves the file 0600, the mode that Apply keeps while the key is in it.
+func TestKeyCopyKeepsOwnerOnly(t *testing.T) {
+	ctx := context.Background()
+	skipWithoutAccessLists(t)
+	e := newTestEnv(t)
+	e.install(t)
+	writeFile(t, e.settingsPath(), sampleSettings)
+	if err := os.Chmod(e.settingsPath(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e.previewAndApply(t)
+	writeFile(t, e.settingsPath(), sampleApplied+"\n")
+	if err := os.Chmod(e.settingsPath(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e.previewAndApply(t)
+	res, err := e.svc.Undo(ctx, "claude-code")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := modeOf(t, e.settingsPath()); got != 0o600 {
+		t.Errorf("mode after undo = %o, want 600", got)
+	}
+	if n := countNotes(res.Notes, rightsClosed); n != 1 {
+		t.Errorf("rights-closed notes = %d, want 1", n)
 	}
 }
 

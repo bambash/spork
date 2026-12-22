@@ -40,8 +40,10 @@ type journalEntry struct {
 	Created bool `json:"created"`
 	// CreatedDirs are the folders that the apply made, outermost first.
 	CreatedDirs []string `json:"created_dirs"`
-	// Access is the record of the access rights that the file had before
-	// Spork wrote a key into it, or "" when there is nothing to put back.
+	// Access is the record of the access rights that Undo may give back: the
+	// rights that the file had before the setup and still has, or the
+	// ownerOnlyRecord. "" means that there is nothing to put back. Undo gives
+	// owner only rights whatever this holds when the copy holds a key.
 	Access string `json:"access,omitempty"`
 	// Written is the SHA-256 of what the apply wrote, in hex.
 	Written string `json:"written_sha256"`
