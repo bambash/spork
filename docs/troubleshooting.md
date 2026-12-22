@@ -291,6 +291,9 @@ machine is busy, most often with the load of a model, which can make Windows pag
   a folder that does not exist yet, and Spork creates it private to your account.
 - **`[state_unreadable]`**: Spork cannot read `state\fleet.json` in the home folder, which names
   the loaded model. Another program holds the file, or your account cannot read it.
+  - The code also appears when `state\fleet.json` is damaged and Spork cannot move it aside.
+    Spork cannot take over a model from a damaged file. After the next start moves the file aside,
+    restart the computer to free the model's memory.
   - Wait a minute, then run `spork start` again. A loaded model keeps running, and Spork takes
     it over.
   - If the error comes back, close the program that holds the file, such as a backup or
