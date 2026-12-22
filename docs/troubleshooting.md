@@ -171,6 +171,24 @@ so it did not stop it. The process can still hold GPU memory.
 The message goes away when the process ends. You can load another model before that, when
 enough memory is free.
 
+## A loaded model stays in the state starting
+
+**Symptom.** After Spork starts again, a model that was loaded stays in the state **Starting**.
+The text under it says that Spork cannot read the key file of the engine.
+
+**Cause.** Another program holds the file, or your account cannot read it. The engine keeps
+running, and Spork sends it no requests.
+
+1. Wait a minute. Spork reads the file again every 2 seconds, and the model is then ready
+   without a new load.
+2. If the state stays, close the program that holds the file, such as a backup or antivirus
+   program.
+3. Check that your account can read `fleet.key` in the folder of the instance, under
+   `run\instances` in the home folder.
+
+To stop waiting, unload the model and load it again. Do not delete the file: Spork then stops
+the engine.
+
 ## A model is missing from the list
 
 Spork leaves out a GGUF model that it cannot serve. The daemon log, `logs\daemon.log` in the home

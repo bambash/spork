@@ -224,6 +224,8 @@ use. While either file is not read, a change of it answers 503 `state_unreadable
 engine copy stays in memory until the records can be read. A damaged file is moved aside as
 `<stem>.unreadable-<UTC time><ext>`. Other stores do not follow this rule yet.
 
+The key file of a ready engine follows the same rule. While it exists and cannot be read, the engine keeps running, its instance has the state `starting`, and the fleet tries the file again every 2 seconds. The key check of a gateway request reads the API key file once and does not wait.
+
 A state file of the fleet that was read and is damaged is moved aside
 as `state\fleet.unreadable-<UTC time>.json`, and the instance folders stay until a start
 reads a good state file. See decision D110.
@@ -896,7 +898,7 @@ classified reason and the log tail.
   process needs a known and equal boot ID, and Spork signals no process on its ID and start
   time alone. The fleet waits for the end of a left process and then removes the warning. A
   left process does not keep the place. A take-over on Linux without a boot ID saves the one
-  of now. A proven engine that fails a later check is stopped. Idle unload counts from
+  of now. A key file that exists and cannot be read is not a failed check. The instance waits in the state `starting`, holds the place, and gets no request. When the file reads, every check runs again from the first one. A proven engine that fails a later check is stopped, and a missing key file is such a failure. Idle unload counts from
   the take-over at the earliest.
 - **Engine groups** (D81): every engine starts in a group of its own, a job object on
   Windows and the process group of its first process on Linux. When the first process
