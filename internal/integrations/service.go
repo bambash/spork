@@ -713,22 +713,22 @@ func (s *Service) Undo(ctx context.Context, id string) (apitypes.IntegrationResu
 		if err != nil {
 			return apitypes.IntegrationResult{}, fmt.Errorf("read the copy %s: %w", entry.Backup, err)
 		}
-		// The rights that the file has now are read before the write. The
-		// rights come back after the content, and only those that both the
-		// first record and the rights now give.
+		// The record is chosen before the write. undoRecord reads the rights
+		// that the file has now, and the write makes the file owner only.
 		now, known := s.recordRights(id, path)
+		record := s.undoRecord(id, path, entry.Access, now, known)
+		if holdsKey(t, old) {
+			// The copy holds a key that Apply wrote. The file stays owner only
+			// whatever the record says, as Apply kept it while the key was in it.
+			record = ownerOnlyRecord
+		}
 		if err := store.WriteSecretFile(path, old); err != nil {
 			return apitypes.IntegrationResult{}, fmt.Errorf("put back %s: %w", path, err)
 		}
-		switch {
-		case holdsKey(t, old):
-			// The copy holds a key that Apply wrote. The file stays owner only
-			// whatever the record says, as Apply kept it while the key was in it.
-			lost = s.restoreRights(id, path, ownerOnlyRecord, old)
-		case entry.Access == "" && !known:
+		if entry.Access == "" && !known && record != ownerOnlyRecord {
 			lost = rightsLost
-		default:
-			lost = s.restoreRights(id, path, s.undoRecord(id, path, entry.Access, now, known), old)
+		} else {
+			lost = s.restoreRights(id, path, record, old)
 		}
 		_ = os.Remove(entry.Backup)
 	}
