@@ -23,3 +23,23 @@ export const modelsTabs: readonly ModelsTab[] = [
 export function modelsTabOf(routeId: string): ModelsTab | undefined {
   return modelsTabs.find((tab) => tab.id === routeId);
 }
+
+/**
+ * Returns the address of a tab with the query of now and the given changes: a
+ * value sets a name, and null removes it. Every other name stays, such as the
+ * theme.
+ */
+export function tabAddress(id: ModelsTabId, search: string, changes: Readonly<Record<string, string | null>>): string {
+  const path = modelsTabs.find((tab) => tab.id === id)?.path ?? "/models";
+  const query = new URLSearchParams(search);
+  for (const [name, value] of Object.entries(changes)) {
+    if (value === null) {
+      query.delete(name);
+    } else {
+      query.set(name, value);
+    }
+  }
+  // A slash needs no escaping in a query, and the address reads better without it.
+  const text = query.toString().replaceAll("%2F", "/");
+  return text === "" ? path : `${path}?${text}`;
+}

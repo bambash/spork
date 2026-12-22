@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import type { UseQueryResult } from "@tanstack/react-query";
+import { useLocation, useSearch } from "wouter";
 
 import { useMeta } from "../../api/provider";
 import { EngineStateWorking, type HubSearchResponse } from "../../api/types.gen";
@@ -21,6 +22,7 @@ import { useEngines } from "../engines/engineData";
 import { isNotAvailable } from "../serve/fleet";
 import { messageOf } from "../serve/Serve";
 import { useModelFolders } from "../models/library";
+import { tabAddress } from "../models/tabs";
 import {
   EMPTY_SEARCH,
   FORMAT_FILTERS,
@@ -36,6 +38,7 @@ import {
 import { CatalogView } from "./Catalog";
 import { DOWNLOADS_FEATURE, useHubDownloads } from "./downloadData";
 import { Downloads } from "./Downloads";
+import { FROM_RESULTS, REPO_PARAMETER, isFromResults, repoOf } from "./repoAddress";
 import { RepoView } from "./RepoView";
 import styles from "./Discover.module.css";
 
@@ -44,22 +47,26 @@ import styles from "./Discover.module.css";
  * the models that Spork knows to run, a search of the Hugging Face Hub, the
  * detail of a repo with its choices and its model card, and the download
  * list otherwise. It says at once when a download cannot start: no main
- * models folder, or no engine to run the model. It asks the Hub nothing until
- * the user presses Search. Without the Hub client the catalog stays, and a
- * notice takes the place of the search.
+ * models folder, or no engine to run the model. The page asks the Hub when the
+ * person presses Search, opens a repo, or opens an address that names one.
+ * Without the Hub client the catalog stays, and a notice takes the place of
+ * the search.
  */
 export function Discover() {
   const t = useT();
   const meta = useMeta();
   const folders = useModelFolders();
   const engines = useEngines();
+  const [, navigate] = useLocation();
+  // The repo of the address: a reload or a bookmark opens the same repo.
+  const search = useSearch();
+  const repo = repoOf(search);
   const downloadsEnabled = meta.data?.features.includes(DOWNLOADS_FEATURE) ?? false;
   const downloadList = useHubDownloads(downloadsEnabled);
   const [draft, setDraft] = useState<SearchInput>(EMPTY_SEARCH);
   const [submitted, setSubmitted] = useState<SearchInput | null>(null);
-  const [repo, setRepo] = useState<string | null>(null);
   const [optionsOpen, setOptionsOpen] = useState(false);
-  const search = useHubSearch(submitted);
+  const results = useHubSearch(submitted);
 
   // A download needs the main folder. The folder is unknown while it is read,
   // so the page says nothing then, and a read that fails says nothing either.
@@ -86,21 +93,44 @@ export function Discover() {
     }
   }
 
-  if (repo !== null) {
+  // A repo that the results open is one step in the history: Back to the results goes back over it.
+  const openRepo = (id: string): void => {
+    navigate(tabAddress("discover", search, { [REPO_PARAMETER]: id }), { state: FROM_RESULTS });
+  };
+  // A bookmark has no results before it: the address then loses the repo, and the page keeps no step.
+  const backToResults = (): void => {
+    if (isFromResults(window.history.state)) {
+      window.history.back();
+      return;
+    }
+    navigate(tabAddress("discover", search, { [REPO_PARAMETER]: null }), { replace: true });
+  };
+
+  const hubMissing =
+    (meta.data !== undefined && !meta.data.features.includes(HUB_FEATURE)) ||
+    (results.isError && isNotAvailable(results.error));
+
+  // The repo waits for the meta: without the Hub client it has no view, and the daemon gets no read for it.
+  if (repo !== null && meta.isPending) {
+    return (
+      <p className={styles.status}>
+        <Spinner size={16} /> {t("discover.repo.reading")}
+      </p>
+    );
+  }
+  // A repo without the Hub client has no view: the notice of the search stands in its place.
+  if (repo !== null && !hubMissing) {
     return (
       <RepoView
+        key={repo}
         repo={repo}
         noMainFolder={noMainFolder}
         folderPending={folderPending}
-        onBack={() => setRepo(null)}
+        onBack={backToResults}
         after={<Downloads />}
       />
     );
   }
-
-  const hubMissing =
-    (meta.data !== undefined && !meta.data.features.includes(HUB_FEATURE)) ||
-    (search.isError && isNotAvailable(search.error));
 
   const onSubmit = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
@@ -183,7 +213,7 @@ export function Discover() {
             <p className={styles.hint}>{t("discover.search.privacy")}</p>
           </Section>
           <Section title={t("discover.results.title")}>
-            <Results submitted={submitted !== null} search={search} onOpen={setRepo} />
+            <Results submitted={submitted !== null} search={results} onOpen={openRepo} />
           </Section>
         </>
       )}

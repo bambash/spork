@@ -1,11 +1,13 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 
+import type { Engine } from "../../api/types.gen";
 import { App } from "../../App";
 import { signedInApi, type TestApi } from "../../test/api";
+import { FakeDaemon, fakeEngine, fakeMeta } from "../../test/fakeDaemon";
 
 // Each test starts signed in, with a fake daemon behind the session.
 let current: TestApi;
@@ -13,6 +15,20 @@ let current: TestApi;
 beforeEach(async () => {
   current = await signedInApi();
 });
+
+/** Signs in again to a daemon that has the Hub client, for a test of the Discover tab. */
+async function withHub(): Promise<void> {
+  current.api.stop();
+  const daemon = new FakeDaemon();
+  daemon.meta = { ...fakeMeta, features: [...fakeMeta.features, "hub"] };
+  current = await signedInApi(daemon);
+}
+
+/** An engine that Spork does not run on this machine, with invented values. */
+const llama: Engine = {
+  id: "llamacpp", name: "llama.cpp", formats: ["gguf"], state: "failed", folder: "/engines/llama",
+  program: "/engines/llama/llama-server", version: "", problem: "", installations: [],
+};
 
 afterEach(() => {
   current.api.stop();
@@ -209,6 +225,54 @@ describe("the Models page", () => {
     expect(screen.getByRole("tabpanel", { name: "On this machine" })).toBeInTheDocument();
     expect(panelOf("Discover")).toBeEmptyDOMElement();
     expect(panelOf("Engines")).toBeEmptyDOMElement();
+  });
+
+  test("opening a repo adds a history entry, and Back shows the results without a new search", async () => {
+    await withHub();
+    const user = userEvent.setup();
+    renderBrowserAt("/models/discover");
+    await user.click(await screen.findByRole("button", { name: "Search" }));
+    await user.click(await screen.findByRole("button", { name: "mapleworks/heron-7b-gguf" }));
+    await screen.findByRole("button", { name: "Back to the results" });
+    expect(window.location.search).toBe("?repo=mapleworks/heron-7b-gguf");
+
+    // The browser Back leads to the results, with no new search.
+    window.history.back();
+    await waitFor(() => expect(window.location.search).toBe(""));
+    expect(await screen.findByRole("table", { name: "Repos on the Hugging Face Hub" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "mapleworks/heron-7b-gguf" }));
+    await user.click(await screen.findByRole("button", { name: "Back to the results" }));
+    await waitFor(() => expect(window.location.search).toBe(""));
+    expect(await screen.findByRole("table", { name: "Repos on the Hugging Face Hub" })).toBeInTheDocument();
+    expect(current.daemon.hubRequests.filter((request) => request.path === "/api/v1/hub/search")).toHaveLength(1);
+  });
+
+  test("/discover?repo=… opens the repo through the old address", async () => {
+    await withHub();
+    renderBrowserAt("/discover?repo=mapleworks/heron-7b-gguf");
+
+    expect(await screen.findByRole("button", { name: "Back to the results" })).toBeInTheDocument();
+    expect(window.location.pathname + window.location.search).toBe("/models/discover?repo=mapleworks/heron-7b-gguf");
+    expect(tabNamed("Discover")).toHaveAttribute("aria-selected", "true");
+  });
+
+  test("an engine address opened from the first tab keeps the focus on the engine", async () => {
+    current.daemon.engines = [fakeEngine, llama];
+    renderBrowserAt("/models/engines");
+    await screen.findByRole("button", { name: /^llama\.cpp/ });
+
+    act(() => {
+      window.history.pushState(null, "", "/models");
+    });
+    await waitFor(() => expect(tabNamed("On this machine")).toHaveAttribute("aria-selected", "true"));
+    act(() => {
+      window.history.pushState(null, "", "/models/engines?engine=llamacpp");
+    });
+
+    await waitFor(() => expect(tabNamed("Engines")).toHaveAttribute("aria-selected", "true"));
+    await waitFor(() => expect(document.getElementById("engine-llamacpp-button")).toHaveFocus());
+    expect(document.getElementById("engine-llamacpp-button")).toHaveAttribute("aria-expanded", "true");
   });
 
   test("an address below the Models page that no tab has says that no page has this address", () => {

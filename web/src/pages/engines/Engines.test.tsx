@@ -30,12 +30,16 @@ afterEach(() => {
   current = null;
 });
 
-/** Renders the page. By default every closed part is opened, so a test reads the content; pass false to see the default view. */
-async function renderEngines(daemon = new FakeDaemon(), opened = true) {
+/**
+ * Renders the page at the given address. By default every closed part is
+ * opened, so a test reads the content; pass false to see the default view.
+ * It returns the history of the address and the way to move the address.
+ */
+async function renderEngines(daemon = new FakeDaemon(), opened = true, path = "/engines") {
   current = await signedInApi(daemon);
-  const { hook } = memoryLocation({ path: "/engines" });
+  const location = memoryLocation({ path, record: true });
   const result = render(
-    <Router hook={hook}>
+    <Router hook={location.hook}>
       <PrefsProvider>
         <ApiProvider api={current.api}>
           <Engines />
@@ -47,7 +51,7 @@ async function renderEngines(daemon = new FakeDaemon(), opened = true) {
     await waitFor(() => expect(screen.queryByText("Looking for the engine copies")).not.toBeInTheDocument());
     await openParts();
   }
-  return result;
+  return { ...result, history: location.history ?? [], navigate: location.navigate };
 }
 
 /** One engine in each state. Invented values. */
@@ -83,6 +87,25 @@ const vllmAdvanced: EngineReleases = {
   install: { advanced: true, needs_confirm: true, download_bytes: 0, disk_bytes: 0, minutes: 0, hosts: [], unpinned_packages: false },
   releases: [],
 };
+
+/** A release of llama.cpp with invented values. */
+function llamaRelease(version: string, installed = false): EngineRelease {
+  return {
+    version, tag: `v${version}`, published_at: null, prerelease: false, notes: "", notes_cut: false, signed: false,
+    archive_bytes: 1_048_576, checksum: "", installed, newer: false, verified: true, installable: true, blocked: "",
+  };
+}
+
+/** The releases of llama.cpp: the newest is 0.12.0. Invented values. */
+function llamaReleases(releases: EngineRelease[]): EngineReleases {
+  return {
+    channel: "", engine: "llamacpp", platform: "windows-arm64", checked_at: null, check_error: "",
+    default_version: "", repository: "example/llama.cpp", trust: "verified", default_comparable: false,
+    latest: "0.12.0", can_install: true,
+    install: { advanced: false, needs_confirm: false, download_bytes: 0, disk_bytes: 0, minutes: 0, hosts: [], unpinned_packages: false },
+    releases,
+  };
+}
 
 function machineDaemon(): FakeDaemon {
   const daemon = new FakeDaemon();
@@ -128,6 +151,66 @@ describe("Engines", () => {
     expect(within(vllmCard).queryByText("Folder")).not.toBeInTheDocument();
 
     expect(screen.queryByRole("button", { name: /install/i })).not.toBeInTheDocument();
+  });
+
+  test("an address with an engine opens its row and gives it the focus", async () => {
+    await renderEngines(machineDaemon(), false, "/models/engines?engine=llamacpp");
+    const row = await screen.findByRole("button", { name: /^llama\.cpp/ });
+    await waitFor(() => expect(row).toHaveAttribute("aria-expanded", "true"));
+    await waitFor(() => expect(row).toHaveFocus());
+    expect(screen.getByRole("button", { name: /^vLLM/ })).toHaveAttribute("aria-expanded", "false");
+  });
+
+  test("an address of an engine that is not installed opens its row as Not found", async () => {
+    await renderEngines(machineDaemon(), false, "/models/engines?engine=vllm");
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /^vLLM Not found/ })).toHaveAttribute("aria-expanded", "true"),
+    );
+    expect(screen.getByRole("button", { name: /^llama\.cpp/ })).toHaveAttribute("aria-expanded", "false");
+  });
+
+  test("an address of an unknown engine shows one plain line, and does not repeat the name", async () => {
+    await renderEngines(machineDaemon(), false, "/models/engines?engine=no-such-engine");
+    expect(await screen.findByText("This address names an engine that Spork does not have.")).toBeInTheDocument();
+    expect(screen.queryByText(/no-such-engine/)).not.toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Basalt" })).toBeInTheDocument();
+  });
+
+  test("an address of an older version names the newest release", async () => {
+    const daemon = machineDaemon();
+    daemon.meta = { ...fakeMeta, features: [...fakeMeta.features, "engine_install"] };
+    daemon.engineReleases.llamacpp = llamaReleases([llamaRelease("0.12.0"), llamaRelease("0.10.0")]);
+    await renderEngines(daemon, false, "/models/engines?engine=llamacpp&version=0.10.0");
+    expect(
+      await screen.findByText("This address names another version of llama.cpp. The newest release that Spork knows is 0.12.0."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^llama\.cpp/ })).toHaveAttribute("aria-expanded", "true");
+  });
+
+  test("an address of the newest release, or of an installed one, names no other version", async () => {
+    const daemon = machineDaemon();
+    daemon.meta = { ...fakeMeta, features: [...fakeMeta.features, "engine_install"] };
+    daemon.engineReleases.llamacpp = llamaReleases([llamaRelease("0.12.0"), llamaRelease("0.10.0", true)]);
+    await renderEngines(daemon, false, "/models/engines?engine=llamacpp&version=0.12.0");
+    await waitFor(() => expect(screen.getByRole("button", { name: /^llama\.cpp/ })).toHaveAttribute("aria-expanded", "true"));
+    await waitFor(() => expect(screen.queryByText(/This address names another version/)).not.toBeInTheDocument());
+  });
+
+  test("closing the row removes the engine from the address, keeps the theme, and adds no history entry", async () => {
+    const { history, navigate } = await renderEngines(machineDaemon(), false, "/models/engines?engine=llamacpp&theme=linen");
+    const user = userEvent.setup();
+    const row = await screen.findByRole("button", { name: /^llama\.cpp/ });
+    await waitFor(() => expect(row).toHaveAttribute("aria-expanded", "true"));
+
+    await user.click(row);
+    await waitFor(() => expect(history).toEqual(["/models/engines?theme=linen"]));
+    expect(row).toHaveAttribute("aria-expanded", "false");
+
+    // The same address opens the row again.
+    act(() => {
+      navigate("/models/engines?engine=llamacpp&theme=linen");
+    });
+    await waitFor(() => expect(row).toHaveAttribute("aria-expanded", "true"));
   });
 
   test("counts the models that each engine would serve, with a link to Models", async () => {

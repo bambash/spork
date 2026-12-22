@@ -1,5 +1,6 @@
 import type { UseQueryResult } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useLocation, useSearch } from "wouter";
 
 import { useMeta } from "../../api/provider";
 import {
@@ -22,7 +23,9 @@ import { Section } from "../../ui/Section";
 import { Spinner } from "../../ui/Spinner";
 import { isNotAvailable, useModels } from "../serve/fleet";
 import { messageOf } from "../serve/Serve";
+import { tabAddress } from "../models/tabs";
 import { CopyList } from "./CopyList";
+import { engineAddressOf, namesOtherVersion } from "./engineAddress";
 import {
   ENGINE_COPIES_FEATURE,
   modelCount,
@@ -136,6 +139,7 @@ function EngineBody({
   copyActions,
   installs,
   primary,
+  askedVersion,
   onUseCopy,
 }: {
   readonly engine: Engine;
@@ -145,11 +149,17 @@ function EngineBody({
   readonly installs: boolean;
   /** The recommended engine holds the one primary button of the page. */
   readonly primary: boolean;
+  /** The version that the address names for this engine, or "". */
+  readonly askedVersion: string;
   readonly onUseCopy: () => void;
 }) {
   const t = useT();
   const { repo, offered, flow } = view;
   const problems = detailProblems(engine, repo, flow);
+  // The releases are read only for an address that names a version, so a plain address reads nothing new.
+  const releases = useEngineReleases(engine.id, installs && askedVersion !== "");
+  const newest = releases.data === undefined ? null : newestRelease(releases.data);
+  const otherVersion = newest !== null && namesOtherVersion(askedVersion, engine, releases.data?.releases ?? [], newest);
   // The details start open when a problem is there at mount, and open once when a problem arrives.
   const [details, setDetails] = useState(() => problems > 0);
   const acceptRef = useRef<HTMLButtonElement>(null);
@@ -211,6 +221,9 @@ function EngineBody({
           </Link>
         </>
       )}
+      {otherVersion && newest !== null ? (
+        <p className={styles.quiet}>{t("engines.address.otherVersion", { engine: engine.name, version: newest.version })}</p>
+      ) : null}
       {installs ? (
         <ReleaseAction flow={flow} primary={primary} onAccept={openAccept} />
       ) : null}
@@ -252,12 +265,14 @@ function RecommendedCard({
   models,
   copyActions,
   installs,
+  askedVersion,
   onUseCopy,
 }: {
   readonly engine: Engine;
   readonly models: number | null;
   readonly copyActions: boolean;
   readonly installs: boolean;
+  readonly askedVersion: string;
   readonly onUseCopy: () => void;
 }) {
   const t = useT();
@@ -273,6 +288,7 @@ function RecommendedCard({
         copyActions={copyActions}
         installs={installs}
         primary
+        askedVersion={askedVersion}
         onUseCopy={onUseCopy}
       />
     </Card>
@@ -289,24 +305,42 @@ function EngineRow({
   models,
   copyActions,
   installs,
+  asked,
+  askedVersion,
+  onCloseAsked,
   onUseCopy,
 }: {
   readonly engine: Engine;
   readonly models: number | null;
   readonly copyActions: boolean;
   readonly installs: boolean;
+  /** The address names this engine: its row opens. */
+  readonly asked: boolean;
+  /** The version that the address names for this engine, or "". */
+  readonly askedVersion: string;
+  /** Closing the row of the address takes the engine out of the address. */
+  readonly onCloseAsked: () => void;
   readonly onUseCopy: () => void;
 }) {
   const t = useT();
   const state = stateLabel(engine.state);
   // The check, the install and the details read their releases only once a person has opened the row.
-  const [visited, setVisited] = useState(false);
+  const [visited, setVisited] = useState(asked);
   // A closed row reads the repository and the releases from the daemon's cache, which asks no publisher. The note and the count need them.
   const readAtMount = useEngineRepository(engine.id, installs);
   const releasesAtMount = useEngineReleases(engine.id, installs && offersReleases(readAtMount.data));
   const [open, setOpen] = useState(
-    () => rowProblems(engine, readAtMount, undefined) + (releasesAtMount.isError ? 1 : 0) > 0,
+    () => asked || rowProblems(engine, readAtMount, undefined) + (releasesAtMount.isError ? 1 : 0) > 0,
   );
+  // The change of the address is seen during the render: an address that names the row opens it. A change to no name closes nothing.
+  const [askedSeen, setAskedSeen] = useState(asked);
+  if (asked !== askedSeen) {
+    setAskedSeen(asked);
+    if (asked) {
+      setVisited(true);
+      setOpen(true);
+    }
+  }
   const view = useEngineView(engine, installs, visited);
   const problems = rowProblems(engine, view.repo, view.flow);
   const newest = releasesAtMount.data === undefined ? null : newestRelease(releasesAtMount.data);
@@ -314,6 +348,8 @@ function EngineRow({
   const onOpenChange = (next: boolean): void => {
     if (next) {
       setVisited(true);
+    } else if (asked) {
+      onCloseAsked();
     }
     setOpen(next);
   };
@@ -323,6 +359,7 @@ function EngineRow({
       <RepoFailure repo={view.repo} />
       <RunningInstall engine={engine} enabled={installs && !open} />
       <Disclosure
+        id={`engine-${engine.id}`}
         label={engine.name}
         status={t(state.key)}
         problems={problems}
@@ -338,6 +375,7 @@ function EngineRow({
           copyActions={copyActions}
           installs={installs}
           primary={false}
+          askedVersion={askedVersion}
           onUseCopy={onUseCopy}
         />
       </Disclosure>
@@ -393,9 +431,29 @@ function scrollToFolders(): void {
 }
 
 /**
+ * Moves the view to an engine that an address names, and gives it the focus.
+ * A row scrolls to its top; the recommended card scrolls only into view, so
+ * the title and the tabs stay in sight. The motion stops when the person asks
+ * for less motion. jsdom has no scrollIntoView.
+ */
+function goToEngine(id: string): void {
+  const button = document.getElementById(`engine-${id}-button`);
+  const target = button ?? document.getElementById(`engine-${id}`);
+  if (target === null) {
+    return;
+  }
+  const reduce = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (typeof target.scrollIntoView === "function") {
+    target.scrollIntoView({ block: button === null ? "nearest" : "start", behavior: reduce ? "auto" : "smooth" });
+  }
+  target.focus({ preventScroll: true });
+}
+
+/**
  * The Engines tab: the recommended engine first, with its one primary
  * action, then the other engines as rows, then the engine folders, closed
- * until a person opens them.
+ * until a person opens them. An address that names an engine opens its row
+ * or card and moves the focus to it.
  */
 export function Engines() {
   const t = useT();
@@ -403,9 +461,17 @@ export function Engines() {
   const models = useModels();
   const meta = useMeta();
   const folders = useEngineFolders();
+  const [, navigate] = useLocation();
+  const search = useSearch();
+  const asked = engineAddressOf(search);
   const copyActions = meta.data?.features.includes(ENGINE_COPIES_FEATURE) ?? false;
   const installs = meta.data?.features.includes(ENGINE_INSTALL_FEATURE) ?? false;
   const list = models.data?.models;
+  // The engine of the address is one the list holds, or none. An unknown name shows one line and no row.
+  const loaded = engines.data !== undefined;
+  const askedEngine = asked === null ? undefined : engines.data?.engines.find((engine) => engine.id === asked.engine);
+  const askedId = askedEngine?.id ?? null;
+  const unknownAsked = loaded && asked !== null && askedId === null;
 
   // The folders open for a link to #folders, and for a link on a card of an engine that is not found.
   const hashOpens = (): boolean => window.location.hash === "#folders";
@@ -418,6 +484,27 @@ export function Engines() {
   if (foldersUnread && pendingFocus) {
     setPendingFocus(false);
   }
+
+  // Closing the row that the address names takes the engine out of the address. The history keeps its one entry.
+  const closeAsked = (): void => {
+    navigate(tabAddress("engines", search, { engine: null, version: null }), { replace: true });
+  };
+
+  // The app moves the focus to the title in an effect that runs after this one. The microtask runs after both.
+  useEffect(() => {
+    if (askedId === null || window.location.hash === "#folders") {
+      return;
+    }
+    let live = true;
+    queueMicrotask(() => {
+      if (live) {
+        goToEngine(askedId);
+      }
+    });
+    return () => {
+      live = false;
+    };
+  }, [askedId, loaded]);
 
   // The hash can change while the page is mounted: a link to #folders opens the folders again.
   useEffect(() => {
@@ -482,17 +569,22 @@ export function Engines() {
     const recommended = all.find((engine) => engine.id === DEMO_ENGINE) ?? all.find((engine) => engine.id === RECOMMENDED_ENGINE);
     const others = all.filter((engine) => engine !== recommended);
     const modelsOf = (engine: Engine): number | null => (list === undefined ? null : modelCount(list, engine.id));
+    const askedVersionOf = (engine: Engine): string => (asked !== null && asked.engine === engine.id ? asked.version : "");
     body = (
       <>
+        {unknownAsked ? <p className={styles.quiet}>{t("engines.address.unknown")}</p> : null}
         {recommended === undefined ? null : (
           <Section title={t("engines.section.recommended")}>
-            <RecommendedCard
-              engine={recommended}
-              models={modelsOf(recommended)}
-              copyActions={copyActions}
-              installs={installs}
-              onUseCopy={openFolders}
-            />
+            <div id={`engine-${recommended.id}`} tabIndex={-1}>
+              <RecommendedCard
+                engine={recommended}
+                models={modelsOf(recommended)}
+                copyActions={copyActions}
+                installs={installs}
+                askedVersion={askedVersionOf(recommended)}
+                onUseCopy={openFolders}
+              />
+            </div>
           </Section>
         )}
         {others.length === 0 ? null : (
@@ -505,6 +597,9 @@ export function Engines() {
                   models={modelsOf(engine)}
                   copyActions={copyActions}
                   installs={installs}
+                  asked={askedId === engine.id}
+                  askedVersion={askedVersionOf(engine)}
+                  onCloseAsked={closeAsked}
                   onUseCopy={openFolders}
                 />
               ))}

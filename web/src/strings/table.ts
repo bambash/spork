@@ -993,6 +993,8 @@ export const table = {
   "engines.release.openAccept": "Open Details and sources to accept the repository",
   "engines.models": "Models on this machine for this engine: {count}",
   "engines.openModelsTab": "Open the On this machine tab",
+  "engines.address.unknown": "This address names an engine that Spork does not have.",
+  "engines.address.otherVersion": "This address names another version of {engine}. The newest release that Spork knows is {version}.",
   "engines.folders.title": "Engine folders",
   "engines.folders.intro":
     "Spork looks for a copy of each engine in these folders. To probe a copy it runs the program with --version only. A change takes effect at once for this list and for the next load.",

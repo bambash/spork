@@ -1,8 +1,8 @@
 // The Hub as the Discover tab reads it: a search, the detail of a repo and
 // its model card, and the rules that prepare a card for the renderer.
 //
-// The page asks the daemon only when the user presses Search or opens a
-// repo. The daemon then asks the Hugging Face Hub.
+// The page asks the daemon only when the user presses Search, opens a repo, or
+// opens an address that names one. The daemon then asks the Hugging Face Hub.
 
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 

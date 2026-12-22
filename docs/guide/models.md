@@ -13,6 +13,18 @@ The **Models** page has three tabs:
 | **Discover** | The catalog, the Hugging Face search, and the downloads |
 | **Engines** | The engines, their versions, and their folders. See [Engines](engines.md) |
 
+You can bookmark each tab, a repo, and an engine:
+
+| Address | What it opens |
+|---|---|
+| `/models` | The **On this machine** tab |
+| `/models/discover` | The **Discover** tab |
+| `/models/discover?repo=<owner>/<name>` | One Hugging Face repo |
+| `/models/engines` | The **Engines** tab |
+| `/models/engines?engine=<engine>` | One engine: `basalt`, `llamacpp`, or `vllm` |
+
+When you open the address of a repo, Spork asks the Hugging Face Hub for that repo.
+
 The **Models** page lists every model in your model folders: Basalt packs, GGUF files, and safetensors
 checkpoints. Spork reads each folder and its subfolders, two levels deep. It scans only the folders
 that you name, never the whole disk.
