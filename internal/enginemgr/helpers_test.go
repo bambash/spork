@@ -258,8 +258,13 @@ type fakeRunner struct {
 	doctorExit int
 	// extraTail is printed before the doctor's own lines.
 	extraTail []string
-	holds     map[string]chan struct{}
-	started   chan string
+	// python is the path of the Python that "sync" makes, relative to the
+	// copy, with slashes. Only this path exists, as on a real system.
+	python string
+	// doctorStdout is the standard output of the doctor.
+	doctorStdout []byte
+	holds        map[string]chan struct{}
+	started      chan string
 }
 
 func (r *fakeRunner) Run(ctx context.Context, c Command) (RunResult, error) {
@@ -278,22 +283,18 @@ func (r *fakeRunner) Run(ctx context.Context, c Command) (RunResult, error) {
 	switch c.Args[0] {
 	case "sync":
 		if r.syncExit == 0 {
-			for _, path := range []string{
-				filepath.Join(c.Dir, ".venv", "Scripts", "python.exe"),
-				filepath.Join(c.Dir, ".venv", "bin", "python"),
-			} {
-				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-					return RunResult{}, err
-				}
-				if err := os.WriteFile(path, []byte("invented python"), 0o755); err != nil {
-					return RunResult{}, err
-				}
+			path := filepath.Join(c.Dir, filepath.FromSlash(r.python))
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				return RunResult{}, err
+			}
+			if err := os.WriteFile(path, []byte("invented python"), 0o755); err != nil {
+				return RunResult{}, err
 			}
 		}
 		return RunResult{ExitCode: r.syncExit, Tail: []string{"Resolved 12 packages", "Installed 12 packages"}}, nil
 	case "doctor":
 		tail := append(slices.Clone(r.extraTail), "driver: ok", "cuBLAS: an invented problem line")
-		return RunResult{ExitCode: r.doctorExit, Tail: tail}, nil
+		return RunResult{ExitCode: r.doctorExit, Tail: tail, Stdout: r.doctorStdout}, nil
 	}
 	return RunResult{}, fmt.Errorf("the test runner does not run %q", c.Args)
 }
@@ -372,7 +373,7 @@ func newFixture(t *testing.T) *fixture {
 			Executable: filepath.Join(fx.oldRoot, "bin", "basalt.exe"), Version: "1.0.0", Adopted: true, Health: engine.HealthOK}},
 		defaultID: "c-old", driver: "621.12", runsOn: make(map[string]bool),
 	}
-	fx.runner = &fakeRunner{holds: make(map[string]chan struct{}), started: fx.started}
+	fx.runner = &fakeRunner{python: ".venv/Scripts/python.exe", holds: make(map[string]chan struct{}), started: fx.started}
 	fx.publish(fx.manifest(), "basalt v"+testVersion, fx.signer)
 	fx.files[assetPath(testVersion, basalt.ArchiveName(testVersion, testPlatform))] = fx.archive
 	fx.files[uvPath] = fx.uvZip

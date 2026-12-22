@@ -1,0 +1,64 @@
+{
+  "schema": 1,
+  "ok": false,
+  "python": {
+    "version": "3.14.11",
+    "executable": "/opt/basalt/.venv/bin/python"
+  },
+  "driver": {
+    "name": "610.88",
+    "cuda": "13.3"
+  },
+  "gpus": [
+    {
+      "index": 0,
+      "name": "RTX 5080",
+      "arch": "12.0",
+      "vram_mib": 16303
+    }
+  ],
+  "cuda": {
+    "cublas": {
+      "found": false,
+      "path": null,
+      "version": null
+    }
+  },
+  "ram": {
+    "total_mib": 52204,
+    "available_mib": 17333
+  },
+  "disk": null,
+  "checks": [
+    {
+      "id": "driver",
+      "status": "ok",
+      "message": "the NVIDIA driver 610.88 (CUDA 13.3)"
+    },
+    {
+      "id": "gpu",
+      "status": "ok",
+      "message": "GPU 0 RTX 5080 (12.0)"
+    },
+    {
+      "id": "cublas",
+      "status": "fail",
+      "message": "cuBLAS 13 did not load (libcublasLt.so.13: cannot open shared object file: No such file or directory): install the CUDA 13 toolkit or its cuBLAS package from https://developer.nvidia.com/cuda-downloads and put its library folder on the loader path (ldconfig, or LD_LIBRARY_PATH)"
+    },
+    {
+      "id": "ram",
+      "status": "ok",
+      "message": "RAM: 50 GiB total, 16 GiB available"
+    },
+    {
+      "id": "python",
+      "status": "ok",
+      "message": "Python 3.14.11 (/opt/basalt/.venv/bin/python) with the packages uv.lock pins"
+    },
+    {
+      "id": "port",
+      "status": "ok",
+      "message": "port 8080 on 127.0.0.1 is free"
+    }
+  ]
+}

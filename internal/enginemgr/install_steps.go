@@ -482,7 +482,8 @@ func (w *work) unpackInto(ctx context.Context, path, dir string, budget *fetch.L
 	case strings.HasSuffix(path, ".zip"):
 		err = w.in.fetch.ExtractZip(ctx, path, dir, *budget)
 	default:
-		return fmt.Errorf("unsupported archive format %q", filepath.Base(path))
+		return fail(apitypes.InstallFailureUnpack,
+			"Spork cannot unpack %s. It unpacks a .zip or a .tar.gz archive.", filepath.Base(path))
 	}
 	if err != nil {
 		return err
@@ -808,11 +809,18 @@ func (w *work) doctor(ctx context.Context) (stepOutcome, error) {
 		return stepOutcome{}, fmt.Errorf("build the check of the copy: %w", err)
 	}
 	cmd.Timeout, cmd.LogFile, cmd.OnTail = timeout, w.logFile(apitypes.EngineInstallStepDoctor), w.tail
-	if _, ok := w.ch.(answerChannel); ok {
+	_, answers := w.ch.(answerChannel)
+	_, explains := w.ch.(doctorFailureChannel)
+	if answers || explains {
 		// The answer is read from standard output, which the log does not hold.
 		cmd.StdoutFile = filepath.Join(w.in.layout.LogsDir(), "installs", w.j.id+"-"+apitypes.EngineInstallStepDoctor+".out")
 	}
 	res, err := w.in.runner.Run(ctx, cmd)
+	if explains {
+		// The person who reads the failure needs the lines of the check, and
+		// the log holds only its standard error.
+		res.Tail = append(outputLines(res.Stdout), res.Tail...)
+	}
 	w.tail(res.Tail)
 	switch {
 	case ctx.Err() != nil:
@@ -823,8 +831,8 @@ func (w *work) doctor(ctx context.Context) (stepOutcome, error) {
 	case err != nil:
 		return stepOutcome{}, fail(apitypes.InstallFailureDoctorFailed, "The doctor of %s could not run: %v", w.ch.Engine(), err)
 	case res.ExitCode != 0:
-		if dc, ok := w.ch.(doctorFailureChannel); ok {
-			if err := dc.doctorFailure(res); err != nil {
+		if explains {
+			if err := w.ch.(doctorFailureChannel).doctorFailure(res); err != nil {
 				return stepOutcome{}, err
 			}
 		}
@@ -992,6 +1000,20 @@ func (w *work) tail(lines []string) {
 		return
 	}
 	w.in.change(w.j, func(s *apitypes.EngineInstall) { s.LogTail = w.in.scrub.boundTail(lines) }, false)
+}
+
+// outputLines returns the lines of the standard output of a check. Bytes that
+// are not UTF-8 become the replacement character.
+func outputLines(out []byte) []string {
+	text := strings.TrimSpace(strings.ToValidUTF8(string(out), "\uFFFD"))
+	if text == "" {
+		return nil
+	}
+	lines := strings.Split(text, "\n")
+	for i := range lines {
+		lines[i] = strings.TrimSuffix(lines[i], "\r")
+	}
+	return lines
 }
 
 // logFile returns the log of a program of a step.

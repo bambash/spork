@@ -142,6 +142,7 @@ func (c *Client) writeTarEntries(ctx context.Context, root *os.Root, reader *tar
 
 	entries := 0
 	var total uint64
+	buf := make([]byte, copyBuffer)
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -204,7 +205,7 @@ func (c *Client) writeTarEntries(ctx context.Context, root *os.Root, reader *tar
 			path: filepath.Join(parts...), dir: dir,
 		}
 		if dir {
-			if err := writeEntries(ctx, root, []entryPlan{plan}); err != nil {
+			if err := writeEntries(ctx, root, []entryPlan{plan}, buf); err != nil {
 				return err
 			}
 			continue
@@ -226,7 +227,7 @@ func (c *Client) writeTarEntries(ctx context.Context, root *os.Root, reader *tar
 		if _, err := c.checkSpace(filepath.Dir(destDir), plan.size); err != nil {
 			return err
 		}
-		if err := writeEntries(ctx, root, []entryPlan{plan}); err != nil {
+		if err := writeEntries(ctx, root, []entryPlan{plan}, buf); err != nil {
 			return err
 		}
 	}
