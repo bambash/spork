@@ -117,6 +117,11 @@ func reasoningLevels() []string {
 // once, and keeps the answer. It runs no program and probes no copy, so the
 // gateway can call it for every request of its model list.
 func (m *Manager) Advertised(ctx context.Context) ([]Advertised, error) {
+	// A file that was not read is tried again, so the owner's facts and the
+	// saved context come back by themselves. The list does not wait for it:
+	// known tries once, and the answer is memory either way.
+	_ = m.saved.known()
+	_ = m.facts.known()
 	entries, err := m.models.List(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list the models: %w", err)
@@ -137,6 +142,11 @@ func (m *Manager) Advertised(ctx context.Context) ([]Advertised, error) {
 func (m *Manager) Facts(ctx context.Context, modelID string) (ModelFacts, error) {
 	entry, err := m.resolveModel(ctx, modelID)
 	if err != nil {
+		return ModelFacts{}, err
+	}
+	// The facts are not shown while the file cannot be read: an empty list
+	// would look like a loss. A start does not read them.
+	if err := m.facts.known(); err != nil {
 		return ModelFacts{}, err
 	}
 	return m.factsOf(entry, m.instanceContexts()), nil

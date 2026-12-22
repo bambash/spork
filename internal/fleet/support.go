@@ -238,6 +238,11 @@ func (m *Manager) PrepareLoad(ctx context.Context, modelID string) error {
 	if found.model.Kind.IsDraft() {
 		return errModelIsDraft(modelID)
 	}
+	// The saved settings are checked before the gateway drains the model
+	// that runs: a load that cannot read its settings stops nothing.
+	if err := m.saved.known(); err != nil {
+		return err
+	}
 	if m.checkSupport(ctx, found) != nil {
 		return unsupportedLoadError(modelID, m.clock.Now())
 	}

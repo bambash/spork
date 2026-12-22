@@ -39,6 +39,10 @@ type ModelSettings struct {
 	// Proposal is what Spork proposes for the launch settings of the model
 	// on this machine, with the choice of the owner about it.
 	Proposal Proposal
+	// SavedUnread is the *store.NotReadError when the saved launch settings
+	// cannot be read. Saved and Effective then show what is in memory, and
+	// a start of any model is refused until the file can be read.
+	SavedUnread error
 }
 
 // Settings returns the launch settings of the engine of a model, with the
@@ -125,6 +129,7 @@ func (m *Manager) IgnoreProposal(ctx context.Context, modelID string, ignored bo
 // settingsOf returns the settings of a model that resolve found.
 func (m *Manager) settingsOf(ctx context.Context, found launchTarget) ModelSettings {
 	schema := found.adapter.Schema(found.capabilities)
+	unread := m.saved.known()
 	saved := m.saved.get(found.model.Ref.ID)
 	proposal := m.proposalOf(ctx, found, schema, saved)
 	contextDefault := 0
@@ -143,6 +148,7 @@ func (m *Manager) settingsOf(ctx context.Context, found launchTarget) ModelSetti
 		Saved:          saved,
 		Effective:      launchOptions(nil, saved, proposal.applied(), schema, found.model.Ref.ContextLength),
 		Proposal:       proposal,
+		SavedUnread:    unread,
 	}
 }
 

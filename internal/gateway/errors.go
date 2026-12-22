@@ -75,6 +75,7 @@ const (
 	codeModelLoading       = "model_loading"
 	codeModelBusy          = "model_busy"
 	codeLoadFailed         = "model_load_failed"
+	codeStateUnreadable    = "state_unreadable"
 	codeModelNotOnDemand   = "model_not_on_demand"
 	codeInvalidKey         = "invalid_api_key"
 	codeKeyScope           = "key_scope"
@@ -231,7 +232,7 @@ func writeStreamProblemWith(w http.ResponseWriter, r *http.Request, p problem, f
 // stop is over, so the client may send the request again.
 func retryable(code string) bool {
 	return code == codeModelLoading || code == codeModelBusy || code == codeLoadFailed || code == codeGatewayStopping ||
-		code == codeGatewayBusy
+		code == codeGatewayBusy || code == codeStateUnreadable
 }
 
 // gatewayBusy answers a request that the budget for request bodies cannot

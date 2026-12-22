@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/bambash/spork/internal/store"
 )
 
 // The defaults of DemandOptions.
@@ -267,6 +269,11 @@ var (
 		"Spork is loading the model in the model field. Send the request again in a moment, or ask for a stream to wait for the load."}
 	loadFailed = problem{http.StatusServiceUnavailable, codeLoadFailed,
 		"Spork could not load the model in the model field. The Spork workbench shows why."}
+	// unreadLoad is the answer of a load that a file which cannot be read
+	// refused. Nothing was stopped and nothing was loaded.
+	unreadLoad = problem{http.StatusServiceUnavailable, codeStateUnreadable,
+		"Spork cannot read a file that a load of the model in the model field needs. It stopped nothing and loaded nothing. " +
+			"Wait a minute and send the request again. The Spork workbench shows the log."}
 )
 
 // NewDemand builds a Demand.
@@ -359,6 +366,13 @@ func (d *Demand) refusal(ctx context.Context, modelID string) *LoadFailure {
 		return failed
 	}
 	return nil
+}
+
+// isNotRead reports whether err says that a file of the home folder exists and
+// was not read, so the fleet refused the load.
+func isNotRead(err error) bool {
+	var unread *store.NotReadError
+	return errors.As(err, &unread)
 }
 
 // draftRefusal is the answer to a request that names a draft. It is refused
@@ -827,6 +841,8 @@ func (g *Gateway) serveLoad(w http.ResponseWriter, r *http.Request, c *call, rou
 				case errors.Is(err, errStopping):
 					g.logCut(c, route)
 					endLoad(w, r, c, stream, gatewayStopping)
+				case isNotRead(err):
+					endLoad(w, r, c, stream, unreadLoad)
 				default:
 					endLoad(w, r, c, stream, loadFailed)
 				}
