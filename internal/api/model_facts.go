@@ -45,6 +45,7 @@ func (s *Server) handleModelFactsPut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	facts, err := service.SaveFacts(r.Context(), id, fleet.OwnerFacts{
+		Alias:           in.Alias,
 		MaxOutputTokens: in.MaxOutputTokens,
 		Vision:          in.Vision,
 		Reasoning:       in.Reasoning,
@@ -94,10 +95,12 @@ func factsResponse(in fleet.ModelFacts) apitypes.ModelFacts {
 		ReasoningSource:  in.ReasoningSource,
 		ReasoningLevels:  append([]string{}, in.ReasoningLevels...),
 		Owner: apitypes.ModelFactsRequest{
+			Alias:           in.Owner.Alias,
 			MaxOutputTokens: in.Owner.MaxOutputTokens,
 			Vision:          in.Owner.Vision,
 			Reasoning:       in.Owner.Reasoning,
 			ReasoningLevels: append([]string{}, in.Owner.ReasoningLevels...),
 		},
+		RequestName: in.RequestName,
 	}
 }

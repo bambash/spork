@@ -139,3 +139,28 @@ func TestModelFactsRoutesNeedASignIn(t *testing.T) {
 		t.Errorf("the service was called without a sign-in")
 	}
 }
+
+func TestModelFactsCarryTheShortName(t *testing.T) {
+	h, stub := newModelFactsHarness(t)
+	stub.factsOut.RequestName = "coder"
+	stub.factsOut.Owner.Alias = "coder"
+
+	rec := h.serve(request(http.MethodPut, factsPath, withBearer(h.token),
+		withJSON(`{"alias":"coder","max_output_tokens":null,"vision":null,"reasoning":null,"reasoning_levels":[]}`)))
+	wantStatus(t, rec, http.StatusOK)
+	if len(stub.factsSaves) != 1 || stub.factsSaves[0].facts.Alias != "coder" {
+		t.Fatalf("saves = %+v, want the alias coder", stub.factsSaves)
+	}
+	body := rec.Body.String()
+	for _, part := range []string{`"request_name":"coder"`, `"owner":{"alias":"coder"`} {
+		if !strings.Contains(body, part) {
+			t.Errorf("body = %s, want it to hold %s", body, part)
+		}
+	}
+
+	rec = h.serve(request(http.MethodGet, factsPath, withBearer(h.token)))
+	wantStatus(t, rec, http.StatusOK)
+	if got := decode[apitypes.ModelFacts](t, rec); got.RequestName != "coder" || got.Owner.Alias != "coder" {
+		t.Errorf("GET: request name %q, owner alias %q; want coder", got.RequestName, got.Owner.Alias)
+	}
+}

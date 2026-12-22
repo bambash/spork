@@ -13,6 +13,10 @@ type bodyFacts struct {
 	named bool
 	// stream says that the last top-level "stream" field is the literal true.
 	stream bool
+	// modelFrom and modelTo are the bytes of the body that hold the last
+	// top-level model text, its quotes included: from is the opening quote
+	// and to is after the closing one. They are set when named is true.
+	modelFrom, modelTo int64
 }
 
 const (
@@ -37,6 +41,9 @@ type scanner struct {
 	chunks [][]byte
 	chunk  []byte
 	at     int
+	// base is the number of bytes of the chunks before chunk, so base + at is
+	// the offset of the next byte in the body.
+	base int64
 
 	// key holds the raw text of the last top-level key. scratch holds the
 	// raw text of a nested key, which is never read.
@@ -55,10 +62,14 @@ func (s *scanner) load() bool {
 		if len(s.chunks) == 0 {
 			return false
 		}
+		s.base += int64(len(s.chunk))
 		s.chunk, s.chunks, s.at = s.chunks[0], s.chunks[1:], 0
 	}
 	return true
 }
+
+// offset returns the offset in the body of the next byte.
+func (s *scanner) offset() int64 { return s.base + int64(s.at) }
 
 // next returns the next byte of the body.
 func (s *scanner) next() (byte, bool) {
@@ -202,11 +213,15 @@ func (s *scanner) object(depth int, top *bodyFacts) error {
 func (s *scanner) model(c byte, depth int, top *bodyFacts) error {
 	switch c {
 	case '"':
+		// The opening quote is read already, so it is the byte before the
+		// next one.
+		from := s.offset() - 1
 		whole, err := s.text(&s.modelRaw, maxRawModel)
 		if err != nil {
 			return err
 		}
 		top.named = true
+		top.modelFrom, top.modelTo = from, s.offset()
 		s.modelWhole = whole
 		return nil
 	case '{', '[':

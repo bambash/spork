@@ -62,6 +62,7 @@ func (e *Error) Unwrap() error { return e.Err }
 const (
 	codeNoModelRunning     = "no_model_running"
 	codeModelNotFound      = "model_not_found"
+	codeModelAmbiguous     = "model_ambiguous"
 	codeUpstreamUnreach    = "upstream_unreachable"
 	codeBodyTooLarge       = "body_too_large"
 	codeRequestTimeout     = "request_timeout"

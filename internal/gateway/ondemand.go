@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/bambash/spork/internal/modelname"
 	"github.com/bambash/spork/internal/store"
 )
 
@@ -73,6 +74,10 @@ type Model struct {
 	ID string
 	// Name is the served name of the model. Two models can share it.
 	Name string
+	// Alias is the short name that the owner set for the model, or empty.
+	// It is one more name that a request can send, and it is the ID that the
+	// model list shows when it is unique.
+	Alias string
 	// Engine is the ID of the engine that serves the model.
 	Engine string
 	// Format is the format of the model files.
@@ -137,6 +142,12 @@ type Fleet interface {
 	// another error when the load cannot start or a pin refuses it, and nil
 	// when the fleet cannot tell. Swap checks again.
 	PrepareLoad(ctx context.Context, modelID string) error
+	// AliasOwners returns the IDs of every model whose facts hold the short name
+	// name. The facts of a removed model can be among them, so the gateway
+	// checks which are listed. It must be cheap: the gateway asks it for each
+	// request that names a model. The error is a *store.NotReadError while the
+	// aliases are unknown.
+	AliasOwners(name string) ([]string, error)
 }
 
 // DemandOptions is what NewDemand needs.
@@ -400,48 +411,6 @@ func isNotRead(err error) bool {
 var draftRefusal = problem{http.StatusNotFound, codeModelNotFound,
 	"The model in the model field is a draft model for speculative decoding. It runs only beside another model, so Spork does not load it alone. GET /v1/models lists the models."}
 
-// find returns the servable model that a name in the model field names.
-func (d *Demand) find(ctx context.Context, name string) (Model, bool) {
-	models, err := d.fleet.Models(ctx)
-	if err != nil {
-		d.log.Warn("the gateway could not list the models", "error", err.Error())
-		return Model{}, false
-	}
-	return pickModel(models, name)
-}
-
-// pickModel returns the model with the ID name, or else the one model with
-// the served name name. A served name that two models share names neither:
-// the client sends the model ID then. An ordinary model with the served name
-// always wins over a draft with it, and a draft is picked by its served name
-// only when no ordinary model has that name.
-func pickModel(models []Model, name string) (Model, bool) {
-	if name == "" {
-		return Model{}, false
-	}
-	var byName, drafts []Model
-	for _, m := range models {
-		if m.ID == name {
-			return m, true
-		}
-		if m.Name != name {
-			continue
-		}
-		if m.Draft {
-			drafts = append(drafts, m)
-		} else {
-			byName = append(byName, m)
-		}
-	}
-	if len(byName) == 1 {
-		return byName[0], true
-	}
-	if len(byName) == 0 && len(drafts) == 1 {
-		return drafts[0], true
-	}
-	return Model{}, false
-}
-
 // SetOnDemandEngines changes the engines whose models load on demand. A load
 // under way goes on. The next request and the next model list follow the new
 // list.
@@ -495,30 +464,6 @@ func joinNames(names []string) string {
 	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
 }
 
-// publicIDs returns the ID that the model list shows for each model, by
-// model ID: the served name when no other model has it, and the model ID
-// otherwise. Drafts do not count, so a draft never changes the ID of an
-// ordinary model, and a draft is shown by its model ID. The rule reads the
-// model list only, so the ID of a model does not change when it loads or
-// stops.
-func publicIDs(models []Model) map[string]string {
-	count := map[string]int{}
-	for _, m := range models {
-		if !m.Draft {
-			count[m.Name]++
-		}
-	}
-	out := make(map[string]string, len(models))
-	for _, m := range models {
-		if !m.Draft && m.Name != "" && count[m.Name] == 1 {
-			out[m.ID] = m.Name
-		} else {
-			out[m.ID] = m.ID
-		}
-	}
-	return out
-}
-
 // list returns the entries of GET /v1/models: each loaded model, and each
 // servable model that is not loaded and loads on demand (see onDemand). A
 // draft is listed only while an instance of it is loaded. A loaded model that
@@ -533,7 +478,12 @@ func (d *Demand) list(ctx context.Context, targets []Target, created int64) []ma
 	for _, t := range targets {
 		loaded[t.ModelID] = true
 	}
-	ids := publicIDs(models)
+	// The ID of a model is the name that a request sends for it (see
+	// modelname.Public). It does not change when the model loads or stops.
+	ids := map[string]string{}
+	for i, name := range modelname.Public(nameEntries(models)) {
+		ids[models[i].ID] = name
+	}
 	known := map[string]bool{}
 	data := []map[string]any{}
 	for _, m := range models {

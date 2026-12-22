@@ -23,6 +23,13 @@ func (d demandFleet) Loading(modelID string) string {
 	return ""
 }
 
+// AliasOwners returns the IDs of the models whose facts hold the short name,
+// from the facts of the fleet. It reads memory only.
+func (d demandFleet) AliasOwners(name string) ([]string, error) {
+	owners, err := d.fleet.AliasOwners(name)
+	return owners, loadFailureOf(err)
+}
+
 // onDemandFor returns the engines whose models the gateway loads on demand:
 // the list of the config, and in demo mode the fake engine too, so the demo
 // models load on demand as before. The config does not take the fake

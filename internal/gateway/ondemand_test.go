@@ -48,6 +48,12 @@ type fakeFleet struct {
 	// checkErr is the answer of CheckLoad, and readyErr the answer of Ready
 	// for the instance that loads.
 	checkErr, readyErr error
+	// aliasErr is the answer of AliasOwners when it is set: the short names
+	// cannot be read.
+	aliasErr error
+	// kept holds the short names of the models that the list no longer has,
+	// by model ID: their facts stay in the file.
+	kept map[string]string
 	// failModel limits readyErr to the load of this model ID. Empty limits it
 	// to no model: every load that becomes ready gets readyErr.
 	failModel string
@@ -100,6 +106,33 @@ func (f *fakeFleet) CheckLoad(context.Context, string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.checkErr
+}
+
+// AliasOwners returns the IDs of every model whose short name is name: the
+// listed models, and the removed ones whose facts still hold it (kept). It
+// returns aliasErr when that is set.
+func (f *fakeFleet) AliasOwners(name string) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.aliasErr != nil {
+		return nil, f.aliasErr
+	}
+	var owners []string
+	if name == "" {
+		return nil, nil
+	}
+	for _, m := range f.models {
+		if m.Alias == name {
+			owners = append(owners, m.ID)
+		}
+	}
+	for id, alias := range f.kept {
+		if alias == name {
+			owners = append(owners, id)
+		}
+	}
+	slices.Sort(owners)
+	return owners, nil
 }
 
 // PrepareLoad counts the call, runs onPrepare and returns prepareErr.
@@ -707,11 +740,14 @@ func TestASharedServedNameNeedsTheModelID(t *testing.T) {
 	r, _ := demandRig(t, f)
 
 	resp, body := r.send(http.MethodPost, "/v1/chat/completions", chatBody("same", false, 4))
-	if resp.StatusCode != http.StatusServiceUnavailable {
-		t.Fatalf("the shared name: status %d, want 503", resp.StatusCode)
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("the shared name: status %d, want 409", resp.StatusCode)
 	}
-	if _, _, code := openAIError(t, body); code != "no_model_running" {
-		t.Errorf("code = %q, want no_model_running", code)
+	if _, _, code := openAIError(t, body); code != "model_ambiguous" {
+		t.Errorf("code = %q, want model_ambiguous", code)
+	}
+	if ra := resp.Header.Get("Retry-After"); ra != "" {
+		t.Errorf("Retry-After = %q, want none", ra)
 	}
 
 	if st, _ := r.send(http.MethodPost, "/v1/chat/completions", chatBody("lib/same-b", false, 4)); st.StatusCode != http.StatusOK {
