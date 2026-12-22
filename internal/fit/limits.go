@@ -41,33 +41,17 @@ func (st *evalState) limits(p placement) []Limit {
 func (st *evalState) linuxLimits(p placement) []Limit {
 	var out []Limit
 	if len(p.locked) > 0 {
-		sum := sumKnown(p.locked)
-		total := st.m.WindowsRAMBytes
-		if total > 0 && sum > total {
-			// No system locks more than its physical RAM, so this needs no measured
-			// ratio. The Windows rule adds no reason for an over limit, and none is
-			// added here.
-			out = append(out, Limit{
-				Code:            LimitLockedRAM,
-				Terms:           p.locked,
-				SumBytes:        sum,
-				CapacityKnown:   true,
-				CapacityBytes:   total,
-				CapacitySource:  SourceMeasured,
-				TightAboveBytes: total,
-				Status:          StatusOver,
-			})
-		} else {
-			// The ratio is measured with the Windows driver, so it can prove neither a
-			// pass nor a failure here.
-			st.reasons.add(ReasonSplitUntested)
-			out = append(out, Limit{
-				Code:     LimitLockedRAM,
-				Terms:    p.locked,
-				SumBytes: sum,
-				Status:   StatusUnknown,
-			})
-		}
+		// The locked term is the resident budget that the person set. The budget is
+		// an upper bound: what the engine locks under it is not measured on Linux,
+		// and a pack smaller than the budget may load. So the limit is unknown, and
+		// it can prove neither a pass nor a failure.
+		st.reasons.add(ReasonSplitUntested)
+		out = append(out, Limit{
+			Code:     LimitLockedRAM,
+			Terms:    p.locked,
+			SumBytes: sumKnown(p.locked),
+			Status:   StatusUnknown,
+		})
 	}
 	if st.m.CommitLimitBytes != nil {
 		// The GPU allocations of a CUDA process are not measured, so the commit sum

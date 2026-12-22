@@ -197,30 +197,31 @@ func TestLinuxBasaltWithoutACapIsTight(t *testing.T) {
 	}
 }
 
+// TestLinuxBasaltIsNeverWillNotFitFromTheLockRatio pins the decision on the
+// locked RAM of Basalt. The resident budget is an upper bound. What the engine
+// locks under it is not measured on Linux, and a pack smaller than the budget
+// may load. So a budget above the total RAM is tight, not will_not_fit, and the
+// locked-RAM limit is unknown with split_untested for every budget.
 func TestLinuxBasaltIsNeverWillNotFitFromTheLockRatio(t *testing.T) {
-	// Basalt on Linux is at most tight with no cap and with a cap at or below the
-	// total RAM, because the Windows lock ratio does not apply. A cap above the
-	// total RAM is over: no system locks more than its RAM.
-	for _, budget := range []*int64{nil, ptr(int64(8 * 1024 * mib)), ptr(int64(32000 * mib))} {
+	for _, budget := range []*int64{nil, ptr(int64(8 * 1024 * mib)), ptr(int64(32000 * mib)), ptr(int64(40 * 1024 * mib)), ptr(int64(60 * 1024 * mib))} {
 		in := Input{
 			Engine:   EngineBasalt,
 			Model:    fp8Pack(),
 			Settings: Settings{ResidentBudgetBytes: budget},
 			Machine:  linuxCard(),
 		}
-		if got := evalLinux(t, in).Label; got == LabelWillNotFit || got == LabelFits {
-			t.Errorf("budget %v: label %q, want at most tight", budget, got)
+		v := evalLinux(t, in)
+		if v.Label != LabelTight {
+			t.Errorf("budget %v: label %q, want %q", budget, v.Label, LabelTight)
 		}
-	}
-	for _, budget := range []*int64{ptr(int64(40 * 1024 * mib)), ptr(int64(60 * 1024 * mib))} {
-		in := Input{
-			Engine:   EngineBasalt,
-			Model:    fp8Pack(),
-			Settings: Settings{ResidentBudgetBytes: budget},
-			Machine:  linuxCard(),
+		if budget == nil {
+			continue
 		}
-		if got := evalLinux(t, in).Label; got != LabelWillNotFit {
-			t.Errorf("budget %d: label %q, want %q", *budget, got, LabelWillNotFit)
+		if got := limitOf(t, v, LimitLockedRAM).Status; got != StatusUnknown {
+			t.Errorf("budget %d: locked status %q, want %q", *budget, got, StatusUnknown)
+		}
+		if !hasReasonOf(v, ReasonSplitUntested) {
+			t.Errorf("budget %d: reasons %v lack %q", *budget, v.Reasons, ReasonSplitUntested)
 		}
 	}
 }
@@ -310,48 +311,4 @@ func TestLinuxCommitReadingIsNotMissing(t *testing.T) {
 			t.Errorf("reasons %v lack %q for a nil charge", v.Reasons, ReasonReadingMissing)
 		}
 	})
-}
-
-// TestLinuxLockedRAMAboveTotalIsOver checks the locked-RAM limit against the
-// total RAM. No system locks more than its physical RAM, so a locked sum above
-// the total is over. At or below the total it stays unknown.
-func TestLinuxLockedRAMAboveTotalIsOver(t *testing.T) {
-	cases := []struct {
-		name   string
-		capMiB int64
-		status Status
-		label  Label
-	}{
-		{"above the total", 60 * 1024, StatusOver, LabelWillNotFit},
-		{"equal to the total", 32000, StatusUnknown, LabelTight},
-		{"below the total", 24000, StatusUnknown, LabelTight},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			in := Input{
-				Engine:   EngineBasalt,
-				Model:    fp4Pack(),
-				Settings: Settings{ResidentBudgetBytes: ptr(tc.capMiB * mib)},
-				Machine:  linuxCard(),
-			}
-			v := evalLinux(t, in)
-			locked := limitOf(t, v, LimitLockedRAM)
-			if locked.Status != tc.status {
-				t.Errorf("locked status %q, want %q", locked.Status, tc.status)
-			}
-			if v.Label != tc.label {
-				t.Errorf("label %q, want %q", v.Label, tc.label)
-			}
-			if tc.status == StatusOver {
-				if v.Binding != LimitLockedRAM {
-					t.Errorf("binding %q, want %q", v.Binding, LimitLockedRAM)
-				}
-				if !locked.CapacityKnown || locked.CapacityBytes != 32000*mib {
-					t.Errorf("capacity %d known %v, want the total RAM", locked.CapacityBytes, locked.CapacityKnown)
-				}
-			} else if !hasReasonOf(v, ReasonSplitUntested) {
-				t.Errorf("reasons %v lack %q", v.Reasons, ReasonSplitUntested)
-			}
-		})
-	}
 }
