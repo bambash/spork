@@ -649,9 +649,11 @@ func (d *Demand) swap(modelID string) error {
 	if err := d.fleet.CheckLoad(ctx, modelID); err != nil {
 		return err
 	}
-	// Only a load beside a ready model drains. Whatever refuses the load must
-	// be known before the drain, because a draining model takes no request.
-	if d.otherReady(modelID) != "" {
+	// Only a load beside a ready model drains. The engine copy and the
+	// architecture are checked before the drain, so a load that they refuse
+	// drains nothing. The pin is not checked yet.
+	replace := d.otherReady(modelID)
+	if replace != "" {
 		if err := d.fleet.PrepareLoad(ctx, modelID); err != nil {
 			return fmt.Errorf("prepare the load: %w", err)
 		}
@@ -665,8 +667,15 @@ func (d *Demand) swap(modelID string) error {
 		if d.anyHeld() {
 			return errSwapping
 		}
+		// The running model can be gone, or be replaced by another one, during
+		// the search. A new instance was not checked, so the swap does not drain
+		// it: the client tries again.
+		again := d.otherReady(modelID)
+		if again != "" && again != replace {
+			return errSwapping
+		}
+		replace = again
 	}
-	replace := d.otherReady(modelID)
 	if replace != "" {
 		defer d.unretire(replace)
 		if err := d.drain(ctx, replace); err != nil {

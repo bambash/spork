@@ -1054,8 +1054,8 @@ func TestTheRunningModelAnswersWhileALoadIsPrepared(t *testing.T) {
 	}()
 	receive(t, entered, "the load is being prepared")
 
-	if resp, body := r.send(http.MethodPost, "/v1/chat/completions", chatBody("other-9b", false, 4)); resp.StatusCode != http.StatusOK {
-		t.Errorf("the running model: status %d, want 200 while the load is prepared: %s", resp.StatusCode, body)
+	if status, body := answerWithin(t, r, "other-9b"); status != http.StatusOK {
+		t.Errorf("the running model: status %d, want 200 while the load is prepared: %s", status, body)
 	}
 
 	unblock()
@@ -1130,6 +1130,98 @@ func TestTheSwapStillRefusesAfterThePreparation(t *testing.T) {
 	if st, _ := r.send(http.MethodPost, "/v1/chat/completions", chatBody("alpha-7b", false, 4)); st.StatusCode != http.StatusOK {
 		t.Errorf("the running model after the refusal: status %d, want 200", st.StatusCode)
 	}
+	if n := f.prepared(); n != 1 {
+		t.Errorf("%d preparations, want 1", n)
+	}
+	if swaps, _ := f.counts(); swaps != 1 {
+		t.Errorf("%d swaps, want 1: the swap runs once and refuses", swaps)
+	}
+}
+
+// answerWithin sends a plain chat request for the model and fails the test
+// when no answer comes in 10 s, so a lock held across a load does not hang
+// the test.
+func answerWithin(t *testing.T, r *rig, model string) (int, string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	status, _, body, err := postJSON(ctx, r.base+"/v1/chat/completions", chatBody(model, false, 4))
+	if err != nil {
+		t.Fatalf("request for %s: %v", model, err)
+	}
+	return status, body
+}
+
+// The second read of the place, after the preparation, sees a running model
+// that changed during the search. The swap does not drain an instance that it
+// did not check, so the client tries again.
+func TestTheRunningModelChangedDuringThePreparationIsNotDrained(t *testing.T) {
+	f := newFakeFleet(t, modelAlpha, modelBeta, modelOther)
+	f.freeAll()
+	f.run(modelAlpha.ID, "inst-alpha")
+	r, _ := demandRig(t, f)
+	f.change(func(f *fakeFleet) {
+		f.onPrepare = func() { f.run(modelOther.ID, "inst-gamma") }
+	})
+
+	status, body := answerWithin(t, r, "beta-3b")
+	if status != http.StatusServiceUnavailable || !strings.Contains(body, `"code":"model_busy"`) {
+		t.Errorf("status %d, body %s; want 503 model_busy", status, body)
+	}
+	if swaps, stopped := f.counts(); swaps != 0 || len(stopped) != 0 {
+		t.Errorf("%d swaps, stopped %v; want none", swaps, stopped)
+	}
+}
+
+// A load that starts during the preparation is awaited, not swapped in.
+func TestALoadStartedDuringThePreparationIsAwaited(t *testing.T) {
+	f := newFakeFleet(t, modelAlpha, modelBeta)
+	f.freeAll()
+	f.run(modelAlpha.ID, "inst-alpha")
+	r, _ := demandRig(t, f)
+	f.change(func(f *fakeFleet) {
+		f.onPrepare = func() { f.startLoad(modelBeta.ID, "inst-workbench") }
+	})
+
+	if status, body := answerWithin(t, r, "beta-3b"); status != http.StatusOK {
+		t.Errorf("status %d, want 200 from the awaited load: %s", status, body)
+	}
+	if swaps, stopped := f.counts(); swaps != 0 || len(stopped) != 0 {
+		t.Errorf("%d swaps, stopped %v; want none: the load was awaited", swaps, stopped)
+	}
+}
+
+// A gateway that stops during the preparation starts no swap.
+// The running model keeps a stream in flight, so a swap that did not see the
+// stop would drain for 100 ms and answer model_busy instead.
+func TestAStopDuringThePreparationStartsNoSwap(t *testing.T) {
+	f := newFakeFleet(t, modelAlpha, modelBeta)
+	f.engines[modelBeta.ID].Clock.Free()
+	f.run(modelAlpha.ID, "inst-alpha")
+	alphaClock := f.engines[modelAlpha.ID].Clock
+	t.Cleanup(alphaClock.Free)
+	r, d := demandRig(t, f, func(o *gateway.DemandOptions) { o.DrainWait = 100 * time.Millisecond })
+	f.change(func(f *fakeFleet) {
+		f.onPrepare = func() { d.BeginStop() }
+	})
+
+	streamDone := make(chan int, 1)
+	go func() {
+		status, _, _, _ := postJSON(context.Background(), r.base+"/v1/chat/completions", chatBody("alpha-7b", true, 4))
+		streamDone <- status
+	}()
+	gatewaytest.Eventually(t, "the alpha stream is in flight", func() bool { return d.InFlight("inst-alpha") == 1 })
+
+	status, body := answerWithin(t, r, "beta-3b")
+	if status != http.StatusServiceUnavailable || !strings.Contains(body, `"code":"gateway_stopping"`) {
+		t.Errorf("status %d, body %s; want 503 gateway_stopping", status, body)
+	}
+	if swaps, stopped := f.counts(); swaps != 0 || len(stopped) != 0 {
+		t.Errorf("%d swaps, stopped %v; want none", swaps, stopped)
+	}
+
+	alphaClock.Free()
+	receive(t, streamDone, "the alpha stream")
 }
 
 // The draft of the tests of draft models. Its served name is shared with
