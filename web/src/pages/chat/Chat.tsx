@@ -17,7 +17,7 @@ import { PageActions } from "../../shell/Page";
 import { readyInstance, useFleet } from "../serve/fleet";
 import { messageOf } from "../serve/Serve";
 import { useChatDraft } from "./chatDraft";
-import { ChatSession, type ChatTarget } from "./chatSession";
+import { ChatSession, type ChatTarget, type SaveTrouble } from "./chatSession";
 import { ConversationPanel } from "./ConversationPanel";
 import { ConversationView } from "./ConversationView";
 import { useChatHistory, type ChatHistory } from "./conversations";
@@ -131,9 +131,11 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
   }, [session, mode]);
 
   // Leaving the page, or opening another conversation, ends a reply that runs and saves it.
+  // The close starts at once, so the frame of the reply is dropped now. A later load waits for every close before it.
   useEffect(
     () => () => {
-      leaving.current = session.close();
+      const closing = session.close();
+      leaving.current = Promise.all([leaving.current, closing]).then(() => undefined);
     },
     [session],
   );
@@ -178,6 +180,35 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
   const ready = fleet.isError ? null : readyInstance(fleet.data?.instances ?? []);
   const target: ChatTarget | null = ready;
 
+  // The notice above the box: a refused save, or the setting turned off while this conversation is open.
+  // A new conversation with the setting off shows nothing, as before.
+  const offElsewhere: SaveTrouble = { kind: "off" };
+  const trouble = state.trouble ?? (mode === "off" && state.id !== null ? offElsewhere : null);
+  const notice =
+    trouble === null ? null : (
+      <SaveNotice
+        trouble={trouble}
+        streaming={state.streaming}
+        reloading={state.reloading}
+        onLoadAgain={() => void session.load()}
+        onSaveAgain={() => session.saveAgain()}
+        onKeepAsNew={() => session.keepAsNew()}
+      />
+    );
+  // A failed read of the list, with the list in the drawer, is said above the page's content.
+  const readFailed =
+    mode === "failed" && !wide ? (
+      <Notice
+        kind="failure"
+        title={t("chat.list.readFailed")}
+        actions={
+          <Button size="small" onClick={history.retry}>
+            {t("action.tryAgain")}
+          </Button>
+        }
+      />
+    ) : null;
+
   const sendDraft = (): void => {
     if (target === null || draft.trim() === "") {
       return;
@@ -216,6 +247,8 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
   const onDeleted = (chat: ConversationSummary): void => {
     setAsking(null);
     if (chat.id === state.id) {
+      // The drawer is modal: it must close, or the new conversation stays behind it.
+      setDrawerOpen(false);
       session.discard();
       startNew();
     } else {
@@ -226,6 +259,8 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
   // Without the store, a kept conversation cannot open: the page says so, and offers the way on.
   const storeOff = mode === "off" || mode === "unavailable";
   let body: ReactNode;
+  // True when the conversation is drawn, and its box says the notices above it.
+  let conversationShown = false;
   if (state.load.kind === "loading") {
     body = storeOff ? (
       <EmptyState
@@ -266,17 +301,11 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
   } else if (ready === null && state.exchanges.length === 0) {
     body = <NoModel fleet={fleet} />;
   } else {
+    conversationShown = true;
     const note = (
       <>
-        {state.trouble === null ? null : (
-          <SaveNotice
-            trouble={state.trouble}
-            streaming={state.streaming}
-            onLoadAgain={() => void session.load()}
-            onSaveAgain={() => session.saveAgain()}
-            onKeepAsNew={() => session.keepAsNew()}
-          />
-        )}
+        {readFailed}
+        {notice}
         {ready === null ? <NoModelLine fleet={fleet} /> : null}
       </>
     );
@@ -284,7 +313,7 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
       <ConversationView
         key={open.key}
         modelName={ready?.model_name ?? null}
-        canSend={ready !== null}
+        canSend={ready !== null && !state.reloading}
         exchanges={state.exchanges}
         streaming={state.streaming}
         draft={draft}
@@ -319,7 +348,10 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
   return (
     <div className={styles.page} data-list={(listed && wide) || undefined}>
       {listed && wide ? <div className={styles.side}>{panel}</div> : null}
-      <div className={styles.chat}>{body}</div>
+      <div className={styles.chat}>
+        {conversationShown ? null : readFailed}
+        {body}
+      </div>
       {listed && !wide ? (
         <>
           <PageActions>

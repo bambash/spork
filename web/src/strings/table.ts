@@ -589,6 +589,7 @@ export const table = {
   "chat.save.changed.title": "This conversation changed in another window.",
   "chat.save.changed.body":
     "Spork saves nothing more from this page until you load the conversation again. Loading replaces the messages on this page.",
+  "chat.save.loadFailed": "Spork could not load the conversation. Try again.",
   "chat.save.deleted.title": "This conversation was deleted in another window.",
   "chat.save.deleted.body": "The messages stay on this page only until you leave it.",
   "chat.save.full.title": "This conversation is not saved.",

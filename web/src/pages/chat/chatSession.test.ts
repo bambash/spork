@@ -232,6 +232,36 @@ describe("ChatSession saves", () => {
     expect(chats.writes().at(-1)?.body).toMatchObject({ revision: current });
   });
 
+  test("a message sent while the conversation loads again is not taken, and the reload replaces the page", async () => {
+    const daemon = new FakeDaemon();
+    const chats = new FakeChats(daemon);
+    const made = await signedIn(daemon, chats);
+    const stored = chats.add({ title: "Shared", messages: [{ role: "user", content: "Old", thinking: "", ended: "" }] });
+    const session = sessionOf(made, stored.id);
+    await session.load();
+    chats.changeElsewhere(stored.id, { title: "Other" });
+    reply(daemon, "Two");
+    await session.send("First", target);
+    await session.close();
+    expect(session.getState().trouble?.kind).toBe("changed");
+
+    let release = (): void => undefined;
+    chats.readHold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const reloading = session.load();
+    expect(session.getState().reloading).toBe(true);
+    const before = chats.writes().length;
+    await session.send("Lost", target);
+    expect(session.getState().exchanges.map((exchange) => exchange.prompt)).not.toContain("Lost");
+
+    release();
+    await reloading;
+    expect(session.getState()).toMatchObject({ reloading: false, title: "Other", trouble: null });
+    expect(session.getState().exchanges.map((exchange) => exchange.prompt)).toEqual(["Old"]);
+    expect(chats.writes()).toHaveLength(before);
+  });
+
   test("after a delete elsewhere, no write is sent, and keeping it as a new conversation sends a POST", async () => {
     const daemon = new FakeDaemon();
     const chats = new FakeChats(daemon);

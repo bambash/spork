@@ -74,6 +74,8 @@ export class FakeChats {
   refuseWriteTimes = Number.POSITIVE_INFINITY;
   /** The next write waits for this promise, and the hold is cleared after that write. */
   writeHold: Promise<void> | null = null;
+  /** The next read of one conversation waits for this promise, and the hold is cleared after that read. */
+  readHold: Promise<void> | null = null;
   /** The fetch function: these routes here, every other route in the fake daemon. */
   readonly fetch: Fetch;
   readonly #daemon: FakeDaemon;
@@ -170,6 +172,11 @@ export class FakeChats {
       return this.#create(body);
     }
     if (method === "GET") {
+      const hold = this.readHold;
+      this.readHold = null;
+      if (hold !== null) {
+        await hold;
+      }
       const found = this.conversations.get(id);
       return found === undefined ? error(404, "chat_not_found", "No conversation has this ID.") : json(200, found);
     }

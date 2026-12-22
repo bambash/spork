@@ -24,6 +24,8 @@ import { exchangesOf, isConversationId, messagesOf, modelOf, titleOf } from "./s
 
 // A write that gets no answer must end, or the next one never starts.
 const WRITE_WAIT_MS = 30_000;
+// A load of a stored conversation ends too, or the page never leaves a reload.
+const LOAD_WAIT_MS = 30_000;
 
 /** Why the page does not save, and what the person can do about it. */
 export type SaveTrouble =
@@ -47,6 +49,8 @@ export interface ChatSessionState {
   readonly exchanges: readonly Exchange[];
   readonly streaming: boolean;
   readonly load: LoadState;
+  /** True while the page loads the stored conversation again. A message sent now would be lost, so none is taken. */
+  readonly reloading: boolean;
   readonly trouble: SaveTrouble | null;
 }
 
@@ -130,7 +134,7 @@ export class ChatSession {
     if (id !== null) {
       load = isConversationId(id) ? { kind: "loading" } : { kind: "notFound" };
     }
-    this.#state = { id, title: "", exchanges: [], streaming: false, load, trouble: null };
+    this.#state = { id, title: "", exchanges: [], streaming: false, load, reloading: false, trouble: null };
   }
 
   /** The state, for useSyncExternalStore. */
@@ -157,7 +161,7 @@ export class ChatSession {
   /** Sends a message and streams its reply. A message that replaces an exchange takes its place. */
   send(prompt: string, target: ChatTarget, replaces?: number): Promise<void> {
     const text = prompt.trim();
-    if (text === "" || this.#state.streaming || this.#state.load.kind !== "ready") {
+    if (text === "" || this.#state.streaming || this.#state.reloading || this.#state.load.kind !== "ready") {
       return Promise.resolve();
     }
     this.#running = this.#reply(text, target, replaces);
@@ -296,9 +300,13 @@ export class ChatSession {
     const again = this.#state.load.kind === "ready";
     if (!again) {
       this.#set({ load: { kind: "loading" } });
+    } else {
+      this.#set({ reloading: true });
     }
     try {
-      const answer = await this.#client.request<Conversation>("GET", `/chats/${encodeURIComponent(id)}`);
+      const answer = await this.#client.request<Conversation>("GET", `/chats/${encodeURIComponent(id)}`, {
+        timeoutMs: LOAD_WAIT_MS,
+      });
       this.#revision = answer.revision;
       const exchanges = exchangesOf(answer, this.#nextId);
       this.#nextId += exchanges.length;
@@ -312,6 +320,7 @@ export class ChatSession {
       }
     } finally {
       this.#loading = false;
+      this.#set({ reloading: false });
     }
   }
 

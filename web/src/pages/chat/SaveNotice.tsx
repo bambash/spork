@@ -11,6 +11,8 @@ export interface SaveNoticeProps {
   readonly trouble: SaveTrouble;
   /** True while a reply streams: the buttons wait until it ends. */
   readonly streaming: boolean;
+  /** True while the conversation loads again: the load button shows it is busy. */
+  readonly reloading: boolean;
   readonly onLoadAgain: () => void;
   readonly onSaveAgain: () => void;
   readonly onKeepAsNew: () => void;
@@ -27,14 +29,21 @@ const texts: Record<SaveTrouble["kind"], { kind: NoticeKind; title: StringKey; b
 };
 
 /** The notice of a refused save. The messages stay on the page; the buttons say what the person can do next. */
-export function SaveNotice({ trouble, streaming, onLoadAgain, onSaveAgain, onKeepAsNew }: SaveNoticeProps) {
+export function SaveNotice({
+  trouble,
+  streaming,
+  reloading,
+  onLoadAgain,
+  onSaveAgain,
+  onKeepAsNew,
+}: SaveNoticeProps) {
   const t = useT();
   const text = texts[trouble.kind];
   let actions: ReactNode = null;
   switch (trouble.kind) {
     case "changed":
       actions = (
-        <Button size="small" disabled={streaming} onClick={onLoadAgain}>
+        <Button size="small" disabled={streaming} busy={reloading} onClick={onLoadAgain}>
           {t("action.loadConversationAgain")}
         </Button>
       );
@@ -64,6 +73,7 @@ export function SaveNotice({ trouble, streaming, onLoadAgain, onSaveAgain, onKee
   return (
     <Notice kind={text.kind} live title={t(text.title)} actions={actions}>
       {text.body === undefined ? null : t(text.body)}
+      {trouble.kind === "changed" && trouble.error !== null ? <p>{t("chat.save.loadFailed")}</p> : null}
     </Notice>
   );
 }

@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 
+import type { Fetch } from "../../api/client";
 import { ApiProvider } from "../../api/provider";
 import { SESSION_KEY } from "../../api/session";
 import { PrefsProvider } from "../../app/prefs";
@@ -45,9 +46,9 @@ function readyStore(): { daemon: FakeDaemon; chats: FakeChats } {
 }
 
 /** A started API that is signed in to the daemon, through the store. */
-async function signedIn(daemon: FakeDaemon, chats: FakeChats): Promise<TestApi> {
+async function signedIn(daemon: FakeDaemon, chats: FakeChats, fetch: Fetch = chats.fetch): Promise<TestApi> {
   window.localStorage.setItem(SESSION_KEY, daemon.newSession());
-  const made = testApi(daemon, { fetch: chats.fetch });
+  const made = testApi(daemon, { fetch });
   made.api.start();
   await settleUntil(() => made.api.session.getState().kind === "signedIn" && made.api.stream.status() === "open");
   apis.push(made);
@@ -383,4 +384,194 @@ describe("the chat page with the store", () => {
     expect(location.history.at(-1)).toBe("/chat");
     expect(screen.getByRole("textbox", { name: "Message" })).toHaveFocus();
   });
+
+  test("a failed read of the list at a narrow width says so above the box, with Try again", async () => {
+    vi.stubGlobal("matchMedia", () => ({
+      matches: false,
+      media: "",
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }));
+    const { daemon, chats } = readyStore();
+    const fetch: Fetch = (input, init) =>
+      (init.method ?? "GET") === "GET" && pathOf(input) === "/api/v1/chats"
+        ? Promise.resolve(errorResponse(503, "busy", "Spork is busy."))
+        : chats.fetch(input, init);
+    const made = await signedIn(daemon, chats, fetch);
+    await renderAt(daemon, chats, "/chat", made);
+
+    expect(await screen.findByText("Spork could not read the conversations. New messages are not saved.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeVisible();
+    expect(screen.queryByRole("dialog", { name: "Conversations" })).not.toBeInTheDocument();
+  });
+
+  test("the setting turned off elsewhere says so above the open conversation, and keeps saying it", async () => {
+    const { daemon, chats } = readyStore();
+    await renderAt(daemon, chats, "/chat");
+    await say("Kept");
+    await screen.findByText("Hello there.");
+    await settleUntil(() => chats.writes().length === 2);
+    const id = idOf(chats, "Kept");
+
+    act(() => {
+      chats.setKeep(false);
+    });
+    expect(await screen.findByText("Keep conversations is off in Settings.")).toBeInTheDocument();
+    // The list is read again after the change. The notice stays.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.getByText("Keep conversations is off in Settings.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open Settings" })).toHaveAttribute("href", "/settings");
+    expect(id).toMatch(/^c-/);
+  });
+
+  test("deleting the open conversation at a narrow width closes the drawer and gives the box the focus", async () => {
+    vi.stubGlobal("matchMedia", () => ({
+      matches: false,
+      media: "",
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }));
+    const { daemon, chats } = readyStore();
+    const open = chats.add({ title: "Opened", messages: [{ role: "user", content: "Open text", thinking: "", ended: "" }] });
+    const location = memoryLocation({ path: `/chat/${open.id}`, record: true });
+    const windowApi = await signedIn(daemon, chats);
+    render(
+      <Router hook={location.hook}>
+        <PrefsProvider>
+          <ApiProvider api={windowApi.api}>
+            <Page title="Chat" strapline="Talk">
+              <Chat now={() => 0} frame={microtaskFrame} />
+            </Page>
+          </ApiProvider>
+        </PrefsProvider>
+      </Router>,
+    );
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Conversations" }));
+    const drawer = await screen.findByRole("dialog", { name: "Conversations" });
+    await user.click(within(drawer).getByRole("button", { name: "Actions for Opened" }));
+    await user.click(screen.getByRole("menuitem", { name: "Delete" }));
+    await user.click(within(await screen.findByRole("alertdialog", { name: "Delete this conversation?" })).getByRole("button", { name: "Delete" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Conversations" })).not.toBeInTheDocument());
+    expect(location.history.at(-1)).toBe("/chat");
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Message" })).toHaveFocus());
+  });
+
+  test("opening another conversation while a reply streams stops it, and saves it to its own conversation", async () => {
+    const { daemon, chats } = readyStore();
+    const alpha = chats.add({ title: "Alpha", messages: [] });
+    const bravo = chats.add({
+      title: "Bravo",
+      messages: [
+        { role: "user", content: "Bravo question", thinking: "", ended: "" },
+        { role: "assistant", content: "Bravo answer", thinking: "", ended: "done" },
+      ],
+    });
+    const bravoBefore = JSON.stringify(chats.conversations.get(bravo.id)?.messages);
+    daemon.chatHandler = () => {
+      const encoder = new TextEncoder();
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(encoder.encode(chatEvent(textChunk("Part"))));
+        },
+      });
+      return new Response(body, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+    };
+    await renderAt(daemon, chats, `/chat/${alpha.id}`);
+    await say("Question");
+    await screen.findByText("Part");
+    const user = userEvent.setup();
+    const list = await screen.findByRole("navigation", { name: "Conversations" });
+
+    await user.click(within(list).getByRole("link", { name: "Bravo" }));
+
+    await waitFor(() => expect(writesTo(chats, alpha.id, "PUT")).toHaveLength(1));
+    const save = writesTo(chats, alpha.id, "PUT")[0]?.body as { messages: { content: string; ended: string }[] };
+    expect(save.messages.at(-1)).toMatchObject({ content: "Part", ended: "stopped" });
+    expect(JSON.stringify(chats.conversations.get(bravo.id)?.messages)).toBe(bravoBefore);
+    expect(await screen.findByText("Bravo answer")).toBeInTheDocument();
+    expect(screen.queryByText("Part")).not.toBeInTheDocument();
+    expect(screen.queryByText("Question")).not.toBeInTheDocument();
+  });
+
+  test("a conversation that is left while its save is due is read only after that save", async () => {
+    const { daemon, chats } = readyStore();
+    const alpha = chats.add({ title: "Alpha", messages: [] });
+    chats.add({ title: "Bravo", messages: [] });
+    await renderAt(daemon, chats, `/chat/${alpha.id}`);
+    const user = userEvent.setup();
+    const list = await screen.findByRole("navigation", { name: "Conversations" });
+
+    // The save of the reply in Alpha waits for the store. Alpha is left and opened again before it lands.
+    let release = (): void => undefined;
+    chats.writeHold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await say("Fresh");
+    await screen.findByText("Hello there.");
+    await screen.findByRole("button", { name: "Send" });
+    await user.click(within(list).getByRole("link", { name: "Bravo" }));
+    await user.click(within(list).getByRole("link", { name: "Alpha" }));
+    release();
+
+    expect(await screen.findByText("Hello there.")).toBeInTheDocument();
+    expect(screen.getByText("Fresh")).toBeInTheDocument();
+  });
+
+  test("Load the conversation again is busy while it runs, and says so when it fails", async () => {
+    const { daemon, chats } = readyStore();
+    const stored = chats.add({
+      title: "Shared",
+      messages: [{ role: "user", content: "Old", thinking: "", ended: "" }],
+    });
+    let failRead = false;
+    // The next read of the conversation fails once.
+    const fetch: Fetch = (input, init) => {
+      if ((init.method ?? "GET") === "GET" && pathOf(input) === `/api/v1/chats/${stored.id}` && failRead) {
+        failRead = false;
+        return Promise.resolve(errorResponse(503, "busy", "Spork is busy."));
+      }
+      return chats.fetch(input, init);
+    };
+    const made = await signedIn(daemon, chats, fetch);
+    await renderAt(daemon, chats, `/chat/${stored.id}`, made);
+    expect(await screen.findByText("Old")).toBeInTheDocument();
+    act(() => {
+      chats.changeElsewhere(stored.id, { title: "Changed" });
+    });
+    await screen.findByText("This conversation changed in another window.");
+    const user = userEvent.setup();
+
+    failRead = true;
+    await user.click(screen.getByRole("button", { name: "Load the conversation again" }));
+    expect(await screen.findByText("Spork could not load the conversation. Try again.")).toBeInTheDocument();
+
+    let release = (): void => undefined;
+    chats.readHold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await user.click(screen.getByRole("button", { name: "Load the conversation again" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /Load the conversation again/ })).toHaveAttribute("aria-busy", "true"));
+    release();
+    await waitFor(() => expect(screen.queryByText("This conversation changed in another window.")).not.toBeInTheDocument());
+  });
 });
+
+// The path of a request address, without its query.
+function pathOf(input: string): string {
+  return new URL(input, "http://workbench.invalid").pathname;
+}
+
+// An answer of the error shape, as the daemon sends it.
+function errorResponse(status: number, code: string, message: string): Response {
+  return new Response(JSON.stringify({ error: { code, message, detail: {} } }), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+// The writes of one conversation with one method, in order.
+function writesTo(chats: FakeChats, id: string, method: string) {
+  return chats.writes().filter((request) => request.method === method && request.path === `/api/v1/chats/${id}`);
+}
