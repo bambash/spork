@@ -112,7 +112,7 @@ export function targetPath(entry: NotificationEntry): string | null {
   if (path === undefined) {
     return null;
   }
-  // The Engines page opens at the engine and the release of the notification.
+  // The Engines tab opens at the engine and the release of the notification.
   const engine = entry.params["engine"];
   if (entry.target === NotifyTargetEngines && engine) {
     const query = new URLSearchParams({ engine });

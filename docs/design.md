@@ -585,8 +585,10 @@ occurrence wins.
 The same holds for environment variables that an engine reads as flags.
 
 An adapter can name the program files that hold the architecture names of a copy, and names
-that every release holds. Spork reads the files and runs nothing. A name that is absent means
-that the copy cannot load the model. Every other result means that Spork cannot tell.
+that every release holds. Spork reads the files and runs nothing. It trusts the files only when
+one of them holds every one of these names, each as a text of its own. A name that is then absent
+from all files means that the copy cannot load the model. Every other result means that Spork
+cannot tell.
 
 Adapters are held in a registry that the daemon builds. There is no global registry, so
 a test builds its own with the fake engine alone. Every adapter passes one shared
@@ -660,7 +662,7 @@ of these steps, each with a stable failure code:
    Basalt skips this step and its doctor checks the system loader instead; a missing library ends
    the install with `cublas_not_found`. Record the SHA-256 of each file and the folder or
    the address that they came from, and for a download the package and the SHA-256 of the archive.
-   Before an install starts, the Engines page says that the install can download NVIDIA software
+   Before an install starts, the Engines tab of the Models page says that the install can download NVIDIA software
    under NVIDIA's licence, and links the licence. The releases answer names that licence in
    `libraries_licence` only when an install of the engine can download libraries on this system.
 6. Get the pinned `uv` into `tools\uv\<version>` once, checked by its size and SHA-256. Its ZIP or
@@ -696,7 +698,7 @@ remove of a registered copy, which only forgets it.
   starts and then once a day, while `updates.check` is true, which is the default. A saved
   answer younger than a day serves the check without a request (D48). The Settings
   page turns it off and shows when the last check ran. With it off, no request leaves the machine
-  for it, for any repository. The Engines page also reads a feed when the user asks. A read of the releases without
+  for it, for any repository. The Engines tab also reads a feed when the user asks. A read of the releases without
   that request answers from the cache and sends nothing.
 - The same check reads the release list of `bambash/spork` in a release build, with the same cache and the same
   switch. A build from source sends no request for it. The newest release that is not a draft or a pre-release, by
@@ -706,19 +708,19 @@ remove of a registered copy, which only forgets it.
 - `newer` and the update notification compare a release only with a default copy of the same repository. A managed
   copy records the repository that it came from; a record without one came from the default repository of its
   engine. When the default copy comes from another repository, or is a copy that Spork did not install while the
-  engine follows another repository than its default, the Engines page offers the latest release (`latest`) and the
+  engine follows another repository than its default, the Engines tab offers the latest release (`latest`) and the
   check raises no notification. A copy that Spork did not install compares by version with the releases of the
   default repository, as before. Within one repository, two tags of three numbers order by number, and other tags
   order by the time of publication.
 - A release that is newer than the default copy, is not a pre-release, has an asset for this machine and the files
   that hold its checksums, and is not installed yet raises the notification "Update <engine> to <version>"
-  (section 8). For a repository that is not accepted, the notification opens the Engines page and installs nothing.
+  (section 8). For a repository that is not accepted, the notification opens the Engines tab and installs nothing.
   The same release raises it once. A check that fails raises nothing.
 - The button of that notification is the confirmation. It installs the release **beside** the
   current version and makes it the default when the install ends well. Nothing is stopped: a model
   that runs keeps the copy it started with until it is loaded again, and the notification that
-  follows says so. The Engines page offers an install without the switch. "Update" on the Engines
-  page installs the newest release and makes it the default in one click; "Install" leaves the
+  follows says so. The Engines tab offers an install without the switch. "Update" on the Engines tab
+  installs the newest release and makes it the default in one click; "Install" leaves the
   default alone (decision D46 and D48).
 - The previous version stays until the user removes it. Rollback is a switch, not a
   download.
@@ -769,7 +771,7 @@ The disk limit reads the disk of the models folder and the disk of the home fold
 
 `GET /api/v1/catalog/fit` rates the catalog variants before a download. It uses the machine reading, the proposed settings, and the rules of the library labels, and it treats the files as on the disk. The setup page compares the download size with the free space of the models disk by itself. The setup page shows the label, and a pick that will not fit is not the first pick while another one can be downloaded.
 
-The Discover page shows the label on each card and reads the numbers of a card when a person opens them. A label that the daemon cannot give reads as not known, with the reason. The label covers memory only, and it changes neither the order of the cards nor their download.
+The Discover tab shows the label on each card and reads the numbers of a card when a person opens them. A label that the daemon cannot give reads as not known, with the reason. The label covers memory only, and it changes neither the order of the cards nor their download.
 
 `GET /api/v1/catalog/fit/{id}` returns the verdict of one variant with its arithmetic, from the same rule. Both routes can search for an engine copy that is not kept. One search runs at a time, a search that finds none stands for 10 seconds, and a request that waits stops with its context.
 
@@ -1027,7 +1029,7 @@ Before Spork creates a gateway key for a settings file, it proves that a file in
 
 | Traffic | When | Can be turned off |
 |---|---|---|
-| Engine release feeds: `api.github.com`, or the host of the repository that the owner sets for an engine | 2 minutes after the daemon starts and then daily; and when the user asks on the Engines page | Yes: `updates.check` turns off the daily check |
+| Engine release feeds: `api.github.com`, or the host of the repository that the owner sets for an engine | 2 minutes after the daemon starts and then daily; and when the user asks on the Engines tab | Yes: `updates.check` turns off the daily check |
 | Hugging Face API: search, repos, model cards | When the user searches or opens a repo | Not used unless the user acts |
 | Hugging Face downloads, and the file-storage hosts that the Hub redirects a download to | When the user downloads. A download that was running or queued resumes when the daemon starts | Pause or cancel the download |
 | Engine archives from the release pages of the repository of the engine on `github.com`, or the host of the repository that the owner sets | When the user installs or updates an engine | Not used unless the user acts |
@@ -1246,3 +1248,4 @@ edit old rows; supersede them.
 | D115 | 2026-12-22 | Adds to D101. A load on demand finds its engine copy and checks the architecture before the gateway waits for the replies of the loaded model. Only the copy that the start takes can refuse the load; the copy that the model list assumes cannot. The start checks again. | A drain holds new requests back from the loaded model for up to 30 seconds, and a refusal after it disturbs replies for nothing. A search for a copy can take seconds, so the gateway reads the place again after it. |
 | D116 | 2026-12-22 | Adds to D98. Spork writes a gateway key into a settings file only after it proved that a file in that folder can be owner only. Without the proof, Apply is refused before the key exists. No confirmation goes around it. | A key in a file that other accounts can read is no secret. A list of file systems gets old, and a new file shows what the volume does. `spork launch` needs no key in a file. |
 | D117 | 2026-12-22 | Adds to D114. A load is refused while the saved launch settings of its model cannot be read, before anything stops. Rejected: a load with the defaults and a warning in the log. | A load with other settings than the saved ones changes what a person configured, and nothing on the screen says so. |
+| D118 | 2026-12-22 | Changes D101. A copy counts as readable only when one program file holds every anchor, each as a text of its own. A name in any file still counts as known. The anchors of llama.cpp do not occur in the tokenizer or chat-template sources of b13595 that were read. | Anchors that are spread over files, or that are the ends of other texts, do not prove that the table is there. If a release moved the table, every real name would read as absent. |

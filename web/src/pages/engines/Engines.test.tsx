@@ -134,7 +134,7 @@ describe("Engines", () => {
     await renderEngines(machineDaemon());
     const llamaCard = await screen.findByRole("group", { name: /^llama\.cpp/ });
     expect(await within(llamaCard).findByText(/Models on this machine for this engine: 2/)).toBeInTheDocument();
-    expect(within(llamaCard).getByRole("link", { name: "Open Models" })).toHaveAttribute("href", "/models");
+    expect(within(llamaCard).getByRole("link", { name: "Open the On this machine tab" })).toHaveAttribute("href", "/models");
     const vllmCard = screen.getByRole("group", { name: /^vLLM/ });
     expect(within(vllmCard).getByText(/Models on this machine for this engine: 0/)).toBeInTheDocument();
   });

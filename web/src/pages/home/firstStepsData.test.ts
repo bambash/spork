@@ -64,7 +64,7 @@ describe("firstSteps", () => {
   test("with no engine, Install an engine is next and the rest wait", () => {
     const view = firstSteps(firstRun());
     expect(statesOf(view)).toEqual(["next", "later", "later", "later"]);
-    expect(stepOf(view, "engine").action).toEqual({ key: "prep.engine.open", href: "/engines" });
+    expect(stepOf(view, "engine").action).toEqual({ key: "prep.engine.open", href: "/models/engines" });
     expect(stepOf(view, "model").action).toBeUndefined();
   });
 
@@ -88,7 +88,7 @@ describe("firstSteps", () => {
       }),
     );
     expect(statesOf(view)).toEqual(["done", "next", "later", "later"]);
-    expect(stepOf(view, "model").action).toEqual({ key: "action.findModel", href: "/discover" });
+    expect(stepOf(view, "model").action).toEqual({ key: "action.findModel", href: "/models/discover" });
     expect(stepOf(view, "model").detail.key).toBe("home.start.model.todo");
   });
 
@@ -248,7 +248,7 @@ test("a read that has data uses its data, even when a refetch failed", () => {
     );
     expect(statesOf(view)).toEqual(["done", "next", "later", "later"]);
     expect(stepOf(view, "model").detail).toEqual({ key: "home.start.model.noEngine", vars: { engine: "llamacpp" } });
-    expect(stepOf(view, "model").action).toEqual({ key: "prep.engine.open", href: "/engines" });
+    expect(stepOf(view, "model").action).toEqual({ key: "prep.engine.open", href: "/models/engines" });
   });
 
   test("a library of only draft models has no model to serve", () => {
@@ -281,7 +281,7 @@ test("a read that has data uses its data, even when a refetch failed", () => {
     expect(stepOf(view, "engine")).toMatchObject({
       state: "next",
       detail: { key: "home.start.engine.broken", vars: { engine: "Fake engine" } },
-      action: { key: "prep.engine.open", href: "/engines" },
+      action: { key: "prep.engine.open", href: "/models/engines" },
     });
   });
 });

@@ -35,7 +35,7 @@ const LOAD_ALL = `Promise.all([...document.images].map((img) => img.complete ? 0
 const PAGES = [
   { name: "home", path: "/", text: "Mirepoix 9B" },
   { name: "doctor", path: "/doctor", text: "Page file" },
-  { name: "engines", path: "/engines", text: "llama.cpp" },
+  { name: "engines", path: "/models/engines", text: "llama.cpp" },
   // The library list is below the storage table: scroll its heading to the top.
   { name: "models", path: "/models", text: "Heron 7B", scroll: "Library" },
   { name: "integrations", path: "/integrations", text: "Codex" },

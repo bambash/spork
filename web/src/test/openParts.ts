@@ -1,4 +1,4 @@
-// The parts of the Engines page that start closed. A test that reads the
+// The parts of the Engines tab that start closed. A test that reads the
 // content of the page opens them first, as a person does, by a click on each
 // closed button. The rows open first, then the details that they hold.
 

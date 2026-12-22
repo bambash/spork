@@ -10,8 +10,10 @@ import (
 )
 
 // TestRealCopyArchitectures reads the architecture names of a real copy. The
-// name is invented, so the copy must not know it: the answer is known and the
-// name is missing. It runs no program beyond what Probe runs.
+// name osprey is invented, so the copy must not know it: the answer is known
+// and osprey is the only missing name. llama is a real name, which the copy
+// holds in its tokenizer, so it is not missing. It runs no program beyond what
+// Probe runs.
 func TestRealCopyArchitectures(t *testing.T) {
 	dir := os.Getenv("SPORK_TEST_LLAMACPP_DIR")
 	if dir == "" {
@@ -24,7 +26,7 @@ func TestRealCopyArchitectures(t *testing.T) {
 		t.Fatalf("Probe: %v", err)
 	}
 	const invented = "osprey"
-	missing, known := engine.NewArchitectureReader().Missing(ctx, a, inst, []string{invented})
+	missing, known := engine.NewArchitectureReader().Missing(ctx, a, inst, []string{invented, "llama"})
 	if !known {
 		t.Fatal("the copy gave no answer about an invented architecture")
 	}

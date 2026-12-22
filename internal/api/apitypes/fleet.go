@@ -241,7 +241,7 @@ const (
 	AdviceActionLaunchSettings = "launch_settings"
 	// AdviceActionDoctor opens the Doctor page.
 	AdviceActionDoctor = "doctor"
-	// AdviceActionEngines opens the Engines page.
+	// AdviceActionEngines opens the Engines tab of the Models page.
 	AdviceActionEngines = "engines"
 	// AdviceActionModels opens the Models page.
 	AdviceActionModels = "models"
@@ -468,6 +468,12 @@ type InstanceLogResponse struct {
 // route that says how many lines to send: a whole number from 1 to
 // InstanceLogMaxLines. Without it the route sends InstanceLogDefaultLines.
 const InstanceLogLinesParameter = "lines"
+
+// InstanceStopWhileParameter is the name of the query parameter of the stop
+// route that limits the stop to a load that is still queued. Its one value is
+// the state queued. In any other state the route stops nothing and answers
+// with the instance as it is.
+const InstanceStopWhileParameter = "while"
 
 // The limits of the log route.
 const (

@@ -177,9 +177,9 @@ daily check for a new release of Spork. Every other request follows something th
 
 | Traffic | To | When | How to turn it off |
 |---|---|---|---|
-| The release list of each engine that Spork can install | `api.github.com`, or the host of the repository that you set for the engine | About 2 minutes after Spork starts, then once a day. Also when you select **Check for updates** on the **Engines** page. A list younger than a day comes from the cache. | `spork config set updates.check false`, or the **Updates** part of the **Settings** page. The button on the **Engines** page still works. |
+| The release list of each engine that Spork can install | `api.github.com`, or the host of the repository that you set for the engine | About 2 minutes after Spork starts, then once a day. Also when you select **Check for updates** on the **Engines** tab of the **Models** page. A list younger than a day comes from the cache. | `spork config set updates.check false`, or the **Updates** part of the **Settings** page. The button on the **Engines** tab still works. |
 | The release list of Spork | `api.github.com`, for the repository `bambash/spork` | About 2 minutes after Spork starts, then once a day. Only a release build asks, and a build from source does not. A list younger than a day comes from the cache. | `spork config set updates.check false`, or the **Updates** part of the **Settings** page. |
-| Hugging Face search, repos, and model cards | `huggingface.co` | When you search or open a repo on the **Discover** page. | Do not search. |
+| Hugging Face search, repos, and model cards | `huggingface.co` | When you search or open a repo on the **Discover** tab of the **Models** page. | Do not search. |
 | Hugging Face downloads | `huggingface.co`, and the file-storage hosts that it redirects a download to | When you download. A download that was running or waiting when Spork stopped goes on when Spork starts again. | Pause or cancel the download in the **Downloads** list. |
 | The archive of an engine release | The release pages of the repository of the engine on `github.com`, or the host of the repository that you set | When you install or update an engine. | Do not install. |
 | The release of one tag of llama.cpp, for its checksum | The release API of the repository of the upstream build, `api.github.com`, or the host of the repository that you set | When you install or update the upstream build of llama.cpp. | Do not install. |
@@ -218,7 +218,7 @@ Spork keeps each conversation that a client saves through `/api/v1/chats`. This 
   path, the instance, the status, the time, the size of the answer, and the ID of the key. It holds no header, no query, no body, no prompt, and no reply. The log is rotated at `logs.max_size_mb`.
 - **The engine logs**: what each engine prints. Spork masks the engine key in the lines that it
   shows. What an engine prints is up to the engine.
-- **The usage history**, in `history\`: for each model and hour, the number of requests, tokens, and timings. It keeps no text. `history.enabled` turns it off, and the **Usage** page clears it.
+- **The usage history**, in `history\`: for each model and hour, the number of requests, tokens, and timings. It keeps no text. `history.enabled` turns it off, and the **Usage** page, which **Home** links to, clears it.
 
 `spork doctor` and its JSON form show folder paths. Read them before you share them.
 
@@ -244,9 +244,9 @@ Spork keeps each conversation that a client saves through `/api/v1/chats`. This 
   release. Then:
   - That proves that the download is complete.
   - It does not prove who published it.
-  - For the upstream build of llama.cpp, the **Engines** page says that the checksum comes from
+  - For the upstream build of llama.cpp, the **Engines** tab of the **Models** page says that the checksum comes from
     GitHub, not from the publisher. That proves the download is complete, but not who built the files.
-  - For the Unsloth build of llama.cpp, the **Engines** page says that the checksum comes from the
+  - For the Unsloth build of llama.cpp, the **Engines** tab says that the checksum comes from the
     publisher's manifest in the same release. That proves the download is complete. It does not
     prove who published the files.
   - Spork installs such a release only from a repository that you accepted.

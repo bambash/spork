@@ -24,7 +24,7 @@ function daemonWith(...features: string[]): FakeDaemon {
   return daemon;
 }
 
-/** Renders the Discover page signed in to a fake daemon. */
+/** Renders the Discover tab signed in to a fake daemon. */
 async function renderDiscover(daemon: FakeDaemon) {
   current = await signedInApi(daemon);
   const { hook } = memoryLocation({ path: "/discover" });
@@ -92,7 +92,7 @@ function catalogWithTwoDownloads() {
   };
 }
 
-describe("the catalog on the Discover page", () => {
+describe("the catalog on the Discover tab", () => {
   test("keeps the busy state of a download while another variant starts one", async () => {
     const daemon = daemonWith("hub", "catalog", "downloads");
     daemon.catalog = catalogWithTwoDownloads();

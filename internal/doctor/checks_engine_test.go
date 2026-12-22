@@ -450,7 +450,7 @@ func TestEngineCheckUpdateAvailable(t *testing.T) {
 	if r.Summary != "Basalt 0.10.0 can run. Version 0.11.0 is available." {
 		t.Errorf("summary = %q", r.Summary)
 	}
-	if r.Explanation != "Open the Engines page to install it." {
+	if r.Explanation != "Open the Engines tab of the Models page to install it." {
 		t.Errorf("explanation = %q", r.Explanation)
 	}
 	if v, _ := evidenceOf(r, "update"); v != "0.11.0 available" {

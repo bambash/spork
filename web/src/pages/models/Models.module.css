@@ -27,6 +27,11 @@
   align-items: center;
 }
 
+/* A process ID, a port or a long model name wraps at 360 px instead of scrolling the page sideways. */
+.wrapText {
+  overflow-wrap: anywhere;
+}
+
 .filters {
   display: flex;
   flex-wrap: wrap;

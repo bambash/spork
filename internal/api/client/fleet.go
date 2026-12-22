@@ -55,6 +55,20 @@ func (c *Client) StopInstance(ctx context.Context, id string) (apitypes.Instance
 	return inst, err
 }
 
+// CancelLoad asks the daemon to stop an instance only while it is still
+// queued. The answer is the instance as the daemon has it now: stopping when
+// the cancel took effect, or the instance in its own state when it did not.
+func (c *Client) CancelLoad(ctx context.Context, id string) (apitypes.Instance, error) {
+	if id == "" {
+		return apitypes.Instance{}, errors.New("cancel a load: the ID is empty")
+	}
+	var inst apitypes.Instance
+	path := "/api/v1/fleet/instances/" + url.PathEscape(id) +
+		"?" + apitypes.InstanceStopWhileParameter + "=" + string(apitypes.InstanceQueued)
+	err := c.Do(ctx, http.MethodDelete, path, nil, &inst)
+	return inst, err
+}
+
 // FleetPolicy returns the policy of the fleet: the idle time and the pinned
 // models.
 func (c *Client) FleetPolicy(ctx context.Context) (apitypes.FleetPolicy, error) {

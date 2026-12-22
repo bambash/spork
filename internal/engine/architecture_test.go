@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -85,7 +86,7 @@ func TestScanNames(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			want := map[string]bool{tt.want: false}
-			if _, err := scanNames(context.Background(), bytes.NewReader(tt.data), want); err != nil {
+			if _, err := scanNames(context.Background(), bytes.NewReader(tt.data), want, nil); err != nil {
 				t.Fatalf("scanNames: %v", err)
 			}
 			if want[tt.want] != tt.found {
@@ -99,7 +100,7 @@ func TestScanNamesOneByteAtATime(t *testing.T) {
 	// A name that is split over many reads is still found.
 	data := []byte("\x00ternary\x00heron\x00")
 	want := map[string]bool{"heron": false, "tern": false}
-	if _, err := scanNames(context.Background(), iotest.OneByteReader(bytes.NewReader(data)), want); err != nil {
+	if _, err := scanNames(context.Background(), iotest.OneByteReader(bytes.NewReader(data)), want, nil); err != nil {
 		t.Fatalf("scanNames: %v", err)
 	}
 	if !want["heron"] || want["tern"] {
@@ -110,9 +111,47 @@ func TestScanNamesOneByteAtATime(t *testing.T) {
 func TestScanNamesStopsAtACanceledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err := scanNames(ctx, bytes.NewReader([]byte("tern\x00")), map[string]bool{"tern": false})
+	_, err := scanNames(ctx, bytes.NewReader([]byte("tern\x00")), map[string]bool{"tern": false}, nil)
 	if err == nil {
 		t.Fatal("scanNames with a canceled context returned no error")
+	}
+}
+
+// TestScanNamesCountsAnAnchorOnlyAsATextOfItsOwn checks the anchor rule of one
+// file: an anchor counts only when a byte that is not a name byte, or the start
+// of the file, stands before it, and a NUL byte ends it.
+func TestScanNamesCountsAnAnchorOnlyAsATextOfItsOwn(t *testing.T) {
+	const block = architectureBlock
+	pad := func(n int) []byte { return make([]byte, n) }
+	join := func(parts ...[]byte) []byte { return bytes.Join(parts, nil) }
+	tests := []struct {
+		name  string
+		data  []byte
+		found bool
+	}{
+		{"between NUL bytes", join([]byte("\x00"), []byte("tern"), []byte{0}), true},
+		{"at the start of the file", join([]byte("tern"), []byte{0}), true},
+		{"after another byte", []byte("\x01tern\x00"), true},
+		{"across two blocks", join(pad(block-2), []byte("tern"), []byte{0}), true},
+		// A neighbour byte in the other block counts as a neighbour.
+		{"neighbour byte at the end of a block", join(pad(block-7), []byte("arctic-"), []byte("tern"), []byte{0}), false},
+		{"neighbour byte at the start of a block", join(pad(block-5), []byte("\x00tern"), []byte("ary"), []byte{0}), false},
+		{"UTF-16 text", []byte("t\x00e\x00r\x00n\x00"), false},
+		{"end of a longer text", []byte("arctic-tern\x00"), false},
+		{"after a name byte", []byte("-tern\x00"), false},
+		{"start of a longer text", []byte("ternary\x00"), false},
+		{"followed by a blank", []byte("tern \x00"), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			whole := map[string]bool{"tern": false}
+			if _, err := scanNames(context.Background(), bytes.NewReader(tt.data), map[string]bool{}, whole); err != nil {
+				t.Fatalf("scanNames: %v", err)
+			}
+			if whole["tern"] != tt.found {
+				t.Errorf("whole text %q = %v, want %v", "tern", whole["tern"], tt.found)
+			}
+		})
 	}
 }
 
@@ -130,7 +169,7 @@ func writeTable(t *testing.T, dir, name string, content []byte) string {
 // ended by a NUL byte, as a linker stores them.
 func tableBytes(names ...string) []byte {
 	var b bytes.Buffer
-	b.WriteString("\x01\x02junk")
+	b.WriteString("\x01\x02junk\x00")
 	for _, n := range names {
 		b.WriteString(n)
 		b.WriteByte(0)
@@ -144,6 +183,7 @@ func TestMissing(t *testing.T) {
 	second := writeTable(t, dir, "second.exe", tableBytes("osprey"))
 	absent := filepath.Join(dir, "absent.dll")
 	relative := "relative.dll"
+	long := writeTable(t, dir, "long.dll", tableBytes(strings.Repeat("a", MaxArchitectureBytes), "heron"))
 
 	tests := []struct {
 		name      string
@@ -159,7 +199,9 @@ func TestMissing(t *testing.T) {
 		{"missing file beside a present one", ArchitectureTable{Files: []string{absent, first}, Anchors: []string{"tern"}}, false, []string{"heron"}, nil, true},
 		{"no file", ArchitectureTable{Files: []string{absent}, Anchors: []string{"tern"}}, false, []string{"heron"}, nil, false},
 		{"relative path", ArchitectureTable{Files: []string{relative}, Anchors: []string{"tern"}}, false, []string{"heron"}, nil, false},
-		{"anchor absent", ArchitectureTable{Files: []string{first}, Anchors: []string{"owl"}}, false, []string{"heron"}, nil, false},
+		{"anchor absent, name present", ArchitectureTable{Files: []string{first}, Anchors: []string{"owl"}}, false, []string{"heron"}, nil, true},
+		{"anchor absent, name absent", ArchitectureTable{Files: []string{first}, Anchors: []string{"owl"}}, false, []string{"osprey"}, nil, false},
+		{"anchor of 64 bytes", ArchitectureTable{Files: []string{long}, Anchors: []string{strings.Repeat("a", MaxArchitectureBytes)}}, false, []string{"heron"}, nil, false},
 		{"adapter without a table", ArchitectureTable{}, true, []string{"heron"}, nil, false},
 		{"invalid name", ArchitectureTable{Files: []string{first}, Anchors: []string{"tern"}}, false, []string{"a b"}, nil, false},
 		{"no name", ArchitectureTable{Files: []string{first}, Anchors: []string{"tern"}}, false, nil, nil, false},
@@ -179,6 +221,67 @@ func TestMissing(t *testing.T) {
 				t.Errorf("missing = %v, want %v", miss, tt.wantMiss)
 			}
 		})
+	}
+}
+
+// TestMissingNeedsOneFileWithEveryAnchor checks that the names of a copy are
+// missing only when one file holds every anchor, each as a text of its own.
+// The wanted name is owl. The anchors are tern and heron.
+func TestMissingNeedsOneFileWithEveryAnchor(t *testing.T) {
+	tests := []struct {
+		name string
+		// files holds the names of each file in order. Each name is a text of
+		// its own in its file.
+		files     [][]string
+		wantKnown bool
+		wantMiss  []string
+	}{
+		{"the anchors are split", [][]string{{"tern"}, {"heron"}}, false, nil},
+		{"the anchors are the ends of longer texts", [][]string{{"arctic-tern", "grey-heron"}}, false, nil},
+		{"one file holds the table", [][]string{{"tern", "heron"}, {"osprey"}}, true, []string{"owl"}},
+		{"the second file holds the table", [][]string{{"tern"}, {"tern", "heron"}}, true, []string{"owl"}},
+		{"the name is beside the table", [][]string{{"tern", "heron"}, {"owl"}}, true, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			var files []string
+			for i, names := range tt.files {
+				files = append(files, writeTable(t, dir, fmt.Sprintf("file%d.dll", i), tableBytes(names...)))
+			}
+			e := tabler{id: "test", table: ArchitectureTable{Files: files, Anchors: []string{"tern", "heron"}}}
+			inst := Installation{Executable: filepath.Join(dir, "engine.exe")}
+			miss, known := NewArchitectureReader().Missing(context.Background(), e, inst, []string{"owl"})
+			if known != tt.wantKnown {
+				t.Fatalf("known = %v, want %v", known, tt.wantKnown)
+			}
+			if !equalStrings(miss, tt.wantMiss) {
+				t.Errorf("missing = %v, want %v", miss, tt.wantMiss)
+			}
+		})
+	}
+}
+
+// TestMissingReadsAnUntrustedCopyOnce checks that a copy whose files hold no
+// table is read once for the same name, and that its answer is stored.
+func TestMissingReadsAnUntrustedCopyOnce(t *testing.T) {
+	dir := t.TempDir()
+	file := writeTable(t, dir, "table.dll", tableBytes("heron"))
+	opens := 0
+	r := NewArchitectureReader()
+	r.open = func(path string) (io.ReadCloser, error) {
+		opens++
+		return os.Open(path)
+	}
+	e := tabler{id: "test", table: ArchitectureTable{Files: []string{file}, Anchors: []string{"owl"}}}
+	inst := Installation{Executable: filepath.Join(dir, "engine.exe")}
+	for i := 1; i <= 2; i++ {
+		if _, known := r.Missing(context.Background(), e, inst, []string{"osprey"}); known {
+			t.Fatalf("call %d: a copy without a table gave a known answer for an absent name", i)
+		}
+	}
+	if opens != 1 {
+		t.Errorf("opens = %d, want 1", opens)
 	}
 }
 

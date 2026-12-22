@@ -29,7 +29,7 @@ func (u *unsupported) cause() string {
 
 // nextStep says what the owner does next.
 func (u *unsupported) nextStep() string {
-	return fmt.Sprintf("Update %s on the Engines page, or choose another model.", u.engineName)
+	return fmt.Sprintf("Update %s on the Engines tab of the Models page, or choose another model.", u.engineName)
 }
 
 // message is the cause and the next step, for people.
@@ -47,7 +47,7 @@ func (u *unsupported) wire() *apitypes.ModelUnsupported {
 }
 
 // advice returns the advice of a refused start, with the action that opens
-// the Engines page.
+// the Engines tab.
 func (u *unsupported) advice() *apitypes.FailureAdvice {
 	return &apitypes.FailureAdvice{
 		Code:          "model_not_supported",

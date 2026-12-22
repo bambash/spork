@@ -319,7 +319,7 @@ func (w *work) release(ctx context.Context) (stepOutcome, error) {
 	a.Inner = inner
 	if !a.Verified && !w.repo.Accepted {
 		return stepOutcome{}, fail(apitypes.InstallFailureRepoNotAccepted,
-			"No key that Spork pins signs %s %s from %s, so Spork cannot verify it. Spork installs it only after you accept this repository on the Engines page.",
+			"No key that Spork pins signs %s %s from %s, so Spork cannot verify it. Spork installs it only after you accept this repository on the Engines tab of the Models page.",
 			w.ch.Engine(), w.version, w.repo.Name)
 	}
 	w.archive = a
@@ -712,11 +712,11 @@ func (w *work) libraries(ctx context.Context) (stepOutcome, error) {
 	}
 	if outside != "" {
 		return stepOutcome{}, fail(apitypes.InstallFailureCublasNotFound,
-			"Spork found %s beside the program of a recorded copy, but that copy keeps its libraries outside its bin folder. Spork copies them from the bin folder only. Move them into the bin folder of that copy, check it on the Engines page, then install again.",
+			"Spork found %s beside the program of a recorded copy, but that copy keeps its libraries outside its bin folder. Spork copies them from the bin folder only. Move them into the bin folder of that copy, check it on the Engines tab of the Models page, then install again.",
 			strings.Join(names, " and "))
 	}
 	return stepOutcome{}, fail(apitypes.InstallFailureCublasNotFound,
-		"Spork found no healthy copy of %s with %s beside its program. The engine looks for these files beside its program and in the folders of the search path. Put them beside the program of a copy that Spork knows, check that copy on the Engines page, then install again.",
+		"Spork found no healthy copy of %s with %s beside its program. The engine looks for these files beside its program and in the folders of the search path. Put them beside the program of a copy that Spork knows, check that copy on the Engines tab of the Models page, then install again.",
 		w.ch.Engine(), strings.Join(names, " and "))
 }
 
