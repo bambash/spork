@@ -6,7 +6,7 @@ import { memoryLocation } from "wouter/memory-location";
 
 import { SESSION_KEY } from "../../api/session";
 import { ApiProvider } from "../../api/provider";
-import { ModelKindDraft, TopicPrepJob, type Model, type PrepJob } from "../../api/types.gen";
+import { ModelKindDraft, ModelKindOther, TopicPrepJob, type Model, type PrepJob } from "../../api/types.gen";
 import { PrefsProvider } from "../../app/prefs";
 import { signedInApi, testApi, type TestApi } from "../../test/api";
 import { FakeDaemon, fakeInstance, fakeModel } from "../../test/fakeDaemon";
@@ -79,6 +79,13 @@ const kestrel: Model = {
   id: "gguf-kestrel-draft-0b5-2b3c4d5e", name: "Kestrel Draft 0.5B", engine: "llamacpp", format: "gguf",
   size_bytes: 3 * GB, context_length: 0, vision: false, demo: false,
   path: "/models/main/kestrel-draft-0.5b.gguf", kind: ModelKindDraft,
+};
+
+/** A GGUF file of a type that Spork does not know, in the main folder. Invented values. */
+const unknownFile: Model = {
+  id: "gguf-invented-stats-9e8d7c6b", name: "invented-stats.gguf", engine: "", format: "gguf",
+  size_bytes: GB, context_length: 0, vision: false, demo: false,
+  path: "/models/main/invented-stats.gguf", kind: ModelKindOther, general_type: "seasoning",
 };
 
 /** A library of the given size. Two in three models are GGUF files. Invented values. */
@@ -238,6 +245,34 @@ describe("Models", () => {
     expect(within(region).queryByRole("button", { name: "Load" })).not.toBeInTheDocument();
     expect(within(region).queryByRole("button", { name: /^Advanced settings/ })).not.toBeInTheDocument();
     expect(screen.getByText("Showing 4 of 4")).toBeInTheDocument();
+  });
+
+  test("a file of an unknown type shows its badge, its type, its files and Delete, and no Load or settings", async () => {
+    const paths: string[] = [];
+    const daemon = libraryDaemon();
+    daemon.models = [...daemon.models, unknownFile];
+    const recording: FetchOf = (input, init) => {
+      paths.push(new URL(input, "http://localhost").pathname);
+      return daemon.fetch(input, init);
+    };
+    const user = userEvent.setup();
+    await renderModels(daemon, recording);
+    const row = await rowButton("invented-stats.gguf");
+    expect(row).toHaveTextContent("Unknown type");
+    expect(row).toHaveTextContent("Spork does not know this type of GGUF file, so it does not load it.");
+    expect(row).toHaveTextContent("1 GB");
+    await user.click(row);
+    const region = document.getElementById(row.getAttribute("aria-controls") ?? "");
+    if (region === null) {
+      throw new Error("no region for the file of an unknown type");
+    }
+    expect(region).toHaveTextContent("/models/main/invented-stats.gguf");
+    expect(region).toHaveTextContent("Type in the file");
+    expect(region).toHaveTextContent("seasoning");
+    expect(await within(region).findByRole("button", { name: "Delete invented-stats.gguf" })).toBeInTheDocument();
+    expect(within(region).queryByRole("button", { name: "Load" })).not.toBeInTheDocument();
+    expect(within(region).queryByRole("button", { name: /^Advanced settings/ })).not.toBeInTheDocument();
+    expect(paths.some((path) => path.includes(unknownFile.id))).toBe(false);
   });
 
   test("sums the storage by format", async () => {

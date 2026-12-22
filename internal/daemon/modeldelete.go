@@ -168,7 +168,7 @@ func (d *modelDeleter) DeleteModel(ctx context.Context, id, token string) (apity
 // A model in a download folder whose record counts is planned with the
 // whole download; see models.PlanDelete.
 func (d *modelDeleter) plan(ctx context.Context, id string) (planned, error) {
-	entry, err := d.deps.Library.Resolve(ctx, id)
+	entry, err := d.deps.Library.ResolveAny(ctx, id)
 	if errors.Is(err, fleet.ErrModelNotFound) {
 		return planned{}, &models.Error{Code: apitypes.CodeModelNotFound,
 			Message: fmt.Sprintf("Spork knows no model with the ID %q. Read the list of models again.", id)}
@@ -192,7 +192,7 @@ func (d *modelDeleter) plan(ctx context.Context, id string) (planned, error) {
 	if plan.Download == "" {
 		record = nil
 	}
-	list, err := d.deps.Library.List(ctx)
+	list, err := d.deps.Library.ListAll(ctx)
 	if err != nil {
 		return planned{}, fmt.Errorf("list the models: %w", err)
 	}

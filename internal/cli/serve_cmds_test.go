@@ -1556,3 +1556,32 @@ func TestLogsAgainstDemoDaemon(t *testing.T) {
 	failed.wantCode(t, exitFailed)
 	runCmd(t, newLogsCmd(fastDeps()), "demo-brioche-27b").wantCode(t, ExitOK)
 }
+
+// TestAFileOfAnUnknownTypeFitsNoCommand checks that load does not start a
+// file of an unknown type by its exact ID, and that unload does not count it
+// when a prefix matches it and a loaded model.
+func TestAFileOfAnUnknownTypeFitsNoCommand(t *testing.T) {
+	tern := apitypes.Model{ID: "gguf-tern-9b-0a1b2c3d", Name: "Tern 9B", Engine: "basalt", Kind: apitypes.ModelKindModel}
+	file := apitypes.Model{ID: "gguf-tern-stats-9e8d7c6b", Name: "tern-stats.gguf", Kind: apitypes.ModelKindOther}
+
+	t.Run("load by its exact ID", func(t *testing.T) {
+		f := &fakeFleet{models: []apitypes.Model{tern, file}}
+		got := runCmd(t, newLoadCmd(fakeServeDeps(f)), file.ID)
+		got.wantCode(t, exitNotFound)
+		if len(f.started) != 0 {
+			t.Errorf("load started %d instances, want none", len(f.started))
+		}
+	})
+	t.Run("unload by a prefix that the file shares", func(t *testing.T) {
+		ready := readyInst("i-1", tern.ID)
+		stopped := fleetInst("i-1", tern.ID, apitypes.InstanceStopped)
+		f := &fakeFleet{models: []apitypes.Model{tern, file}, steps: []fleetStep{
+			{insts: []apitypes.Instance{ready}}, {insts: []apitypes.Instance{stopped}},
+		}}
+		got := runCmd(t, newUnloadCmd(fakeServeDeps(f)), "gguf-tern")
+		got.wantCode(t, ExitOK)
+		if len(f.stopped) != 1 || f.stopped[0] != "i-1" {
+			t.Errorf("stopped = %q, want the loaded model i-1", f.stopped)
+		}
+	})
+}

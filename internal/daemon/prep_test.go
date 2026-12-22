@@ -628,3 +628,37 @@ func TestPrepStopDoesNotHangOnAJob(t *testing.T) {
 		t.Errorf("Jobs = %+v, %v; want the one job, cancelled", jobs, err)
 	}
 }
+
+// TestPrepSourcesLeaveOutAnUnknownType: a file of an unknown type is no
+// conversion source, so its ID is not found.
+func TestPrepSourcesLeaveOutAnUnknownType(t *testing.T) {
+	lib, root := prepLibrary(t)
+	other := filepath.Join(root, "invented-stats.gguf")
+	writeGGUF(t, other, ggufOther("seasoning")...)
+	all, err := lib.ListAll(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var id string
+	for _, e := range all {
+		if e.Ref.Path == other {
+			id = e.Ref.ID
+		}
+	}
+	if id == "" {
+		t.Fatal("the library holds no file of the unknown type")
+	}
+	src := newPrepSources(lib)
+	got, err := src.List(context.Background())
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	for _, s := range got {
+		if s.ModelID == id {
+			t.Errorf("List holds the file of the unknown type: %+v", s)
+		}
+	}
+	if _, err := src.Get(context.Background(), id); !errors.Is(err, prep.ErrSourceNotFound) {
+		t.Errorf("Get of the file = %v, want ErrSourceNotFound", err)
+	}
+}

@@ -164,7 +164,7 @@ func checkSet(set []setFile, setBudget *int) (changed, complete bool) {
 	return false, true
 }
 
-var _ fleet.ModelSource = (*modelLibrary)(nil)
+var _ fleet.FullSource = (*modelLibrary)(nil)
 
 // newModelLibrary returns a library over the folders. The folders are read
 // at each List and Resolve, not here.
@@ -194,8 +194,21 @@ func (l *modelLibrary) setDirs(dirs []string) {
 	l.problems = make(map[string]string)
 }
 
-// List returns the models of the model folders, in the order to show them.
+// List returns the models that an engine can be given, in the order to show
+// them. It leaves out the files of the kind fleet.KindOther. Every caller
+// that starts, loads, fits or prepares a model uses it.
 func (l *modelLibrary) List(ctx context.Context) ([]fleet.ModelEntry, error) {
+	all, err := l.ListAll(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(all, func(e fleet.ModelEntry) bool { return e.Kind.IsOther() }), nil
+}
+
+// ListAll returns every entry of the model folders, the files of the kind
+// fleet.KindOther included, in the order to show them. Only the model list
+// of the API, the delete and the disk-space view call it.
+func (l *modelLibrary) ListAll(ctx context.Context) ([]fleet.ModelEntry, error) {
 	s, err := l.scan(ctx)
 	if err != nil {
 		return nil, err
@@ -203,9 +216,24 @@ func (l *modelLibrary) List(ctx context.Context) ([]fleet.ModelEntry, error) {
 	return s.List(ctx)
 }
 
-// Resolve returns the model with the given ID. For an ID that no model has,
+// Resolve returns the model with the given ID that an engine can be given.
+// For an ID that no model has, and for a file of the kind fleet.KindOther,
 // the error wraps fleet.ErrModelNotFound.
 func (l *modelLibrary) Resolve(ctx context.Context, id string) (fleet.ModelEntry, error) {
+	e, err := l.ResolveAny(ctx, id)
+	if err != nil {
+		return fleet.ModelEntry{}, err
+	}
+	if e.Kind.IsOther() {
+		return fleet.ModelEntry{}, fmt.Errorf("resolve the model %q: %w", id, fleet.ErrModelNotFound)
+	}
+	return e, nil
+}
+
+// ResolveAny returns the entry with the given ID, the files of the kind
+// fleet.KindOther included. For an ID that no entry has, the error wraps
+// fleet.ErrModelNotFound. Only the delete calls it.
+func (l *modelLibrary) ResolveAny(ctx context.Context, id string) (fleet.ModelEntry, error) {
 	s, err := l.scan(ctx)
 	if err != nil {
 		return fleet.ModelEntry{}, err

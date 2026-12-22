@@ -47,7 +47,7 @@ func (l *modelLibrary) ggufRecord(ctx context.Context, path string, setBudget *i
 		// the test of the kind.
 		l.log.DebugContext(ctx, "a later file of a split GGUF set is not a model of its own", "file", path)
 		return record{}
-	case info.Kind != gguf.KindModel:
+	case info.Kind != gguf.KindModel && info.Kind != gguf.KindOther:
 		l.log.DebugContext(ctx, "a GGUF file that is no model, such as a projector or an adapter, is left out",
 			"file", path, "kind", string(info.Kind))
 		return record{}
@@ -64,7 +64,47 @@ func (l *modelLibrary) ggufRecord(ctx context.Context, path string, setBudget *i
 	if !ok {
 		return record{partial: true}
 	}
+	if info.Kind == gguf.KindOther {
+		entry := ggufOtherEntry(path, info)
+		// The scan keeps the record, so this line comes once for each change of the file.
+		l.log.InfoContext(ctx, "Spork does not know the type of a GGUF file, so it lists the file and never loads it",
+			"file", path, "general_type", entry.GeneralType)
+		return record{entry: entry, usable: true, set: set}
+	}
 	return record{entry: ggufEntry(path, info), usable: true, set: set}
+}
+
+// ggufOtherEntry returns the library entry of a GGUF file whose general.type
+// Spork does not know. Its title is the file name: general.name often repeats
+// the name of the model that the file belongs to, and a person who deletes
+// must not take one for the other. It names no engine and has no fit facts.
+func ggufOtherEntry(path string, info *gguf.Info) fleet.ModelEntry {
+	base := filepath.Base(path)
+	name := servedNameOr(ggufStem(base, info.SplitCount), "file")
+	title := cleanTitle(base)
+	if title == "" {
+		title = name
+	}
+	generalType, _ := info.Metadata.Text("general.type")
+	return fleet.ModelEntry{
+		Ref: engine.ModelRef{
+			ID: modelID(engine.FormatGGUF, name, path), Name: name,
+			Format: engine.FormatGGUF, Path: path, Extra: ggufExtra(path, info),
+		},
+		Title: title, SizeBytes: info.DiskBytes,
+		Kind: fleet.KindOther, GeneralType: cleanTitle(generalType),
+	}
+}
+
+// ggufExtra returns the later files of the split set of path.
+func ggufExtra(path string, info *gguf.Info) []engine.ModelFile {
+	var extra []engine.ModelFile
+	for _, f := range info.Files {
+		if f.Path != path {
+			extra = append(extra, engine.ModelFile{Role: engine.RoleSplit, Path: f.Path})
+		}
+	}
+	return extra
 }
 
 // ggufIncomplete returns the record of a GGUF model that is not complete. It
@@ -139,12 +179,6 @@ func ggufEntry(path string, info *gguf.Info) fleet.ModelEntry {
 	if info.Quant != "" && !strings.Contains(strings.ToLower(title), strings.ToLower(info.Quant)) {
 		title += " " + info.Quant
 	}
-	var extra []engine.ModelFile
-	for _, f := range info.Files {
-		if f.Path != path {
-			extra = append(extra, engine.ModelFile{Role: engine.RoleSplit, Path: f.Path})
-		}
-	}
 	return fleet.ModelEntry{
 		Engine: engine.LlamaCpp,
 		Ref: engine.ModelRef{
@@ -152,7 +186,7 @@ func ggufEntry(path string, info *gguf.Info) fleet.ModelEntry {
 			Name:          name,
 			Format:        engine.FormatGGUF,
 			Path:          path,
-			Extra:         extra,
+			Extra:         ggufExtra(path, info),
 			ContextLength: contextTokens(info.ContextLength),
 		},
 		Title:     title,

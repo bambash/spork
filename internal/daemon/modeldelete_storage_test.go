@@ -266,3 +266,17 @@ func TestWatchModelUseNotesReadyAndEnd(t *testing.T) {
 		t.Errorf("record = %v, want the ready model and the end of the stopped one", got)
 	}
 }
+
+func TestModelStorageCountsAFileOfAnUnknownType(t *testing.T) {
+	f := newStorageFixture(t, nil)
+	path := filepath.Join(f.main, "tern-stats.gguf")
+	writeGGUF(t, path, ggufOther("seasoning")...)
+	id := f.idOf(t, path)
+	got := f.storage(t).Folders[0]
+	if len(got.Models) != 1 || got.Models[0].ID != id || !got.Models[0].Deletable || got.Models[0].SizeBytes <= 0 {
+		t.Fatalf("main models = %+v, want the file of the unknown type, deletable and measured", got.Models)
+	}
+	if got.ModelBytes != got.Models[0].SizeBytes {
+		t.Errorf("main folder = %d bytes, want the size of the file %d", got.ModelBytes, got.Models[0].SizeBytes)
+	}
+}

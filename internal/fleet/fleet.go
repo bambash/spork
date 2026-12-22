@@ -486,11 +486,15 @@ func loopbackPortFree(port int) bool {
 	return true
 }
 
-// Models returns the models of the model source, drafts included, in the
-// order of the source. Each has its kind, never empty. The result is never
-// nil.
+// Models returns the models of the model source, drafts and files of an
+// unknown type included, in the order of the source. Each has its kind, never
+// empty. The result is never nil.
 func (m *Manager) Models(ctx context.Context) ([]apitypes.Model, error) {
-	entries, err := m.models.List(ctx)
+	list := m.models.List
+	if full, ok := m.models.(FullSource); ok {
+		list = full.ListAll
+	}
+	entries, err := list(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list the models: %w", err)
 	}
@@ -507,18 +511,23 @@ func (m *Manager) Models(ctx context.Context) ([]apitypes.Model, error) {
 			Demo:          e.Demo,
 			Path:          e.Ref.Path,
 			Kind:          wireKind(e.Kind),
+			GeneralType:   e.GeneralType,
 		})
 	}
 	return out, nil
 }
 
-// wireKind returns the kind of a model for the wire. Every kind that is not
-// a draft, the zero value included, is a model.
+// wireKind returns the kind of a model for the wire. The zero value and every
+// kind that is neither a draft nor KindOther are a model.
 func wireKind(k ModelKind) apitypes.ModelKind {
-	if k.IsDraft() {
+	switch {
+	case k.IsDraft():
 		return apitypes.ModelKindDraft
+	case k.IsOther():
+		return apitypes.ModelKindOther
+	default:
+		return apitypes.ModelKindModel
 	}
-	return apitypes.ModelKindModel
 }
 
 // List returns the instances, newest first: the one that runs, and the last

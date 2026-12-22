@@ -408,3 +408,19 @@ func TestCompletionAgainstDemoDaemon(t *testing.T) {
 		t.Errorf("unload entries = %q, want none before a load", lines)
 	}
 }
+
+// TestLibraryRefsLeaveOutAFileOfAnUnknownType checks that a file of the kind
+// other is offered by no command: no command can load it.
+func TestLibraryRefsLeaveOutAFileOfAnUnknownType(t *testing.T) {
+	f := &fakeFleet{models: []apitypes.Model{
+		{ID: "demo-mirepoix-9b", Name: "Mirepoix 9B", Kind: apitypes.ModelKindModel},
+		{ID: "gguf-invented-stats-0a1b2c3d", Name: "invented-stats.gguf", Kind: apitypes.ModelKindOther},
+	}}
+	refs, err := libraryRefs(context.Background(), f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(refs) != 1 || refs[0].ID != "demo-mirepoix-9b" {
+		t.Errorf("refs = %+v, want only the model", refs)
+	}
+}

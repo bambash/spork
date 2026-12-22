@@ -685,8 +685,12 @@ remove of a registered copy, which only forgets it.
 - **Family and variants**: the same model in several formats or quantisations is one
   family with variants. The user picks a family; Spork proposes the variant and engine.
 - **Draft models**: a file whose architecture is a draft head for speculative decoding is a
-  draft (D80). `GET /api/v1/models` gives every model the kind `model` or `draft`. A draft
+  draft (D80). `GET /api/v1/models` gives every model the kind `model`, `draft`, or `other`. A draft
   stays in the library and can be deleted, and Spork never loads it alone.
+- **Files of an unknown type**: a GGUF file whose `general.type` Spork does not know has the
+  kind `other`. `GET /api/v1/models` lists it with that type, so a person can delete it. The
+  model source of the fleet leaves it out, so no start, no load on demand, no fit check, no
+  recipe, and no answer of `/v1/models` holds it. Projectors and adapters stay out of the list.
 
 ### 5.2 Fit
 
