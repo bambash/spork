@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { Router } from "wouter";
+import { Link, Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 
 import type { Engine } from "../../api/types.gen";
@@ -331,11 +331,34 @@ describe("the Models page", () => {
       act(() => {
         window.history.back();
       });
-      await waitFor(() =>
-        expect(document.getElementById("engine-llamacpp-button")).toHaveAttribute("aria-expanded", "true"),
-      );
+      // The row is open before and after the step, so the address is what shows the step.
+      await waitFor(() => expect(window.location.search).toBe("?engine=llamacpp"));
       await act(async () => {});
+      expect(document.getElementById("engine-llamacpp-button")).toHaveAttribute("aria-expanded", "true");
       expect(card).toHaveFocus();
+    });
+
+    test("a link to another engine address after a Back moves the view and the focus again", async () => {
+      current.daemon.engines = [fakeEngine, llama];
+      renderBrowserAt("/models/engines?engine=llamacpp");
+      await waitFor(() => expect(document.getElementById("engine-llamacpp-button")).toHaveFocus());
+      fireEvent.click(screen.getByRole("link", { name: "Doctor" }));
+      await waitFor(() => expect(window.location.pathname).not.toBe("/models/engines"));
+
+      act(() => {
+        window.history.back();
+      });
+      await waitFor(() => expect(window.location.search).toBe("?engine=llamacpp"));
+      await act(async () => {});
+      scrollIntoView.mockClear();
+
+      // The product has no link to an engine address, so the test renders one beside the page.
+      render(<Link href="/models/engines?engine=fake">Go to the fake engine</Link>);
+      fireEvent.click(screen.getByRole("link", { name: "Go to the fake engine" }));
+      await waitFor(() => expect(window.location.search).toBe("?engine=fake"));
+      await waitFor(() => expect(document.getElementById("engine-fake")).toHaveFocus());
+      await act(async () => {});
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
     });
   });
 

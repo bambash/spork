@@ -261,15 +261,25 @@ describe("the address moves the view once more when the page settles", () => {
     const daemon = machineDaemon();
     daemon.meta = { ...fakeMeta, features: [...fakeMeta.features, "engine_install"] };
     daemon.engineReleases.basalt = { ...llamaReleases([]), engine: "basalt", repository: "example/basalt", checked_at: "2026-01-01T00:00:00Z" };
-    // The card settles first. The reads of the two rows are still out.
-    const held = holdPaths(daemon, ["/engines/llamacpp/repository", "/engines/llamacpp/installs", "/engines/vllm/installs"]);
-    await renderHeld(daemon, held.fetch, "/models/engines?engine=vllm");
+    // Two gates. The first holds the repository and the installs of both rows; the second holds the releases of vLLM alone, so only that read is out after the first gate opens.
+    const first = holdPaths(daemon, ["/engines/llamacpp/repository", "/engines/llamacpp/installs", "/engines/vllm/installs"]);
+    const second = holdPaths(daemon, ["/engines/vllm/releases"]);
+    const fetch = (input: string, init: RequestInit): Promise<Response> =>
+      new URL(input, "http://localhost").pathname === "/api/v1/engines/vllm/releases" ? second.fetch(input, init) : first.fetch(input, init);
+    await renderHeld(daemon, fetch, "/models/engines?engine=vllm");
     const row = await screen.findByRole("button", { name: /^vLLM/ });
     await waitFor(() => expect(row).toHaveFocus());
     await settledCard();
     expect(scroll).toHaveBeenCalledTimes(1);
 
-    held.release();
+    // The other reads answer, and the releases of vLLM are still out: no second move yet.
+    first.release();
+    await waitFor(() => expect(["success", "error"]).toContain(current?.api.queries.getQueryState(["engines.repository", "llamacpp"])?.status));
+    await waitFor(() => expect(["success", "error"]).toContain(current?.api.queries.getQueryState(["engines.installs", "vllm"])?.status));
+    await act(async () => {});
+    expect(scroll).toHaveBeenCalledTimes(1);
+
+    second.release();
     await waitFor(() => expect(scroll).toHaveBeenCalledTimes(2));
   });
 

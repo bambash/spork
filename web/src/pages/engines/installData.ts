@@ -10,7 +10,6 @@ import { queryKeys } from "../../api/queries";
 import {
   CodeEngineInstallUnconfirmed,
   CodeEngineRepositoryChanged,
-  type EngineRepository,
   EngineInstallCancelled,
   EngineInstallDone,
   EngineInstallRunning,
@@ -39,7 +38,6 @@ import {
   type EngineReleases,
 } from "../../api/types.gen";
 import type { StringKey } from "../../strings";
-import { offersReleases } from "./repoData";
 
 /** The name of the install routes in the features of the meta. */
 export const ENGINE_INSTALL_FEATURE = "engine_install";
@@ -93,11 +91,11 @@ export function useEngineInstalls(engineId: string, enabled = true): UseQueryRes
 }
 
 /**
- * Reports whether no read of the repository, the releases or the installs of
- * the given engines is on its way. It only looks at the cache and asks for
- * nothing: the rows and the card make the reads. A read that is still
- * fetching holds the report. A read that nothing asks for holds nothing: a
- * closed row asks for the releases only when its repository offers them.
+ * Reports whether the repository, the releases and the installs of every
+ * given engine have answered or failed. It only looks at the cache and asks
+ * for nothing: the rows and the card make the reads. A read that is absent,
+ * pending or disabled holds the report, so nothing settles before it was asked
+ * and answered.
  */
 export function useEngineReadsAnswered(engineIds: readonly string[]): boolean {
   const queryClient = useQueryClient();
@@ -105,18 +103,12 @@ export function useEngineReadsAnswered(engineIds: readonly string[]): boolean {
   // The batch puts this change in the same render as the rows that show the read.
   const subscribe = useCallback((onChange: () => void) => cache.subscribe(notifyManager.batchCalls(onChange)), [cache]);
   return useSyncExternalStore(subscribe, () =>
-    engineIds.every((id) => {
-      const holds = (key: readonly string[]): boolean => {
-        const state = queryClient.getQueryState([...key, id]);
-        return state === undefined || (state.status === "pending" && state.fetchStatus === "fetching");
-      };
-      const repository = queryClient.getQueryData<EngineRepository>([...queryKeys.engineRepository, id]);
-      const releases = queryClient.getQueryState([...queryKeys.engineReleases, id]);
-      const releasesHold = offersReleases(repository)
-        ? holds(queryKeys.engineReleases)
-        : releases?.status === "pending" && releases.fetchStatus === "fetching";
-      return !holds(queryKeys.engineRepository) && !holds(queryKeys.engineInstalls) && !releasesHold;
-    }),
+    engineIds.every((id) =>
+      [queryKeys.engineRepository, queryKeys.engineReleases, queryKeys.engineInstalls].every((key) => {
+        const status = queryClient.getQueryState([...key, id])?.status;
+        return status === "success" || status === "error";
+      }),
+    ),
   );
 }
 
