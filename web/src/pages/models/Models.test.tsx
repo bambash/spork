@@ -5,6 +5,7 @@ import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 
 import { SESSION_KEY } from "../../api/session";
+import { queryKeys } from "../../api/queries";
 import { ApiProvider } from "../../api/provider";
 import {
   FailureStopFailed,
@@ -1350,6 +1351,30 @@ describe("a Cancel and an Unload that find the state of the load", () => {
     // Unload sends the plain stop, with no query. The cancel stays the only limited one.
     expect(deletes).toEqual(["?while=queued", ""]);
     expect(daemon.cancels).toEqual([id]);
+  });
+
+  test("a Cancel that finds the unload started keeps the load, and says so", async () => {
+    const daemon = libraryDaemon();
+    const { fetch, deletes } = recordingDeletes(daemon, (id) => {
+      daemon.updateInstance("i-other", { state: "stopping" });
+      daemon.updateInstance(id, {
+        replaces: { instance: "i-other", model: plover.id, model_name: plover.name, unload: "started" },
+      });
+    });
+    const user = await queuedTern(daemon, fetch);
+    await user.click(await screen.findByRole("button", { name: "Cancel the load of Tern 9B" }));
+    expect(
+      await screen.findByText("Spork unloads Plover 3B, then loads Tern 9B. The load was not canceled."),
+    ).toBeInTheDocument();
+    // The query limits the stop to a queued load whose unload has not started. The daemon answers it and keeps the load.
+    expect(deletes).toEqual(["?while=queued"]);
+    const queued = daemon.instances.find((instance) => instance.model === tern.id);
+    if (queued === undefined) {
+      throw new Error("the fake daemon has no queued load of Tern 9B");
+    }
+    turnReady(daemon, queued.id);
+    expect(await screen.findByText("Tern 9B is loaded. The load was not canceled.")).toBeInTheDocument();
+    expect(screen.queryByText("The load did not cancel.")).not.toBeInTheDocument();
   });
 
   test("a Cancel that finds the load gone shows no failure, and the row offers Load again", async () => {
@@ -2756,5 +2781,98 @@ describe("an engine process that Spork left running", () => {
     expect(within(group).queryByRole("alert")).not.toBeInTheDocument();
     expect(within(group).queryByRole("status")).not.toBeInTheDocument();
     expect(group.closest("[aria-live]")).toBeNull();
+  });
+});
+
+describe("the fit list waits for the fleet", () => {
+  test("asks for the fit list once, after the fleet is read", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [fakeInstance({ state: "starting" })];
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let lists = 0;
+    const fetch: FetchOf = async (input, init) => {
+      if (isListRequest(input, init)) {
+        lists += 1;
+        return json(listOf("will_not_fit"));
+      }
+      if (input.endsWith("/fleet")) {
+        await gate;
+      }
+      return daemon.fetch(input, init);
+    };
+    await renderModels(daemon, fetch);
+    const row = await rowOf("Demo Chat 1B");
+    expect(lists).toBe(0);
+    release();
+    await waitFor(() => expect(within(row).getByText("Will not fit")).toBeInTheDocument());
+    expect(lists).toBe(1);
+  });
+
+  test("a fleet that cannot be read still gives the labels", async () => {
+    const daemon = libraryDaemon();
+    const fetch: FetchOf = async (input, init) => {
+      if (isListRequest(input, init)) {
+        return json(listOf("will_not_fit"));
+      }
+      if (input.endsWith("/fleet")) {
+        return new Response(JSON.stringify({ code: "internal_error", message: "The fleet could not be read." }), {
+          status: 500,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return daemon.fetch(input, init);
+    };
+    await renderModels(daemon, fetch);
+    const row = await rowOf("Demo Chat 1B");
+    await waitFor(() => expect(within(row).getByText("Will not fit")).toBeInTheDocument());
+  });
+});
+
+describe("the fit list after a failed fleet read", () => {
+  test("a fleet read that is tried again keeps the labels and asks for no list while it is held", async () => {
+    const daemon = libraryDaemon();
+    let fleetReads = 0;
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let lists = 0;
+    const fetch: FetchOf = async (input, init) => {
+      if (isListRequest(input, init)) {
+        lists += 1;
+        return json(listOf("will_not_fit"));
+      }
+      if (input.endsWith("/fleet")) {
+        fleetReads += 1;
+        if (fleetReads === 1) {
+          return new Response(JSON.stringify({ code: "internal_error", message: "The fleet could not be read." }), {
+            status: 500,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        await gate;
+      }
+      return daemon.fetch(input, init);
+    };
+    await renderModels(daemon, fetch);
+    const row = await rowOf("Demo Chat 1B");
+    await waitFor(() => expect(within(row).getByText("Will not fit")).toBeInTheDocument());
+    expect(lists).toBe(1);
+
+    // Not awaited: the refetch waits for the held answer.
+    act(() => {
+      void current?.api.queries.invalidateQueries({ queryKey: queryKeys.fleet });
+    });
+    await waitFor(() => expect(fleetReads).toBe(2));
+    expect(within(await rowOf("Demo Chat 1B")).getByText("Will not fit")).toBeInTheDocument();
+    expect(lists).toBe(1);
+
+    release();
+    await waitFor(() => expect(fleetReads).toBe(2));
+    expect(within(await rowOf("Demo Chat 1B")).getByText("Will not fit")).toBeInTheDocument();
+    expect(lists).toBe(1);
   });
 });

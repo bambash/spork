@@ -10,6 +10,14 @@
   padding-top: 0;
 }
 
+/* A new tab is short while its view reads its data. This height keeps the page
+   long enough, so the browser does not move the tab row on a change of tab.
+   The sum is the masthead height of Shell.module.css. The tokens are written
+   out, because the token test does not know the masthead variable. */
+.tabs > [role="tabpanel"] {
+  min-height: calc(100dvh - var(--pass-height) - var(--line-strong) - var(--line));
+}
+
 /* A narrow window: a smaller gap keeps the three tabs in one row. */
 @media (max-width: 40rem) {
   .tabs > [role="tablist"] {

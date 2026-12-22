@@ -56,8 +56,9 @@ func (c *Client) StopInstance(ctx context.Context, id string) (apitypes.Instance
 }
 
 // CancelLoad asks the daemon to stop an instance only while it is still
-// queued. The answer is the instance as the daemon has it now: stopping when
-// the cancel took effect, or the instance in its own state when it did not.
+// queued and before its unload has started. The answer is the instance as the
+// daemon has it now: stopping when the cancel took effect, or the instance in
+// its own state when it did not. A queued load past its unload answers queued.
 func (c *Client) CancelLoad(ctx context.Context, id string) (apitypes.Instance, error) {
 	if id == "" {
 		return apitypes.Instance{}, errors.New("cancel a load: the ID is empty")
