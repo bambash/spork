@@ -122,8 +122,9 @@ type Fleet interface {
 type DemandOptions struct {
 	// Fleet is the fleet. It is required.
 	Fleet Fleet
-	// Enabled turns load on demand on. Off, the Demand only counts the
-	// requests in flight, and the gateway answers as it does without one.
+	// Enabled turns load on demand on. Off, the Demand counts the requests in
+	// flight and starts no load, and the gateway answers as it does without
+	// one, except that a request that names a draft is told so.
 	Enabled bool
 	// OnDemandEngines are the IDs of the engines whose models load on demand,
 	// such as "basalt". A request for a model of another engine that is not

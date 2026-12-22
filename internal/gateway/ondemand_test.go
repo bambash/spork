@@ -1021,3 +1021,110 @@ func TestALoadedDraftStillAnswersByItsID(t *testing.T) {
 		t.Errorf("%d swaps for the loaded draft, want none", swaps)
 	}
 }
+
+// wantNothingStarted checks that the fleet saw no swap, no stop and no load,
+// and that no request waits for a load.
+func wantNothingStarted(t *testing.T, f *fakeFleet, d *gateway.Demand) {
+	t.Helper()
+	if swaps, stopped := f.counts(); swaps != 0 || len(stopped) != 0 {
+		t.Errorf("%d swaps, stopped %v; want none", swaps, stopped)
+	}
+	f.change(func(f *fakeFleet) {
+		if f.loading != nil {
+			t.Errorf("a load of %s started", f.loading.ModelID)
+		}
+	})
+	if n := gateway.Waiting(d); n != 0 {
+		t.Errorf("%d requests wait for a load, want none", n)
+	}
+}
+
+func TestRequestForADraftWithLoadOnDemandOffSaysWhy(t *testing.T) {
+	offs := map[string]func(*gateway.DemandOptions){
+		"load on demand is false":  func(o *gateway.DemandOptions) { o.Enabled = false },
+		"the engine list is empty": func(o *gateway.DemandOptions) { o.OnDemandEngines = nil },
+	}
+	for off, change := range offs {
+		for _, loaded := range []bool{true, false} {
+			t.Run(off+", a model is loaded: "+strconv.FormatBool(loaded), func(t *testing.T) {
+				f := newFakeFleet(t, modelAlpha, modelDraft)
+				f.freeAll()
+				if loaded {
+					f.run(modelAlpha.ID, "inst-alpha")
+				}
+				r, d := demandRig(t, f, change)
+
+				for _, stream := range []bool{false, true} {
+					for _, name := range []string{modelDraft.ID, modelDraft.Name} {
+						resp, body := r.send(http.MethodPost, "/v1/chat/completions", chatBody(name, stream, 4))
+						wantDraftRefusal(t, resp, body)
+					}
+				}
+				resp, body := r.send(http.MethodPost, "/v1/messages", messagesBody(modelDraft.ID, false, 4))
+				if message, typ := anthropicError(t, body); resp.StatusCode != http.StatusNotFound || typ != "not_found_error" || !strings.Contains(message, draftMessage) {
+					t.Errorf("Anthropic: status %d, type %q, message %q; want 404 not_found_error with the draft text", resp.StatusCode, typ, message)
+				}
+
+				wantNothingStarted(t, f, d)
+				if n := len(f.engines[modelDraft.ID].Requests()); n != 0 {
+					t.Errorf("the draft engine saw %d requests, want none", n)
+				}
+				if loaded {
+					if st, body := r.send(http.MethodPost, "/v1/chat/completions", chatBody("alpha-7b", false, 4)); st.StatusCode != http.StatusOK {
+						t.Errorf("the loaded model after the refusals: status %d, want 200: %s", st.StatusCode, body)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestLoadOnDemandOffKeepsTheGeneralAnswerForOtherNames(t *testing.T) {
+	f := newFakeFleet(t, modelAlpha, modelBeta, modelTern, modelTernD)
+	f.freeAll()
+	r, d := demandRig(t, f, func(o *gateway.DemandOptions) { o.Enabled = false })
+
+	// "tern" is the served name of an ordinary model and of a draft. The
+	// ordinary model wins, so the draft text would be wrong.
+	names := []string{"nobody-1b", "beta-3b", "tern"}
+	check := func(status int, code, text string) {
+		t.Helper()
+		for _, name := range names {
+			resp, body := r.send(http.MethodPost, "/v1/chat/completions", chatBody(name, false, 4))
+			message, _, got := openAIError(t, body)
+			if resp.StatusCode != status || got != code || !strings.HasPrefix(message, text) {
+				t.Errorf("%s: status %d, code %q, message %q; want %d %s with the text %q", name, resp.StatusCode, got, message, status, code, text)
+			}
+		}
+	}
+	check(http.StatusServiceUnavailable, "no_model_running", "No model is loaded.")
+	f.run(modelAlpha.ID, "inst-alpha")
+	check(http.StatusNotFound, "model_not_found", "No loaded model has the name in the model field.")
+	wantNothingStarted(t, f, d)
+}
+
+func TestTheDraftAnswerIsTheSameForEachScopeWithLoadOnDemandOff(t *testing.T) {
+	f := newFakeFleet(t, modelAlpha, modelDraft)
+	f.freeAll()
+	f.run(modelAlpha.ID, "inst-alpha")
+	_, d := demandRig(t, f, func(o *gateway.DemandOptions) { o.Enabled = false })
+	r, inference, models := keyedRig(t, d)
+
+	for _, key := range []string{inference, models} {
+		resp, body := r.send(http.MethodPost, "/v1/chat/completions", chatBody(modelDraft.ID, false, 4), "Authorization", "Bearer "+key)
+		wantDraftRefusal(t, resp, body)
+		for _, name := range []string{modelDraft.ID, modelDraft.Name} {
+			if strings.Contains(body, name) {
+				t.Errorf("the answer holds the name %s: %s", name, body)
+			}
+		}
+	}
+	resp, body := r.send(http.MethodPost, "/v1/chat/completions", chatBody(modelDraft.ID, false, 4))
+	if resp.StatusCode != http.StatusUnauthorized || strings.Contains(body, draftMessage) {
+		t.Errorf("without a key: status %d, body %s; want 401 without the draft text", resp.StatusCode, body)
+	}
+	_, list := r.send(http.MethodGet, "/v1/models", "", "Authorization", "Bearer "+models)
+	if ids := idsIn(t, list); !slices.Equal(ids, []string{"alpha-7b"}) {
+		t.Errorf("the model list = %v, want only the loaded alpha-7b", ids)
+	}
+}
