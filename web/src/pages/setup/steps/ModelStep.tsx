@@ -3,6 +3,7 @@ import { useLocation } from "wouter";
 
 import {
   EngineStateWorking,
+  FitLabelTight,
   FitLabelWillNotFit,
   type CatalogProvenance,
   type Engine,
@@ -39,6 +40,7 @@ import {
   catalogPicks,
   isActiveJob,
   jobOf,
+  largerThanGpu,
   measuredSpeed,
   pickView,
   type CatalogPick,
@@ -56,11 +58,14 @@ import { PickFit } from "./PickFit";
 export function ModelStep({
   engines,
   freeBytes,
+  gpuBytes,
   features,
   loaded,
 }: {
   readonly engines: readonly Engine[];
   readonly freeBytes: number | null;
+  /** The GPU memory when the GPU has memory of its own, or null. */
+  readonly gpuBytes: number | null;
   readonly features: readonly string[];
   /** The key of the instances that hold an engine. A change reads the labels again. */
   readonly loaded: string;
@@ -159,6 +164,11 @@ export function ModelStep({
 
   // A pick that will not fit keeps its download, and Open Discover comes first.
   const willNotFit = fitOf(pick)?.label === FitLabelWillNotFit;
+  // A tight pick larger than the GPU memory names that memory. Shared or unknown memory keeps the words of a tight pick.
+  const tightGpuText =
+    fitOf(pick)?.label === FitLabelTight && gpuBytes !== null && largerThanGpu(pick, gpuBytes)
+      ? sizeText(t, gpuBytes)
+      : null;
 
   return (
     <>
@@ -166,7 +176,7 @@ export function ModelStep({
       <p className={styles.quiet}>
         {free === null ? t("setup.model.size", { size }) : t("setup.model.sizeFree", { size, free })}
       </p>
-      <PickFit entry={fitOf(pick)} checking={fit.isLoading} />
+      <PickFit entry={fitOf(pick)} checking={fit.isLoading} largerThan={tightGpuText} />
       {speed === null ? null : <p className={styles.quiet}>{measuredText(t, speed)}</p>}
 
       {primaryJob === null ? (
