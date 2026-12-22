@@ -60,9 +60,24 @@ type fakeMachine struct{}
 
 func (fakeMachine) Read(context.Context) (apitypes.MachineProfile, error) {
 	return apitypes.MachineProfile{
-		Device: &apitypes.MachineDevice{Maker: "Example Maker", Model: "Example Laptop 14", FirmwareVersion: "9.8.7-example"},
-		GPU:    &apitypes.MachineGPU{Name: "Example GPU", DriverVersion: "600.01", MemoryShareBytes: 64 << 30},
+		OS:           apitypes.MachineOSWindows,
+		Architecture: "arm64",
+		MemoryKind:   apitypes.MachineMemoryUnified,
+		Device:       &apitypes.MachineDevice{Maker: "Example Maker", Model: "Example Laptop 14", FirmwareVersion: "9.8.7-example"},
+		GPU:          &apitypes.MachineGPU{Name: "Example GPU", DriverVersion: "600.01", MemoryShareBytes: 64 << 30},
+		Memory:       &apitypes.MachineMemory{VisibleBytes: 32 << 30},
 	}, nil
+}
+
+// stubMachine returns the profile it holds, or its error. A test sets it on
+// a Service after New.
+type stubMachine struct {
+	profile apitypes.MachineProfile
+	err     error
+}
+
+func (m stubMachine) Read(context.Context) (apitypes.MachineProfile, error) {
+	return m.profile, m.err
 }
 
 // engineHandler serves a fake engine as the gateway reaches it: it adds the
@@ -235,8 +250,9 @@ func TestResultHoldsWhatRepeatsIt(t *testing.T) {
 		t.Errorf("target = %+v, want %+v", got.Target, exampleTarget())
 	}
 	wantMachine := apitypes.BenchMachine{Maker: "Example Maker", Product: "Example Laptop 14", GPU: "Example GPU",
-		DriverVersion: "600.01", GPUMemoryShareBytes: 64 << 30}
-	if got.Machine != wantMachine {
+		DriverVersion: "600.01", GPUMemoryShareBytes: 64 << 30, OS: "windows", Arch: "arm64",
+		WSL2: boolPtr(false), RAMBytes: 32 << 30, MemoryKind: apitypes.MachineMemoryUnified}
+	if !reflect.DeepEqual(got.Machine, wantMachine) {
 		t.Errorf("machine = %+v, want %+v", got.Machine, wantMachine)
 	}
 	if got.StartedAt.IsZero() || got.EndedAt == nil {
@@ -286,6 +302,136 @@ func TestResultKeepsNoReplyTextAndNoFirmware(t *testing.T) {
 	text := strings.Join(reply.Tokens[mid:mid+5], "")
 	if strings.Contains(string(data), text) {
 		t.Errorf("the file holds reply text %q", text)
+	}
+}
+
+func boolPtr(v bool) *bool { return &v }
+
+// TestARunRecordsTheSystem reads the machine of a run from its file and from
+// the summary of List. Every case uses invented names and sizes.
+func TestARunRecordsTheSystem(t *testing.T) {
+	gpu := &apitypes.MachineGPU{Name: "Example GPU 16", DriverVersion: "600.01", MemoryShareBytes: 16 << 30}
+	linux := func(kernel string, wsl2 bool) *apitypes.MachineLinux {
+		return &apitypes.MachineLinux{Distribution: "Example Distro", Version: "9.1", Kernel: kernel, WSL2: wsl2}
+	}
+	gpuPart := apitypes.BenchMachine{GPU: "Example GPU 16", DriverVersion: "600.01", GPUMemoryShareBytes: 16 << 30}
+	with := func(m apitypes.BenchMachine, change func(*apitypes.BenchMachine)) apitypes.BenchMachine {
+		change(&m)
+		return m
+	}
+	cases := []struct {
+		name    string
+		profile apitypes.MachineProfile
+		err     error
+		want    apitypes.BenchMachine
+	}{
+		{
+			name: "Linux native",
+			profile: apitypes.MachineProfile{OS: apitypes.MachineOSLinux, Architecture: "amd64",
+				MemoryKind: apitypes.MachineMemoryDiscrete, Linux: linux("6.8.0", false), GPU: gpu,
+				Memory: &apitypes.MachineMemory{VisibleBytes: 32 << 30}},
+			want: with(gpuPart, func(m *apitypes.BenchMachine) {
+				m.OS, m.Arch, m.WSL2, m.RAMBytes, m.MemoryKind = "linux", "amd64", boolPtr(false), 32<<30, apitypes.MachineMemoryDiscrete
+			}),
+		},
+		{
+			name: "Linux under WSL2",
+			profile: apitypes.MachineProfile{OS: apitypes.MachineOSLinux, Architecture: "amd64",
+				MemoryKind: apitypes.MachineMemoryDiscrete, Linux: linux("5.15.167.4", true), GPU: gpu,
+				Memory: &apitypes.MachineMemory{VisibleBytes: 8 << 30}},
+			want: with(gpuPart, func(m *apitypes.BenchMachine) {
+				m.OS, m.Arch, m.WSL2, m.RAMBytes, m.MemoryKind = "linux", "amd64", boolPtr(true), 8<<30, apitypes.MachineMemoryDiscrete
+			}),
+		},
+		{
+			name: "Windows on Arm",
+			profile: apitypes.MachineProfile{OS: apitypes.MachineOSWindows, Architecture: "arm64",
+				MemoryKind: apitypes.MachineMemoryUnified, GPU: gpu, Memory: &apitypes.MachineMemory{VisibleBytes: 32 << 30}},
+			want: with(gpuPart, func(m *apitypes.BenchMachine) {
+				m.OS, m.Arch, m.WSL2, m.RAMBytes, m.MemoryKind = "windows", "arm64", boolPtr(false), 32<<30, apitypes.MachineMemoryUnified
+			}),
+		},
+		{
+			// A Linux kernel that was not read gives no WSL2 mark, not a false one.
+			name: "Linux with no kernel release",
+			profile: apitypes.MachineProfile{OS: apitypes.MachineOSLinux, Architecture: "amd64",
+				MemoryKind: apitypes.MachineMemoryDiscrete, Linux: linux("", false), GPU: gpu,
+				Memory: &apitypes.MachineMemory{VisibleBytes: 32 << 30}},
+			want: with(gpuPart, func(m *apitypes.BenchMachine) {
+				m.OS, m.Arch, m.RAMBytes, m.MemoryKind = "linux", "amd64", 32<<30, apitypes.MachineMemoryDiscrete
+			}),
+		},
+		{
+			// No memory part: the RAM is left out, not recorded as 0.
+			name: "no memory part",
+			profile: apitypes.MachineProfile{OS: apitypes.MachineOSWindows, Architecture: "arm64",
+				MemoryKind: apitypes.MachineMemoryUnified, GPU: gpu},
+			want: with(gpuPart, func(m *apitypes.BenchMachine) {
+				m.OS, m.Arch, m.WSL2, m.MemoryKind = "windows", "arm64", boolPtr(false), apitypes.MachineMemoryUnified
+			}),
+		},
+		{
+			// A profile that cannot be read gives none of the five fields.
+			name: "profile error",
+			err:  errors.New("example read failure"),
+			want: apitypes.BenchMachine{},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			clock := fake.NewManualClock(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+			h := engineHandler(t, fake.Config{Speed: 25, PromptSpeed: 500, Clock: clock})
+			s := newService(t, h, &fakeInstances{ready: true, target: exampleTarget()}, clock,
+				func(o *Options) { o.Runs = 1 })
+			s.machine = stubMachine{profile: tc.profile, err: tc.err}
+			run, err := s.Start(context.Background())
+			if err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			waitEnded(t, s, run.ID)
+
+			var got apitypes.BenchRun
+			if err := store.ReadJSON(filepath.Join(s.dir, run.ID+".json"), &got); err != nil {
+				t.Fatalf("read the file: %v", err)
+			}
+			if !reflect.DeepEqual(got.Machine, tc.want) {
+				t.Errorf("file machine = %+v, want %+v", got.Machine, tc.want)
+			}
+			list, err := s.List(context.Background())
+			if err != nil {
+				t.Fatalf("List: %v", err)
+			}
+			if len(list.Results) != 1 || !reflect.DeepEqual(list.Results[0].Machine, tc.want) {
+				t.Errorf("summary machine = %+v, want %+v", list.Results, tc.want)
+			}
+		})
+	}
+}
+
+// TestARunLeavesOutTheLinuxText checks that the file of a run holds none of
+// the distribution and the kernel text of its profile.
+func TestARunLeavesOutTheLinuxText(t *testing.T) {
+	clock := fake.NewManualClock(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+	h := engineHandler(t, fake.Config{Speed: 25, PromptSpeed: 500, Clock: clock})
+	s := newService(t, h, &fakeInstances{ready: true, target: exampleTarget()}, clock,
+		func(o *Options) { o.Runs = 1 })
+	s.machine = stubMachine{profile: apitypes.MachineProfile{
+		OS: apitypes.MachineOSLinux, Architecture: "amd64", MemoryKind: apitypes.MachineMemoryDiscrete,
+		Linux: &apitypes.MachineLinux{Distribution: "Example Distro", Version: "9.1", Kernel: "6.9.1"},
+	}}
+	run, err := s.Start(context.Background())
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	waitEnded(t, s, run.ID)
+	data, err := os.ReadFile(filepath.Join(s.dir, run.ID+".json"))
+	if err != nil {
+		t.Fatalf("read the file: %v", err)
+	}
+	for _, text := range []string{"Example Distro", "6.9.1"} {
+		if strings.Contains(string(data), text) {
+			t.Errorf("the file holds %q", text)
+		}
 	}
 }
 

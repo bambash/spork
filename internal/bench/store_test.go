@@ -2,9 +2,11 @@ package bench
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -120,6 +122,86 @@ func TestAnOldRunWithoutTheLoadTimeReadsAndSaysNotRecorded(t *testing.T) {
 	}
 	got := RenderReport(ReportInput{Now: reportNow, Version: reportVersion, Runs: []ReportRun{{Run: run}}})
 	wantContains(t, got.Markdown, "| "+notRecorded+" | 600.01 |")
+}
+
+// TestAnOldRunKeepsItsSystemNotRecorded reads a run that was saved before the
+// system fields. Spork reads it, lists it, and does not rewrite its file.
+func TestAnOldRunKeepsItsSystemNotRecorded(t *testing.T) {
+	clock := fake.NewManualClock(time.Unix(0, 0))
+	s := newService(t, engineHandler(t, fake.Config{Clock: clock}), &fakeInstances{ready: true, target: exampleTarget()}, clock)
+	const id = "b-20260101-000000-0a0b0c0d"
+	old := `{"id":"` + id + `","state":"done","started_at":"2026-01-01T00:00:00Z",` +
+		`"suite":"spork-bench-1","target":{"instance_id":"i-gone0001","model":"demo-chat",` +
+		`"model_name":"Demo Chat 1B","served_name":"demo-chat","engine":"fake","engine_name":"Fake engine",` +
+		`"engine_version":"0.0.1-test","context_length":8192,"launch_settings":{}},` +
+		`"machine":{"maker":"Example Maker","product":"Example Laptop 14","gpu":"Example GPU",` +
+		`"driver_version":"600.01","gpu_memory_share_bytes":68719476736},"cases":[]}`
+	path := filepath.Join(s.dir, id+".json")
+	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
+		t.Fatalf("write the old run: %v", err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read the old run: %v", err)
+	}
+
+	run, err := s.Get(context.Background(), id)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	wantMachine := apitypes.BenchMachine{Maker: "Example Maker", Product: "Example Laptop 14", GPU: "Example GPU",
+		DriverVersion: "600.01", GPUMemoryShareBytes: 64 << 30}
+	if !reflect.DeepEqual(run.Machine, wantMachine) {
+		t.Errorf("machine = %+v, want %+v", run.Machine, wantMachine)
+	}
+	list, err := s.List(context.Background())
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if len(list.Results) != 1 || !reflect.DeepEqual(list.Results[0].Machine, wantMachine) {
+		t.Errorf("list = %+v, want one run with machine %+v", list.Results, wantMachine)
+	}
+	data, err := json.Marshal(run.Machine)
+	if err != nil {
+		t.Fatalf("marshal the machine: %v", err)
+	}
+	for _, key := range []string{`"os"`, `"arch"`, `"wsl2"`, `"ram_bytes"`, `"memory_kind"`} {
+		if strings.Contains(string(data), key) {
+			t.Errorf("the machine of an old run holds the key %s: %s", key, data)
+		}
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read the old run again: %v", err)
+	}
+	if string(before) != string(after) {
+		t.Error("reading the old run rewrote its file")
+	}
+}
+
+// TestARunWithAFieldOfALaterVersionReads reads a run file that holds a field
+// this version does not know. The run opens and keeps the fields it knows.
+func TestARunWithAFieldOfALaterVersionReads(t *testing.T) {
+	clock := fake.NewManualClock(time.Unix(0, 0))
+	s := newService(t, engineHandler(t, fake.Config{Clock: clock}), &fakeInstances{ready: true, target: exampleTarget()}, clock)
+	const id = "b-20260101-000000-0a0b0c0d"
+	later := `{"id":"` + id + `","state":"done","started_at":"2026-01-01T00:00:00Z",` +
+		`"suite":"spork-bench-1","future_top_field":true,` +
+		`"target":{"instance_id":"i-gone0001","model":"demo-chat",` +
+		`"model_name":"Demo Chat 1B","served_name":"demo-chat","engine":"fake","engine_name":"Fake engine",` +
+		`"engine_version":"0.0.1-test","context_length":8192,"launch_settings":{}},` +
+		`"machine":{"product":"Example Laptop 14","os":"linux","future_machine_field":"example","wsl2":true},` +
+		`"cases":[]}`
+	if err := os.WriteFile(filepath.Join(s.dir, id+".json"), []byte(later), 0o600); err != nil {
+		t.Fatalf("write the run: %v", err)
+	}
+	run, err := s.Get(context.Background(), id)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if run.Machine.Product != "Example Laptop 14" || run.Machine.OS != "linux" || run.Machine.WSL2 == nil || !*run.Machine.WSL2 {
+		t.Errorf("machine = %+v, want the known fields", run.Machine)
+	}
 }
 
 // TestAStoredNegativeLoadTimeReadsAndSaysNotRecorded reads a hand-written run
