@@ -36,17 +36,9 @@ const PAGES = [
   { name: "home", path: "/", text: "Mirepoix 9B" },
   { name: "doctor", path: "/doctor", text: "Page file" },
   { name: "engines", path: "/models/engines", text: "llama.cpp" },
-  // The library list is below the storage table: scroll its heading to the top.
-  { name: "models", path: "/models", text: "Heron 7B", scroll: "Library" },
+  { name: "models", path: "/models", text: "Heron 7B" },
   { name: "integrations", path: "/integrations", text: "Codex" },
 ];
-
-// Scrolls the heading with the text to the top of the window, if the page has it.
-const scrollTo = (text) => `(() => {
-  const heading = [...document.querySelectorAll("h1, h2, h3, h4")].find((h) => h.textContent.trim() === ${JSON.stringify(text)});
-  if (heading) heading.scrollIntoView({ block: "start" });
-  return heading !== undefined;
-})()`;
 
 function usage() {
   console.error("usage: node tools/site-shots/shoot.mjs workbench | share | site <folder outside the repository>");
@@ -91,7 +83,6 @@ async function workbench() {
       for (const scheme of ["light", "dark"]) {
         await browser.open(server.url + page.path, { width: 1280, height: 800, scheme });
         await browser.waitFor(`${READY} && document.body.innerText.includes(${JSON.stringify(page.text)})`);
-        if (page.scroll) await browser.evaluate(scrollTo(page.scroll));
         await sleep(800);
         const file = join(STATIC, "shots", `${page.name}-${scheme}.png`);
         await browser.screenshot(file);
