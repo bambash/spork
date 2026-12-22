@@ -12,7 +12,7 @@ func TestCatalogWireForm(t *testing.T) {
 			ID: "heron-7b-q4-k-m", Format: "gguf", Quant: "Q4_K_M", Engine: "llamacpp",
 			EngineProvenance: CatalogProvenance{FieldNote: "FN-51"},
 			Measurements: []CatalogMeasurement{{
-				Device: "Example laptop", Engine: "llamacpp", EngineVersion: "b0001",
+				Device: "Example laptop", Engine: "llamacpp", EngineVersion: "b0001", MemoryKind: MachineMemoryUnified,
 				Provenance: CatalogProvenance{Source: "Example notes"},
 				Speeds:     []CatalogSpeed{{Workload: CatalogWorkloadPrompt, TokensPerSecond: 900, TokensPerSecondHigh: 1100}},
 			}},
@@ -25,7 +25,7 @@ func TestCatalogWireForm(t *testing.T) {
 	want := `{"schema_version":1,"version":2,"families":[{"id":"heron-7b","name":"Heron 7B","good_at":"","good_at_provenance":null,` +
 		`"variants":[{"id":"heron-7b-q4-k-m","format":"gguf","quant":"Q4_K_M","engine":"llamacpp",` +
 		`"engine_provenance":{"field_note":"FN-51","source":""},"download":null,"memory":null,"measurements":[{"device":"Example laptop",` +
-		`"engine":"llamacpp","engine_version":"b0001","provenance":{"field_note":"","source":"Example notes"},` +
+		`"engine":"llamacpp","engine_version":"b0001","memory_kind":"unified","provenance":{"field_note":"","source":"Example notes"},` +
 		`"speeds":[{"workload":"prompt","tokens_per_second":900,"tokens_per_second_high":1100}]}],"note":"","note_provenance":null}]}]}`
 	if string(got) != want {
 		t.Errorf("catalog:\n got %s\nwant %s", got, want)

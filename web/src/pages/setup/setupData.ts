@@ -19,10 +19,13 @@ import {
   IntegrationApplied,
   MachineFolderModels,
   MachineMemoryDiscrete,
+  MachineMemoryUnified,
   type Catalog,
   type CatalogDownload,
   type CatalogFamily,
+  type CatalogMeasurement,
   type CatalogProvenance,
+  type CatalogSpeed,
   type CatalogVariant,
   type Engine,
   type EnginesResponse,
@@ -33,6 +36,7 @@ import {
   type Instance,
   type Integration,
   type IntegrationList,
+  type MachineMemoryKind,
   type MachineProfile,
   type Meta,
   type Model,
@@ -300,12 +304,30 @@ export function pickView(
   return { primary, others: picks.filter((pick) => pick !== primary).slice(0, OTHER_PICKS) };
 }
 
-/** The speed of the first measurement of a variant for a conversation, or null. */
-export function measuredSpeed(variant: CatalogVariant): { readonly device: string; readonly tokens: number; readonly source: CatalogProvenance } | null {
+/** A measured conversation speed, with the machine that it was measured on. */
+export interface MeasuredSpeed {
+  readonly device: string;
+  readonly speed: CatalogSpeed;
+  readonly source: CatalogProvenance;
+}
+
+/**
+ * The conversation speed of a variant on a machine of the given kind of
+ * memory, or null. A machine with shared or discrete memory gets the first
+ * measurement of its own kind when there is one. Otherwise it gets the first
+ * measurement, as a machine whose kind is not known always does.
+ */
+export function measuredSpeed(variant: CatalogVariant, kind?: MachineMemoryKind): MeasuredSpeed | null {
+  const ofKind = kind === MachineMemoryUnified || kind === MachineMemoryDiscrete ? firstSpeed(variant, (m) => m.memory_kind === kind) : null;
+  return ofKind ?? firstSpeed(variant, () => true);
+}
+
+/** The conversation speed of the first measurement that the keep function accepts, or null. */
+function firstSpeed(variant: CatalogVariant, keep: (measurement: CatalogMeasurement) => boolean): MeasuredSpeed | null {
   for (const measurement of variant.measurements) {
     const speed = speedOf(measurement, CatalogWorkloadConversation);
-    if (speed !== undefined && Number.isFinite(speed.tokens_per_second)) {
-      return { device: measurement.device, tokens: speed.tokens_per_second, source: measurement.provenance };
+    if (keep(measurement) && speed !== undefined && Number.isFinite(speed.tokens_per_second)) {
+      return { device: measurement.device, speed, source: measurement.provenance };
     }
   }
   return null;
