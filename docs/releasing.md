@@ -8,7 +8,7 @@ settings of the GitHub repository `bambash/spork` are set by hand.
 | Where | When | What |
 |---|---|---|
 | Varroa (`Jenkinsfile`) | `main`, and the branches and pull requests of the repository itself | Web, Go (generated files, licences, vet, lint, race tests), the Windows on Arm64 build of `spork.exe`. The result gates no merge. |
-| GitHub Actions `pr.yaml` (`PR`) | every pull request to `main` that is not a draft, also from a fork | Go on Linux, Go on Windows on Arm64, Web, Site, Docs, Workflow lint, Vulncheck, npm audit, Required checks |
+| GitHub Actions `pr.yaml` (`PR`) | every pull request to `main` that is not a draft, also from a fork | Go on Linux, Go on Windows on Arm64, Web, Linux archive, Site, Docs, Workflow lint, Vulncheck, npm audit, Required checks |
 | GitHub Actions `security.yaml` (`Security`) | pull requests, pushes to `main`, every Monday, by hand | CodeQL for Go and for JavaScript and TypeScript (public repository only), the private-terms scan, and govulncheck and npm audit on `main` and on the schedule |
 | GitHub Actions `site.yaml` (`Site`) | a change of the site on a pull request or on `main`, by hand | build the site; deploy it to GitHub Pages and check the live site, when the variables below are set |
 | Your RTX Spark | before a merge that changes Windows-only code | `tools/preflight.ps1`: the tests that read the real machine |
@@ -46,6 +46,7 @@ bash tools/ci.sh go-test        # the race detector needs cgo and a C compiler
 bash tools/ci.sh go-vulncheck   # installs govulncheck in GOPATH/bin
 bash tools/ci.sh web
 bash tools/ci.sh web-csp-daemon   # builds spork and runs the check against it; Linux, needs Go and Chrome
+bash tools/ci.sh linux-archive   # after web: the Linux archive in dist/out; starts it on Linux x86-64
 bash tools/ci.sh web-audit
 bash tools/ci.sh site           # needs Edge or Chrome
 bash tools/ci.sh docs           # the links and the prose rules of the Markdown files
