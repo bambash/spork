@@ -243,7 +243,9 @@ func listOf(t *testing.T, h *harness) apitypes.FitListResponse {
 // TestFitKeptReadingLifecycle checks the rule of the readings. A start keeps the
 // reading of its moment. While the instance runs, the labels use that reading
 // (before_load), whatever the samples say now. After the instance ends, the
-// labels use the window after its end (current), and the kept reading is gone.
+// labels use the window after its end (current). The kept reading stays for
+// fitHoldAfterEnd after the end, so a quick start can use it, and then it is
+// gone.
 func TestFitKeptReadingLifecycle(t *testing.T) {
 	entry := fitEntry(engine.Basalt, fitModelName)
 	h, samples := fitHarness(t, []engine.ID{engine.Basalt}, []ModelEntry{entry}, keptCopy(t, engine.Basalt))
@@ -278,6 +280,7 @@ func TestFitKeptReadingLifecycle(t *testing.T) {
 		t.Errorf("running label = %q, want the label before the start, %q", label, idleLabel)
 	}
 
+	h.clock.moveTo(t0.Add(2*time.Second), false)
 	stopped := t0.Add(2 * time.Second)
 	h.setInstance("i-kept", apitypes.InstanceStopped, &stopped)
 	after := listOf(t, h)
@@ -290,8 +293,90 @@ func TestFitKeptReadingLifecycle(t *testing.T) {
 	h.m.mu.Lock()
 	kept := h.m.fitKept
 	h.m.mu.Unlock()
+	if kept == nil {
+		t.Error("the kept reading is gone right after the last instance ended, want it kept for a quick start")
+	}
+	h.clock.moveTo(stopped.Add(fitHoldAfterEnd), false)
+	listOf(t, h)
+	h.m.mu.Lock()
+	kept = h.m.fitKept
+	h.m.mu.Unlock()
 	if kept != nil {
-		t.Errorf("the kept reading is still there after the last instance ended: %+v", *kept)
+		t.Errorf("the kept reading is still there %v after the last instance ended: %+v", fitHoldAfterEnd, *kept)
+	}
+}
+
+// TestFitWindowLeavesOutTheSettlingTime checks that the window of an idle
+// machine leaves out the samples of the first fitSettle after an instance ends,
+// for a stop and for a failure. A sample of the engine that is still in memory
+// is never in the reading.
+func TestFitWindowLeavesOutTheSettlingTime(t *testing.T) {
+	cases := []struct {
+		state  apitypes.InstanceState
+		age    time.Duration
+		usable bool
+	}{
+		{apitypes.InstanceStopped, 0, false},
+		{apitypes.InstanceStopped, 5 * time.Second, false},
+		{apitypes.InstanceStopped, fitSettle, true},
+		{apitypes.InstanceFailed, 0, false},
+		{apitypes.InstanceFailed, 5 * time.Second, false},
+		{apitypes.InstanceFailed, fitSettle, true},
+	}
+	for _, tc := range cases {
+		t.Run(string(tc.state)+tc.age.String(), func(t *testing.T) {
+			entry := fitEntry(engine.Basalt, fitModelName)
+			h, samples := fitHarness(t, []engine.ID{engine.Basalt}, []ModelEntry{entry}, keptCopy(t, engine.Basalt))
+			ended := h.clock.Now()
+			h.addInstance("i-ended", tc.state, &ended)
+			*samples = append(*samples, engineSample(ended))
+			h.clock.moveTo(ended.Add(tc.age), false)
+			*samples = append(*samples, fitSample(h.clock.Now(), 16*fitGiBTest))
+
+			machine, ok := h.m.idleReading(ended)
+			if ok != tc.usable {
+				t.Fatalf("idleReading reports %v, want %v", ok, tc.usable)
+			}
+			list := listOf(t, h)
+			label, reason := labelOf(t, list, fitModelName)
+			if !tc.usable {
+				if reason != "machine_settling" || list.Basis == nil || *list.Basis != apitypes.FitBasisCurrent {
+					t.Errorf("the label is %q (%q) with basis %v, want machine_settling with current", label, reason, list.Basis)
+				}
+				return
+			}
+			if *machine.CommitChargeBytes != 10*fitGiBTest {
+				t.Errorf("the committed memory is %d, want the 10 GiB of the fresh sample", *machine.CommitChargeBytes)
+			}
+			if label == "" {
+				t.Errorf("the label is empty, reason %q, want a label", reason)
+			}
+		})
+	}
+}
+
+// TestFitNoUsableSampleAndNoEarlierReading checks that a start with no usable
+// sample and no reading from before the load keeps none. The labels then say
+// no_idle_reading, as after a daemon restart.
+func TestFitNoUsableSampleAndNoEarlierReading(t *testing.T) {
+	entry := fitEntry(engine.Basalt, fitModelName)
+	h, samples := fitHarness(t, []engine.ID{engine.Basalt}, []ModelEntry{entry}, keptCopy(t, engine.Basalt))
+	now := h.clock.Now()
+	h.addInstance("i-ended", apitypes.InstanceStopped, &now)
+	*samples = append(*samples, engineSample(now))
+	h.clock.moveTo(now.Add(time.Second), false)
+	h.m.keepFitReading("")
+	h.addInstance("i-next", apitypes.InstanceReady, nil)
+
+	if h.keptNow() != nil {
+		t.Error("the start kept a reading with no usable sample and no earlier reading")
+	}
+	list := listOf(t, h)
+	if label, reason := labelOf(t, list, fitModelName); label != "" || reason != "no_idle_reading" {
+		t.Errorf("the label is %q (%q), want no_idle_reading", label, reason)
+	}
+	if list.Basis != nil {
+		t.Errorf("the basis is %v, want none", *list.Basis)
 	}
 }
 
