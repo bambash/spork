@@ -118,6 +118,24 @@ func (m *Manager) Swap(ctx context.Context, modelID, replace string) (apitypes.I
 	return snap, err
 }
 
+// checkPin returns the pinned error when a load on demand of the model would
+// unload a pinned model: the ready instance serves another model, and the
+// policy pins that model. It returns nil in every other case. While a queued
+// load has the place, and while the instance is not ready, Swap answers busy,
+// so checkPin says nothing then. It reads memory only.
+func (m *Manager) checkPin(modelID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	in := m.activeLocked()
+	switch {
+	case in == nil, m.queuedLoadLocked() != nil:
+		return nil
+	case in.snap.State != apitypes.InstanceReady, in.snap.Model == modelID, !m.pinnedLocked(in.snap.Model):
+		return nil
+	}
+	return errPinned(in.snap.ID, in.snap.Model)
+}
+
 // Ready reports whether the instance is in the state ready. It fails when
 // the fleet knows no such instance, and when the instance has ended: its
 // load failed, or somebody stopped it. For an instance in the state failed

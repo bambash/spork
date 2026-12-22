@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/bambash/spork/internal/gateway"
+	"github.com/bambash/spork/internal/gateway/gatewaytest"
 )
 
 // testEngineNames are the names of the engines in the tests. The engine
@@ -323,4 +324,127 @@ func TestAModelThatBecomesReadyDuringTheCheckIsServed(t *testing.T) {
 	if swaps, stopped := f.counts(); swaps != 0 || len(stopped) != 0 {
 		t.Errorf("%d swaps, stopped %v; want none", swaps, stopped)
 	}
+}
+
+// drainOfAlpha is the situation of the tests of the keys during a drain: alpha
+// runs a stream that a swap must wait for, and a request for beta, with the key
+// that may load, has started the swap that drains alpha.
+type drainOfAlpha struct {
+	r         *rig
+	d         *gateway.Demand
+	f         *fakeFleet
+	clk       *drainClock
+	release   func()
+	inference string
+	models    string
+	alphaDone chan gotAnswer
+	betaDone  chan gotAnswer
+}
+
+// startDrainOfAlpha builds the rig with the drain clock and waits until the
+// drain holds alpha. The drain is released by the test or by its cleanup.
+func startDrainOfAlpha(t *testing.T) drainOfAlpha {
+	t.Helper()
+	f := newFakeFleet(t, modelAlpha, modelBeta, modelOther)
+	f.engines[modelBeta.ID].Clock.Free()
+	f.run(modelAlpha.ID, "inst-alpha")
+	clk, release := newDrainClock(t)
+	_, d := demandRig(t, f, func(o *gateway.DemandOptions) {
+		o.Clock = clk
+		o.Poll = drainPoll
+		o.DrainWait = time.Hour
+	})
+	r, inference, models := keyedRig(t, d)
+	// The rig built last shuts down first. Its cleanup must come after the
+	// release, or a failed test waits for a drain that nothing releases.
+	t.Cleanup(release)
+	s := drainOfAlpha{r: r, d: d, f: f, clk: clk, release: release, inference: inference, models: models}
+
+	s.alphaDone = postAsync(t, r.base+"/v1/chat/completions", models, chatBody("alpha-7b", true, 4))
+	gatewaytest.Eventually(t, "the alpha stream is in flight", func() bool { return d.InFlight("inst-alpha") == 1 })
+	s.betaDone = postAsync(t, r.base+"/v1/chat/completions", models, chatBody("beta-3b", false, 4))
+	receive(t, clk.entered, "the swap drains alpha")
+	return s
+}
+
+// TestTheModelThatDrainsIsBusyForAKeyThatMayNotLoad: while a swap drains the
+// model, a key of the scope inference gets 503 model_busy for it, and nothing
+// that was in flight is lost.
+func TestTheModelThatDrainsIsBusyForAKeyThatMayNotLoad(t *testing.T) {
+	s := startDrainOfAlpha(t)
+
+	for _, path := range []string{"/v1/chat/completions", "/v1/messages"} {
+		for _, stream := range []bool{false, true} {
+			resp, body := s.r.send(http.MethodPost, path, bodyFor(path, "alpha-7b", stream), "Authorization", "Bearer "+s.inference)
+			if resp.StatusCode != http.StatusServiceUnavailable {
+				t.Errorf("%s stream=%v: status %d, want 503: %s", path, stream, resp.StatusCode, body)
+			}
+			if !strings.Contains(body, `"model_busy"`) {
+				t.Errorf("%s stream=%v: the body does not hold model_busy: %s", path, stream, body)
+			}
+			if ct := resp.Header.Get("Content-Type"); ct != "application/json" {
+				t.Errorf("%s stream=%v: Content-Type = %q, want application/json", path, stream, ct)
+			}
+			if ra := resp.Header.Get("Retry-After"); ra != "10" {
+				t.Errorf("%s stream=%v: Retry-After = %q, want %s", path, stream, ra, "10")
+			}
+		}
+	}
+
+	resp, body := s.r.send(http.MethodPost, "/v1/chat/completions", chatBody("beta-3b", false, 4), "Authorization", "Bearer "+s.inference)
+	if resp.StatusCode != http.StatusForbidden {
+		t.Errorf("beta with inference: status %d, want 403: %s", resp.StatusCode, body)
+	}
+	if _, _, code := openAIError(t, body); code != "key_scope" {
+		t.Errorf("beta with inference: code %q, want key_scope", code)
+	}
+
+	resp, body = s.r.send(http.MethodPost, "/v1/chat/completions", chatBody("other-9b", false, 4), "Authorization", "Bearer "+s.inference)
+	wantNotOnDemand(t, resp, body, "/v1/chat/completions", "it loads only models of Fake engine that way.")
+
+	resp, body = s.r.send(http.MethodPost, "/v1/chat/completions", chatBody("alpha-7b", false, 4))
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("alpha without a key: status %d, want 401: %s", resp.StatusCode, body)
+	}
+
+	if swaps, _ := s.f.counts(); swaps != 0 {
+		t.Errorf("%d swaps while the drain holds, want none", swaps)
+	}
+	if n := s.d.InFlight("inst-alpha"); n != 1 {
+		t.Errorf("in flight for inst-alpha = %d, want 1: the stream still runs", n)
+	}
+
+	s.f.engines[modelAlpha.ID].Clock.Free()
+	s.release()
+	if got := receive(t, s.alphaDone, "the alpha stream"); got.status != http.StatusOK {
+		t.Errorf("alpha stream: status %d, want 200: %s", got.status, got.body)
+	}
+	if got := receive(t, s.betaDone, "the beta request"); got.status != http.StatusOK {
+		t.Errorf("beta request with the key that may load: status %d, want 200: %s", got.status, got.body)
+	}
+}
+
+// TestAKeyThatMayLoadStillWaitsForTheModelThatDrains: a key that may load keeps
+// the wait of the model that drains, as before.
+func TestAKeyThatMayLoadStillWaitsForTheModelThatDrains(t *testing.T) {
+	s := startDrainOfAlpha(t)
+
+	again := postAsync(t, s.r.base+"/v1/chat/completions", s.models, chatBody("alpha-7b", false, 4))
+	gatewaytest.Eventually(t, "both requests wait for the load", func() bool { return gateway.Waiting(s.d) == 2 })
+
+	s.f.engines[modelAlpha.ID].Clock.Free()
+	s.release()
+	if got := receive(t, again, "the alpha request with the key that may load"); got.status != http.StatusOK {
+		t.Errorf("alpha with the key that may load: status %d, want 200: %s", got.status, got.body)
+	}
+	gatewaytest.Eventually(t, "two swaps", func() bool {
+		swaps, _ := s.f.counts()
+		return swaps == 2
+	})
+	if got := receive(t, s.alphaDone, "the alpha stream"); got.status != http.StatusOK {
+		t.Errorf("alpha stream: status %d, want 200: %s", got.status, got.body)
+	}
+	// The second swap can take beta away before the beta request reaches it,
+	// and then that request gets model_busy. The test does not check it.
+	receive(t, s.betaDone, "the beta request")
 }
