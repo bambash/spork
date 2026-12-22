@@ -52,12 +52,6 @@
   color: var(--ink);
 }
 
-.badges {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-  margin-top: var(--space-1);
-}
 
 .note {
   display: block;
@@ -82,21 +76,24 @@
   align-items: center;
 }
 
-/* The loaded row is tinted, with an edge. In a contrast theme the tint goes,
-   so the edge becomes a border. */
-.loaded > th,
-.loaded > td {
+/* The loaded row is painted once, on the row: the tint, and a green edge at its left. A card is the row
+   at a narrow width, so the same paint reads as one card. In a contrast theme the tint goes, and an
+   outline keeps the edge. */
+.loaded {
   background: var(--basil-wash);
-}
-
-.loaded > th:first-child {
   box-shadow: inset 3px 0 0 var(--basil);
 }
 
+/* The text of the first cell keeps clear of the edge, at every width. */
+.table .row > .name {
+  padding-left: var(--space-3);
+}
+
 @media (forced-colors: active) {
-  .loaded > th:first-child {
+  .loaded {
     box-shadow: none;
-    border-left: 3px solid Highlight;
+    outline: 3px solid Highlight;
+    outline-offset: -3px;
   }
 }
 
@@ -131,8 +128,14 @@
     align-items: start;
   }
 
+  /* The row is the card: its padding keeps the text clear of the edge. */
+  .table .row {
+    padding: var(--space-2) var(--space-3);
+  }
+
   .table .row > .name {
     grid-column: 1 / -1;
+    padding-left: 0;
   }
 
   .table .row > .engine {

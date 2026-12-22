@@ -1,4 +1,4 @@
-import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import {
   CodeInstanceNotFound,
@@ -173,11 +173,11 @@ export function Models() {
   const managedDir = folders.data?.dir ?? "";
   const instances = fleet.data?.instances ?? [];
   const engineNames = useMemo(() => new Map((engines.data?.engines ?? []).map((entry) => [entry.id, entry.name])), [engines.data]);
-  const engineName = (id: string): string => engineNames.get(id) ?? id;
+  const engineName = useCallback((id: string): string => engineNames.get(id) ?? id, [engineNames]);
 
   const all = useMemo(() => list ?? [], [list]);
   const servable = useMemo(() => (list === undefined ? undefined : withoutDrafts(list)), [list]);
-  const shown = useMemo(() => filterModels(all, search), [all, search]);
+  const shown = useMemo(() => filterModels(all, search, engineName), [all, search, engineName]);
   // A panel of a model that leaves the list closes with it: it shows only while its model is listed.
   const shownPanel = panel !== null && all.some((model) => model.id === panel.id) ? panel : null;
   const anyActive = fleet.data?.instances.some(isActive) ?? false;
@@ -363,6 +363,14 @@ export function Models() {
     doUnload(instance);
   };
 
+  /** Opens the failure view of a model, the row that has the cause. */
+  const openFailure = (id: string): void => {
+    const model = all.find((entry) => entry.id === id);
+    if (model !== undefined) {
+      onPanel(model, "failure");
+    }
+  };
+
   const onPanel = (model: Model, view: PanelView): void => {
     setForm(null);
     if (openId === model.id && shownPanel?.view === view) {
@@ -529,16 +537,32 @@ export function Models() {
       </EmptyState>
     );
   } else {
+    // The row of the failed model has the cause when its newest instance failed.
+    const failedRow = instances.some((instance) => instance.model === load.failed?.model && instance.state === InstanceFailed);
     const failedNotice =
       load.failed !== null && !failureInPanel ? (
-        <Notice kind="failure" live onDismiss={() => load.dismiss()} title={failureText(t, load.failed).title}>
+        <Notice
+          kind="failure"
+          live
+          onDismiss={() => load.dismiss()}
+          title={failureText(t, load.failed).title}
+          actions={
+            !failedRow ? undefined : (
+              <Button size="small" onClick={() => openFailure(load.failed?.model ?? "")}>
+                {t("models.row.why")}
+              </Button>
+            )
+          }
+        >
           {failureText(t, load.failed).body}
+          {failedRow ? <> {t("models.load.failedRow")}</> : null}
         </Notice>
       ) : null;
     body = (
       <>
         <div className={styles.filters}>
           <TextField
+            id="models-search"
             type="search"
             label={t("models.search")}
             hint={t("models.search.hint")}
@@ -579,7 +603,14 @@ export function Models() {
           <EmptyState
             title={t("models.noMatch")}
             action={
-              <Button size="small" onClick={() => setSearchText("")}>
+              <Button
+                size="small"
+                onClick={() => {
+                  setSearchText("");
+                  // The button goes away with the empty result: the focus goes to the field, not to the page.
+                  document.getElementById("models-search")?.focus();
+                }}
+              >
                 {t("action.clearFilters")}
               </Button>
             }

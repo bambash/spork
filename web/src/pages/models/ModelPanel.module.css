@@ -2,6 +2,8 @@
    section of the page, so it reads as a part of the list. */
 
 .panel {
+  /* The room above the panel when it scrolls into view, so the rule above it stays visible. */
+  scroll-margin-top: var(--space-4);
   display: grid;
   gap: var(--space-4);
   align-content: start;

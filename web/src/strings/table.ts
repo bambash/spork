@@ -730,6 +730,7 @@ export const table = {
   "models.other.type": "Type in the file",
   "models.loadStarted": "{model} is loading.",
   "models.load.done": "{model} is loaded.",
+  "models.load.failedRow": "The row has the cause and the next step.",
   "models.storage.title": "Disk space",
   "models.storage.description": "The size of the models by format and by folder, and the duplicates.",
   "models.storage.caption": "Models and their size on the disk, by format",

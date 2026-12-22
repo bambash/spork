@@ -10,7 +10,7 @@ import { IconLoad, IconSliders, IconUnload } from "../../ui/icons";
 import { Menu, type MenuItem } from "../../ui/Menu";
 import { Table, TBody, TD, TH, THead, TR } from "../../ui/Table";
 import { labelWord } from "../serve/fit";
-import { canLoad, isDraft, isOther } from "../serve/fleet";
+import { canLoad, isActive, isDraft, isOther } from "../serve/fleet";
 import { stateView } from "../serve/InstanceTicket";
 import type { LoadInput, ModelLoad } from "../serve/swap";
 import { RowProgress } from "./RowProgress";
@@ -46,9 +46,10 @@ export interface ModelTableProps {
   readonly onDelete: (model: Model) => void;
 }
 
-// The button of a load is primary, unless the model will not fit.
-function loadVariant(fit: string | null): "primary" | "plain" {
-  return fit === "will_not_fit" ? "plain" : "primary";
+// The button of a load is primary, unless the model will not fit. While a model is loaded, the Load of the
+// other rows is plain too: the loaded row and its Unload are the one primary-looking place of the page.
+function loadVariant(fit: string | null, anotherLoaded: boolean): "primary" | "plain" {
+  return fit === "will_not_fit" || anotherLoaded ? "plain" : "primary";
 }
 
 // The tone of the word of a row's state.
@@ -136,7 +137,7 @@ function ModelRow({
   if (state.action === "load") {
     main = (
       <Button
-        variant={loadVariant(fit)}
+        variant={loadVariant(fit, instances.some(isActive))}
         icon={<IconLoad />}
         busy={state.busy}
         disabled={state.locked}
@@ -161,7 +162,7 @@ function ModelRow({
     // The same button as the load, busy and not off: it keeps the focus while the unload runs.
     main = (
       <Button
-        variant={loadVariant(fit)}
+        variant={loadVariant(fit, instances.some(isActive))}
         icon={<IconLoad />}
         busy
         aria-disabled="true"
@@ -200,14 +201,11 @@ function ModelRow({
           {instance !== null && state.replies > 0 ? (
             <span className={styles.answering}>{answeringText(t, state.replies)}</span>
           ) : null}
+          {/* The badges share the line of the facts, and wrap with them only when the row is narrow. */}
+          {model.demo ? <Badge>{t("serve.demo")}</Badge> : null}
+          {draft ? <Badge>{t("models.draft.badge")}</Badge> : null}
+          {other ? <Badge>{t("models.other.badge")}</Badge> : null}
         </span>
-        {model.demo || draft || other ? (
-          <span className={styles.badges}>
-            {model.demo ? <Badge>{t("serve.demo")}</Badge> : null}
-            {draft ? <Badge>{t("models.draft.badge")}</Badge> : null}
-            {other ? <Badge>{t("models.other.badge")}</Badge> : null}
-          </span>
-        ) : null}
         {draft ? <span className={styles.note}>{t("models.draft.note")}</span> : null}
         {other ? <span className={styles.note}>{t("models.other.note")}</span> : null}
       </TH>
@@ -230,7 +228,7 @@ function ModelRow({
         ) : null}
       </TD>
       <TD className={styles.fit}>{fit === null ? "" : labelWord(t, fit)}</TD>
-      <TD className={styles.size}>{sizeText(t, model.size_bytes) ?? t("reading.none")}</TD>
+      <TD numeric className={styles.size}>{sizeText(t, model.size_bytes) ?? t("reading.none")}</TD>
       <TD className={styles.engine}>{engine}</TD>
       <TD className={styles.actions}>
         <div className={styles.actionRow}>
@@ -288,7 +286,7 @@ export function ModelTable({
           <TH>{t("models.col.name")}</TH>
           <TH>{t("models.col.state")}</TH>
           <TH>{t("models.col.fit")}</TH>
-          <TH>{t("models.col.size")}</TH>
+          <TH numeric>{t("models.col.size")}</TH>
           <TH>{t("models.col.engine")}</TH>
           <TH>{t("models.col.action")}</TH>
         </TR>

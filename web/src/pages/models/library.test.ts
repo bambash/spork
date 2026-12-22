@@ -44,6 +44,14 @@ describe("the Models page helpers", () => {
     expect(filterModels(all, "nothing")).toEqual([]);
   });
 
+  test("filterModels matches the name that the row shows for the engine, as well as its identifier", () => {
+    const all = [tern, plover, gull];
+    const names = (id: string) => (id === "basalt" ? "Fake engine" : id === "llamacpp" ? "llama.cpp" : id);
+    expect(filterModels(all, "fake engine", names)).toEqual([plover]);
+    expect(filterModels(all, "llama.cpp", names)).toEqual([tern, gull]);
+    expect(filterModels(all, "basalt", names)).toEqual([plover]);
+  });
+
   test("filterModels also matches the engine and the format", () => {
     const all = [tern, plover, gull];
     expect(filterModels(all, "basalt")).toEqual([plover]);

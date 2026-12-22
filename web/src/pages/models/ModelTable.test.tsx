@@ -119,6 +119,37 @@ describe("the layout of the table", () => {
     expect(css).not.toMatch(/(^|\n)\s*\.name \{/);
   });
 
+  test("the loaded row is painted once, on the row, with clear space at the first cell", () => {
+    expect(css).toMatch(/\.loaded \{\s*background: var\(--basil-wash\);\s*box-shadow: inset 3px 0 0 var\(--basil\);/);
+    expect(css).not.toMatch(/\.loaded > (th|td)/);
+    expect(css).toMatch(/\.table \.row > \.name \{\s*padding-left: var\(--space-3\);/);
+    expect(css).toMatch(/\.table \.row \{\s*padding: var\(--space-2\) var\(--space-3\);/);
+  });
+
+  test("the size is a number: its header and its cells are right-aligned", () => {
+    setup();
+    expect(screen.getByRole("columnheader", { name: "Size" }).className).toMatch(/numeric/);
+    const row = screen.getAllByRole("row")[1] as HTMLElement;
+    expect(within(row).getByText("1 MB").className).toMatch(/numeric/);
+  });
+
+  test("the badges of a model share the line of its facts", () => {
+    setup({ models: [model({ demo: true, name: "Demo Tern" })] });
+    const badge = screen.getByText("Demo");
+    expect(badge.parentElement?.className ?? "").toMatch(/facts/);
+  });
+
+  test("the Load of other rows is plain while a model is loaded, and primary while none is", () => {
+    const loaded = fakeInstance({ id: "i-tern", model: tern.id, model_name: tern.name, state: "ready" });
+    setup({ instances: [loaded] });
+    expect(screen.getByRole("button", { name: "Load Plover 3B" }).className).toMatch(/plain/);
+  });
+
+  test("the Load is primary for a model that fits when none is loaded", () => {
+    setup();
+    expect(screen.getByRole("button", { name: "Load Plover 3B" }).className).toMatch(/primary/);
+  });
+
   test("the state text wraps: its status, one level under the state cell, takes normal white space", () => {
     expect(css).toMatch(/\.row \.stateRow > span \{\s*white-space: normal;/);
   });

@@ -37,14 +37,19 @@ import { isActive } from "../serve/fleet";
  * in the name, the ID, the path, the engine or the format, without regard to
  * case. An empty search matches every model.
  */
-export function filterModels(models: readonly Model[], search: string): Model[] {
+export function filterModels(
+  models: readonly Model[],
+  search: string,
+  engineName: (id: string) => string = (id) => id,
+): Model[] {
   const words = search
     .trim()
     .toLowerCase()
     .split(/\s+/)
     .filter((word) => word !== "");
   return models.filter((model) => {
-    const text = `${model.name} ${model.id} ${model.path} ${model.engine} ${model.format}`.toLowerCase();
+    // The engine counts by the name that the row shows, and by its identifier.
+    const text = `${model.name} ${model.id} ${model.path} ${model.engine} ${engineName(model.engine)} ${model.format}`.toLowerCase();
     return words.every((word) => text.includes(word));
   });
 }

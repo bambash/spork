@@ -85,6 +85,7 @@ export function ModelPanel({
   const t = useT();
   const headingId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
+  const section = useRef<HTMLElement>(null);
   // The button that opened the panel holds the focus until the panel takes it.
   const [opener] = useState<HTMLElement | null>(() =>
     document.activeElement instanceof HTMLElement ? document.activeElement : null,
@@ -96,15 +97,17 @@ export function ModelPanel({
   const loadText = failure?.body ?? null;
   const loadTitle = failure?.title;
 
-  // The heading takes the focus when the panel opens, and scrolls into view.
+  // The heading takes the focus when the panel opens. The panel scrolls to its top, so the heading and as
+  // much of the panel as fits show. The scroll is instant: a smooth scroll is not needed for it.
   useEffect(() => {
     const element = heading.current;
     if (element === null) {
       return;
     }
     element.focus({ preventScroll: true });
-    if (typeof element.scrollIntoView === "function") {
-      element.scrollIntoView({ block: "nearest" });
+    const panel = section.current;
+    if (panel !== null && typeof panel.scrollIntoView === "function") {
+      panel.scrollIntoView({ block: "start", behavior: "auto" });
     }
   }, []);
 
@@ -194,6 +197,7 @@ export function ModelPanel({
 
   return (
     <section
+      ref={section}
       data-model-panel={model.id}
       className={styles.panel}
       aria-labelledby={headingId}

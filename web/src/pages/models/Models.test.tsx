@@ -384,6 +384,8 @@ describe("Models", () => {
     await user.type(search, "nothing-like-this");
     expect(await screen.findByText("No model matches.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Clear the search" }));
+    // The focus goes to the search field, not to the page.
+    expect(screen.getByRole("searchbox", { name: "Search models" })).toHaveFocus();
     // The table leaves the page while nothing matches, so the table is read again.
     await waitFor(() => expect(within(screen.getByRole("table", { name: LIST })).getAllByRole("row")).toHaveLength(10));
   });
@@ -1014,6 +1016,60 @@ describe("the fit on the Models page", () => {
   });
 });
 
+
+describe("the search and the page", () => {
+  test("the search matches the name that the Engine column shows, as well as the identifier", async () => {
+    const user = userEvent.setup();
+    const daemon = libraryDaemon();
+    daemon.engines = [
+      { ...fakeEngine, id: "llamacpp", name: "llama.cpp" },
+      { ...fakeEngine, id: "basalt", name: "Fake engine" },
+    ];
+    await renderModels(daemon);
+    const table = await screen.findByRole("table", { name: LIST });
+    const search = screen.getByRole("searchbox", { name: "Search models" });
+    await user.type(search, "fake engine");
+    await waitFor(() => expect(within(screen.getByRole("table", { name: LIST })).getAllByRole("row")).toHaveLength(2));
+    expect(within(table).getByText("Plover 3B")).toBeInTheDocument();
+    await user.clear(search);
+    await user.type(search, "llama.cpp");
+    expect(await screen.findByText("Showing 1 of 3")).toBeInTheDocument();
+    expect(within(screen.getByRole("table", { name: LIST })).getByText("Tern 9B")).toBeInTheDocument();
+  });
+
+  test("a load that failed on the row names the row, and its action opens the failure view, once", async () => {
+    const user = userEvent.setup();
+    const daemon = libraryDaemon();
+    daemon.instances = [
+      fakeInstance({ id: "i-bad", model: tern.id, model_name: tern.name, state: "failed",
+        failure: { class: "port_in_use", code: "load_failed", message: "The port was in use.", log_tail: [], advice: null } }),
+    ];
+    daemon.refuseStart = { status: 422, code: "launch_refused", message: "The engine refused a launch setting." };
+    await renderModels(daemon);
+    await user.click(within(await rowOf("Tern 9B")).getByRole("button", { name: "Load Tern 9B" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("The row has the cause and the next step.");
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    await user.click(within(alert).getByRole("button", { name: "See why" }));
+    expect(await screen.findByRole("region", { name: "Why Tern 9B did not load" })).toBeInTheDocument();
+  });
+
+  test("an opened panel scrolls to its top, at once, so its heading shows", async () => {
+    const user = userEvent.setup();
+    const spy = vi.fn();
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = spy;
+    try {
+      await renderModels(libraryDaemon());
+      await user.click(within(await rowOf("Tern 9B")).getByRole("button", { name: "Load settings of Tern 9B" }));
+      const panel = await screen.findByRole("region", { name: "Tern 9B" });
+      await waitFor(() => expect(spy).toHaveBeenCalledWith({ block: "start", behavior: "auto" }));
+      expect(spy.mock.contexts).toContain(panel);
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+});
 
 describe("one place says why a load failed", () => {
   test("a refused swap with the settings of the target open shows the reason and the unload note in the panel", async () => {
