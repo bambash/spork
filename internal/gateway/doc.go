@@ -18,7 +18,10 @@
 //     ends when either side ends, or when the stop of Spork cuts it: then
 //     its last event is an error with the code gateway_stopping.
 //   - A request body has a size limit and a time limit that grows with its
-//     size. A reply has no time limit, and it is never held whole.
+//     size. The gateway holds a body once, in chunks, and frees each chunk
+//     when the engine has read it. All bodies together have at most 256 MiB:
+//     over that, a request gets 503 with the code gateway_busy. A reply has
+//     no time limit, and it is never held whole.
 //   - No prompt and no reply is logged.
 //
 // Loopback is not private. The public handler checks the Host and Origin

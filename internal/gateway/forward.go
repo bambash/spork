@@ -1,7 +1,6 @@
 package gateway
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -122,7 +121,7 @@ func refuseUpgrade(res *http.Response) error {
 // path that goes to the engine is the one of the allow-list, never the text
 // that the client sent. CutAll of the Demand cuts the request: the reply
 // then ends as endCut says.
-func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, c *call, route string, body []byte, t Target) {
+func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, c *call, route string, body *heldBody, t Target) {
 	up, err := upstreamOf(t)
 	if err != nil {
 		if _, seen := g.warned.LoadOrStore(t.InstanceID, true); !seen {
@@ -151,8 +150,10 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, c *call, route
 	// It also keeps "Te: trailers" for gRPC. That header belongs to one
 	// connection too.
 	out.Header.Del("Te")
-	out.Body = io.NopCloser(bytes.NewReader(body))
-	out.ContentLength = int64(len(body))
+	// The body is read once, by the transport. Its chunks go back as it reads
+	// them, and the close of the request gives back the rest.
+	out.Body = body
+	out.ContentLength = body.size
 	out.TransferEncoding = nil
 
 	_, started := w.(startedWriter)

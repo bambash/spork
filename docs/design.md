@@ -467,6 +467,9 @@ retention. There is no database (decision D7).
 - A request body has at most 64 MiB, also on the chat route of the workbench. It gets 30
   seconds, plus the time that its received bytes take at 64 KiB per second. Then the
   gateway answers 408 with the code `request_timeout`.
+- The gateway holds a body once, in chunks, and frees each chunk when the engine has
+  read it. All bodies together have at most 256 MiB. Over that, a request gets 503 with
+  the code `gateway_busy`.
 
 ## 3. Machine layer
 
@@ -1204,3 +1207,4 @@ edit old rows; supersede them.
 | D107 | 2026-12-21 | Adds to D88 and D102. On Linux, Doctor leaves out the checks of Windows facts. It warns about the commit limit only when the overcommit mode was read and is 2. | A check that can only say that the system is not Windows helps no one. With the default mode, a charge above the limit is normal. |
 | D108 | 2026-12-22 | Adds to D98. The record of the rights on Linux holds the group. A file whose group or access list cannot be kept stays owner only, unless the group makes no difference. Spork sets the rights only on the file that it wrote: a link, or a file with other content, is not changed. | The rename gives the file the group of the writer. A change by path can reach another file. |
 | D109 | 2026-12-22 | Adds to D98. Undo gives only the rights that the file had before the setup and still has. A file that is owner only as Spork left it gets the first rights back. Undo gives owner-only rights to a file whose restored content has a value in the key field of the tool, or a gateway key anywhere, whatever the record says. A value that the person had in that field before the setup also keeps the file owner only. | A user or a tool can change the rights after the setup. Too closed is safe, too open is not. |
+| D110 | 2026-12-22 | The gateway holds a request body once, as a list of chunks that one budget of 256 MiB charges for all requests together. The scan reads the `model` and `stream` fields from the chunks and copies no text longer than 4 KiB. A chunk goes back to the budget when the engine has read it, and the rest goes back when the request ends. A request that does not fit gets 503 with `gateway_busy` at once and does not wait. | A body that is read into one buffer and decoded again copies a prompt about three times. A limit for each request does not bound the memory of many requests. A wait for free budget holds connections, and requests can wait for each other. |
