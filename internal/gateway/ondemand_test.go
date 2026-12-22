@@ -48,6 +48,11 @@ type fakeFleet struct {
 	// checkErr is the answer of CheckLoad, and readyErr the answer of Ready
 	// for the instance that loads.
 	checkErr, readyErr error
+	// prepareErr is the answer of PrepareLoad. onPrepare, when set, runs in
+	// each PrepareLoad call with the mutex released, so it can block.
+	prepareErr error
+	onPrepare  func()
+	prepares   int
 	// onLoading, when set, runs at the start of each Loading call, before
 	// the mutex is taken. It lets a test change the fleet between two calls.
 	onLoading func()
@@ -92,6 +97,25 @@ func (f *fakeFleet) CheckLoad(context.Context, string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.checkErr
+}
+
+// PrepareLoad counts the call, runs onPrepare and returns prepareErr.
+func (f *fakeFleet) PrepareLoad(context.Context, string) error {
+	f.mu.Lock()
+	f.prepares++
+	hook, err := f.onPrepare, f.prepareErr
+	f.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	return err
+}
+
+// prepared returns the number of PrepareLoad calls.
+func (f *fakeFleet) prepared() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.prepares
 }
 
 func (f *fakeFleet) Swap(ctx context.Context, modelID, replace string) (string, error) {
@@ -932,6 +956,179 @@ func TestUnsupportedModelAnswersAsAFailedLoadWithoutASwap(t *testing.T) {
 	}
 	if st, _ := r.send(http.MethodPost, "/v1/chat/completions", chatBody("alpha-7b", false, 4)); st.StatusCode != http.StatusOK {
 		t.Errorf("the loaded model: status %d, want 200", st.StatusCode)
+	}
+}
+
+// closeOnce returns a function that closes ch once. The test registers it in
+// its cleanup, so a failed assertion cannot leave a goroutine blocked on ch.
+func closeOnce(t *testing.T, ch chan struct{}) func() {
+	t.Helper()
+	var once sync.Once
+	release := func() { once.Do(func() { close(ch) }) }
+	t.Cleanup(release)
+	return release
+}
+
+// receive returns the next value of ch, and fails the test after 10 s.
+func receive[T any](t *testing.T, ch chan T, what string) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(10 * time.Second):
+		t.Fatalf("%s: nothing arrived within 10 s", what)
+		panic("unreachable")
+	}
+}
+
+// A load that the fleet refuses before the drain drains nothing. The running
+// model is modelOther, of an engine that does not load on demand, so a request
+// for it is answered while a load of modelOsprey waits.
+
+func TestARefusedLoadDrainsNothing(t *testing.T) {
+	f := newFakeFleet(t, modelOther, modelOsprey)
+	f.run(modelOther.ID, "inst-other")
+	f.change(func(f *fakeFleet) { f.prepareErr = unsupportedLoad() })
+	clock := f.engines[modelOther.ID].Clock
+	t.Cleanup(clock.Free)
+	r, d := demandRig(t, f, func(o *gateway.DemandOptions) { o.DrainWait = 100 * time.Millisecond })
+
+	streamDone := make(chan int, 1)
+	go func() {
+		status, _, body, _ := postJSON(context.Background(), r.base+"/v1/chat/completions", chatBody("other-9b", true, 4))
+		if !strings.Contains(body, "data: [DONE]") {
+			status = -1
+		}
+		streamDone <- status
+	}()
+	gatewaytest.Eventually(t, "the stream is in flight", func() bool { return d.InFlight("inst-other") == 1 })
+
+	resp, body := r.send(http.MethodPost, "/v1/chat/completions", chatBody("osprey-2b", false, 4))
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("status %d, want 503: %s", resp.StatusCode, body)
+	}
+	if _, _, code := openAIError(t, body); code != "model_load_failed" {
+		t.Errorf("code = %q, want model_load_failed", code)
+	}
+	if class, _, _ := failureFieldsOf(t, body); class != "model_not_supported" {
+		t.Errorf("failure class = %q, want model_not_supported", class)
+	}
+	if swaps, stopped := f.counts(); swaps != 0 || len(stopped) != 0 {
+		t.Errorf("%d swaps, stopped %v; want none", swaps, stopped)
+	}
+	if n := d.InFlight("inst-other"); n != 1 {
+		t.Errorf("in flight for inst-other = %d, want 1: the stream still runs", n)
+	}
+
+	clock.Free()
+	if status := receive(t, streamDone, "the stream of the running model"); status != http.StatusOK {
+		t.Errorf("stream: status %d, want 200 with [DONE]", status)
+	}
+}
+
+func TestTheRunningModelAnswersWhileALoadIsPrepared(t *testing.T) {
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	enter := closeOnce(t, entered)
+	unblock := closeOnce(t, release)
+	f := newFakeFleet(t, modelOther, modelOsprey)
+	f.engines[modelOther.ID].Clock.Free()
+	f.run(modelOther.ID, "inst-other")
+	f.change(func(f *fakeFleet) {
+		f.prepareErr = unsupportedLoad()
+		f.onPrepare = func() {
+			enter()
+			<-release
+		}
+	})
+	r, _ := demandRig(t, f)
+
+	type answer struct {
+		status int
+		body   string
+	}
+	loadAnswer := make(chan answer, 1)
+	go func() {
+		status, _, body, _ := postJSON(context.Background(), r.base+"/v1/chat/completions", chatBody("osprey-2b", false, 4))
+		loadAnswer <- answer{status, body}
+	}()
+	receive(t, entered, "the load is being prepared")
+
+	if resp, body := r.send(http.MethodPost, "/v1/chat/completions", chatBody("other-9b", false, 4)); resp.StatusCode != http.StatusOK {
+		t.Errorf("the running model: status %d, want 200 while the load is prepared: %s", resp.StatusCode, body)
+	}
+
+	unblock()
+	got := receive(t, loadAnswer, "the answer of the refused load")
+	if got.status != http.StatusServiceUnavailable || !strings.Contains(got.body, `"code":"model_load_failed"`) {
+		t.Errorf("refused load: status %d, body %s; want 503 model_load_failed", got.status, got.body)
+	}
+	if swaps, stopped := f.counts(); swaps != 0 || len(stopped) != 0 {
+		t.Errorf("%d swaps, stopped %v; want none", swaps, stopped)
+	}
+}
+
+func TestASwapReadsThePlaceAgainAfterItIsPrepared(t *testing.T) {
+	f := newFakeFleet(t, modelAlpha, modelBeta)
+	f.freeAll()
+	f.run(modelAlpha.ID, "inst-alpha")
+	r, d := demandRig(t, f)
+	// The running model takes a hold while the fleet prepares the load, as a
+	// replacement does. The swap must see it after the preparation.
+	f.change(func(f *fakeFleet) {
+		f.onPrepare = func() { t.Cleanup(d.Hold("inst-alpha")) }
+	})
+
+	resp, body := r.send(http.MethodPost, "/v1/chat/completions", chatBody("beta-3b", false, 4))
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("status %d, want 503: %s", resp.StatusCode, body)
+	}
+	if _, _, code := openAIError(t, body); code != "model_busy" {
+		t.Errorf("code = %q, want model_busy", code)
+	}
+	if swaps, stopped := f.counts(); swaps != 0 || len(stopped) != 0 {
+		t.Errorf("%d swaps, stopped %v; want none", swaps, stopped)
+	}
+}
+
+func TestALoadIsPreparedOnlyBesideARunningModel(t *testing.T) {
+	f := newFakeFleet(t, modelAlpha, modelBeta)
+	f.freeAll()
+	r, _ := demandRig(t, f)
+
+	if st, _ := r.send(http.MethodPost, "/v1/chat/completions", chatBody("beta-3b", false, 4)); st.StatusCode != http.StatusOK {
+		t.Fatalf("load with nothing running: status %d, want 200", st.StatusCode)
+	}
+	if n := f.prepared(); n != 0 {
+		t.Errorf("%d preparations with nothing running, want none", n)
+	}
+	if st, _ := r.send(http.MethodPost, "/v1/chat/completions", chatBody("alpha-7b", false, 4)); st.StatusCode != http.StatusOK {
+		t.Fatalf("load beside beta-3b: status %d, want 200", st.StatusCode)
+	}
+	if n := f.prepared(); n != 1 {
+		t.Errorf("%d preparations beside a running model, want 1", n)
+	}
+}
+
+func TestTheSwapStillRefusesAfterThePreparation(t *testing.T) {
+	f := newFakeFleet(t, modelAlpha, modelBeta)
+	f.freeAll()
+	f.run(modelAlpha.ID, "inst-alpha")
+	f.change(func(f *fakeFleet) { f.swapErr = unsupportedLoad() })
+	r, _ := demandRig(t, f)
+
+	resp, body := r.send(http.MethodPost, "/v1/chat/completions", chatBody("beta-3b", false, 4))
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("status %d, want 503: %s", resp.StatusCode, body)
+	}
+	if _, _, code := openAIError(t, body); code != "model_load_failed" {
+		t.Errorf("code = %q, want model_load_failed", code)
+	}
+	if class, _, _ := failureFieldsOf(t, body); class != "model_not_supported" {
+		t.Errorf("failure class = %q, want model_not_supported", class)
+	}
+	if st, _ := r.send(http.MethodPost, "/v1/chat/completions", chatBody("alpha-7b", false, 4)); st.StatusCode != http.StatusOK {
+		t.Errorf("the running model after the refusal: status %d, want 200", st.StatusCode)
 	}
 }
 
