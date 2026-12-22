@@ -53,6 +53,7 @@ The **Models** page lists each model in a table. Each row has these columns:
 
 | Column | Shows |
 |---|---|
+| **Favorite** | The star. See [Favorites](#favorites). |
 | **Model** | The name, the format, the context length, and whether the model reads images. |
 | **State** | Whether the model is loaded, loading, unloading, or on the disk. |
 | **Fit** | The memory fit of the model. See [Check the memory fit](serving.md#check-the-memory-fit). |
@@ -65,6 +66,38 @@ format, and the location of the model.
 
 To load a model, select **Load** in its row. To unload it, select **Unload**. Serving and loading are
 described in [Load a model](serving.md#load-a-model).
+
+## Favorites
+
+To mark a model as a favorite, select its star. A favorite moves to the top of the table. To remove
+the favorite, select the star again.
+
+| Item | Behavior |
+|---|---|
+| Where Spork keeps the list | The local storage of this browser, at this address |
+| What Spork keeps | The IDs of the models. No name, path, or other text |
+| Other browsers and devices | They do not get the favorites |
+| A model that you removed | Spork drops its ID the next time it saves the list |
+
+## Downloads in the table
+
+A download that is queued, running, paused, or failed shows as a row at the end of the table. Its row
+has:
+
+- Its state in words, and its progress.
+- The **Pause**, **Resume**, or **Retry** button.
+- The menu of the row, with **Cancel download**. Spork asks before it cancels.
+
+A failed download shows its reason in its row. When a download finishes, its model shows as a normal
+row. A cancelled download stays on the **Discover** page.
+
+## Add a model and the disk space
+
+**Add a model** in the page header opens the **Discover** page. Spork hides the button while the
+library is empty. An empty library has the link **Find a model** instead.
+
+Above the table, the disk line shows the size of your models. When Spork has a reading, it also shows
+the free space of the disk of the models folder. Without a reading, the line shows the size only.
 
 ## The catalog
 

@@ -24,6 +24,15 @@
   flex: 1 1 16rem;
 }
 
+/* The disk line: the size of the models, and the free space. It wraps below the search on a phone. */
+.disk {
+  flex: 0 1 auto;
+  margin: 0;
+  color: var(--ink-2);
+  font: var(--type-small);
+  overflow-wrap: anywhere;
+}
+
 .actions {
   display: flex;
   flex-wrap: wrap;
