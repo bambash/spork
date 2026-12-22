@@ -1369,8 +1369,10 @@ func runPs(ctx context.Context, deps *serveDeps, all, asJSON bool, stdout io.Wri
 		return writeJSON(stdout, map[string][]psEntry{"instances": entries})
 	}
 	if len(rows) == 0 {
-		_, err := fmt.Fprintln(stdout, "No model is loaded. Load one with spork load MODEL.")
-		return err
+		if _, err := fmt.Fprintln(stdout, "No model is loaded. Load one with spork load MODEL."); err != nil {
+			return err
+		}
+		return writeLeftRunning(stdout, fleet)
 	}
 	now := deps.now()
 	tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
@@ -1387,7 +1389,32 @@ func runPs(ctx context.Context, deps *serveDeps, all, asJSON bool, stdout io.Wri
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 			plain(in.Model), plain(in.ServedName), plain(in.EngineName), stateText(in), upText(in, now), pin, plain(in.ID))
 	}
-	return tw.Flush()
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	return writeLeftRunning(stdout, fleet)
+}
+
+// wasLeftRunning reports whether Spork left an engine process of the instance
+// running.
+func wasLeftRunning(in apitypes.Instance) bool {
+	return in.State == apitypes.InstanceStopped && in.Failure != nil &&
+		in.Failure.Code == apitypes.FailureLeftRunning
+}
+
+// writeLeftRunning prints one line for each instance whose process Spork left
+// running, whatever ps lists: such a process can hold the memory of the next
+// load.
+func writeLeftRunning(w io.Writer, fleet []apitypes.Instance) error {
+	for _, in := range fleet {
+		if !wasLeftRunning(in) {
+			continue
+		}
+		if _, err := fmt.Fprintf(w, "%s: %s\n", displayName(in), plain(in.Failure.Message)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // stateText is the state of an instance for people: the progress of a load,
@@ -1397,6 +1424,10 @@ func stateText(in apitypes.Instance) string {
 	case apitypes.InstanceStarting, apitypes.InstanceLoading:
 		if in.Progress != nil {
 			return fmt.Sprintf("%s %d%%", in.State, int(math.Round(*in.Progress*100)))
+		}
+	case apitypes.InstanceStopped:
+		if wasLeftRunning(in) {
+			return "stopped (" + plain(in.Failure.Code) + ")"
 		}
 	case apitypes.InstanceFailed:
 		if in.Failure != nil && in.Failure.Code != "" {
