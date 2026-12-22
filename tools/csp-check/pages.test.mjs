@@ -17,8 +17,10 @@ test("every route of the workbench has a page, a skipped entry, or nothing to op
 
 test("the real table has the routes that the page list names", () => {
   const routes = readRoutes();
-  assert.equal(routes.length, 14);
+  assert.equal(routes.length, 16);
   assert.ok(routes.some((route) => route.path === "/serve"));
+  assert.ok(routes.some((route) => route.path === "/discover"));
+  assert.ok(routes.some((route) => route.path === "/engines"));
   assert.equal(routes.find((route) => route.path === "/chat").params, "/:id?");
 });
 

@@ -322,7 +322,7 @@ describe("Discover page", () => {
     expect(
       await screen.findByText("These models need an engine to run. Install Basalt on the Engines page."),
     ).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Open Engines" })).toHaveAttribute("href", "/engines");
+    expect(screen.getByRole("link", { name: "Open Engines" })).toHaveAttribute("href", "/models/engines");
     expect(screen.queryByText("Choose a folder for models before you download.")).not.toBeInTheDocument();
   });
 

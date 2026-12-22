@@ -121,7 +121,7 @@ export function Discover() {
       ) : null}
       {!noMainFolder && noEngine ? (
         <p className={styles.hint}>
-          {t("discover.noEngine")} <Link href="/engines">{t("action.openEngines")}</Link>
+          {t("discover.noEngine")} <Link href="/models/engines">{t("action.openEngines")}</Link>
         </p>
       ) : null}
       <CatalogView noMainFolder={noMainFolder} folderPending={folderPending} engineWorking={engines.isPending ? undefined : working} />
