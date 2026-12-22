@@ -296,7 +296,7 @@ Any other value of `while`, a repeated parameter, and a query that cannot be rea
 
 | Code | Status | Meaning |
 |---|---|---|
-| `busy` | 409 | Another instance has the place, or Spork could not confirm that an earlier engine ended. A replacement is refused with it when the named instance is not the loaded one. The detail `instance` is the ID of the instance. The detail `reason` is `stop_unconfirmed` in the second case. |
+| `busy` | 409 | Another instance has the place, or Spork could not confirm that an earlier engine ended. A replacement is refused with it when the named instance is not the loaded one. The detail `instance` is the ID of the instance. The detail `reason` is `stop_unconfirmed` when Spork could not confirm that an earlier engine ended. A queued replacement that fails later with this code has no detail. |
 | `model_pinned` | 409 | The loaded model is pinned. A replacement needs `replace_pinned`. |
 | `model_wont_fit` | 409 | The model does not fit with these launch settings. The detail `limit` names the binding limit, when there is one. |
 

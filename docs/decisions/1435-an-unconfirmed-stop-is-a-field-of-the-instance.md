@@ -6,15 +6,17 @@ Date: 2026-12-22
 
 Changes D1431-2. Its decision says that the workbench says which model to unload when the
 instance of a refusal is stopped with the code `stop_failed`. That state and code do not name
-every such instance. A client finds an instance whose end Spork cannot confirm by its field
+every such instance. A client can find an instance whose end Spork cannot confirm by its field
 `stop_unconfirmed`. An instance that failed on its own keeps its own code, and it has the field
 too.
 
 The field does not depend on the failure code. It says whether a stop runs again now, and it
 holds a message with the next step.
 
-A load that an unconfirmed stop refuses keeps the code `busy`. The detail `reason` is
-`stop_unconfirmed`, so a client does not have to read the state of the instance.
+Through the control API, a start that an unconfirmed stop refuses at once answers 409 with the
+code `busy`, and its detail `reason` is `stop_unconfirmed`. A queued replacement whose unload is
+not confirmed fails later with the failure code `busy` and no detail. `replaces.instance` then
+names the instance to read.
 
 The way out is another unload. Spork ends only a process that it can prove is its own. The
 message names the processes that may still run, when there are any, and it tells the person

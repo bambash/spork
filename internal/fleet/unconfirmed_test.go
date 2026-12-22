@@ -489,3 +489,109 @@ func TestTheMessageNeverHoldsTheEngineKey(t *testing.T) {
 		t.Errorf("the message = %q, want the mask in the place of the key", msg)
 	}
 }
+
+// A second request to stop an instance during a try that runs joins that try:
+// it starts no stop, and it queues no event. The gate holds the first try
+// until the test opens it.
+func TestASecondRequestStopJoinsTheTryThatRuns(t *testing.T) {
+	cause := errors.New("the pretend system cannot say whether the process runs")
+	h := newHarness(t)
+	started := h.start(nil)
+	h.untilState(started.ID, apitypes.InstanceReady)
+	id := started.ID
+	h.procs.set(func(p *fakeProcs) { p.stopErr = cause })
+	if err := h.m.Stop(t.Context(), id); !errors.Is(err, cause) {
+		t.Fatalf("Stop = %v, want the cause", err)
+	}
+
+	gate := make(chan struct{})
+	h.procs.set(func(p *fakeProcs) { p.stopGate = gate })
+	stops, events := len(h.procs.stops()), len(h.events.all(id))
+	first, err := h.m.RequestStop(id)
+	if err != nil {
+		t.Fatalf("the first RequestStop: %v", err)
+	}
+	if set, retrying := tryState(first); !set || !retrying {
+		t.Fatalf("the first RequestStop answered %+v, want a try that runs", first.StopUnconfirmed)
+	}
+	// The try has reached the gate: its stop is recorded before the gate holds it.
+	h.eventually("the try to reach the gate", func() bool { return len(h.procs.stops()) == stops+1 })
+
+	second, err := h.m.RequestStop(id)
+	if err != nil {
+		t.Fatalf("the second RequestStop: %v", err)
+	}
+	if set, retrying := tryState(second); !set || !retrying {
+		t.Errorf("the second RequestStop answered %+v, want the try that runs", second.StopUnconfirmed)
+	}
+	if n := len(h.procs.stops()); n != stops+1 {
+		t.Errorf("%d stops after the second request, want the one try", n-stops)
+	}
+
+	close(gate)
+	h.eventually("the end of the try", func() bool {
+		set, retrying := tryState(h.get(id))
+		return set && !retrying && len(h.procs.stops()) == stops+1 && len(h.events.all(id)) == events+2
+	})
+	// The events of the instance: one that says the try runs, and one that
+	// says it is over. The second request queued none.
+	seen := h.events.all(id)[events:]
+	ends := 0
+	for _, e := range seen {
+		if set, retrying := tryState(e); set && !retrying {
+			ends++
+		}
+	}
+	if ends != 1 {
+		t.Errorf("%d end events for the try, want exactly one", ends)
+	}
+}
+
+// Every writer of the stop error keeps the field of the wire in step with it.
+func TestTheWireFollowsEveryWriter(t *testing.T) {
+	cause := errors.New("the pretend system cannot say whether the process runs")
+
+	t.Run("a failed start that could not end its process", func(t *testing.T) {
+		h := newHarness(t)
+		in := &instance{
+			id:       "i-failed01",
+			identity: proc.Identity{PID: 4321},
+			done:     make(chan struct{}),
+			snap:     apitypes.Instance{ID: "i-failed01", State: apitypes.InstanceStarting},
+		}
+		h.m.keepFailedStart(in, cause)
+		wantWireFollows(t, h)
+		if set, _ := tryState(h.get("i-failed01")); !set {
+			t.Error("the kept failed start has no stop_unconfirmed field")
+		}
+	})
+
+	t.Run("an engine of an earlier daemon that could not be stopped", func(t *testing.T) {
+		layout := newLayout(t)
+		record := savedRecord(t, layout, "i-earlier22", apitypes.InstanceReady, 51001)
+		writeState(t, layout, record)
+		h := newHarnessIn(t, layout, adopt(record), func(d *Deps) { d.Procs.(*fakeProcs).stopErr = cause })
+		wantWireFollows(t, h)
+		wantUnconfirmed(t, h.get("i-earlier22"), 51001)
+	})
+
+	t.Run("a held instance that takes the end of its record", func(t *testing.T) {
+		h := newHarness(t)
+		held := &instance{
+			id:   "i-held0001",
+			done: make(chan struct{}),
+			snap: apitypes.Instance{ID: "i-held0001", State: apitypes.InstanceStarting},
+		}
+		close(held.done)
+		h.m.mu.Lock()
+		h.m.list = append([]*instance{held}, h.m.list...)
+		h.m.mu.Unlock()
+		next := &instance{id: held.id, snap: apitypes.Instance{ID: held.id, State: apitypes.InstanceStopped}}
+		next.setUnconfirmed(cause, "The engine did not stop.")
+		h.m.settleHeld(held, next)
+		wantWireFollows(t, h)
+		if set, _ := tryState(h.get(held.id)); !set {
+			t.Error("the held instance has no stop_unconfirmed field after its record ended unconfirmed")
+		}
+	})
+}
