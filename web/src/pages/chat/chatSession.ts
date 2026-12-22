@@ -211,7 +211,13 @@ export class ChatSession {
     this.#nextId += 1;
     const controller = new AbortController();
     this.#controller = controller;
-    const title = this.#state.title === "" ? titleOf(text, this.#untitled) : this.#state.title;
+    // A title that the page made follows its message, so an edit of the only message makes it again.
+    // A title that the person gave stays.
+    const replaced = this.#state.exchanges.find((exchange) => exchange.id === replaces);
+    const automatic =
+      this.#state.title === "" ||
+      (kept.length === 0 && replaced !== undefined && this.#state.title === titleOf(replaced.prompt, this.#untitled));
+    const title = automatic ? titleOf(text, this.#untitled) : this.#state.title;
     this.#set({
       title,
       exchanges: [

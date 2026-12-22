@@ -40,6 +40,10 @@ export interface MessageBoxProps {
   readonly settings: ConversationSettings;
   /** Gets the settings when the panel closes with values that read. */
   readonly onSettings: (settings: ConversationSettings) => void;
+  /** True while the box holds the last message for a change. */
+  readonly editing: boolean;
+  /** Ends the edit and leaves the message as it was. */
+  readonly onCancelEdit: () => void;
 }
 
 // The panel that is open above the box. One at a time.
@@ -72,6 +76,8 @@ export function MessageBox({
   onChooseModel,
   settings,
   onSettings,
+  editing,
+  onCancelEdit,
 }: MessageBoxProps) {
   const t = useT();
   const hintId = useId();
@@ -186,12 +192,15 @@ export function MessageBox({
     }
   };
 
-  // Escape stops a reply that runs. It works wherever the focus is in the form,
+  // Escape stops a reply that runs, and it cancels an edit. It works wherever the focus is in the form,
   // also on the button: an open tooltip would take the key first, so the button has none while it streams.
   const onFormKeyDown = (event: KeyboardEvent<HTMLFormElement>): void => {
     if (event.key === "Escape" && streaming) {
       event.preventDefault();
       onStop();
+    } else if (event.key === "Escape" && editing && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      onCancelEdit();
     }
   };
 
@@ -214,10 +223,18 @@ export function MessageBox({
         </BoxPanel>
       ) : null}
       <form onSubmit={onFormSubmit} onKeyDown={onFormKeyDown}>
+        {editing ? (
+          <div className={styles.editing}>
+            <p>{t("chat.edit.label")}</p>
+            <Button size="small" variant="quiet" onClick={onCancelEdit}>
+              {t("action.cancel")}
+            </Button>
+          </div>
+        ) : null}
         <TextArea
           ref={inputRef}
           className={styles.field}
-          label={t("chat.input.label")}
+          label={t(editing ? "chat.edit.label" : "chat.input.label")}
           hideLabel
           placeholder={t("chat.input.placeholder")}
           aria-describedby={hintId}
@@ -267,7 +284,13 @@ export function MessageBox({
                     <IconStop />
                   </IconButton>
                 ) : (
-                  <IconButton label={t("action.send")} variant="primary" type="submit" disabled={!canSend}>
+                  <IconButton
+                    label={t("action.send")}
+                    variant="primary"
+                    type="submit"
+                    disabled={!canSend}
+                    hideTooltip={editing}
+                  >
                     <IconSend />
                   </IconButton>
                 )}
@@ -276,7 +299,7 @@ export function MessageBox({
           }
         />
         <p id={hintId} className={styles.hint}>
-          {t("chat.input.hint")}
+          {t(editing ? "chat.edit.hint" : "chat.input.hint")}
         </p>
       </form>
     </div>

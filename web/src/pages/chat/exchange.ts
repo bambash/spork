@@ -17,6 +17,11 @@ export interface Exchange {
   readonly restored?: true;
 }
 
+/** Reports whether the reply of an exchange has text outside its thinking. */
+export function hasReplyText(exchange: Exchange): boolean {
+  return splitThinking(exchange.text).reply.trim() !== "";
+}
+
 /**
  * The messages of the next request. The instructions of the conversation come
  * first, with the role system, when there are any. An exchange goes in only
