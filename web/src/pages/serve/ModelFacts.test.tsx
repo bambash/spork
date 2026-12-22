@@ -204,4 +204,64 @@ describe("ModelFactsPanel", () => {
     expect(images.getByRole("radio", { name: "As detected: no" })).toBeChecked();
     expect(daemon.settingsClears).toEqual([]);
   });
+
+  test("keeps the alias when another fact is saved", async () => {
+    const user = userEvent.setup();
+    const daemon = new FakeDaemon();
+    daemon.modelFacts = { ...fakeModelFacts, owner: { ...fakeModelFacts.owner, alias: "demo-short" } };
+    await renderFacts(daemon);
+    await user.type(await screen.findByRole("textbox", { name: "Longest reply" }), "4096");
+    await user.click(screen.getByRole("button", { name: "Save what clients are told" }));
+    await waitFor(() => expect(daemon.factsSaves).toHaveLength(1));
+    expect(daemon.factsSaves[0]?.facts).toEqual({
+      alias: "demo-short",
+      max_output_tokens: 4096,
+      vision: null,
+      reasoning: null,
+      reasoning_levels: [],
+    });
+    expect(screen.getByRole("textbox", { name: "Short name" })).toHaveValue("demo-short");
+  });
+
+  test("sends no short name when the field is empty, which clears it", async () => {
+    const user = userEvent.setup();
+    const daemon = new FakeDaemon();
+    daemon.modelFacts = { ...fakeModelFacts, owner: { ...fakeModelFacts.owner, alias: "demo-short" } };
+    await renderFacts(daemon);
+    const field = await screen.findByRole("textbox", { name: "Short name" });
+    await user.clear(field);
+    await user.click(screen.getByRole("button", { name: "Save what clients are told" }));
+    await waitFor(() => expect(daemon.factsSaves).toHaveLength(1));
+    expect(daemon.factsSaves[0]?.facts).not.toHaveProperty("alias");
+  });
+
+  test("shows a refused short name at its field, in the words of the app", async () => {
+    const user = userEvent.setup();
+    const daemon = new FakeDaemon();
+    daemon.refuseFactsSave = {
+      status: 400,
+      code: "fact_invalid",
+      message: "Another model has this name: demo-other. Choose another short name.",
+      detail: { field: "alias" },
+    };
+    await renderFacts(daemon);
+    const field = await screen.findByRole("textbox", { name: "Short name" });
+    await user.type(field, "demo-other");
+    await user.click(screen.getByRole("button", { name: "Save what clients are told" }));
+    await waitFor(() => expect(field).toHaveAttribute("aria-invalid", "true"));
+    expect(field).toHaveAccessibleDescription(expect.stringContaining("Use 1 to 64 lower case letters"));
+    expect(screen.queryByText("Another model has this name: demo-other. Choose another short name.")).not.toBeInTheDocument();
+    expect(screen.queryByText("What clients are told was not saved.")).not.toBeInTheDocument();
+  });
+
+  test("Clear removes the short name with the other facts", async () => {
+    const user = userEvent.setup();
+    const daemon = new FakeDaemon();
+    daemon.modelFacts = { ...fakeModelFacts, owner: { ...fakeModelFacts.owner, alias: "demo-short" } };
+    await renderFacts(daemon);
+    expect(await screen.findByRole("textbox", { name: "Short name" })).toHaveValue("demo-short");
+    await user.click(screen.getByRole("button", { name: "Clear what clients are told" }));
+    await waitFor(() => expect(daemon.factsClears).toEqual(["demo-chat"]));
+    expect(await screen.findByRole("textbox", { name: "Short name" })).toHaveValue("");
+  });
 });

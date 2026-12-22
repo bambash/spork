@@ -66,6 +66,12 @@ describe("InstanceTicket", () => {
     expect(screen.getByText("Unloading")).toBeInTheDocument();
   });
 
+  test("the detail names the engine, and not the served name", () => {
+    renderTicket({ state: "ready", engine_name: "Fake engine", served_name: "demo-served" });
+    expect(screen.getByText("Fake engine")).toBeInTheDocument();
+    expect(screen.queryByText(/demo-served/)).not.toBeInTheDocument();
+  });
+
   test("compact form has no heading", () => {
     renderTicket({ state: "ready" }, true);
     expect(screen.queryByRole("heading")).not.toBeInTheDocument();

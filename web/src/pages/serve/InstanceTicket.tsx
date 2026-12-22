@@ -89,7 +89,7 @@ export function InstanceTicket({ instance, compact = false, children }: Instance
       number={instance.id}
       title={instance.model_name}
       status={status}
-      detail={t("instance.detail", { engine: instance.engine_name, name: instance.served_name })}
+      detail={instance.engine_name}
       {...(loadTime !== null ? { figure: loadTime } : {})}
       {...progress}
       level={3}

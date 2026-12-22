@@ -280,6 +280,7 @@ function factsWithOwner(facts: ModelFacts, owner: ModelFactsRequest): ModelFacts
   return {
     ...facts,
     owner,
+    request_name: owner.alias ?? facts.model,
     max_output_tokens: owner.max_output_tokens ?? facts.max_output_default,
     max_output_source: maxSource,
     vision: owner.vision ?? facts.vision_detected,
@@ -2188,7 +2189,10 @@ export class FakeDaemon {
       const vision = parsed["vision"];
       const reasoning = parsed["reasoning"];
       const levels = parsed["reasoning_levels"];
+      // An absent alias clears the short name, as the daemon does.
+      const alias = parsed["alias"];
       this.modelFacts = factsWithOwner(this.modelFacts, {
+        ...(typeof alias === "string" ? { alias } : {}),
         max_output_tokens: typeof maxOutput === "number" ? maxOutput : null,
         vision: typeof vision === "boolean" ? vision : null,
         reasoning: typeof reasoning === "boolean" ? reasoning : null,
