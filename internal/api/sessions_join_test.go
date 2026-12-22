@@ -38,7 +38,7 @@ func TestASignedInRequestDoesNotWaitForAWriteOfTheFile(t *testing.T) {
 
 	answered := make(chan bool, 1)
 	go func() {
-		_, ok := h.srv.auth.sessions.use(credential, h.host)
+		_, ok, _ := h.srv.auth.sessions.use(credential, h.host)
 		answered <- ok
 	}()
 	var ok, waited bool
@@ -92,7 +92,7 @@ func TestASignOutOfEverySessionEndsTheSessionsOfTheFileWhenTheFileIsRead(t *test
 	}
 	reading := make(chan bool, 1)
 	go func() {
-		_, ok := sessions.use(credential, h.host)
+		_, ok, _ := sessions.use(credential, h.host)
 		reading <- ok
 	}()
 	<-entered
@@ -110,7 +110,7 @@ func TestASignOutOfEverySessionEndsTheSessionsOfTheFileWhenTheFileIsRead(t *test
 	if flagSet.Load() {
 		t.Error("the file counts as read before its sessions are in the list")
 	}
-	if _, ok := h.srv.auth.sessions.use(credential, h.host); ok {
+	if _, ok, _ := h.srv.auth.sessions.use(credential, h.host); ok {
 		t.Error("a session that the sign-out ended works after the file was read")
 	}
 	if got := len(readSessionFile(t, first.layout).Sessions); got != 0 {
@@ -127,12 +127,12 @@ func TestASessionOfTheFileIsAcceptedAsSoonAsTheFileCountsAsRead(t *testing.T) {
 	held.Store(true)
 	h := newHarnessIn(t, first.layout, func(o *Options) { o.seams = storeSeams{read: heldStoreReads(&held)} })
 	credential := h.credential(oldToken, h.host)
-	if _, ok := h.srv.auth.sessions.use(credential, h.host); ok {
+	if _, ok, _ := h.srv.auth.sessions.use(credential, h.host); ok {
 		t.Fatal("a session of the file works while the file cannot be read")
 	}
 	held.Store(false)
 	h.clock.Advance(2 * time.Second)
-	if _, ok := h.srv.auth.sessions.use(credential, h.host); !ok {
+	if _, ok, _ := h.srv.auth.sessions.use(credential, h.host); !ok {
 		t.Error("the session of the file is not accepted when the file counts as read")
 	}
 	if !h.srv.auth.sessions.settled.Load() {
@@ -274,7 +274,7 @@ func checkNotJoinedAfterChange(t *testing.T, first *harness, oldToken string, ch
 	held.Store(false)
 	h.clock.Advance(2 * time.Second)
 	credential := h.credential(oldToken, h.host)
-	if _, ok := h.srv.auth.sessions.use(credential, h.host); ok {
+	if _, ok, _ := h.srv.auth.sessions.use(credential, h.host); ok {
 		t.Error("a session of a file that changed to an untrusted one works")
 	}
 	if got := len(readSessionFile(t, first.layout).Sessions); got != 0 {
@@ -298,7 +298,7 @@ func checkNeverJoined(t *testing.T, first *harness, oldToken string) {
 		}}
 	})
 	credential := h.credential(oldToken, h.host)
-	if _, ok := h.srv.auth.sessions.use(credential, h.host); ok {
+	if _, ok, _ := h.srv.auth.sessions.use(credential, h.host); ok {
 		t.Error("a session of a file that the start does not trust works")
 	}
 	if got := len(readSessionFile(t, first.layout).Sessions); got != 0 {
