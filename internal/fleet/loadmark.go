@@ -198,6 +198,9 @@ func (m *Manager) CheckLoad(ctx context.Context, modelID string) error {
 	if prepBusy {
 		return prepLoadError(modelID, m.clock.Now())
 	}
+	if err := m.checkKeptSupport(ctx, modelID); err != nil {
+		return err
+	}
 	return m.checkMark(ctx, modelID)
 }
 

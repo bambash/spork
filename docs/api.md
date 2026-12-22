@@ -66,6 +66,8 @@ dots, with single dashes, at most 64 characters.
 `GET /v1/models` lists the loaded models and every model that loads on demand. Each entry has the
 `id` to send, `object`, `created`, and `owned_by`.
 
+A model that the engine does not know is left out while it is not loaded. It is listed again when it is loaded.
+
 - An entry of a model in the model library also has `state` (`loaded` or `not_loaded`), `engine`,
   and `format`.
 - A loaded model that the model library does not list has `state` set to `loaded`, and no `engine`
@@ -137,7 +139,7 @@ Anthropic paths:
 | `no_model_running` | 503 | No model is loaded. |
 | `model_loading` | 503 | The model is still loading. |
 | `model_busy` | 503 | A swap of the model is about to happen, or the loaded model still answers another request. |
-| `model_load_failed` | 503 | The load on demand failed, or a model conversion runs. The error adds `failure_class`, `failure_code`, and `failed_at`. The class `prep_running` means that a model conversion runs. |
+| `model_load_failed` | 503 | The load on demand failed, or a model conversion runs. The error adds `failure_class`, `failure_code`, and `failed_at`. The class `prep_running` means that a model conversion runs. The class `model_not_supported` means that the engine does not know the architecture of the model. |
 | `gateway_stopping` | 503 | Spork is stopping. |
 
 `model_loading`, `model_busy`, `model_load_failed`, and `gateway_stopping` carry `Retry-After: 10`.
@@ -146,6 +148,9 @@ once until something changes, for at most 15 minutes.
 
 `model_load_failed` with the class `prep_running` carries `Retry-After: 60`. Spork does not know when
 a conversion ends, and a conversion can run for an hour.
+
+`model_load_failed` with the class `model_not_supported` carries no `Retry-After`. The engine does
+not know the architecture of the model, so the same answer comes until the engine is updated.
 
 ## The control API
 

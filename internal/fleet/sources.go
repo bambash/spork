@@ -42,6 +42,9 @@ type ModelEntry struct {
 	// GeneralType is the general.type that a GGUF file of the kind KindOther
 	// states, cleaned for people. It is empty for every other kind.
 	GeneralType string
+	// Architecture is the architecture that the model file states, or empty
+	// when it states none or one that engine.ValidArchitecture refuses.
+	Architecture string
 }
 
 // ModelKind says what a library model is for.
@@ -160,6 +163,13 @@ type Installs interface {
 // reports false for an engine whose copy is not kept.
 type KeptInstalls interface {
 	Kept(id engine.ID) (Install, bool)
+}
+
+// LikelyInstalls is an Installs that can also name the copy that the next
+// start takes when no copy is kept. It searches nothing and runs nothing. It
+// reports false when it cannot be sure.
+type LikelyInstalls interface {
+	Likely(id engine.ID) (engine.Installation, bool)
 }
 
 // Install is one copy of an engine, with what it can do.

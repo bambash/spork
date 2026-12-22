@@ -470,6 +470,42 @@ func TestLoadRefusedPrintsTheAdvice(t *testing.T) {
 	}
 }
 
+// TestLoadUnsupportedPrintsTheSentence checks that a refusal for an engine copy
+// that does not know the architecture prints its sentence and its code, and
+// that the flag --ignore-unsupported sends the field.
+func TestLoadUnsupportedPrintsTheSentence(t *testing.T) {
+	const sentence = "Your copy of the engine cannot run this model. Update the engine, or choose another model."
+	refusal := &client.Error{Status: http.StatusConflict, Code: apitypes.CodeModelNotSupported, Message: sentence,
+		Detail: map[string]any{"model": "demo-mirepoix-9b"}}
+
+	t.Run("refusal", func(t *testing.T) {
+		f := &fakeFleet{models: demoModels(), startErr: refusal}
+		got := runCmd(t, newLoadCmd(fakeServeDeps(f)), "demo-mirepoix-9b")
+		got.wantCode(t, exitRefused)
+		for _, want := range []string{sentence, "[model_not_supported]"} {
+			if !strings.Contains(got.stderr, want) {
+				t.Errorf("stderr lacks %q:\n%s", want, got.stderr)
+			}
+		}
+	})
+	t.Run("flag sends the field", func(t *testing.T) {
+		f := &fakeFleet{models: demoModels(), startErr: refusal}
+		runCmd(t, newLoadCmd(fakeServeDeps(f)), "demo-mirepoix-9b", "--ignore-unsupported")
+		started, _, _ := f.calls()
+		if len(started) != 1 || !started[0].IgnoreUnsupported {
+			t.Errorf("starts = %+v, want one start that ignores the support check", started)
+		}
+	})
+	t.Run("no flag leaves the check on", func(t *testing.T) {
+		f := &fakeFleet{models: demoModels(), startErr: refusal}
+		runCmd(t, newLoadCmd(fakeServeDeps(f)), "demo-mirepoix-9b")
+		started, _, _ := f.calls()
+		if len(started) != 1 || started[0].IgnoreUnsupported {
+			t.Errorf("starts = %+v, want one start that keeps the support check", started)
+		}
+	})
+}
+
 func TestLoadBusyNamesTheLoadedModel(t *testing.T) {
 	f := &fakeFleet{models: demoModels(),
 		startErr: &client.Error{Status: http.StatusConflict, Code: apitypes.CodeBusy,

@@ -71,7 +71,8 @@ func comebackOptions(sent engine.Options, shown map[string]any) (map[string]any,
 // starts nothing. The new instance has no model to bring back, so a model
 // comes back once at most. A failure is logged and ends there.
 func (m *Manager) bringBack(target *comebackTarget, seq uint64) {
-	snap, _, err := m.start(m.ctx, StartRequest{Model: target.model, Options: target.options},
+	// The model ran a moment ago, so its architecture is not checked again.
+	snap, _, err := m.start(m.ctx, StartRequest{Model: target.model, Options: target.options, IgnoreUnsupported: true},
 		startNote{reason: apitypes.StartReasonSwapFailed, expectSeq: seq, exact: target.exact})
 	if err != nil {
 		m.log.Warn("the fleet could not load the model again that a failed load on demand had unloaded",

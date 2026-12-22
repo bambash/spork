@@ -31,7 +31,7 @@ func excerpt(t *testing.T, code Code) []string {
 // allCodes lists the rules in the order of Rules. A test checks it.
 var allCodes = []Code{
 	"library_wrong_processor", "model_not_supported", "ready_timeout", "model_file",
-	"expert_cache_memory", "gpu_memory", "vllm_host_memory", "locked_ram", "commit_limit",
+	"architecture_unknown", "expert_cache_memory", "gpu_memory", "vllm_host_memory", "locked_ram", "commit_limit",
 	"windows_ram", "python_module_missing", "cublas_missing", "driver_too_old",
 	"basalt_ram_tier", "out_of_memory", "cuda_runtime_missing", "library_missing",
 	"setting_refused", "port_in_use", "crash", "unknown",
@@ -47,6 +47,7 @@ func TestAdviseEveryRule(t *testing.T) {
 		{"model_not_supported", Input{Engine: engine.Basalt, Class: engine.ExitRefusedSetting, ExitCode: 2, ExitKnown: true}, false},
 		{"ready_timeout", Input{Engine: engine.Basalt, Failure: apitypes.FailureReadyTimeout, Class: engine.ExitUnknown}, true},
 		{"model_file", Input{Engine: engine.LlamaCpp, Class: engine.ExitRefusedSetting, ExitCode: 1, ExitKnown: true}, true},
+		{"architecture_unknown", Input{Engine: engine.LlamaCpp, Class: engine.ExitRefusedSetting, ExitCode: 1, ExitKnown: true}, true},
 		{"expert_cache_memory", Input{Engine: engine.LlamaCpp, Class: engine.ExitOutOfMemory, ExitCode: 1, ExitKnown: true, Settings: []string{"moe-cache-mib"}}, false},
 		{"gpu_memory", Input{Engine: engine.LlamaCpp, Class: engine.ExitOutOfMemory, ExitCode: 1, ExitKnown: true}, false},
 		{"vllm_host_memory", Input{Engine: engine.VLLM, Class: engine.ExitOutOfMemory, ExitCode: 1, ExitKnown: true}, false},
