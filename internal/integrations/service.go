@@ -114,6 +114,8 @@ type Service struct {
 	log      *slog.Logger
 	readOnly bool
 	journal  journal
+	// rights reads and restores the access rights of a settings file.
+	rights accessRights
 
 	// mu guards previews.
 	mu       sync.Mutex
@@ -145,7 +147,7 @@ func New(deps Deps) (*Service, error) {
 		home: filepath.Clean(deps.Home), keys: deps.Keys, gateway: deps.Gateway, models: deps.Models,
 		http: deps.HTTP, lookPath: deps.LookPath, getenv: deps.Getenv, now: deps.Now, random: deps.Rand,
 		log: deps.Logger, readOnly: deps.ReadOnly, journal: journal{layout: deps.Layout},
-		byID: make(map[string]Tool), previews: make(map[string]preview),
+		rights: systemRights(), byID: make(map[string]Tool), previews: make(map[string]preview),
 	}
 	if s.http == nil {
 		s.http = &http.Client{Timeout: testTimeout, Transport: &http.Transport{Proxy: nil}}
@@ -435,6 +437,9 @@ func (s *Service) notes(ctx context.Context, v view) []string {
 			out = append(out, "This is the first API key of the gateway. From then on every program that calls the gateway needs a key.")
 		}
 	}
+	if t.KeyInFile && v.exists {
+		out = append(out, "Only your account can open the file while it holds the key. Undo puts the old access rights back.")
+	}
 	return out
 }
 
@@ -510,6 +515,17 @@ func (s *Service) Apply(ctx context.Context, id, token string) (apitypes.Integra
 		return apitypes.IntegrationResult{}, staleError()
 	}
 
+	// A link is refused before anything changes, so a refused apply removes
+	// no leftover.
+	if _, _, err := resolve(s.home, t.File); err != nil {
+		return apitypes.IntegrationResult{}, &Error{Code: apitypes.CodeIntegrationCannotApply, Message: "Spork does not change this file, because " + refusal(err)}
+	}
+	s.removeLeftovers(id, v.path)
+	rights, known := "", true
+	if v.exists {
+		rights, known = s.recordRights(id, v.path)
+	}
+
 	// undo holds the steps that put things back, run in reverse on a
 	// failure.
 	var undo []func()
@@ -533,6 +549,14 @@ func (s *Service) Apply(ctx context.Context, id, token string) (apitypes.Integra
 	}
 	entry := journalEntry{Integration: id, Path: v.path, Backup: backup, Created: !v.exists,
 		CreatedDirs: dirs, AppliedAt: s.now().UTC()}
+	if t.KeyInFile {
+		// A file with a key is owner only until undo. The record that
+		// Apply kept first is the true one, so a second apply keeps it.
+		entry.Access = rights
+		if v.applied && v.entry.Access != "" {
+			entry.Access = v.entry.Access
+		}
+	}
 	written := masked
 	if t.KeyInFile {
 		created, err := s.keys.CreateKey(ctx, apitypes.GatewayKeyCreateRequest{Name: t.Title, Scope: apitypes.GatewayScopeInferenceModels})
@@ -550,18 +574,22 @@ func (s *Service) Apply(ctx context.Context, id, token string) (apitypes.Integra
 			return apitypes.IntegrationResult{}, fail(fmt.Errorf("make the settings of %s: the text with the key differs from the preview", t.Title))
 		}
 	}
-	if _, _, err := resolve(s.home, t.File); err != nil {
-		return apitypes.IntegrationResult{}, fail(&Error{Code: apitypes.CodeIntegrationCannotApply, Message: "Spork does not change this file, because " + refusal(err)})
-	}
 	if err := store.WriteSecretFile(v.path, written); err != nil {
 		return apitypes.IntegrationResult{}, fail(fmt.Errorf("write %s: %w", v.path, err))
 	}
-	undo = append(undo, func() { s.putBack(v) })
+	undo = append(undo, func() { s.putBack(v, rights) })
+	lost := ""
+	if !t.KeyInFile && v.exists {
+		lost = s.restoreRights(id, v.path, rights)
+	}
 	entry.Written = digest(written)
 	if err := s.journal.put(entry); err != nil {
 		return apitypes.IntegrationResult{}, fail(fmt.Errorf("record %s in the integrations journal: %w", t.Title, err))
 	}
 	notes := []string{}
+	if v.exists && !known || lost != "" {
+		notes = append(notes, rightsLost)
+	}
 	if v.applied && v.entry.KeyID != "" {
 		if n := s.revoke(ctx, v.entry.KeyID, v.entry.KeyName); n != "" {
 			notes = append(notes, n)
@@ -606,10 +634,12 @@ func (s *Service) writeBackup(path string, content []byte) (string, error) {
 
 // putBack puts the file of a view back as it was: its old content, or no
 // file.
-func (s *Service) putBack(v view) {
+func (s *Service) putBack(v view, rights string) {
 	var err error
 	if v.exists {
-		err = store.WriteSecretFile(v.path, v.content)
+		if err = store.WriteSecretFile(v.path, v.content); err == nil {
+			_ = s.restoreRights(v.tool.ID, v.path, rights)
+		}
 	} else {
 		err = os.Remove(v.path)
 	}
@@ -667,6 +697,8 @@ func (s *Service) Undo(ctx context.Context, id string) (apitypes.IntegrationResu
 		}
 		return apitypes.IntegrationResult{}, &Error{Code: apitypes.CodeIntegrationFileChanged, Message: msg}
 	}
+	s.removeLeftovers(id, path)
+	lostRights := false
 	if entry.Created {
 		if err := os.Remove(path); err != nil {
 			return apitypes.IntegrationResult{}, fmt.Errorf("remove %s: %w", path, err)
@@ -677,12 +709,24 @@ func (s *Service) Undo(ctx context.Context, id string) (apitypes.IntegrationResu
 		if err != nil {
 			return apitypes.IntegrationResult{}, fmt.Errorf("read the copy %s: %w", entry.Backup, err)
 		}
+		// The rights of the file come back after the content. An entry of an
+		// older version has no record, so the current rights stay.
+		record, known := entry.Access, true
+		if record == "" {
+			record, known = s.recordRights(id, path)
+		}
 		if err := store.WriteSecretFile(path, old); err != nil {
 			return apitypes.IntegrationResult{}, fmt.Errorf("put back %s: %w", path, err)
+		}
+		if !known || s.restoreRights(id, path, record) != "" {
+			lostRights = true
 		}
 		_ = os.Remove(entry.Backup)
 	}
 	notes := []string{}
+	if lostRights {
+		notes = append(notes, rightsLost)
+	}
 	if entry.KeyID != "" {
 		if n := s.revoke(ctx, entry.KeyID, entry.KeyName); n != "" {
 			notes = append(notes, n)
