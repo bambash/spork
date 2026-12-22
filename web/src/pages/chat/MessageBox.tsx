@@ -58,6 +58,13 @@ export interface MessageBoxProps {
   readonly onCancelEdit: () => void;
 }
 
+/**
+ * The time in milliseconds after a Stop in which a pointer click on Send does nothing. The second click of a
+ * double click lands on the button that the first click turned into Send. A desktop double click is about
+ * 500 ms, so a later click is a click of its own.
+ */
+export const STOP_DOUBLE_CLICK_MS = 500;
+
 // The panel that is open above the box. One at a time.
 type OpenPanel = "model" | "settings" | null;
 
@@ -102,6 +109,8 @@ export function MessageBox({
   const settingsId = useId();
   const modelButton = useRef<HTMLButtonElement>(null);
   const settingsButton = useRef<HTMLButtonElement>(null);
+  // When the last Stop was pressed, from Date.now(), or null. A Send click soon after it may be a double click.
+  const stoppedAt = useRef<number | null>(null);
   const [open, setOpen] = useState<OpenPanel>(null);
   // The text that the panel keeps: all fields while it is open, and after a close only the fields that
   // do not read. Every other field shows the settings of the conversation, which can change elsewhere.
@@ -328,6 +337,7 @@ export function MessageBox({
                     onClick={(event) => {
                       // The button turns into Send while the state changes, and a default action would submit the form.
                       event.preventDefault();
+                      stoppedAt.current = Date.now();
                       onStop();
                     }}
                   >
@@ -340,6 +350,14 @@ export function MessageBox({
                     type="submit"
                     disabled={!canSend}
                     hideTooltip={editing}
+                    onClick={(event) => {
+                      // The second click of a double click on Stop lands on Send. A pointer click (detail is 0 for
+                      // Enter and Space) within the double-click time of a Stop does not send.
+                      const afterStop = stoppedAt.current !== null && Date.now() - stoppedAt.current < STOP_DOUBLE_CLICK_MS;
+                      if (afterStop && event.detail > 0) {
+                        event.preventDefault();
+                      }
+                    }}
                   >
                     <IconSend />
                   </IconButton>

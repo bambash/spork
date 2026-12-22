@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { type ReactNode } from "react";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 
@@ -12,6 +12,7 @@ import { consoleLines } from "../../test/fetchLog";
 import { chatEnd, chatEvent, ChatStream, FakeDaemon, fakeInstance, progressChunk, textChunk } from "../../test/fakeDaemon";
 import type { ClipboardWriter } from "../../ui/useCopy";
 import { ChatDraftProvider } from "./chatDraft";
+import { STOP_DOUBLE_CLICK_MS } from "./MessageBox";
 import type { LogScroller } from "./followEnd";
 import type * as MarkdownParser from "./markdownParser";
 import { Chat } from "./Chat";
@@ -1448,6 +1449,110 @@ describe("a message during a load", () => {
     await waitFor(() => expect(daemon.chats).toHaveLength(2));
     expect(daemon.chats[1]).toMatchObject({ model: "demo-chat-2" });
     expect(await screen.findByText("Hello again")).toBeInTheDocument();
+  });
+});
+
+describe("a double click on Stop", () => {
+  // The window of the double click is measured with Date, so the test moves the clock and nothing waits.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  test("(a) the second click does not send a waiting message, and its text stays", async () => {
+    const daemon = readyDaemon();
+    daemon.chatHandler = () => quickReply("Hi.");
+    const user = userEvent.setup({ delay: null });
+    await renderChat(daemon);
+    await user.type(await message(), "First{Enter}");
+    await screen.findByText("Hi.");
+    act(() => {
+      daemon.instances = [...daemon.instances, loadingInstanceOf()];
+      daemon.publish("fleet.instance", daemon.instances[1]);
+    });
+    await user.type(await message(), "Second{Enter}");
+    await screen.findByText(LOADING_LINE);
+
+    await user.dblClick(screen.getByRole("button", { name: "Stop" }));
+    expect(await message()).toHaveValue("Second");
+    act(() => {
+      daemon.updateInstance("i-load", becomesReady);
+    });
+    await waitFor(() => expect(screen.queryByText(LOADING_LINE)).not.toBeInTheDocument());
+    expect(daemon.chats).toHaveLength(1);
+    expect(await message()).toHaveValue("Second");
+  });
+
+  test("(b) the second click does not send the draft of a reply that streams", async () => {
+    const daemon = readyDaemon();
+    const stream = new ChatStream();
+    daemon.chatHandler = () => stream.response;
+    const user = userEvent.setup({ delay: null });
+    await renderChat(daemon);
+    await user.type(await message(), "First{Enter}");
+    await waitFor(() => expect(daemon.chats).toHaveLength(1));
+    await user.type(await message(), "Draft");
+
+    await user.dblClick(screen.getByRole("button", { name: "Stop" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument());
+    expect(daemon.chats).toHaveLength(1);
+    expect(await message()).toHaveValue("Draft");
+  });
+
+  /** A ready model whose first reply is stopped and whose second reply ends at once. */
+  function stoppedReplyDaemon(): FakeDaemon {
+    const daemon = readyDaemon();
+    let calls = 0;
+    daemon.chatHandler = () => {
+      calls += 1;
+      return calls === 1 ? new ChatStream().response : quickReply("Again.");
+    };
+    return daemon;
+  }
+
+  test("(c) a click on Send 600 ms after a Stop sends", async () => {
+    const daemon = stoppedReplyDaemon();
+    const user = userEvent.setup({ delay: null });
+    await renderChat(daemon);
+    await user.type(await message(), "First{Enter}");
+    await waitFor(() => expect(daemon.chats).toHaveLength(1));
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument());
+
+    vi.setSystemTime(Date.now() + STOP_DOUBLE_CLICK_MS + 100);
+    await user.type(await message(), "Next");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(daemon.chats).toHaveLength(2));
+  });
+
+  test("(d) Enter in the box right after a Stop click sends", async () => {
+    const daemon = stoppedReplyDaemon();
+    const user = userEvent.setup({ delay: null });
+    await renderChat(daemon);
+    await user.type(await message(), "First{Enter}");
+    await waitFor(() => expect(daemon.chats).toHaveLength(1));
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument());
+
+    await user.type(await message(), "Next{Enter}");
+    await waitFor(() => expect(daemon.chats).toHaveLength(2));
+  });
+
+  test("(e) Enter on the Send button right after a Stop click sends, since it is no pointer click", async () => {
+    const daemon = stoppedReplyDaemon();
+    const user = userEvent.setup({ delay: null });
+    await renderChat(daemon);
+    await user.type(await message(), "First{Enter}");
+    await waitFor(() => expect(daemon.chats).toHaveLength(1));
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument());
+
+    await user.type(await message(), "Next");
+    screen.getByRole("button", { name: "Send" }).focus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(daemon.chats).toHaveLength(2));
   });
 });
 
