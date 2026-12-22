@@ -554,6 +554,8 @@ export class ChatStream {
 
 /** The machine profile that GET /api/v1/machine sends: one disk, with the models folder on it. Invented values. */
 export const fakeMachine: MachineProfile = {
+  os: "windows",
+  memory_kind: "unified",
   disks: [
     {
       name: "Example disk",

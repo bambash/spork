@@ -18,7 +18,10 @@ import (
 // verdict.
 func referenceProfile() Profile {
 	return Profile{
-		Device: &Device{Maker: "ASUS", Model: "ProArt P16 H7607BA", FirmwareVersion: "100.0"},
+		OS:           OSWindows,
+		Architecture: ArchARM64,
+		MemoryKind:   MemoryUnified,
+		Device:       &Device{Maker: "ASUS", Model: "ProArt P16 H7607BA", FirmwareVersion: "100.0"},
 		Processor: &Processor{
 			Name:              "Example Arm Processor (12 cores)",
 			Cores:             12,
@@ -599,6 +602,9 @@ func TestSystemDeps(t *testing.T) {
 	if deps.Now == nil {
 		t.Error("Now is not set")
 	}
+	if deps.Files == nil {
+		t.Error("Files is not set")
+	}
 	if ToolTimeout != 5*time.Second {
 		t.Errorf("ToolTimeout = %v, want 5 seconds", ToolTimeout)
 	}
@@ -620,8 +626,18 @@ func profileScenarios(t *testing.T) map[string]Profile {
 		reader.toolTimeout = 40 * time.Millisecond
 		return mustRead(t, reader)
 	}
+	readLinux := func(files SystemFiles, output string, goarch string) Profile {
+		reader := newLinuxReader(files, &fakeTool{output: output}, goarch)
+		reader.toolTimeout = 40 * time.Millisecond
+		return mustRead(t, reader)
+	}
+	wslFiles := exampleFiles()
+	wslFiles.texts[FileKernelRelease] = "5.15.167.4-microsoft-standard-WSL2\n"
 	return map[string]Profile{
 		"the reference machine":    read(sparkFacts(), &fakeTool{output: referenceListing}),
+		"native Linux":             readLinux(exampleFiles(), exampleGPULine, "amd64"),
+		"WSL2 on Linux":            readLinux(wslFiles, exampleGPULine, "amd64"),
+		"Linux with no file":       readLinux(fakeFiles{}, "", "amd64"),
 		"not Windows":              read(otherSystemFacts(), &fakeTool{err: ErrToolMissing}),
 		"Windows without a tool":   read(sparkFacts(), &fakeTool{err: ErrToolMissing}),
 		"a tool that fails":        read(sparkFacts(), &fakeTool{err: &ToolExitError{Code: 255, Line: "Example failure"}}),
@@ -666,6 +682,18 @@ func checkProfile(t *testing.T, profile Profile) {
 		}
 	}
 	checkNoNilList(t, "Profile", value)
+
+	if profile.OS == "" {
+		t.Error("OS is not set")
+	}
+	switch profile.MemoryKind {
+	case MemoryUnified, MemoryDiscrete, MemoryKindUnknown:
+	default:
+		t.Errorf("MemoryKind = %q, which is no kind", profile.MemoryKind)
+	}
+	if (profile.Linux != nil) != (profile.OS == OSLinux) {
+		t.Errorf("the Linux part is set = %t on the system %q", profile.Linux != nil, profile.OS)
+	}
 
 	if profile.GPU != nil && profile.GPU.MemoryShareBytes <= 0 {
 		t.Errorf("the GPU has a memory share of %d bytes", profile.GPU.MemoryShareBytes)

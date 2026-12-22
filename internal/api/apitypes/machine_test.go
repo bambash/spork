@@ -9,7 +9,11 @@ import (
 // A part that is missing is left out, and its reason stands in its place. A
 // list is a list when it is empty.
 func TestMachineProfileWireForm(t *testing.T) {
+	// Read always sets the system and the kind of memory, so the form has them.
+	// The architecture is missing here, and it is left out.
 	profile := MachineProfile{
+		OS:                 MachineOSWindows,
+		MemoryKind:         MachineMemoryUnknown,
 		GPUAbsent:          &MachineAbsent{Code: MachineAbsentToolMissing, Message: "Example message."},
 		OtherGPUs:          []MachineGPU{},
 		OtherDevices:       []MachineListedDevice{},
@@ -21,7 +25,7 @@ func TestMachineProfileWireForm(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Marshal: %v", err)
 	}
-	want := `{"gpu_absent":{"code":"tool_missing","message":"Example message."},"other_gpus":[],"other_devices":[],` +
+	want := `{"os":"windows","memory_kind":"unknown","gpu_absent":{"code":"tool_missing","message":"Example message."},"other_gpus":[],"other_devices":[],` +
 		`"disks":[],"folders_without_disk":[],"verdict":{"kind":"not_spark","reason":"Example reason."},"read_at":"0001-01-01T00:00:00Z"}`
 	if string(got) != want {
 		t.Errorf("JSON = %s\nwant   %s", got, want)

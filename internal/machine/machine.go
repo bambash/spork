@@ -4,7 +4,10 @@
 // On an RTX Spark the firmware gives a fixed share of the memory to the GPU,
 // and Windows sees only the rest. Windows cannot tell the size of that
 // share. The NVIDIA tool nvidia-smi can, so the profile takes the GPU from
-// that tool. Everything else comes from Windows, through package winsys.
+// that tool. Everything else comes from Windows, through package winsys. On
+// Linux, the device and the processor come from the files of the system, and
+// the profile names the distribution and the kernel. The profile also says
+// whether the GPU has memory of its own: see memoryKindOf.
 //
 // Known limit: the GPU is the device of the NVIDIA tool with the largest
 // memory size. An external GPU with more memory than the share would be
@@ -32,7 +35,8 @@ const ToolTimeout = 5 * time.Second
 // Deps holds what a Reader reads from. SystemDeps gives the values for the
 // real machine.
 type Deps struct {
-	// Facts gives the facts that Windows holds. It must be set.
+	// Facts gives the facts that Windows holds. It must be set. On Linux the
+	// profile reads its device and its processor from Files, not from Facts.
 	Facts Facts
 	// Tool runs the NVIDIA tool. It must be set.
 	Tool Tool
@@ -46,18 +50,27 @@ type Deps struct {
 	// means runtime.GOOS. The words of the profile and the verdict follow
 	// it, so a test sets it and runs the same on any system.
 	GOOS string
+	// Files reads the files of Linux that the profile uses. Nil means that
+	// the profile reads no file of Linux. SystemDeps sets it.
+	Files SystemFiles
+	// GOARCH is the architecture that Spork was built for, as
+	// runtime.GOARCH gives it. Empty means runtime.GOARCH. It is the
+	// architecture of the profile on every system but Windows, where the
+	// profile takes the architecture from Windows.
+	GOARCH string
 }
 
 // SystemDeps returns the Deps of the real machine: the facts come from
-// package winsys, the tool is the nvidia-smi of this machine, and the time
-// is the time of the system. folders returns the folders of Spork. See
-// FoldersFrom.
+// package winsys, the tool is the nvidia-smi of this machine, the time is the
+// time of the system, and the files of Linux are the files of the system.
+// folders returns the folders of Spork. See FoldersFrom.
 func SystemDeps(folders func() Folders) Deps {
 	return Deps{
 		Facts:   winsysFacts{},
 		Tool:    newSMI(),
 		Folders: folders,
 		Now:     time.Now,
+		Files:   newSystemFiles(),
 	}
 }
 
@@ -89,6 +102,9 @@ func New(deps Deps) *Reader {
 	if deps.GOOS == "" {
 		deps.GOOS = runtime.GOOS
 	}
+	if deps.GOARCH == "" {
+		deps.GOARCH = runtime.GOARCH
+	}
 	return &Reader{deps: deps, toolTimeout: ToolTimeout, diskTimeout: DiskTimeout}
 }
 
@@ -98,6 +114,11 @@ func New(deps Deps) *Reader {
 // failure is an error of Read: a part that Read cannot read is missing from
 // the profile, and the profile says why. So a machine without an NVIDIA GPU,
 // and a system that is not Windows, get a profile and a verdict.
+//
+// On Linux, the device, the processor and the Linux part come from the files
+// of Linux, which Deps.Files reads. A file that cannot be read leaves out
+// only its own fact, and the profile never shows a name that a file does not
+// give. The kind of memory is set on every system.
 //
 // Read keeps no copy. Every call reads every part again, and takes about a
 // fifth of a second on the reference machine: the time of the NVIDIA tool.
@@ -112,25 +133,36 @@ func New(deps Deps) *Reader {
 //     driver is updated;
 //   - the verdict, when one of its parts changes.
 //
-// These parts do not change before Windows starts again: the device, the
-// processor, the version of Windows, the memory that Windows sees, and the
-// memory share of the GPU, which the firmware sets.
+// These parts do not change before the system starts again: the device, the
+// processor, the version of the system, the memory that the system sees, and
+// the memory share of the GPU, which the firmware sets. The Linux part is
+// read on Linux, and it holds the kernel of the running system.
 func (r *Reader) Read(ctx context.Context) (Profile, error) {
 	if err := ctx.Err(); err != nil {
 		return Profile{}, fmt.Errorf("read the machine profile: %w", err)
 	}
-	profile := Profile{ReadAt: r.deps.Now()}
-	profile.Device, profile.DeviceAbsent = r.device()
-	profile.Processor, profile.ProcessorAbsent = r.processor()
+	profile := Profile{ReadAt: r.deps.Now(), OS: r.deps.GOOS}
+	if r.deps.GOOS == OSLinux && r.deps.Files != nil {
+		// Linux has no Windows facts. Its device and processor come from its
+		// files, and no read of a file fails Read.
+		profile.Linux = r.linux()
+		profile.Device, profile.DeviceAbsent = r.linuxDevice(profile.Linux.WSL2)
+		profile.Processor, profile.ProcessorAbsent = r.linuxProcessor()
+	} else {
+		profile.Device, profile.DeviceAbsent = r.device()
+		profile.Processor, profile.ProcessorAbsent = r.processor()
+	}
 	profile.Windows, profile.WindowsAbsent = r.windows()
 	profile.Memory, profile.MemoryAbsent = r.memory()
 	profile.PageFiles, profile.PageFilesAbsent = r.pageFiles()
+	profile.Architecture = r.architecture(profile.Windows)
 
 	list, noList := r.askTool(ctx)
 	if err := ctx.Err(); err != nil {
 		return Profile{}, fmt.Errorf("read the machine profile: %w", err)
 	}
 	fillDevices(&profile, list, noList)
+	profile.MemoryKind = memoryKindOf(profile)
 
 	profile.Disks, profile.FoldersWithoutDisk = r.disks(ctx, r.deps.Folders().list())
 	if err := ctx.Err(); err != nil {
@@ -139,6 +171,21 @@ func (r *Reader) Read(ctx context.Context) (Profile, error) {
 
 	profile.Verdict = judge(r.deps.GOOS, profile)
 	return profile, nil
+}
+
+// architecture returns the processor architecture of the profile. On Windows
+// it is the architecture that Windows runs on, which is empty when the
+// Windows part is missing. Spork never takes it from its own build: Windows
+// on Arm also runs programs that are built for x64. On every other system it
+// is the architecture that Spork was built for.
+func (r *Reader) architecture(windows *Windows) string {
+	if r.deps.GOOS == OSWindows {
+		if windows == nil {
+			return ""
+		}
+		return windows.Architecture
+	}
+	return r.deps.GOARCH
 }
 
 // systemName returns the name of the system for a sentence: "Linux" on
