@@ -329,11 +329,13 @@ function OtherPicks({
         return (
           <li key={pick.variant.id} className={styles.pick}>
             <span className={styles.text}>{title}</span>
-            <span className={styles.quiet}>
-              {pick.fits || free === null ? size : t("setup.model.needs", { size, free })}
-            </span>
-            <PickLabel entry={pick.fits ? fitOf(pick) : undefined} />
-            {row}
+            <div className={styles.pickMeta}>
+              <span className={styles.quiet}>
+                {pick.fits || free === null ? size : t("setup.model.needs", { size, free })}
+              </span>
+              <PickLabel entry={pick.fits ? fitOf(pick) : undefined} />
+            </div>
+            <div className={styles.pickAct}>{row}</div>
           </li>
         );
       })}
