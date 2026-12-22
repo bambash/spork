@@ -7,8 +7,9 @@ This page lists the devices on which Spork was tried, and tells you how to add y
 | Device | Memory | Driver | What was verified | Source | Date |
 |---|---|---|---|---|---|
 | ASUS ProArt P16 (H7607BA), NVIDIA RTX Spark N1X | 128 GB, 96 GB of it given to the GPU | NVIDIA 621.12, Windows 11 Pro on Arm build 28000 | The reference machine. Every note marked "Measured" in the field notes, and the reference speeds with Basalt 0.8.0. | [Field notes](field-notes.md) | 2026-12-18 |
+| NVIDIA GeForce RTX 5080 in an x86-64 machine, under WSL2 | 16 GB of GPU memory | NVIDIA 610.88, WSL2 | A source build. An install of Basalt 0.10.0, a start of the engine, a load of a model, and a restart of Spork that takes a running engine back. | [Field notes, FN-49](field-notes.md) | 2026-12-21 |
 
-Every other RTX Spark device is untested.
+Every other device is untested.
 
 ## Send a device report
 

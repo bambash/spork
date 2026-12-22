@@ -1,10 +1,14 @@
 # Spork brand and voice
 
 Spork is a serious tool with a funny name. One utensil does two jobs. The name also sits
-one letter from the machine it serves. Lead with the facts. Keep the kitchen joke small.
+one letter from Spark, the first machine it serves. Lead with the facts. Keep the kitchen
+joke small.
 
-**Line**: The local inference workshoppe for RTX Spark.
+**Line**: Run Basalt on RTX Spark and RTX Blackwell.
 **Short line**: One utensil, every model.
+
+The line and the title of the site name RTX Blackwell with no system beside it. Every other
+text that says what runs names Linux x86-64 (D1460).
 
 Spork is an independent project. It is not made or endorsed by NVIDIA or by any laptop
 maker. Product names belong to their owners. Never use another company's logo, colour or

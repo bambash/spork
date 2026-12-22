@@ -18,7 +18,7 @@ const draft: Outgoing = { text: "Hello", from: "draft" };
 const exchange: Outgoing = { text: "Hello", from: "exchange" };
 
 function waitOf(message: Outgoing = draft, instance: LoadWait["instance"] = null): LoadWait {
-  return { key: 1, model, message, instance, started: false, seen: true, stopped: false };
+  return { key: 1, model, message, instance, started: false, seen: true, stopped: false, cancel: "none" };
 }
 
 /** Renders the place of the reply in a log, as the page does. */

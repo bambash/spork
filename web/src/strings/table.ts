@@ -1666,6 +1666,7 @@ export const table = {
   "models.load.unloadBegun": "Spork began to unload {model}.",
   "models.load.olderDaemon": "This Spork is older than its workbench and cannot replace a loaded model. Unload the loaded model, then load this one.",
   "models.load.busyLoading": "Spork already loads {model}. Wait for it, or cancel it.",
+  "models.load.unloadFirst": "Spork could not confirm that {model} was unloaded. Select Unload for it on the Models page, then load this model again.",
   "models.unload.loadsNext": "{model} loads after it.",
   "models.load.cancelFailed": "The load did not cancel.",
   "models.load.notCanceled.loaded": "{model} is loaded. The load was not canceled.",

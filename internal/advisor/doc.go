@@ -4,6 +4,6 @@
 // facts, and it returns fixed texts.
 //
 // The package is pure. It does no I/O, reads no clock and keeps no state. The
-// caller passes the facts in, and the advice holds no log text, no path and no
-// secret.
+// caller passes the system and the facts in, and the advice holds no log text,
+// no path and no secret.
 package advisor

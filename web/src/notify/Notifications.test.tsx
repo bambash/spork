@@ -134,6 +134,33 @@ describe("the notifications in the workbench", () => {
     expect(within(dialog).getByText("Mirepoix 9B did not load")).toBeInTheDocument();
   });
 
+  test("after a popup closes, the focus is where it was, else on the page title", async () => {
+    const daemon = withNotifications();
+    await renderApp(daemon);
+    const bellButton = await bell();
+    act(() => daemon.raiseNotification(fakeNotification()));
+    const close = within(await popupRegion()).getByRole("button", { name: "Close" });
+    const user = userEvent.setup();
+
+    // The focus was on the bell before it went into the popup.
+    act(() => bellButton.focus());
+    await user.click(close);
+    await waitFor(() => expect(screen.queryByRole("region", { name: "New notifications" })).not.toBeInTheDocument());
+    expect(bellButton).toHaveFocus();
+
+    // The element before the popup is gone: the focus goes to the page title.
+    const gone = document.createElement("button");
+    document.body.append(gone);
+    act(() => daemon.raiseNotification(fakeNotification({ id: "n-second" })));
+    const next = within(await popupRegion()).getByRole("button", { name: "Close" });
+    act(() => gone.focus());
+    act(() => next.focus());
+    act(() => gone.remove());
+    await user.click(next);
+    await waitFor(() => expect(screen.queryByRole("region", { name: "New notifications" })).not.toBeInTheDocument());
+    expect(document.getElementById("page-title")).toHaveFocus();
+  });
+
   test("opening the list marks every notification read", async () => {
     const daemon = withNotifications();
     daemon.notifications = [

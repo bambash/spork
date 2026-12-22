@@ -3,8 +3,9 @@
 Rules for every contributor, human or agent. Read this file, then
 [docs/design.md](docs/design.md), before you change code.
 
-Spork is the local inference workshoppe for RTX Spark laptops: one Go binary that checks
-the machine, manages inference engines and models, and serves them. The roadmap is in
+Spork runs Basalt on RTX Spark and on Linux x86-64 with an RTX Blackwell GPU. It is one Go
+binary that checks the machine, manages inference engines and models, and loads the model
+that a request names. The roadmap is in
 [docs/roadmap.md](docs/roadmap.md). Machine knowledge is in
 [docs/field-notes.md](docs/field-notes.md). Look and voice are in
 [docs/brand.md](docs/brand.md).

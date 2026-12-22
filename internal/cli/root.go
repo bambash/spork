@@ -64,7 +64,7 @@ func exitCodeOf(err error, stderr io.Writer) int {
 func NewRoot(stdout, stderr io.Writer) *cobra.Command {
 	root := &cobra.Command{
 		Use:   "spork",
-		Short: "The local inference workshoppe for RTX Spark",
+		Short: "Run Basalt on RTX Spark and RTX Blackwell",
 		Long: "Spork checks the machine, manages inference engines and models,\n" +
 			"and serves them to your agents and chat clients.",
 		SilenceUsage:  true,

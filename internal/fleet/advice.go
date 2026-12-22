@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"runtime"
 	"slices"
 	"time"
 
@@ -171,6 +172,7 @@ func (m *Manager) adviceOfFailure(in *instance, code string, class engine.ExitCl
 		exitCode, exitKnown = ended.code, true
 	}
 	a, ok := m.adviseSafely(in, advisor.Input{
+		GOOS:      runtime.GOOS,
 		Engine:    in.engineID,
 		Failure:   code,
 		Class:     class,
@@ -207,6 +209,7 @@ func (m *Manager) restoreAdvice(in *instance) {
 		return
 	}
 	a, ok := m.adviseSafely(in, advisor.Input{
+		GOOS:     runtime.GOOS,
 		Engine:   in.engineID,
 		Failure:  f.Code,
 		Class:    engine.ExitClass(f.Class),

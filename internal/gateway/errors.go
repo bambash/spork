@@ -206,6 +206,15 @@ func retryAfterOf(f *LoadFailure) string {
 	return retryAfterSeconds
 }
 
+// eventPrefix returns what stands before the JSON of an error event in the
+// stream of the API that the path belongs to.
+func eventPrefix(path string) string {
+	if isAnthropic(path) {
+		return "event: error\ndata: "
+	}
+	return "data: "
+}
+
 // writeStreamProblem ends a stream whose head is sent with the problem as
 // its last event: a data line in the OpenAI API, and an event named error
 // in the Anthropic API.
@@ -220,11 +229,7 @@ func writeStreamProblemWith(w http.ResponseWriter, r *http.Request, p problem, f
 	if err != nil {
 		return
 	}
-	prefix := "data: "
-	if isAnthropic(r.URL.Path) {
-		prefix = "event: error\ndata: "
-	}
-	_, _ = io.WriteString(w, prefix+string(data)+"\n\n")
+	_, _ = io.WriteString(w, eventPrefix(r.URL.Path)+string(data)+"\n\n")
 	_ = http.NewResponseController(w).Flush()
 }
 

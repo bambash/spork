@@ -61,6 +61,10 @@ type Advice struct {
 
 // Input is what the advisor reads about a failed start.
 type Input struct {
+	// GOOS is the system of the daemon, as runtime.GOOS gives it. "linux"
+	// selects the Linux texts and the Linux driver floor. Any other value, and
+	// the empty one, selects those of Windows.
+	GOOS string
 	// Engine is the engine of the instance.
 	Engine engine.ID
 	// Failure is the failure code of the instance, one of the Failure codes
@@ -144,6 +148,9 @@ func cutLine(s string) string {
 // is not noise.
 func choose(in Input, v view) Advice {
 	rules := Rules()
+	for i := range rules {
+		rules[i] = rules[i].on(in.GOOS)
+	}
 	for _, r := range rules {
 		if !r.explicit() {
 			continue
@@ -297,10 +304,16 @@ func hasErrorWord(lower string) bool {
 	return false
 }
 
-// minDriverBranch is the oldest NVIDIA driver branch with which CUDA works on
-// Windows on Arm (FN-32). The doctor package holds the same number, unexported,
-// so this package cannot read it.
-const minDriverBranch = 616
+// systemLinux is the name that runtime.GOOS gives Linux.
+const systemLinux = "linux"
+
+// The oldest NVIDIA driver branch with which CUDA works for the engines: on
+// Windows on Arm (FN-32), and on Linux (FN-49). The doctor package holds the
+// first number, unexported, so this package cannot read it.
+const (
+	minDriverBranch      = 616
+	minDriverBranchLinux = 580
+)
 
 // driverBranch returns the branch of a driver version, such as 621 for
 // "621.12". It returns false when the version has no branch.
@@ -317,10 +330,14 @@ func driverBranch(version string) (int, bool) {
 }
 
 // driverTooOld reports whether the known driver is older than the branch that
-// Windows on Arm needs.
-func driverTooOld(f Facts) bool {
+// the system needs.
+func driverTooOld(goos string, f Facts) bool {
+	floor := minDriverBranch
+	if goos == systemLinux {
+		floor = minDriverBranchLinux
+	}
 	branch, ok := driverBranch(f.DriverVersion)
-	return ok && branch < minDriverBranch
+	return ok && branch < floor
 }
 
 // keepLines returns the lines that are not expected noise. The drop indexes

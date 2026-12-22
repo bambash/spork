@@ -93,3 +93,46 @@ test("an older popup of the same model, open before the failure, stays", async (
   expect(daemon.notificationCalls).not.toContain("POST /api/v1/notifications/n-old/read");
   expect(daemon.notifications.find((note) => note.id === "n-old")?.read).toBe(false);
 });
+
+test("a model that was ready and then failed: a later failed load keeps its popup", async () => {
+  const daemon = await waitingChat();
+  act(() => {
+    daemon.updateInstance("i-load", { ...failed, ready_at: "2026-01-01T00:04:00Z" });
+  });
+  expect(await within(await screen.findByRole("log")).findByText("Invented engine message.")).toBeInTheDocument();
+  act(() => {
+    daemon.raiseNotification(loadFailed("n-later", "2026-01-01T00:05:04Z"));
+  });
+  const region = await screen.findByRole("region", { name: "New notifications" });
+  expect(await within(region).findByText("Demo Chat 1B did not load")).toBeInTheDocument();
+  expect(daemon.notificationCalls).not.toContain("POST /api/v1/notifications/n-later/read");
+  expect(daemon.notifications.find((note) => note.id === "n-later")?.read).toBe(false);
+});
+
+test("a failure whose popup never came leaves the next one", async () => {
+  const daemon = await waitingChat();
+  act(() => {
+    daemon.updateInstance("i-load", failed);
+  });
+  expect(await within(await screen.findByRole("log")).findByText("Invented engine message.")).toBeInTheDocument();
+  act(() => {
+    daemon.raiseNotification(loadFailed("n-next", "2026-01-01T00:09:00Z"));
+  });
+  const region = await screen.findByRole("region", { name: "New notifications" });
+  expect(await within(region).findByText("Demo Chat 1B did not load")).toBeInTheDocument();
+  expect(daemon.notificationCalls).not.toContain("POST /api/v1/notifications/n-next/read");
+});
+
+test("a failure with no end time closes no popup", async () => {
+  const daemon = await waitingChat();
+  act(() => {
+    daemon.updateInstance("i-load", { ...failed, stopped_at: null });
+  });
+  expect(await within(await screen.findByRole("log")).findByText("Invented engine message.")).toBeInTheDocument();
+  act(() => {
+    daemon.raiseNotification(loadFailed("n-timeless", new Date(Date.now() + 60_000).toISOString()));
+  });
+  const region = await screen.findByRole("region", { name: "New notifications" });
+  expect(await within(region).findByText("Demo Chat 1B did not load")).toBeInTheDocument();
+  expect(daemon.notificationCalls).not.toContain("POST /api/v1/notifications/n-timeless/read");
+});

@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -205,6 +207,31 @@ func TestReturnedAdviceIsACopy(t *testing.T) {
 	}
 	if second.Failure.Advice.Cause == "changed by the caller" {
 		t.Error("the cause of the stored advice changed with a returned copy")
+	}
+}
+
+// TestAdviceKnowsTheSystem holds for a new failure and for a restored one: the
+// fleet passes the system of the daemon to the advisor.
+func TestAdviceKnowsTheSystem(t *testing.T) {
+	var mu sync.Mutex
+	var seen []string
+	record := func(d *Deps) {
+		d.Advise = func(in advisor.Input) advisor.Advice {
+			mu.Lock()
+			seen = append(seen, in.GOOS)
+			mu.Unlock()
+			return advisor.Advise(in)
+		}
+	}
+	h := newHarness(t, record)
+	started := h.start(map[string]any{"fail": "refuse"})
+	h.ended(started.ID)
+	h.rewriteStateFile(t, func(doc any) { dropKey(doc, "advice") }, record)
+
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{runtime.GOOS, runtime.GOOS}; !slices.Equal(seen, want) {
+		t.Errorf("systems passed to the advisor = %q, want %q", seen, want)
 	}
 }
 
