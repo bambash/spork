@@ -77,6 +77,24 @@ describe("failureText", () => {
     });
   });
 
+  it("keeps the one-at-a-time text when the named instance is stopping", () => {
+    const other = fakeInstance({ id: "i-other", state: "stopping", model_name: "Other 2B" });
+    const error = new ApiError(409, CodeBusy, "busy", { instance: "i-other" });
+    expect(failureText(t, failed(error), [other])).toEqual({
+      title: t("serve.busy.title"),
+      body: t("serve.oneAtATime"),
+    });
+  });
+
+  it("does not name an unload as unconfirmed when the named instance is stopped without the failure stop_failed", () => {
+    const other = fakeInstance({ id: "i-other", state: "stopped", model_name: "Other 2B", failure: null });
+    const error = new ApiError(409, CodeBusy, "Invented reason.", { instance: "i-other" });
+    const text = failureText(t, failed(error), [other]);
+    expect(text.title).not.toBe(t("serve.stopFailed.title"));
+    expect(text.body).not.toContain("could not confirm");
+    expect(text.body).not.toBe(t("models.load.unloadFirst", { model: "Other 2B" }));
+  });
+
   it("names the model whose unload is not confirmed", () => {
     const stuck = fakeInstance({
       id: "i-stuck",

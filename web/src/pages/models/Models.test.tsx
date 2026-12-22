@@ -20,6 +20,7 @@ import { PLAIN_SPEECH_KEY, PrefsProvider } from "../../app/prefs";
 import { signedInApi, testApi, type TestApi } from "../../test/api";
 import { FakeDaemon, fakeDownload, fakeEngine, fakeInstance, fakeModel, fakeVitals } from "../../test/fakeDaemon";
 import { TopicFleetInstance, type HubDownload, type Instance } from "../../api/types.gen";
+import { translate } from "../../strings";
 import { FIT_DEBOUNCE_MS, FIT_SETTLING_MS } from "../serve/fit";
 import { settleUntil } from "../../test/sessionEnv";
 import { Page } from "../../shell/Page";
@@ -725,7 +726,7 @@ describe("Models", () => {
         "Spork could not confirm that Demo Chat 1B was unloaded. Select Unload for it on the Models page, then load this model again.",
       ),
     ).toBeInTheDocument();
-    expect(screen.queryByText("Unload the running model to load another.")).not.toBeInTheDocument();
+    expect(screen.queryByText(translate("serve.oneAtATime", false))).not.toBeInTheDocument();
   });
 
   test("a model that will not fit is refused before anything is unloaded", async () => {
