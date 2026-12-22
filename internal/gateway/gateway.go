@@ -21,6 +21,10 @@ const DefaultBodyLimit = 64 << 20
 // DefaultBodyGrace is how long a request body may take before its size gives it more time.
 const DefaultBodyGrace = 30 * time.Second
 
+// DefaultBufferLimit is the most bytes of request bodies that the gateway holds
+// at one time, all requests together: 256 MiB.
+const DefaultBufferLimit = 256 << 20
+
 // Target is one ready instance that the gateway can send a request to.
 type Target struct {
 	// InstanceID identifies the instance. The log names it.
@@ -85,6 +89,12 @@ type Options struct {
 	// BodyGrace is the time that every request body gets, before its size
 	// counts. 0 means DefaultBodyGrace. New refuses a negative value.
 	BodyGrace time.Duration
+	// BufferLimit is the most bytes of request bodies that the gateway holds
+	// at one time, all requests together. A request that needs more gets 503
+	// with the code gateway_busy. 0 means DefaultBufferLimit, or twice
+	// BodyLimit when that is more. New refuses a negative value and one that
+	// is not larger than BodyLimit.
+	BufferLimit int64
 	// Clock is the time source. Nil means the system clock.
 	Clock Clock
 	// Addrs returns the addresses of the machine. The Host check of a
@@ -110,10 +120,12 @@ type Options struct {
 type Gateway struct {
 	targets Targets
 	// demand is Targets as a *Demand, or nil.
-	demand     *Demand
-	log        *slog.Logger
-	limit      int64
-	bodyGrace  time.Duration
+	demand    *Demand
+	log       *slog.Logger
+	limit     int64
+	bodyGrace time.Duration
+	// buffers charges the chunks of the request bodies that the gateway holds.
+	buffers    bodyBudget
 	clock      Clock
 	addrs      func() ([]netip.Addr, error)
 	keys       *Keys
@@ -144,6 +156,9 @@ func New(opts Options) (*Gateway, error) {
 	if opts.BodyGrace < 0 {
 		return nil, errors.New("build the gateway: the body grace must not be negative")
 	}
+	if opts.BufferLimit < 0 {
+		return nil, errors.New("build the gateway: the buffer limit must not be negative")
+	}
 	if opts.RequireKey && opts.Keys == nil {
 		return nil, errors.New("build the gateway: RequireKey needs Keys")
 	}
@@ -167,6 +182,13 @@ func New(opts Options) (*Gateway, error) {
 	}
 	if g.bodyGrace == 0 {
 		g.bodyGrace = DefaultBodyGrace
+	}
+	g.buffers.limit = opts.BufferLimit
+	if g.buffers.limit == 0 {
+		g.buffers.limit = max(DefaultBufferLimit, 2*g.limit)
+	}
+	if g.buffers.limit <= g.limit {
+		return nil, errors.New("build the gateway: the buffer limit must be larger than the body limit")
 	}
 	if g.clock == nil {
 		g.clock = systemClock{}
