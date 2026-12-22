@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -62,6 +63,23 @@ func TestFindModel(t *testing.T) {
 				t.Errorf("findModel = %q, %v; want %q, %v", got, named, tt.want, tt.named)
 			}
 		})
+	}
+}
+
+// noTargets is a fleet with no instance.
+type noTargets struct{}
+
+func (noTargets) Targets() []Target { return nil }
+
+// The error log of the proxy is discarded, so a broken reply writes nothing
+// to the standard logger.
+func TestTheErrorLogOfTheProxyIsDiscarded(t *testing.T) {
+	g, err := New(Options{Targets: noTargets{}, Logger: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if g.proxy.ErrorLog == nil || g.proxy.ErrorLog.Writer() != io.Discard {
+		t.Error("the error log of the proxy is not io.Discard")
 	}
 }
 
@@ -285,6 +303,7 @@ func TestListenRefusesWhatIsNotLoopback(t *testing.T) {
 	for _, host := range []string{
 		"0.0.0.0", "::", "192.168.1.20", "10.0.0.1", "8.8.8.8", "fe80::1", "::ffff:10.0.0.1",
 		"::1%lo", "localhost", "example.com", "", " 127.0.0.1", "127.0.0.1:7775", "[::1]",
+		"127.0.0.2", "127.8.9.10", "::ffff:127.0.0.2",
 	} {
 		s := &scripted{}
 		b, _, _ := newBinder(s)
@@ -295,6 +314,21 @@ func TestListenRefusesWhatIsNotLoopback(t *testing.T) {
 		}
 		if len(s.calls) != 0 {
 			t.Errorf("host %q: the gateway tried to bind %v", host, s.calls)
+		}
+	}
+	// With gateway.lan, another loopback address is still refused, and the
+	// message names the setting.
+	for _, host := range []string{"127.0.0.2", "127.8.9.10"} {
+		s := &scripted{}
+		b, _, _ := newBinder(s)
+		b.lan = true
+		_, err := b.listen(context.Background(), host, 7775)
+		var ge *Error
+		if !errors.As(err, &ge) || ge.Code != CodeHostRefused || !strings.Contains(ge.Message, "gateway.host") {
+			t.Errorf("lan, host %q: err = %v; want gateway_host_refused that names gateway.host", host, err)
+		}
+		if len(s.calls) != 0 {
+			t.Errorf("lan, host %q: the gateway tried to bind %v", host, s.calls)
 		}
 	}
 	for _, port := range []int{-1, 65536} {

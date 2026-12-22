@@ -244,15 +244,24 @@ func (s *Sampler) diskSpace(path string) (winsys.DiskSpace, error) {
 	}
 }
 
-// memoryOf turns the memory counters of Windows into the values of a
-// sample.
+// memoryOf turns the memory counters of the system into the values of a
+// sample. On Linux the commit numbers are null unless the system enforces its
+// commit limit, because a limit that is not enforced says nothing about a
+// load.
 func memoryOf(status winsys.MemoryStatus) Memory {
-	return Memory{
+	memory := Memory{
 		AvailableBytes:    bytesOf(status.PhysicalAvailableBytes),
 		TotalBytes:        positiveBytes(status.PhysicalTotalBytes),
 		CommitChargeBytes: bytesOf(status.CommitChargeBytes),
 		CommitLimitBytes:  positiveBytes(status.CommitLimitBytes),
 	}
+	if status.Linux != nil {
+		memory.System = apitypes.MemorySystemLinux
+		if !status.Linux.CommitEnforced {
+			memory.CommitChargeBytes, memory.CommitLimitBytes = nil, nil
+		}
+	}
+	return memory
 }
 
 // powerOf turns the power status of Windows into the values of a sample.

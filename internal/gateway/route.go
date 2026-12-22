@@ -113,6 +113,13 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, public bool) {
 				status = http.StatusBadGateway
 			}
 		}
+		// forward panics when a reply breaks off after its head. The client saw
+		// the status of the head; the log and the observer get the failure. A
+		// caller that went away, and a cut by the stop of Spork, are not a
+		// failure of the engine.
+		if !finished && c.code == "" && r.Context().Err() == nil {
+			status, c.code = http.StatusBadGateway, codeReplyAborted
+		}
 		g.logRequest(r, c, status, g.clock.Now().Sub(start), rec.bytes)
 		g.observe(r, c, tp, status, start)
 	}()

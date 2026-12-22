@@ -8043,7 +8043,7 @@ export interface VitalsGPU {
 }
 /**
  * VitalsMemory holds the memory counters of Windows. They do not hold the
- * share of the GPU.
+ * share of the GPU. On Linux they hold the counters of the system.
  */
 export interface VitalsMemory {
   /**
@@ -8064,7 +8064,25 @@ export interface VitalsMemory {
    * plus the page files at their current size.
    */
   commit_limit_bytes: number | null;
+  /**
+   * System names the system whose memory rules the counters follow. It is
+   * "linux" when the counters come from Linux. It is absent on Windows and
+   * when the memory was not read. On Linux the two commit numbers are null
+   * when the system does not enforce its commit limit.
+   */
+  system?: MemorySystem;
 }
+/**
+ * MemorySystem names the system whose memory rules the counters follow.
+ */
+export type MemorySystem = string;
+/**
+ * The systems that the memory counters can come from.
+ */
+/**
+ * MemorySystemLinux: the counters come from Linux.
+ */
+export const MemorySystemLinux: MemorySystem = "linux";
 /**
  * VitalsDisk is the space of the disk that holds one folder of Spork.
  */
