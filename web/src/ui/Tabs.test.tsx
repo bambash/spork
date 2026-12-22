@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 
@@ -137,5 +137,16 @@ describe("Tabs", () => {
   test("falls back to the first tab that can open", () => {
     render(<Tabs label="Model" tabs={tabs} value="logs" />);
     expect(screen.getByRole("tab", { name: "Details" })).toHaveAttribute("aria-selected", "true");
+  });
+});
+
+describe("a tab that a tap opens", () => {
+  test("keeps the focus on the pressed tab when the browser does not focus a click", () => {
+    const onChange = vi.fn();
+    render(<Tabs label="Model" tabs={tabs} onChange={onChange} />);
+    // fireEvent.click sends the click without the focus, as WebKit does for a button.
+    fireEvent.click(screen.getByRole("tab", { name: "Recipe" }));
+    expect(onChange).toHaveBeenCalledWith("recipe", "press");
+    expect(screen.getByRole("tab", { name: "Recipe" })).toHaveFocus();
   });
 });

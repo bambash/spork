@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { Router } from "wouter";
@@ -156,6 +156,15 @@ describe("the Models page", () => {
     }
     window.history.back();
     await waitFor(() => expect(window.location.pathname).toBe("/"));
+  });
+
+  test("a tap that the browser does not focus keeps the tab and the scroll", async () => {
+    renderBrowserAt("/models");
+    // fireEvent.click sends the click without the focus, as WebKit does for a tap on a button.
+    fireEvent.click(tabNamed("Discover"));
+    await waitFor(() => expect(window.location.pathname).toBe("/models/discover"));
+    expect(tabNamed("Discover")).toHaveFocus();
+    expect(scrollTo).not.toHaveBeenCalled();
   });
 
   test("a press on the open tab adds no history entry", async () => {

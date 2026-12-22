@@ -354,7 +354,8 @@ export function Models() {
   const shownRequest = useDebounced(fitRequest, FIT_DEBOUNCE_MS);
   // The fleet is part of the key of the list, so the read waits for it: an answer for the wrong state would be asked for twice.
   const fitList = useFitList(
-    fleet.isPending ? undefined : servable?.map((model) => model.id),
+    // Only the first answer counts: a retry of a failed read is pending again, and that would empty the list.
+    fleet.isFetched ? servable?.map((model) => model.id) : undefined,
     anyActive,
   );
   useEngineChecks(servable, fitList.data);

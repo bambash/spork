@@ -116,7 +116,12 @@ export function Tabs({ label, tabs, value, defaultValue, onChange, className }: 
               tabIndex={selected ? 0 : -1}
               disabled={tab.disabled}
               className={styles.tab}
-              onClick={() => select(tab.id, "press")}
+              onClick={(event) => {
+                // WebKit does not focus a button on a click or a tap. The focus moves here, so the
+                // page keeps the tab, and the scroll rule of the app does not take the change for a navigation.
+                event.currentTarget.focus({ preventScroll: true });
+                select(tab.id, "press");
+              }}
             >
               {tab.label}
             </button>

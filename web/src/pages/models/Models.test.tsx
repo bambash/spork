@@ -5,6 +5,7 @@ import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 
 import { SESSION_KEY } from "../../api/session";
+import { queryKeys } from "../../api/queries";
 import { ApiProvider } from "../../api/provider";
 import {
   FailureStopFailed,
@@ -2803,5 +2804,51 @@ describe("the fit list waits for the fleet", () => {
     await renderModels(daemon, fetch);
     const row = await rowOf("Demo Chat 1B");
     await waitFor(() => expect(within(row).getByText("Will not fit")).toBeInTheDocument());
+  });
+});
+
+describe("the fit list after a failed fleet read", () => {
+  test("a fleet read that is tried again keeps the labels and asks for no list while it is held", async () => {
+    const daemon = libraryDaemon();
+    let fleetReads = 0;
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let lists = 0;
+    const fetch: FetchOf = async (input, init) => {
+      if (isListRequest(input, init)) {
+        lists += 1;
+        return json(listOf("will_not_fit"));
+      }
+      if (input.endsWith("/fleet")) {
+        fleetReads += 1;
+        if (fleetReads === 1) {
+          return new Response(JSON.stringify({ code: "internal_error", message: "The fleet could not be read." }), {
+            status: 500,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        await gate;
+      }
+      return daemon.fetch(input, init);
+    };
+    await renderModels(daemon, fetch);
+    const row = await rowOf("Demo Chat 1B");
+    await waitFor(() => expect(within(row).getByText("Will not fit")).toBeInTheDocument());
+    expect(lists).toBe(1);
+
+    // Not awaited: the refetch waits for the held answer.
+    act(() => {
+      void current?.api.queries.invalidateQueries({ queryKey: queryKeys.fleet });
+    });
+    await waitFor(() => expect(fleetReads).toBe(2));
+    expect(within(await rowOf("Demo Chat 1B")).getByText("Will not fit")).toBeInTheDocument();
+    expect(lists).toBe(1);
+
+    release();
+    await waitFor(() => expect(fleetReads).toBe(2));
+    expect(within(await rowOf("Demo Chat 1B")).getByText("Will not fit")).toBeInTheDocument();
+    expect(lists).toBe(1);
   });
 });
