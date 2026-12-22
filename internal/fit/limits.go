@@ -2,7 +2,8 @@ package fit
 
 import "math/bits"
 
-// limits builds the five limits of a placement, in the order of Verdict.Limits.
+// limits builds the limits of a placement, in the order of Verdict.Limits.
+// Windows has all five.
 func (st *evalState) limits(p placement) []Limit {
 	gpuSrc := st.gpuCapSrc
 	gpu := st.finish(LimitGPUMemory, st.gpuCapOK, st.gpuCap, gpuSrc, p.gpu)
@@ -18,15 +19,55 @@ func (st *evalState) limits(p placement) []Limit {
 	}
 	win := st.finish(LimitWindowsRAM, avail != nil, availB, SourceMeasured, p.ram)
 
-	locked := st.lockedLimit(p.locked)
-
-	charge := unknown(TermCommitCharge, SourceMeasured)
-	if st.m.CommitChargeBytes != nil {
-		charge = known(TermCommitCharge, *st.m.CommitChargeBytes, SourceMeasured, "")
-		charge.Soft = p.softCharge
+	out := []Limit{gpu, win}
+	if st.m.System == SystemLinux {
+		out = append(out, st.linuxLimits(p)...)
 	} else {
-		st.reasons.add(ReasonReadingMissing)
+		out = append(out, st.lockedLimit(p.locked), st.commitLimit(p))
 	}
+
+	var free int64
+	if st.m.DiskFreeBytes != nil {
+		free = *st.m.DiskFreeBytes
+	}
+	disk := st.finish(LimitDisk, st.m.DiskFreeBytes != nil, free, SourceMeasured, p.disk)
+
+	return append(out, disk)
+}
+
+// linuxLimits returns the locked-RAM limit and the commit limit of Linux, each
+// only when it applies. The page-lock ratio and the page-file rule are measured
+// on Windows, so neither runs here.
+func (st *evalState) linuxLimits(p placement) []Limit {
+	var out []Limit
+	if len(p.locked) > 0 {
+		// The locked term is the resident budget that the person set. The budget is
+		// an upper bound: what the engine locks under it is not measured on Linux,
+		// and a pack smaller than the budget may load. So the limit is unknown, and
+		// it can prove neither a pass nor a failure.
+		st.reasons.add(ReasonSplitUntested)
+		out = append(out, Limit{
+			Code:     LimitLockedRAM,
+			Terms:    p.locked,
+			SumBytes: sumKnown(p.locked),
+			Status:   StatusUnknown,
+		})
+	}
+	if st.m.CommitLimitBytes != nil {
+		// The GPU allocations of a CUDA process are not measured, so the commit sum
+		// leaves them out and holds an unknown term in their place. The limit can
+		// then never pass.
+		terms := []Term{st.commitCharge(p), unknown(TermGPUAllocations, SourceMeasured)}
+		terms = append(terms, p.commitRAM...)
+		out = append(out, st.finish(LimitCommit, true, *st.m.CommitLimitBytes, SourceMeasured, terms))
+	}
+	return out
+}
+
+// commitLimit applies the commit rule of Windows: the commit charge and the
+// terms of the placement against the commit limit, then the page-file rule.
+func (st *evalState) commitLimit(p placement) Limit {
+	charge := st.commitCharge(p)
 	// The parts stay separate, so a known part still counts when another part is
 	// unknown.
 	commitTerms := append([]Term{charge}, p.commitGPU...)
@@ -51,14 +92,19 @@ func (st *evalState) limits(p placement) []Limit {
 			}
 		}
 	}
+	return commit
+}
 
-	var free int64
-	if st.m.DiskFreeBytes != nil {
-		free = *st.m.DiskFreeBytes
+// commitCharge returns the commit charge as a term. The term is unknown when
+// the reading is missing, and then the reason says so.
+func (st *evalState) commitCharge(p placement) Term {
+	if st.m.CommitChargeBytes == nil {
+		st.reasons.add(ReasonReadingMissing)
+		return unknown(TermCommitCharge, SourceMeasured)
 	}
-	disk := st.finish(LimitDisk, st.m.DiskFreeBytes != nil, free, SourceMeasured, p.disk)
-
-	return []Limit{gpu, win, locked, commit, disk}
+	charge := known(TermCommitCharge, *st.m.CommitChargeBytes, SourceMeasured, "")
+	charge.Soft = p.softCharge
+	return charge
 }
 
 // finish builds a limit whose threshold follows the margin rule: the tight

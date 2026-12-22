@@ -10,8 +10,10 @@ type FitVerdict struct {
 	// Binding is the limit with the worst status. It is null when no limit
 	// was evaluated, because the engine has no coefficients.
 	Binding *FitLimitCode `json:"binding" tstype:"FitLimitCode | null,required"`
-	// Limits holds the five limits in the order gpu_memory, windows_ram,
-	// locked_ram, commit_limit and disk. It is never null.
+	// Limits holds the limits that apply, in the order gpu_memory, windows_ram,
+	// locked_ram, commit_limit and disk. Windows has all five. Linux leaves out
+	// locked_ram when nothing is locked, and commit_limit when it is not enforced.
+	// It is never null.
 	Limits []FitLimit `json:"limits"`
 	// StreamedBytes is the part of the weights that the SSD serves while the
 	// model runs, in bytes. It is 0 when no part streams.

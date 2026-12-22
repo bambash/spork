@@ -897,6 +897,32 @@ func TestEveryAnswerCarriesTheSecurityHeaders(t *testing.T) {
 			}
 		})
 	}
+
+	// On the network, a page load over plain HTTP from another machine is
+	// sent on to HTTPS, and an API request from there is refused. Both carry
+	// the full set.
+	network, _ := newNetworkHarness(t)
+	networkTests := []struct {
+		name       string
+		req        *http.Request
+		wantStatus int
+		api        bool
+	}{
+		{"a page load over plain HTTP from another machine", request(http.MethodGet, "/", withHost(testMachineAddr+":7776"), withRemote(testRemote)), http.StatusTemporaryRedirect, false},
+		{"an API request over plain HTTP from another machine", request(http.MethodGet, "/api/v1/meta", withHost(testMachineAddr+":7776"), withRemote(testRemote)), http.StatusForbidden, true},
+	}
+	for _, tt := range networkTests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			network.srv.Handler().ServeHTTP(rec, tt.req)
+			wantStatus(t, rec, tt.wantStatus)
+			if tt.api {
+				wantAPIHeaders(t, rec.Header())
+			} else {
+				wantDocumentHeaders(t, rec.Header())
+			}
+		})
+	}
 }
 
 // Without a workbench the server answers every path outside the API itself.
@@ -959,39 +985,74 @@ func TestRouteCanSetItsOwnCacheControl(t *testing.T) {
 	})
 }
 
-// The real static handler sets a policy for the page of the workbench, and
-// the workbench is tested in a browser against that text. The policy that
-// this server sets for every answer outside the API must be the same text.
-func TestDocumentPolicyIsThePolicyOfTheStaticHandler(t *testing.T) {
-	static := webui.NewHandler(fstest.MapFS{
-		"index.html":           {Data: []byte("<!doctype html><title>workbench</title>")},
-		"assets/app-1a2b3c.js": {Data: []byte("console.log('workbench')")},
-	})
-	rec := httptest.NewRecorder()
-	static.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
-	wantStatus(t, rec, http.StatusOK)
-	if got := rec.Header().Get("Content-Security-Policy"); got != documentContentSecurityPolicy {
-		t.Fatalf("the static handler sets the policy\n\t%s\nand this package sets\n\t%s\nChange the two texts together.",
-			got, documentContentSecurityPolicy)
-	}
+// The workbench is tested in a browser against the policy that this server
+// sets for every answer outside the API. This test holds the constants to
+// the text of the tests, and it runs the paths of a build through the server.
+// Every answer carries the full set, each header once.
+func TestTheRealWorkbenchCarriesTheDocumentPolicy(t *testing.T) {
 	if documentContentSecurityPolicy != wantDocumentPolicy || apiContentSecurityPolicy != wantAPIPolicy {
 		t.Error("a policy of this package differs from the text in the tests")
 	}
-
-	// Behind the server, every answer of the real static handler carries the
-	// full set, each header once: the harness checks it.
-	h := newHarness(t, func(o *Options) { o.Static = static })
+	build := webui.NewHandler(fstest.MapFS{
+		"index.html":           {Data: []byte("<!doctype html><title>workbench</title>")},
+		"favicon.svg":          {Data: []byte("<svg/>")},
+		"assets/app-1a2b3c.js": {Data: []byte("console.log('workbench')")},
+	})
+	h := newHarness(t, func(o *Options) { o.Static = build })
 	for path, status := range map[string]int{
 		"/":                        http.StatusOK,
 		"/index.html":              http.StatusOK,
+		"/favicon.svg":             http.StatusOK,
 		"/assets/app-1a2b3c.js":    http.StatusOK,
 		"/models/no-such-model":    http.StatusOK,
 		"/assets/no-such-file.js":  http.StatusNotFound,
 		"/api/v1/meta":             http.StatusUnauthorized,
 		"/api/v1/no-such-route.js": http.StatusUnauthorized,
 	} {
-		if rec := h.serve(request(http.MethodGet, path)); rec.Code != status {
-			t.Errorf("GET %s: status = %d, want %d", path, rec.Code, status)
+		rec := h.serve(request(http.MethodGet, path))
+		wantStatus(t, rec, status)
+		if isAPIPath(path) {
+			wantAPIHeaders(t, rec.Header())
+		} else {
+			wantDocumentHeaders(t, rec.Header())
+		}
+	}
+}
+
+// A workbench that is not built still answers with the policy of the
+// workbench. The notice is a page of its own, so it is held to the same text.
+func TestEmptyBuildAnswersWithTheDocumentPolicy(t *testing.T) {
+	h := newHarness(t, func(o *Options) {
+		o.Static = webui.NewHandler(fstest.MapFS{".gitkeep": {Data: []byte("keep")}})
+	})
+	rec := h.serve(request(http.MethodGet, "/"))
+	wantStatus(t, rec, http.StatusOK)
+	wantDocumentHeaders(t, rec.Header())
+}
+
+// The document policy names only the origin of the workbench. It allows no
+// source from anywhere else, and no directive shows twice.
+func TestDocumentPolicyNamesOnlyTheOwnOrigin(t *testing.T) {
+	seen := map[string]bool{}
+	for _, directive := range strings.Split(documentContentSecurityPolicy, ";") {
+		fields := strings.Fields(directive)
+		if len(fields) == 0 {
+			t.Fatalf("the policy has an empty directive: %q", documentContentSecurityPolicy)
+		}
+		name := fields[0]
+		if seen[name] {
+			t.Errorf("the policy names %s twice", name)
+		}
+		seen[name] = true
+		for _, source := range fields[1:] {
+			if source != "'self'" && source != "'none'" {
+				t.Errorf("%s allows %s, which is not the origin of the workbench", name, source)
+			}
+		}
+	}
+	for _, name := range []string{"default-src", "script-src", "style-src", "img-src", "font-src", "connect-src", "worker-src", "base-uri", "form-action", "frame-ancestors"} {
+		if !seen[name] {
+			t.Errorf("the policy lacks %s", name)
 		}
 	}
 }
