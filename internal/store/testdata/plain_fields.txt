@@ -272,6 +272,7 @@ internal/fleet.savedInstance.Program string
 internal/fleet.savedInstance.Root string
 internal/fleet.savedInstance.Stop engine.StopRule
 internal/fleet.savedInstance.StopUnconfirmed bool
+internal/fleet.savedInstance.Tree []proc.Identity
 internal/fleet.stateFile.Instances []savedInstance
 internal/fleet.stateFile.Policy *apitypes.FleetPolicy
 internal/fleet.stateFile.Version int
