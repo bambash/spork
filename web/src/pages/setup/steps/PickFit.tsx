@@ -55,23 +55,3 @@ export function PickFit({ entry, checking }: { readonly entry: FitListEntry | un
       return null;
   }
 }
-
-/**
- * The label of a pick alone, for the other models. A label the page does not
- * know, and a pick with no label, show nothing.
- */
-export function PickLabel({ entry }: { readonly entry: FitListEntry | undefined }) {
-  const t = useT();
-  switch (entry?.label) {
-    case FitLabelFits:
-      return <span className={styles.quiet}>{labelWord(t, FitLabelFits)}</span>;
-    case FitLabelStreams:
-      return <span className={styles.quiet}>{labelWord(t, FitLabelStreams)}</span>;
-    case FitLabelTight:
-      return <Status tone="caution">{labelWord(t, FitLabelTight)}</Status>;
-    case FitLabelWillNotFit:
-      return <Status tone="failure">{labelWord(t, FitLabelWillNotFit)}</Status>;
-    default:
-      return null;
-  }
-}

@@ -1668,6 +1668,12 @@ export const table = {
   "catalog.download.size": "Download size: {size}",
   "catalog.download.named": "Download {family}, {variant}",
   "catalog.download.none": "Spork has no download source for this variant yet.",
+  // The memory fit of a catalog model. Its labels and numbers use the serve.fit strings.
+  "catalog.fit.title": "Memory fit",
+  "catalog.fit.basis": "This check covers memory, with the settings that Spork would load this model with. It does not check the disk space for the download.",
+  "catalog.fit.noFacts": "The catalog does not have the numbers that the memory check needs for this model.",
+  "catalog.fit.noEngineCopy": "Spork found no copy of the engine for this model, so it cannot check the fit. Open Engines to install one.",
+  "catalog.fit.failed": "The numbers of the memory check could not be read.",
 
   // The sign-in with the workbench password, on the page without a session.
   "gate.password.label": "Workbench password",
