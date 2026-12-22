@@ -187,6 +187,12 @@ func (m *Manager) takeOver(in *instance) bool {
 		return false
 	}
 
+	// An engine that an earlier Spork loaded has no switch in its record, so
+	// the answer of this question sets it. A false answer keeps a saved true:
+	// the check can fail when the engine is busy, and the switch stays.
+	if readiness.ThinkingOff {
+		in.snap.ThinkingSwitch = true
+	}
 	in.adapter = adapter
 	in.Key = key
 	in.Endpoint = endpoint

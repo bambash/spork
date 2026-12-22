@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+
+	"github.com/bambash/spork/internal/engine"
 )
 
 // streamOptions is the "stream_options" object of the OpenAI API.
@@ -24,6 +26,9 @@ type chatRequest struct {
 	StreamOptions       streamOptions `json:"stream_options"`
 	MaxTokens           *int          `json:"max_tokens"`
 	MaxCompletionTokens *int          `json:"max_completion_tokens"`
+	// ReasoningEffort is "none" to turn thinking off. The fake engine reads
+	// no other value as a change.
+	ReasoningEffort string `json:"reasoning_effort"`
 }
 
 // completionRequest is what the fake engine reads of a text completion
@@ -72,11 +77,50 @@ func (s *Server) serveChat(w http.ResponseWriter, r *http.Request) {
 		s.refuse(w, styleOpenAI, badRequest("max_tokens must be at least 1"))
 		return
 	}
+	p.think = s.cfg.Thinking && req.ReasoningEffort != engine.EffortNone
 	out := &openAIWriter{
 		w: w, chat: true, stream: req.Stream, includeUsage: req.StreamOptions.IncludeUsage,
 		id: s.newID("chatcmpl-fake-"), model: s.cfg.Model, created: s.cfg.Clock.Now().Unix(),
 	}
 	s.generate(w, r, "chat", p, limit, req.Stream, out)
+}
+
+// serveTemplate renders a chat request as the prompt that the engine gives
+// the model. It generates nothing. A model that thinks ends its prompt with
+// the marker of thinking, and with an empty block when the request turns
+// thinking off. Without Config.Thinking the prompt does not change with the
+// effort.
+func (s *Server) serveTemplate(w http.ResponseWriter, r *http.Request) {
+	var req chatRequest
+	if !s.decode(w, r, &req) {
+		return
+	}
+	if len(req.Messages) == 0 {
+		s.refuse(w, styleOpenAI, badRequest("messages must hold at least one message"))
+		return
+	}
+	var b strings.Builder
+	for _, m := range req.Messages {
+		// The text of a message is read with a throwaway prompt: the tokens
+		// do not count here.
+		var scratch prompt
+		text, err := scratch.addContent(m.Content)
+		if err != nil {
+			s.refuse(w, styleOpenAI, badRequest(err.Error()))
+			return
+		}
+		b.WriteString("<|message|>" + m.Role + "\n" + text + "\n")
+	}
+	if s.cfg.Thinking {
+		if req.ReasoningEffort == engine.EffortNone {
+			b.WriteString("<think></think>")
+		} else {
+			b.WriteString("<think>")
+		}
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Prompt string `json:"prompt"`
+	}{b.String()})
 }
 
 func (s *Server) serveCompletions(w http.ResponseWriter, r *http.Request) {
@@ -137,14 +181,17 @@ func openAIUsageOf(u usage) openAIUsage {
 
 // chatDelta is the "delta" of a chat chunk.
 type chatDelta struct {
-	Role    string  `json:"role,omitempty"`
-	Content *string `json:"content,omitempty"`
+	Role             string  `json:"role,omitempty"`
+	Content          *string `json:"content,omitempty"`
+	ReasoningContent *string `json:"reasoning_content,omitempty"`
 }
 
-// chatMessage is the "message" of a whole chat reply.
+// chatMessage is the "message" of a whole chat reply. The reasoning is left
+// out when the model did not think.
 type chatMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role             string `json:"role"`
+	Content          string `json:"content"`
+	ReasoningContent string `json:"reasoning_content,omitempty"`
 }
 
 // openAIChoice is one entry of "choices", for every kind of reply. The
@@ -181,6 +228,7 @@ type openAIWriter struct {
 	id, model    string
 	created      int64
 	text         strings.Builder
+	reasoning    strings.Builder
 }
 
 func (o *openAIWriter) reply(choices ...openAIChoice) openAIReply {
@@ -228,6 +276,17 @@ func (o *openAIWriter) token(text string) error {
 	}
 }
 
+// thinking writes one token of the reasoning of a chat reply. It goes in
+// reasoning_content, which the OpenAI API and llama.cpp use, and it is never
+// part of the content.
+func (o *openAIWriter) thinking(text string) error {
+	if !o.stream {
+		o.reasoning.WriteString(text)
+		return nil
+	}
+	return o.events.send("", o.reply(openAIChoice{Delta: &chatDelta{ReasoningContent: &text}}))
+}
+
 func (o *openAIWriter) end(truncated bool, u usage) error {
 	reason := "stop"
 	if truncated {
@@ -237,7 +296,7 @@ func (o *openAIWriter) end(truncated bool, u usage) error {
 		choice := openAIChoice{FinishReason: &reason}
 		text := o.text.String()
 		if o.chat {
-			choice.Message = &chatMessage{Role: "assistant", Content: text}
+			choice.Message = &chatMessage{Role: "assistant", Content: text, ReasoningContent: o.reasoning.String()}
 		} else {
 			choice.Text = &text
 		}

@@ -169,6 +169,10 @@ func (a *anthropicWriter) token(text string) error {
 	return a.events.send("content_block_delta", delta)
 }
 
+// thinking writes nothing. The Messages API of this engine does not turn
+// thinking on or off, so the reply has no thinking block.
+func (a *anthropicWriter) thinking(string) error { return nil }
+
 func (a *anthropicWriter) end(truncated bool, u usage) error {
 	reason := "end_turn"
 	if truncated {

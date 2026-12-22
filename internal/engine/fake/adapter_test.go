@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -902,4 +904,67 @@ func TestClassifyExit(t *testing.T) {
 			t.Errorf("ClassifyExit(%s, %q) = %q, want %q", strconv.Itoa(tc.code), tc.log, got, tc.want)
 		}
 	}
+}
+
+// The fake engine reports the thinking switch of a ready model, and nothing
+// while the model loads. The check goes over the network here, so the test
+// uses a real listener on loopback.
+func TestReadyReportsTheThinkingSwitch(t *testing.T) {
+	tests := []struct {
+		name     string
+		thinking bool
+		ready    bool
+		want     bool
+	}{
+		{"a model that thinks has the switch", true, true, true},
+		{"a model that does not think has no switch", false, true, false},
+		{"a loading model is not checked", true, false, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, clock := newServer(t, func(c *Config) { c.Thinking = tc.thinking })
+			if tc.ready {
+				clock.Advance(srv.load)
+			}
+			// The listener counts the requests to the template route. A model
+			// that loads must get none.
+			var templates atomic.Int32
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == pathTemplate {
+					templates.Add(1)
+				}
+				srv.ServeHTTP(w, r)
+			}))
+			t.Cleanup(ts.Close)
+			ep := engine.NewEndpoint("127.0.0.1", portOf(t, ts), engine.NewSecret(testKey))
+			got, err := New(AdapterOptions{}).Ready(t.Context(), ep)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantState := engine.StateStarting
+			if tc.ready {
+				wantState = engine.StateReady
+			}
+			if got.State != wantState || got.ThinkingOff != tc.want {
+				t.Errorf("readiness = %+v, want state %s and ThinkingOff %v", got, wantState, tc.want)
+			}
+			if !tc.ready && templates.Load() != 0 {
+				t.Errorf("the check sent %d requests to the template route while the model loads, want none", templates.Load())
+			}
+		})
+	}
+}
+
+// portOf returns the port of a test server.
+func portOf(t *testing.T, ts *httptest.Server) int {
+	t.Helper()
+	_, port, err := net.SplitHostPort(strings.TrimPrefix(ts.URL, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := strconv.Atoi(port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
 }
