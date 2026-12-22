@@ -33,6 +33,7 @@ import {
   type Engine,
   type EngineInstall,
   type EngineReleases,
+  type FitAnswer,
   type FitListResponse,
   type FleetPolicy,
   type EngineFolders,
@@ -685,6 +686,10 @@ export class FakeDaemon {
   catalogFit: FitListResponse | null = null;
   /** The number of reads of the catalog fit list. */
   catalogFitReads = 0;
+  /** The answers of GET /api/v1/catalog/fit/{id}, by variant ID. An ID with no answer answers 404. */
+  catalogFitAnswers: Record<string, FitAnswer> = {};
+  /** The variant IDs whose answer was read, in order. */
+  catalogFitAnswerReads: string[] = [];
   /** The launch settings that the settings route sends for every model. */
   modelSettings: ModelSettingsResponse = fakeModelSettings;
   /** "off" answers the save and the clear of the launch settings of a model with 503 not_available. */
@@ -1333,6 +1338,13 @@ export class FakeDaemon {
       return this.#service(this.modelSettingsService, "model_settings", () =>
         this.#saveSettings(method, decodeURIComponent(raw), init.body),
       );
+    }
+    const catalogAnswer = /^GET \/api\/v1\/catalog\/fit\/([^/]+)$/.exec(route);
+    if (catalogAnswer) {
+      const id = decodeURIComponent(catalogAnswer[1] ?? "");
+      this.catalogFitAnswerReads.push(id);
+      const answer: FitAnswer | undefined = this.catalogFitAnswers[id];
+      return answer === undefined ? error(404, "not_found", "The admin API has no such route.") : json(200, answer);
     }
     const factsRoute = /^(GET|PUT|DELETE) \/api\/v1\/models\/([^/]+)\/facts$/.exec(route);
     if (factsRoute) {

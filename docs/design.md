@@ -740,6 +740,8 @@ The disk limit reads the disk of the models folder and the disk of the home fold
 
 `GET /api/v1/catalog/fit` rates the catalog variants before a download. It uses the machine reading, the proposed settings, and the rules of the library labels, and it treats the files as on the disk. The setup page compares the download size with the free space of the models disk by itself. The setup page shows the label, and a pick that will not fit is not the first pick while another one can be downloaded.
 
+The Discover page shows the label on each card and reads the numbers of a card when a person opens them. A label that the daemon cannot give reads as not known, with the reason. The label covers memory only, and it changes neither the order of the cards nor their download.
+
 `GET /api/v1/catalog/fit/{id}` returns the verdict of one variant with its arithmetic, from the same rule. Both routes can search for an engine copy that is not kept. One search runs at a time, a search that finds none stands for 10 seconds, and a request that waits stops with its context.
 
 ### 5.3 Catalog and rules
@@ -1013,7 +1015,7 @@ and scripts are in the binary. It is the same in the native window and in a brow
 |---|---|
 | Home | The loaded model, the numbers of today, usage by day and by model, the gateway address, the inspection grade; the machine vitals and the memory plate one step away |
 | Models | The library: families, variants, details, launch |
-| Discover | The catalog, Hugging Face search, downloads |
+| Discover | The catalog with the memory fit of each model, Hugging Face search, downloads |
 | Serve | Loaded models, recipes, effective command line, logs, the gateway and keys |
 | Chat | Talk to a loaded model, with reasoning and images. A list opens the kept conversations |
 | Bench | Benchmarks, history, comparisons |

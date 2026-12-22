@@ -11,8 +11,10 @@ import { Notice } from "../../ui/Notice";
 import { Section } from "../../ui/Section";
 import { Spinner } from "../../ui/Spinner";
 import { Table, TBody, TD, TH, THead, TR } from "../../ui/Table";
-import { isNotAvailable } from "../serve/fleet";
+import { isNotAvailable, useFleet } from "../serve/fleet";
 import { messageOf } from "../serve/Serve";
+import { CatalogFit, type CatalogFitState } from "./CardFit";
+import { FIT_FEATURE, loadedKey, useCatalogFit } from "./catalogFit";
 import {
   CATALOG_FEATURE,
   catalogRequest,
@@ -28,8 +30,8 @@ import {
 import { DOWNLOADS_FEATURE, requestInList, useAddDownload, useHubDownloads } from "./downloadData";
 import styles from "./Discover.module.css";
 
-/** What every variant needs to offer its download. */
-interface DownloadContext {
+/** What every card needs: its download, and the fit of the memory. */
+interface CardContext {
   /** The daemon has the download manager. */
   readonly downloads: boolean;
   /** The download list, or undefined while it is not read. */
@@ -38,6 +40,8 @@ interface DownloadContext {
   readonly noMainFolder: boolean;
   /** The folder settings are still read: a download waits, with no reason yet. */
   readonly folderPending: boolean;
+  /** The memory fit of the cards, or null when the page does not check it. */
+  readonly fit: CatalogFitState | null;
 }
 
 /**
@@ -51,9 +55,12 @@ interface DownloadContext {
 export function CatalogView({
   noMainFolder = false,
   folderPending = false,
+  engineWorking = false,
 }: {
   readonly noMainFolder?: boolean | undefined;
   readonly folderPending?: boolean | undefined;
+  /** An engine is working, so the memory fit can be checked. */
+  readonly engineWorking?: boolean | undefined;
 }) {
   const t = useT();
   const meta = useMeta();
@@ -62,6 +69,11 @@ export function CatalogView({
   const downloads = features.includes(DOWNLOADS_FEATURE);
   const catalog = useCatalog(enabled);
   const list = useHubDownloads(downloads);
+  const fleet = useFleet();
+  const loaded = loadedKey(fleet.data?.instances ?? []);
+  const fitOn = enabled && features.includes(FIT_FEATURE) && engineWorking;
+  // The wait for the fleet means one read of the labels at the open, not two.
+  const fit = useCatalogFit(fitOn && !fleet.isPending, loaded);
 
   if (!enabled || (catalog.isError && isNotAvailable(catalog.error))) {
     return null;
@@ -84,7 +96,8 @@ export function CatalogView({
       </Notice>
     );
   } else {
-    const context: DownloadContext = { downloads, list: list.data, noMainFolder, folderPending };
+    const fitState: CatalogFitState | null = fitOn ? { list: fit.data, checking: fit.isLoading, loaded } : null;
+    const context: CardContext = { downloads, list: list.data, noMainFolder, folderPending, fit: fitState };
     body = (
       <>
         <p className={styles.hint}>{t("catalog.intro")}</p>
@@ -108,7 +121,7 @@ function Source({ text }: { readonly text: string }) {
 }
 
 /** One family: its name, what it is good at when the catalog says so, and its variants. */
-function Family({ family, context }: { readonly family: CatalogFamily; readonly context: DownloadContext }) {
+function Family({ family, context }: { readonly family: CatalogFamily; readonly context: CardContext }) {
   const t = useT();
   const headingId = useId();
   return (
@@ -133,10 +146,10 @@ function Family({ family, context }: { readonly family: CatalogFamily; readonly 
 interface VariantProps {
   readonly family: CatalogFamily;
   readonly variant: CatalogVariant;
-  readonly context: DownloadContext;
+  readonly context: CardContext;
 }
 
-/** One variant: its engine, its caveat, its measured speeds and its download. */
+/** One variant: its engine, its caveat, its memory fit, its measured speeds and its download. */
 function Variant({ family, variant, context }: VariantProps) {
   const t = useT();
   const headingId = useId();
@@ -156,6 +169,7 @@ function Variant({ family, variant, context }: VariantProps) {
           {variant.note_provenance === null ? null : <Source text={sourceText(t, variant.note_provenance)} />}
         </p>
       )}
+      <CatalogFit variant={variant} fit={context.fit} />
       {variant.measurements.length === 0 ? null : (
         <Disclosure label={t("catalog.speeds.title")}>
           <Speeds
@@ -212,7 +226,7 @@ interface VariantDownloadProps {
   /** The title of the variant, as its heading shows it. */
   readonly title: string;
   readonly variant: CatalogVariant;
-  readonly context: DownloadContext;
+  readonly context: CardContext;
 }
 
 /**

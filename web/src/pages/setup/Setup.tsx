@@ -20,7 +20,8 @@ import { attentionFindings, useDoctorReport } from "../doctor/report";
 import { sizeText } from "../../ui/format";
 import { Notice } from "../../ui/Notice";
 import { Spinner } from "../../ui/Spinner";
-import { isActive, isNotAvailable } from "../serve/fleet";
+import { loadedKey } from "../discover/catalogFit";
+import { isNotAvailable } from "../serve/fleet";
 import { messageOf } from "../serve/messages";
 import { ConnectStep } from "./steps/ConnectStep";
 import { EngineStep } from "./steps/EngineStep";
@@ -314,7 +315,7 @@ function CurrentStep({
           engines={facts.engines}
           freeBytes={facts.freeBytes}
           features={features}
-          modelActive={facts.instances.some(isActive)}
+          loaded={loadedKey(facts.instances)}
         />
       );
     case "load":

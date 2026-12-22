@@ -1052,6 +1052,32 @@ describe("the setup page: the fit of a pick", () => {
     expect(await within(stepOf("3. Download a model")).findByRole("button", { name: primary })).toBeEnabled();
     expect(daemon.catalogFitReads).toBe(0);
   });
+
+  test("reads the labels again when a second load starts", async () => {
+    const daemon = readyToDownload(catalogFitOf({ model: "heron-7b-q4-k-m", label: FitLabelFits, unavailable: null }));
+    await renderSetup(daemon);
+    expect(await within(stepOf("3. Download a model")).findByText("Fits. Spork expects this model to load on this machine.")).toBeInTheDocument();
+
+    // A load starts, then ends, then a second load starts: each change reads the labels again.
+    const steps: [string, FitListResponse["models"][number], string][] = [
+      ["tight", { model: "heron-7b-q4-k-m", label: FitLabelTight, unavailable: null }, "Memory is close to the limit for this model on this machine."],
+      ["will not fit", { model: "heron-7b-q4-k-m", label: FitLabelWillNotFit, unavailable: null }, "Spork expects this model to fail to load. You can still download it."],
+      ["fits", { model: "heron-7b-q4-k-m", label: FitLabelFits, unavailable: null }, "Fits. Spork expects this model to load on this machine."],
+    ];
+    const states: [string, string][] = [
+      ["i-a", "ready"],
+      ["i-a", "stopped"],
+      ["i-b", "ready"],
+    ];
+    for (const [index, [, entry, sentence]] of steps.entries()) {
+      daemon.catalogFit = catalogFitOf(entry);
+      const [id, state] = states[index] ?? ["i-a", "stopped"];
+      daemon.instances = [fakeInstance({ id, state: state as "ready" | "stopped" })];
+      act(() => daemon.publish(TopicFleetInstance, daemon.instances[0]));
+      expect(await within(stepOf("3. Download a model")).findByText(sentence)).toBeInTheDocument();
+    }
+    expect(daemon.catalogFitReads).toBe(4);
+  });
 });
 
 /** Two families of Heron 7B: Q4_K_M first, then Q8_0 in a second family. Invented values. */

@@ -1,7 +1,12 @@
-import { describe, expect, test } from "vitest";
+import { renderHook, waitFor } from "@testing-library/react";
+import { createElement, type ReactNode } from "react";
+import { afterEach, describe, expect, test } from "vitest";
 
+import { ApiProvider } from "../../api/provider";
 import type { FitListResponse, Model } from "../../api/types.gen";
 import { table, translate, type StringKey } from "../../strings";
+import { signedInApi, type TestApi } from "../../test/api";
+import { FakeDaemon } from "../../test/fakeDaemon";
 import {
   basisWord,
   basisWords,
@@ -23,6 +28,7 @@ import {
   termWords,
   uncheckedEngines,
   unavailableSentence,
+  useFitList,
   unavailableWords,
   type WordMap,
 } from "./fit";
@@ -195,5 +201,42 @@ describe("the engines whose copy is not kept", () => {
       basis: null,
     };
     expect(uncheckedEngines(models, list).size).toBe(0);
+  });
+});
+
+describe("the list of labels while a load runs", () => {
+  let current: TestApi | null = null;
+
+  afterEach(() => {
+    current?.api.stop();
+    current = null;
+  });
+
+  /** A list with one label for the model. Invented values. */
+  function listOf(label: string): FitListResponse {
+    return { models: [{ model: "heron-7b-q4-k-m", label, unavailable: null }], truncated: false, basis: "current" };
+  }
+
+  test("a list read after a busy state shows the new answer, not the first one", async () => {
+    const daemon = new FakeDaemon();
+    daemon.fitList = listOf("fits");
+    current = await signedInApi(daemon);
+    const api = current.api;
+    const wrapper = ({ children }: { readonly children: ReactNode }) => createElement(ApiProvider, { api, children });
+    const models = ["heron-7b-q4-k-m"];
+    const { result, rerender } = renderHook(({ busy }: { busy: boolean }) => useFitList(models, busy), {
+      initialProps: { busy: false },
+      wrapper,
+    });
+    await waitFor(() => expect(result.current.data?.models[0]?.label).toBe("fits"));
+
+    daemon.fitList = listOf("tight");
+    rerender({ busy: true });
+    await waitFor(() => expect(result.current.data?.models[0]?.label).toBe("tight"));
+
+    // The state returns to not busy: the list is read again, so the new answer shows, not the first one.
+    daemon.fitList = listOf("will_not_fit");
+    rerender({ busy: false });
+    await waitFor(() => expect(result.current.data?.models[0]?.label).toBe("will_not_fit"));
   });
 });

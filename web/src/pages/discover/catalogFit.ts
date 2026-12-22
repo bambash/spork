@@ -1,0 +1,94 @@
+// The memory fit of the catalog cards and of the load step. Go rates each
+// variant as the library rates a model. This file reads the list of labels once
+// for all cards, and the numbers of one variant when a person opens its section.
+// The labels use the same words as the Models page, through the Serve helpers.
+
+import { keepPreviousData, useQuery, type UseQueryResult } from "@tanstack/react-query";
+
+import { useApiClient, useSessionState } from "../../api/provider";
+import {
+  FitUnavailableEngineNotChecked,
+  FitUnavailableMachineSettling,
+  type FitAnswer,
+  type FitListResponse,
+  type Instance,
+} from "../../api/types.gen";
+import { type Translate } from "../../strings";
+import { FIT_SETTLING_MS, unavailableSentence } from "../serve/fit";
+import { isActive } from "../serve/fleet";
+
+/** The name of the fit model in the features of the meta. */
+export const FIT_FEATURE = "fit";
+
+const CATALOG_FIT_KEY = "catalog.fit";
+const CATALOG_ANSWER_KEY = "catalog.fit.model";
+/** The answers with no fresh reading after which the page stops asking. */
+const SETTLING_ANSWERS = 6;
+
+/**
+ * The key of the instances that hold an engine. It changes when a load starts
+ * and when it ends, so a read of the labels follows the machine.
+ */
+export function loadedKey(instances: readonly Instance[]): string {
+  return instances
+    .filter(isActive)
+    .map((instance) => instance.id)
+    .join(",");
+}
+
+/**
+ * Reads GET /api/v1/catalog/fit while signed in and enabled. loaded is part of
+ * the key, so the page asks again when a load starts or ends. A daemon without
+ * the route gives an error, and the page shows no label.
+ */
+export function useCatalogFit(enabled: boolean, loaded: string): UseQueryResult<FitListResponse> {
+  const client = useApiClient();
+  const state = useSessionState();
+  return useQuery({
+    queryKey: [CATALOG_FIT_KEY, loaded],
+    queryFn: ({ signal }) => client.request<FitListResponse>("GET", "/catalog/fit", { signal }),
+    enabled: state.kind === "signedIn" && enabled,
+    staleTime: Number.POSITIVE_INFINITY,
+    // A kept answer of an earlier load would show again when the key returns.
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    refetchOnMount: "always",
+    retry: false,
+    refetchInterval: (query) =>
+      query.state.data?.models.some((entry) => entry.unavailable === FitUnavailableMachineSettling) === true &&
+      query.state.dataUpdateCount < SETTLING_ANSWERS
+        ? FIT_SETTLING_MS
+        : false,
+  });
+}
+
+/**
+ * Reads the numbers of one catalog variant, from GET /api/v1/catalog/fit/{id},
+ * while its section is open. Each open reads again, and the last numbers stay
+ * on screen until the new ones come.
+ */
+export function useCatalogFitAnswer(id: string, enabled: boolean, loaded: string): UseQueryResult<FitAnswer> {
+  const client = useApiClient();
+  const state = useSessionState();
+  return useQuery({
+    queryKey: [CATALOG_ANSWER_KEY, id, loaded],
+    queryFn: ({ signal }) => client.request<FitAnswer>("GET", `/catalog/fit/${encodeURIComponent(id)}`, { signal }),
+    enabled: state.kind === "signedIn" && enabled,
+    placeholderData: keepPreviousData,
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    retry: false,
+  });
+}
+
+/** The words of a list entry that has no label: why the page shows no label. */
+export function catalogFitReason(t: Translate, code: string): string {
+  if (code === FitUnavailableMachineSettling) {
+    return t("setup.model.fit.settling");
+  }
+  if (code === FitUnavailableEngineNotChecked) {
+    return t("catalog.fit.noEngineCopy");
+  }
+  return unavailableSentence(t, code);
+}
