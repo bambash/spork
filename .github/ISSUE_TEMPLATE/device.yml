@@ -39,7 +39,7 @@ body:
     attributes:
       label: System version
       description: On Windows, the edition and the build, as `winver` shows them. On Linux, the distribution and its version, and whether it runs under WSL2.
-      placeholder: Windows 11 Home, build 26200
+      placeholder: Windows 11 Pro, build 28000, arm64, or Linux under WSL2, Ubuntu 24.04, x86-64
   - type: input
     id: version
     attributes:

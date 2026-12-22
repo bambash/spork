@@ -6,10 +6,8 @@ This page lists the devices on which Spork was tried, and tells you how to add y
 
 | Device | GPU | Memory | System | Driver | What was verified | Source | Date |
 |---|---|---|---|---|---|---|---|
-| ASUS ProArt P16 (H7607BA) | NVIDIA RTX Spark N1X | 128 GB visible to Windows, 96 GB given to the GPU | Windows 11 Pro, build 28000, arm64 | NVIDIA 621.12 | The reference machine. Every note marked "Measured" in the field notes, and the reference speeds with Basalt 0.8.0. | [Field notes](field-notes.md) | 2026-12-18 |
+| ASUS ProArt P16 (H7607BA) | NVIDIA RTX Spark N1X | 128 GB, about 30.5 GB visible to Windows, 96 GB given to the GPU | Windows 11 Pro, build 28000, arm64 | NVIDIA 621.12 | The reference machine. Every note marked "Measured" in the field notes, and the reference speeds with Basalt 0.8.0. | [Field notes](field-notes.md) | 2026-12-18 |
 | An x86-64 machine | NVIDIA GeForce RTX 5080 | 16 GB GPU memory | Linux under WSL2, Ubuntu 24.04, x86-64 | NVIDIA 610.88 | A source build. An install of Basalt 0.10.0, a start of the engine, a load of a model, and a restart of Spork that takes a running engine back. | [Field notes, FN-49](field-notes.md) | 2026-12-21 |
-
-A result that the report marks as measured on another machine does not count for the row.
 
 Every other device is untested.
 
@@ -25,9 +23,10 @@ works helps as much as a report of a problem.
      results, add `--run ID` once for each result, up to 10.
 3. Read the report. It holds no user name, host name, serial number, or path. Spork sends the
    report nowhere.
-   - Spork withholds the user name, the host name, the short form of the host name, and network
-     addresses, when they stand as whole words. A name inside a longer word stays in the report,
-     so read the model names and the settings before you post it.
+   - Spork withholds the user name, the host name, and its short form, when they stand as whole
+     words. A name inside a longer word stays in the report, so read the model names and the
+     settings before you post it.
+   - Spork also withholds an IP address, even inside a longer text.
    - A result from another machine, or from another system or memory, is marked in the **Machine**
      column of the report.
 4. Open the form:
@@ -54,4 +53,6 @@ A maintainer reads each report and adds one row to the table of tried devices.
 | What was verified | **What worked**, **Benchmark results**, and **What did not work** |
 | Source | A link to the issue of the report |
 | Date | The date of the report |
+
+A result that the **Machine** column marks as another machine does not count for the row.
 </content>
