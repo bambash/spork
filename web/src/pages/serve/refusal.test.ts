@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { ApiError } from "../../api/errors";
-import { CodeBusy } from "../../api/types.gen";
+import { CodeBusy, FailureStopFailed } from "../../api/types.gen";
 import { translate, type Translate } from "../../strings";
 import { fakeInstance } from "../../test/fakeDaemon";
 import { failureText, isBusy, refusalText } from "./refusal";
@@ -65,6 +65,56 @@ describe("failureText", () => {
     expect(failureText(t, failed(error), [other])).toEqual({
       title: t("serve.busy.title"),
       body: t("models.load.busyLoading", { model: "Other 2B" }),
+    });
+  });
+
+  it("keeps the one-at-a-time text when the named instance is ready", () => {
+    const other = fakeInstance({ id: "i-other", state: "ready", model_name: "Other 2B" });
+    const error = new ApiError(409, CodeBusy, "busy", { instance: "i-other" });
+    expect(failureText(t, failed(error), [other])).toEqual({
+      title: t("serve.busy.title"),
+      body: t("serve.oneAtATime"),
+    });
+  });
+
+  it("keeps the one-at-a-time text when the named instance is stopping", () => {
+    const other = fakeInstance({ id: "i-other", state: "stopping", model_name: "Other 2B" });
+    const error = new ApiError(409, CodeBusy, "busy", { instance: "i-other" });
+    expect(failureText(t, failed(error), [other])).toEqual({
+      title: t("serve.busy.title"),
+      body: t("serve.oneAtATime"),
+    });
+  });
+
+  it("does not name an unload as unconfirmed when the named instance is stopped without the failure stop_failed", () => {
+    const other = fakeInstance({ id: "i-other", state: "stopped", model_name: "Other 2B", failure: null });
+    const error = new ApiError(409, CodeBusy, "Invented reason.", { instance: "i-other" });
+    const text = failureText(t, failed(error), [other]);
+    expect(text.title).not.toBe(t("serve.stopFailed.title"));
+    expect(text.body).not.toContain("could not confirm");
+    expect(text.body).not.toBe(t("models.load.unloadFirst", { model: "Other 2B" }));
+  });
+
+  it("names the model whose unload is not confirmed", () => {
+    const stuck = fakeInstance({
+      id: "i-stuck",
+      state: "stopped",
+      model_name: "Stuck 1B",
+      failure: { class: "stop", code: FailureStopFailed, message: "Invented.", log_tail: [], advice: null },
+    });
+    const error = new ApiError(409, CodeBusy, "busy", { instance: "i-stuck" });
+    expect(failureText(t, failed(error), [stuck])).toEqual({
+      title: t("serve.stopFailed.title"),
+      body: t("models.load.unloadFirst", { model: "Stuck 1B" }),
+    });
+  });
+
+  it("gives the reason of the daemon when the named instance has failed", () => {
+    const failedOther = fakeInstance({ id: "i-other", state: "failed", model_name: "Other 2B" });
+    const error = new ApiError(409, CodeBusy, "Invented reason.", { instance: "i-other" });
+    expect(failureText(t, failed(error), [failedOther])).toEqual({
+      title: t("serve.failed.load"),
+      body: "Invented reason.",
     });
   });
 
