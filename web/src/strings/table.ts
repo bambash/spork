@@ -324,6 +324,7 @@ export const table = {
   "setup.model.fit.fits": "{label}. Spork expects this model to load on this machine.",
   "setup.model.fit.streams": "{label}. Part of the model is read from the disk, so replies are slower.",
   "setup.model.fit.tight": "Memory is close to the limit for this model on this machine.",
+  "setup.model.fit.tightLarger": "This download is larger than the {gpu} of GPU memory. If the model loads, a part of it stays outside the GPU memory. Spork cannot tell before the load whether it fits.",
   "setup.model.fit.willNotFit": "Spork expects this model to fail to load. You can still download it.",
   "setup.model.fit.settling": "Spork has no fresh memory reading yet, so it cannot say whether this model fits.",
   "setup.load.named": "Load {model}",
@@ -2254,4 +2255,6 @@ export const linuxTable: Readonly<Partial<Record<StringKey, string>>> = {
   "prep.notice.power": "Keep the machine on and awake until the conversion ends. Spork does not keep it awake.",
   "prep.blocker.prep_ram_low": "The system has {available} of free memory. Prep needs {need}.",
   "prep.blocker.prep_name_reserved": "The name {name} is reserved. Spork cannot write a pack with it.",
+  "setup.engine.addFolder": "Basalt is already on this machine? Add its folder.",
+  "serve.fit.reason.split_untested": "Spork has not measured how much RAM the driver locks on this machine, so it cannot check the locked RAM.",
 };

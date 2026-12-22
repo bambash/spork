@@ -18,6 +18,7 @@ import {
   HubDownloadRunning,
   IntegrationApplied,
   MachineFolderModels,
+  MachineMemoryDiscrete,
   type Catalog,
   type CatalogDownload,
   type CatalogFamily,
@@ -106,6 +107,8 @@ export interface SetupFacts {
   readonly applied: Integration | null;
   /** The free space of the disk that holds the models folder, or null when it is not known. */
   readonly freeBytes: number | null;
+  /** The memory of the GPU when it has memory of its own, or null. See dedicatedGpuBytesOf. */
+  readonly gpuBytes: number | null;
   readonly replied: boolean;
 }
 
@@ -134,6 +137,18 @@ export type SetupView =
 export function freeBytesOf(machine: MachineProfile | undefined): number | null {
   const disk = machine?.disks.find((item) => item.folders.some((folder) => folder.role === MachineFolderModels));
   return disk === undefined ? null : disk.free_bytes;
+}
+
+/**
+ * The size of the GPU memory of a machine whose GPU has memory of its own, or
+ * null: shared memory, or not known.
+ */
+export function dedicatedGpuBytesOf(machine: MachineProfile | undefined): number | null {
+  if (machine?.memory_kind !== MachineMemoryDiscrete) {
+    return null;
+  }
+  const bytes = machine.gpu?.memory_share_bytes;
+  return bytes !== undefined && bytes > 0 ? bytes : null;
 }
 
 /** Reports whether a read still waits for its answer: not answered, not failed, and offered. */
@@ -176,6 +191,7 @@ export function setupView(input: SetupInput): SetupView {
     ready: readyInstance(instances),
     applied: integrations.data?.integrations.find((item) => item.state === IntegrationApplied) ?? null,
     freeBytes: freeBytesOf(input.machine),
+    gpuBytes: dedicatedGpuBytesOf(input.machine),
     replied: input.replied,
   };
 
@@ -235,6 +251,15 @@ export function catalogPicks(catalog: Catalog | undefined, engines: readonly Eng
     picks.push({ family, variant, download, fits: freeBytes === null || download.size_bytes <= freeBytes });
   }
   return picks.slice(0, MAX_PICKS);
+}
+
+/**
+ * Reports whether a pick's download is larger than the GPU memory. It is
+ * false when the GPU memory is not known, so a shared or unknown memory keeps
+ * its words.
+ */
+export function largerThanGpu(pick: CatalogPick, gpuBytes: number | null): boolean {
+  return gpuBytes !== null && pick.download.size_bytes > gpuBytes;
 }
 
 /** What the model step shows: the first pick that fits, and up to OTHER_PICKS others. */
