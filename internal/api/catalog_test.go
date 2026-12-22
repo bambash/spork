@@ -128,6 +128,111 @@ func TestCatalogFitNeedsASignIn(t *testing.T) {
 	}
 }
 
+// catalogModelRoute is the route of the numbers of one catalog variant.
+const catalogModelRoute = "/api/v1/catalog/fit/heron-7b-q4"
+
+// TestCatalogModelFitRoute checks the answer of one variant, the variant that
+// the service receives, and the refusals that come before the service.
+func TestCatalogModelFitRoute(t *testing.T) {
+	withFacts := apitypes.CatalogVariant{
+		ID: "heron-7b-q4", Format: "gguf", Quant: "Q4_K_M", Engine: "llamacpp",
+		Download: &apitypes.CatalogDownload{SizeBytes: 4 << 30},
+		Memory: &apitypes.CatalogMemory{
+			ContextTokens: 32768, Layers: 32, KVLayers: 32, KVHeads: 8, KeyDim: 128, ValueDim: 128,
+		},
+	}
+	noFacts := apitypes.CatalogVariant{
+		ID: "crane-3b-q4", Format: "gguf", Quant: "Q4_K_M", Engine: "llamacpp",
+		Download: &apitypes.CatalogDownload{SizeBytes: 2 << 30},
+	}
+	catalog := &fakeCatalog{out: apitypes.Catalog{SchemaVersion: 1, Version: 1, Families: []apitypes.CatalogFamily{
+		{ID: "heron-7b", Variants: []apitypes.CatalogVariant{withFacts}},
+		{ID: "crane-3b", Variants: []apitypes.CatalogVariant{noFacts}},
+	}}}
+
+	t.Run("answers the verdict of the variant", func(t *testing.T) {
+		h, stub := newFitHarness(t)
+		h.srv.services.Catalog = catalog
+		unavailable := apitypes.FitUnavailableEngineNotChecked
+		stub.catalogModel = apitypes.FitAnswer{Model: "heron-7b-q4", Engine: "llamacpp", Unavailable: &unavailable}
+		rec := h.serve(request(http.MethodGet, catalogModelRoute, withBearer(h.token)))
+		wantStatus(t, rec, http.StatusOK)
+		if !strings.Contains(rec.Body.String(), `"model":"heron-7b-q4"`) || !strings.Contains(rec.Body.String(), `"unavailable":"engine_not_checked"`) {
+			t.Errorf("answer %s holds no verdict of the variant", rec.Body.String())
+		}
+		if len(stub.catalogModelCalls) != 1 || stub.catalogModelCalls[0].ID != "heron-7b-q4" {
+			t.Errorf("FitCatalogModel calls = %+v, want one call with heron-7b-q4", stub.catalogModelCalls)
+		}
+	})
+
+	t.Run("an unknown variant is not found", func(t *testing.T) {
+		h, stub := newFitHarness(t)
+		h.srv.services.Catalog = catalog
+		got := wantError(t, h.serve(request(http.MethodGet, "/api/v1/catalog/fit/no-such-model", withBearer(h.token))),
+			http.StatusNotFound, apitypes.CodeNotFound)
+		if got.Message != "The catalog has no such model." {
+			t.Errorf("message = %q", got.Message)
+		}
+		if len(stub.catalogModelCalls) != 0 {
+			t.Errorf("FitCatalogModel calls = %d, want none", len(stub.catalogModelCalls))
+		}
+	})
+
+	t.Run("a variant with no memory facts is not found, and no call is made", func(t *testing.T) {
+		h, stub := newFitHarness(t)
+		h.srv.services.Catalog = catalog
+		got := wantError(t, h.serve(request(http.MethodGet, "/api/v1/catalog/fit/crane-3b-q4", withBearer(h.token))),
+			http.StatusNotFound, apitypes.CodeNotFound)
+		if got.Message != "The catalog does not have the memory facts of this model." {
+			t.Errorf("message = %q", got.Message)
+		}
+		if len(stub.catalogModelCalls) != 0 {
+			t.Errorf("FitCatalogModel calls = %d, want none", len(stub.catalogModelCalls))
+		}
+	})
+
+	t.Run("an ID that is too long is refused before the catalog is read", func(t *testing.T) {
+		h, stub := newFitHarness(t)
+		h.srv.services.Catalog = catalog
+		long := "/api/v1/catalog/fit/" + strings.Repeat("a", maxPathValue+1)
+		wantError(t, h.serve(request(http.MethodGet, long, withBearer(h.token))),
+			http.StatusBadRequest, apitypes.CodeInvalidRequest)
+		if len(stub.catalogModelCalls) != 0 {
+			t.Errorf("FitCatalogModel calls = %d, want none", len(stub.catalogModelCalls))
+		}
+	})
+
+	t.Run("needs a sign-in", func(t *testing.T) {
+		h, stub := newFitHarness(t)
+		h.srv.services.Catalog = catalog
+		wantError(t, h.serve(request(http.MethodGet, catalogModelRoute)), http.StatusUnauthorized, apitypes.CodeUnauthorized)
+		if len(stub.catalogModelCalls) != 0 {
+			t.Errorf("FitCatalogModel calls = %d, want none without a sign-in", len(stub.catalogModelCalls))
+		}
+	})
+
+	t.Run("without the services it is not available", func(t *testing.T) {
+		h := newHarness(t)
+		got := wantError(t, h.serve(request(http.MethodGet, catalogModelRoute, withBearer(h.token))),
+			http.StatusServiceUnavailable, apitypes.CodeNotAvailable)
+		if got.Detail["feature"] != "catalog" {
+			t.Errorf("detail = %v, want the feature catalog", got.Detail)
+		}
+		h, _ = newFitHarness(t)
+		got = wantError(t, h.serve(request(http.MethodGet, catalogModelRoute, withBearer(h.token))),
+			http.StatusServiceUnavailable, apitypes.CodeNotAvailable)
+		if got.Detail["feature"] != "catalog" {
+			t.Errorf("detail = %v, want the feature catalog", got.Detail)
+		}
+		h = newHarness(t, func(o *Options) { o.Services.Catalog = catalog })
+		got = wantError(t, h.serve(request(http.MethodGet, catalogModelRoute, withBearer(h.token))),
+			http.StatusServiceUnavailable, apitypes.CodeNotAvailable)
+		if got.Detail["feature"] != "fit" {
+			t.Errorf("detail = %v, want the feature fit", got.Detail)
+		}
+	})
+}
+
 // TestCatalogFitNeverNull checks that the list of the answer is an empty list
 // when the service gives none.
 func TestCatalogFitNeverNull(t *testing.T) {

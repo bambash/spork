@@ -1,6 +1,7 @@
 import { describe, expect, test, vi } from "vitest";
 
 import {
+  accessKey,
   base64url,
   checkProof,
   fromBase64url,
@@ -25,21 +26,25 @@ const vectorProofs = [
     challenge: "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8",
     host: "127.0.0.1:7776",
     sessionProof: "qA2IeCV_mU1k42vi5Edf7lCIOLbLWQYHOfEroXAZ_Bo",
+    credentialSignature: "RRcPrcHThXMZIMA2T5nNLhPEPRXbwUkyf0CEiyrR8t8",
   },
   {
     challenge: "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8",
     host: "127.0.0.1:49152",
     sessionProof: "E4bIRcX6ubTPWoshmxVAAqj3HyosYz6ORZCzwsTm1XI",
+    credentialSignature: "THUDOxSMbsnTsUSDYJMrVfUvpmyHINpaMHx6X4JxS6A",
   },
   {
     challenge: "YGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn8",
     host: "127.0.0.1:7776",
     sessionProof: "XZWKcdX4bB8rzfgxTnr8IC8UpBU3D8agEXhpbULo7oI",
+    credentialSignature: "O-Uv1pVzovYWToWHCY74YOrOTpfhebCxIWM5zn-o7G0",
   },
   {
     challenge: "YGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn8",
     host: "127.0.0.1:49152",
     sessionProof: "ctSui9PckZsXNZc8S4tRSxLNPuOdGyDjiIRcSHVay9M",
+    credentialSignature: "3Qg9PoDn0_iQLZpkoMSOWKfHv9UbM-mtT4RYuWmoBGU",
   },
 ] as const;
 
@@ -68,6 +73,13 @@ describe("the vectors of the Go package", () => {
     const key = vectorKey();
     expect(signProof(key, vector.challenge, vector.host)).toBe(vector.sessionProof);
     expect(checkProof(key, vector.challenge, vector.host, vector.sessionProof)).toBe(true);
+  });
+
+  test.each(vectorProofs)("give the access signature for $host and $challenge", (vector) => {
+    const access = accessKey(sessionDigest(vectorSessionToken));
+    expect(signProof(access, vector.challenge, vector.host)).toBe(vector.credentialSignature);
+    // The access key is not the session proof key.
+    expect(signProof(vectorKey(), vector.challenge, vector.host)).not.toBe(vector.credentialSignature);
   });
 
   test("need no crypto.subtle: a page on plain HTTP has none", () => {

@@ -152,7 +152,7 @@ The table is in layer order: entry points first, leaf packages last.
 | `internal/store` | Atomic files, JSON files and append-only logs. |
 | `internal/events` | In-process publish and subscribe. Services publish; the API streams it to the workbench. |
 | `internal/httpguard` | The request checks that both listeners share: the `Host` allow-list, the `Origin` and fetch-site checks, JSON-only bodies, and whether a request came over TLS. It holds no state. |
-| `internal/api/proof` | The proof that the daemon knows a token: the keys, the message, the session digest and the public session ID. The API server and its Go client share it. It holds no state. |
+| `internal/api/proof` | The proof that the daemon knows a token: the keys, the message, the session digest, the public session ID and the credential of a session for a run. The API server and its Go client share it. It holds no state. |
 | `internal/webui` | The embedded workbench build and its file server. |
 | `internal/winsys` | Thin Win32 bindings with stubs for other systems, and the memory and disk reads of Linux. No policy. |
 | `internal/api/apitypes` | The wire types. TypeScript types are generated from them. |
@@ -271,15 +271,16 @@ retention. There is no database (decision D7).
   address or from a cookie. The files of the workbench are open, behind the `Host` check:
   they hold no data.
 - The command line and the tray send the **admin token** from the home directory. The
-  workbench sends a **session token**. A session token cannot do what only the admin
+  workbench sends a **credential** of its session. A session cannot do what only the admin
   token may do, such as make a one-time code.
 - The workbench signs in with a one-time code. `spork open` asks the daemon for a code
   and opens the browser at the address that the daemon gives with it, which holds the
   code in its fragment (`/#code=...`). The fragment of an address reaches no server, no
   server log and no `Referer` header. It stays in the browser history. That does no harm:
   a code works once, and for 60 seconds. The workbench trades the code for a session
-  token and keeps the token in the browser storage of its own origin. There is no cookie
-  (decision D30). A session token is 32 random bytes.
+  token, turns the token into two keys that the browser keeps without export, and drops
+  the token (decision D105). The storage of its origin holds only the public ID of the
+  session. There is no cookie (decision D30). A session token is 32 random bytes.
 - A device on the network signs in with the workbench password. `POST /api/v1/auth/password` trades the
   password for a session token, as the exchange of a one-time code does. A wrong password and a sign-in while
   no password is set get the same answer after the same work. The route takes at most 5 wrong passwords in a
@@ -310,9 +311,11 @@ retention. There is no database (decision D7).
   leaf certificate names the private IPv4 addresses of the machine and `127.0.0.1`. Spork issues the leaf again on a
   connection to an address that it does not name, and 30 days before it ends. Spork installs no certificate in a
   trust store. The gateway stays plain HTTP.
-- The daemon keeps the list of sessions as digests. Signing out ends a session. A session
-  ends 30 days after its last use, and at the latest 90 days after it was made. A session
-  survives a clean restart of the daemon. A daemon that starts after a daemon that did
+- The daemon keeps the list of sessions as digests. A digest can make a credential for
+  each run of the daemon, so the file is as secret as the admin token. Signing out ends a
+  session. A session ends 30 days after its last use, and at the latest 90 days after it
+  was made. A session survives a clean restart of the daemon, and its credential does not
+  survive it: each start of the daemon makes a new run. A daemon that starts after a daemon that did
   not stop cleanly ends every session, and so does a new admin token. Opening the event
   stream is a use of its session. Holding it open is not. The stream ends with its
   session: the server asks the session list before it writes an event, so no event that
@@ -336,17 +339,28 @@ retention. There is no database (decision D7).
   nothing about the daemon, and a command treats it like the second case. In the first
   two cases the token was not sent. In the third it can have been sent, but only on a
   connection that was proved.
-- The workbench asks for the same proof under a key that is derived from the digest of
-  its session token, with another label. It names its session by an ID of 128 bits that
-  is a hash of the digest. It asks after a page load, after a failed request and when
-  the event stream breaks, before it sends its session token again. A browser cannot tie
-  a proof to a connection, so this check is weaker than the Go client's. It does not
-  cover a daemon that is replaced between two requests with no failure in between, nor a
-  request that leaves before the page sees the stream break. The workbench keeps the
-  event stream open while the page is shown, so that it sees the daemon end at once
-  (D86).
-- The session list lets its holder answer the session proof, but not sign in. It sits
-  beside the admin token, under the same access rules.
+- The workbench names its session by an ID of 128 bits that is a hash of the digest. It
+  asks the ping for the session proof under a key that is derived from the digest, with
+  another label. The ping answers with the run challenge of the daemon, which is 32 random
+  bytes made at each start and kept in memory only. The workbench then signs the run
+  challenge and its host with a third key, the access key, derived from the digest with
+  its own label. It sends the result as the credential `Authorization: Bearer <session
+  ID>.<signature>`. The daemon finds the session by its ID and checks the signature with
+  its own copy of the access key. So a credential works for one run of the daemon and one
+  host, and a session proof does not make one. The workbench asks after a page load, after
+  a failed request and when the event stream breaks, and it asks again after a refusal
+  of its credential. A browser cannot tie a proof to a connection, so this check is
+  weaker than the Go client's. It does not cover a daemon that is replaced between two
+  requests with no failure in between, nor a request that leaves before the page sees
+  the stream break. The workbench keeps the event stream open while the page is shown,
+  so that it sees the daemon end at once (D86).
+- The two browser keys of a session are HMAC keys that Web Crypto imports as not
+  extractable. The workbench keeps them in IndexedDB, where a script can use them but
+  cannot read their bytes. Where the page has no Web Crypto, which is plain HTTP at an
+  address of the network, the workbench shows the page that offers the HTTPS address.
+- The session list lets its holder answer the session proof and make a credential for
+  each run, but not sign in with a token. It sits beside the admin token, under the same
+  access rules: whoever reads the admin token can do everything anyway.
 - The workbench reads the event stream with `fetch`, because the browser's own
   event-stream client cannot send a bearer token. The topics `hello` and `lagged` belong
   to the stream itself: the first event is `hello`, and a reader that fell behind gets
@@ -726,6 +740,8 @@ The disk limit reads the disk of the models folder and the disk of the home fold
 
 `GET /api/v1/catalog/fit` rates the catalog variants before a download. It uses the machine reading, the proposed settings, and the rules of the library labels, and it treats the files as on the disk. The setup page compares the download size with the free space of the models disk by itself. The setup page shows the label, and a pick that will not fit is not the first pick while another one can be downloaded.
 
+`GET /api/v1/catalog/fit/{id}` returns the verdict of one variant with its arithmetic, from the same rule. Both routes can search for an engine copy that is not kept. One search runs at a time, a search that finds none stands for 10 seconds, and a request that waits stops with its context.
+
 ### 5.3 Catalog and rules
 
 Model knowledge is **data, not code**: a versioned catalog with a schema.
@@ -907,7 +923,7 @@ classified reason and the log tail.
 |---|---|
 | A web page in the user's browser calls the admin API or the gateway | Host allow-list, Origin check, JSON-only bodies, no CORS headers. The admin API also needs a bearer token, which a browser never sends on its own |
 | Another user on the same machine | The admin API needs a token. The token file, the session list and the key files are readable by the owner only. The control listener and the gateway hold their addresses with exclusive use, so no other program shares an address with Spork while Spork runs. The workbench keeps its session in browser storage, which is scoped to the port, and not in a cookie, which is not |
-| Another program that takes Spork's port after Spork has stopped | The command line and the tray prove every connection before they send the admin token. The workbench asks for a proof after a page load, after a failed request and when the event stream breaks. Every session ends when the daemon did not stop cleanly, and each one 30 days after its last use |
+| Another program that takes Spork's port after Spork has stopped | The command line and the tray prove every connection before they send the admin token. The workbench asks for a proof after a page load, after a failed request and when the event stream breaks. A credential works for one run of the daemon, so it ends with the run. Every session ends when the daemon did not stop cleanly, and each one 30 days after its last use |
 | A script injected into the workbench | The workbench shows model cards, logs, file names and model output as text: no raw HTML, and no HTML from Markdown. As a second line, the content security policy allows scripts, styles, fonts, images and connections from the workbench's own origin only. It allows no inline script, no inline style, no worker and no form target. The API server sets it on every answer, and a browser check runs every page under it |
 | A machine on the network | The control listener binds the network only with `control.host` = `0.0.0.0`, `control.lan` true and a workbench password (D40). It then answers only under the addresses of the machine, over HTTPS only (D61). A device signs in with the password, with at most 5 wrong tries a minute. A session made over plain HTTP from the network is limited and ends at the first start after the change. A session made over HTTPS has every right of a session of this machine. The gateway binds the LAN only with `gateway.lan` and at least one API key, and then every request but the health check needs a key (D37) |
 | A secret in a process list or a log | Keys travel by environment or by file. Logs and errors are scrubbed |
@@ -921,11 +937,12 @@ classified reason and the log tail.
 - A script that does run inside the workbench. It acts with the session of the page. The
   content security policy limits where a script can come from, not what it can do.
 - Another user of the machine who takes Spork's port while Spork is stopped, when the
-  owner's browser then loads the workbench address and holds a session: the owner opens
-  the address by hand, reloads an open tab, or the browser restores a tab. The page that
-  this user serves can read the session. `spork open` and the tray check the proof
-  before they open a browser, so use them on a shared machine. Issue 95 removes this
-  limit.
+  owner's browser then loads the workbench address. The page of that user cannot take the
+  session out of the browser: a credential works for one run of Spork, and the key cannot
+  be read. A page of that user that is still in the browser when Spork is back can act
+  with the session. To end it, sign out of the workbench, close its tabs, and clear the
+  site data of the address. If the sign-out is not possible, stop Spork and delete
+  `run\sessions.json`: every browser then signs in once more.
 - A page that looks like the workbench at another address, such as `localhost` with
   Spork's port over IPv6. It holds no session and gets none. The address of the
   workbench is `127.0.0.1`.
@@ -1020,7 +1037,7 @@ a notification whose fact is no longer true. A parameter is a name of at most 20
 never a path, a secret or a prompt. Spork shows no notification of the operating system and
 plays no sound.
 
-**Conversations.** The Chat page keeps a conversation through `/api/v1/chats` (section 7.5). It makes the conversation when the first message is sent and saves it when a reply ends, in any way. The address holds the ID, and never a title or a text. The title is the first message, cut to 60 characters, until the person renames the conversation. A rename keeps the messages. The page sends one write at a time with the revision that it read. After a stale one it saves nothing until the person loads the conversation again. A refused save shows a notice, and the messages stay on the page. The browser stores no part of a conversation. With `chat.keep_history` off the page has no list and sends no write. The page shows no title. A screen reader still gets one. The button in the message box names the model that answers, and its list holds the loaded models. A conversation can have instructions, a temperature and a longest reply. The page sends the instructions as the first message with the role `system`, and leaves out each value that is not set. A save without `settings` keeps the stored ones.
+**Conversations.** The Chat page keeps a conversation through `/api/v1/chats` (section 7.5). It makes the conversation when the first message is sent and saves it when a reply ends, in any way. The address holds the ID, and never a title or a text. The title is the first message, cut to 60 characters, until the person renames the conversation. A rename keeps the messages. The page sends one write at a time with the revision that it read. After a stale one it saves nothing until the person loads the conversation again. A refused save shows a notice, and the messages stay on the page. The browser stores no part of a conversation. With `chat.keep_history` off the page has no list and sends no write. The page shows no title. A screen reader still gets one. The button in the message box names the model that answers, and its list holds the loaded models. While the engine reads a long prompt, the place of the reply shows how much of it is read. The number is the engine's own. The page asks for it only when the instance says that its engine takes the field (`reports_prompt_progress`), and an engine that reports nothing leaves the plain waiting line. A screen reader hears the percentage every 5 seconds. A conversation can have instructions, a temperature and a longest reply. The page sends the instructions as the first message with the role `system`, and leaves out each value that is not set. A save without `settings` keeps the stored ones.
 
 **Device report.** `POST /api/v1/bench/report` writes a device report in Markdown: the laptop, the
 GPU, the memory and the share of the GPU, the driver, Windows, Spork, the engines that work, the
@@ -1169,4 +1186,6 @@ edit old rows; supersede them.
 | D101 | 2026-12-21 | Adds to D80. A start or a swap to a model whose architecture the engine copy does not know is refused with 409 `model_not_supported`, before the place is reserved. Spork reads the program files of the copy and runs nothing. It says that the copy cannot load the model only when a name that every release holds is found in the files, and the model's name is absent from all of them. Every other result is silent. `ignore_unsupported` skips the check at a start. A load on demand never skips it. | A table by version is wrong for a fork and for each release after the release of Spork. A wrong "cannot run" hides a model that works, so every doubt is silent. |
 | D102 | 2026-12-21 | Adds to D9 and D88. A vitals sample names Linux as its system. On Linux the fit model leaves out the commit limit when the system does not enforce it, never runs the page-file rule, and leaves the locked-RAM limit unknown. A verdict lists only the limits that apply. The panel shows the free RAM step, not the page file step, for a binding commit limit on Linux. | Linux hands out memory past `CommitLimit` by default. A separate GPU has its own memory. The page-lock ratio and the page-file rule are measured with the Windows driver, so they can prove neither a pass nor a failure on Linux. |
 | D103 | 2026-12-21 | Chat turns thinking off with `reasoning_effort: "none"`. After a load, the adapter compares the prompts that the engine renders with and without the field. The instance carries the result as `thinking_switch`. | A list of model names goes stale. An engine's list of levels names `none` for models that still think, so a list cannot show the switch. |
+| D105 | 2026-12-21 | Adds to D30 and D31. A workbench session is a credential for one run of the daemon. The browser turns the session token into two HMAC keys that Web Crypto makes not extractable, keeps them in IndexedDB, and drops the token. The daemon makes a run challenge at each start, in memory only, and gives it with the session proof to a caller that names a session. A credential is the public session ID, a dot, and the access signature of the run and the host. The access key differs from the session proof key, because the ping route signs any challenge with the proof key. Ending every session at each start was not chosen. A tab that is open during the update signs out once. | A copied token opened the workbench after a stop. Ending every session at each start asks for a sign-in after each restart and update, which is a new step. An ECDSA key pair adds a public key to both sign-in routes, a renewal and a route, and it stops nothing more in this attack. |
+| D106 | 2026-12-21 | An adapter takes the prompt progress of a build from an option that is newer than the request field. The gateway does not count a progress chunk as the first byte. | No help text names a request field, and a version number alone does not describe a fork. A build between the two shows no progress, which is safe. A progress chunk is not a token, and the first-token time and the speed on the Usage page come from the first byte. |
 | D107 | 2026-12-21 | Adds to D88 and D102. On Linux, Doctor leaves out the checks of Windows facts. It warns about the commit limit only when the overcommit mode was read and is 2. | A check that can only say that the system is not Windows helps no one. With the default mode, a charge above the limit is normal. |

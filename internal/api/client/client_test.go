@@ -3,6 +3,7 @@ package client_test
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -522,6 +523,34 @@ func (wb workbench) send(method, path, body, sessionToken string) (status int, a
 	return resp.StatusCode, string(data)
 }
 
+// credential makes the credential of a session token for the run that the
+// daemon names in its ping. The page does the same: it asks the ping route
+// for the run with a challenge of its own, and signs the run with the key of
+// its session.
+func (wb workbench) credential(sessionToken string) string {
+	wb.t.Helper()
+	challenge, err := proof.NewChallenge(rand.Reader)
+	if err != nil {
+		wb.t.Fatal(err)
+	}
+	digest := proof.SessionDigest(sessionToken)
+	query := url.Values{"challenge": {challenge}, "session": {proof.SessionID(digest)}}
+	status, answer := wb.send(http.MethodGet, "/api/v1/ping?"+query.Encode(), "", "")
+	if status != http.StatusOK {
+		wb.t.Fatalf("the ping answers %d", status)
+	}
+	var ping apitypes.Ping
+	if err := json.Unmarshal([]byte(answer), &ping); err != nil {
+		wb.t.Fatalf("read the ping: %v", err)
+	}
+	host := strings.TrimPrefix(strings.TrimPrefix(wb.origin, "http://"), "https://")
+	credential, ok := proof.SessionCredential(sessionToken, ping.Run, host)
+	if !ok {
+		wb.t.Fatal("the ping gives no run challenge")
+	}
+	return credential
+}
+
 // signIn trades a login code for a session token, as the page does with the
 // code of its address.
 func (wb workbench) signIn(code string) (status int, sessionToken string) {
@@ -579,7 +608,7 @@ func TestNonceSignsAWorkbenchIn(t *testing.T) {
 	if sessionToken == d.token || sessionToken == nonce.Nonce {
 		t.Error("the session token is the admin token or the login code")
 	}
-	if status, _ := page.send(http.MethodGet, "/api/v1/meta", "", sessionToken); status != http.StatusOK {
+	if status, _ := page.send(http.MethodGet, "/api/v1/meta", "", page.credential(sessionToken)); status != http.StatusOK {
 		t.Errorf("the signed-in workbench gets %d from the API, want 200", status)
 	}
 	// Somebody who reads the address in the history of the browser cannot

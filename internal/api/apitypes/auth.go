@@ -29,9 +29,10 @@ type SessionRequest struct {
 
 // SessionResponse is the answer of POST /api/v1/auth/session.
 type SessionResponse struct {
-	// Token is the session token. The workbench sends it with every request
-	// as a bearer token, and keeps it in the storage of its own origin. The
-	// daemon shows it this one time and keeps only a digest.
+	// Token is the session token. The workbench turns it into two keys at
+	// once and keeps no token: a credential is made from the keys for each
+	// run of the daemon. The daemon shows the token this one time and keeps
+	// only a digest.
 	Token string `json:"token"`
 	// ExpiresAt is the time at which the session ends at the latest: 90
 	// days after the sign-in. The session ends earlier when nothing uses it
