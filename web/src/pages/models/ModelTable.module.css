@@ -31,8 +31,40 @@
   min-width: 0;
 }
 
+/* A long name, a model or a download, breaks anywhere, so it takes its own lines and no other column's width. */
 .nameText {
   font-weight: var(--weight-medium);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+/* The star of a favorite. The icon has no fill of its own: a pressed star is filled here. */
+.favorite {
+  vertical-align: top;
+}
+
+.star {
+  color: var(--ink-2);
+}
+
+.starOn {
+  color: var(--basil);
+}
+
+.starOn svg {
+  fill: currentColor;
+}
+
+@media (forced-colors: active) {
+  .starOn svg {
+    fill: Highlight;
+  }
+}
+
+/* The share of a download in words: under the bar of its state. */
+.progressText {
+  display: block;
+  margin-top: var(--space-1);
 }
 
 .facts {
@@ -70,9 +102,11 @@
   align-items: center;
 }
 
+/* At table width the buttons of a row stay on one line: a wrap grows the row, and the table with it.
+   The card below 46rem wraps them. */
 .actionRow {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: var(--space-2);
   align-items: center;
 }
@@ -101,6 +135,11 @@
 /* Below 46rem, each row is a card. The engine is still read by a screen
    reader, and the eye does not see it. The row is a grid of two columns. */
 @container (max-width: 46rem) {
+  /* In a card the buttons wrap under the name, so a narrow phone keeps every button in view. */
+  .table .row > .actions .actionRow {
+    flex-wrap: wrap;
+  }
+
   /* The Table stacks below 36rem by itself. Between 36rem and 46rem these rules repeat its block layout. */
   .table table,
   .table tbody {
@@ -124,7 +163,7 @@
 
   .table .row {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: 2rem minmax(0, 1fr) auto;
     gap: var(--space-2) var(--space-4);
     align-items: start;
   }
@@ -134,9 +173,32 @@
     padding: var(--space-2) var(--space-3);
   }
 
+  /* The star keeps the first column of the card. The name is beside it, and the rest goes below, in four lines. */
+  .table .row > .favorite {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
   .table .row > .name {
-    grid-column: 1 / -1;
+    grid-column: 2 / -1;
+    grid-row: 1;
     padding-left: 0;
+  }
+
+  .table .row > .state {
+    grid-column: 2;
+    grid-row: 2;
+  }
+
+  .table .row > .fit {
+    grid-column: 3;
+    grid-row: 2;
+  }
+
+  /* The size is the fifth cell of the row: it sits under the state, across the card. */
+  .table .row > td:nth-child(5) {
+    grid-column: 2 / -1;
+    grid-row: 3;
   }
 
   .table .row > .engine {
@@ -150,6 +212,7 @@
 
   .table .row > .actions {
     grid-column: 1 / -1;
+    grid-row: 4;
   }
 
   .table .row > td,
