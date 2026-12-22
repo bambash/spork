@@ -291,11 +291,7 @@ export function MessageBox({
                   variant="quiet"
                   className={styles.model}
                   disabled={streaming}
-                  icon={
-                    <span className={styles.modelIcon}>
-                      <IconModel size={16} />
-                    </span>
-                  }
+                  icon={<IconModel size={16} className={styles.modelIcon} />}
                   title={current.name}
                   aria-label={t("chat.model.button", { name: current.name })}
                   aria-haspopup="menu"

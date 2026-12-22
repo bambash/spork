@@ -62,7 +62,19 @@
   flex: none;
   align-items: center;
   gap: 0.375rem;
-  font: var(--type-small);
+}
+
+/* The word has the weight and size of the buttons of the row, so it reads with them. */
+.thinking.thinking > span + span {
+  align-self: center;
+  font-weight: var(--weight-medium);
+  font-size: var(--text-small);
+  line-height: var(--leading-small);
+}
+
+/* The track sits at the centre of the row, without the offset that a body-size word needs. */
+.thinking.thinking > span:first-child {
+  margin-top: 0;
 }
 
 /* The model button takes the free space in front of it. It shrinks before the send button does,

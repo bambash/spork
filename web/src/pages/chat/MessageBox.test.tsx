@@ -249,6 +249,18 @@ describe("MessageBox thinking", () => {
     expect(p.onSubmit).not.toHaveBeenCalled();
   });
 
+  test("the model icon is a direct child of the content of the button, with or without the switch", () => {
+    // Button.module.css centres an icon that is a direct child of the content: `.content > svg`.
+    for (const thinkingSwitch of [false, true]) {
+      const { unmount } = render(<MessageBox {...props([alpha])} thinkingSwitch={thinkingSwitch} />);
+      const button = screen.getByRole("button", { name: "Model: Alpha 1B" });
+      const content = button.firstElementChild;
+      expect(content?.tagName).toBe("SPAN");
+      expect(button.querySelector("svg")?.parentElement).toBe(content);
+      unmount();
+    }
+  });
+
   test("the switch is disabled during a reply", () => {
     render(<MessageBox {...props([alpha])} thinkingSwitch streaming />);
     expect(thinking()).toBeDisabled();
