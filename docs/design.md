@@ -1,7 +1,7 @@
 # Spork design
 
-Spork runs Basalt on RTX Spark and on Linux x86-64 with an RTX Blackwell GPU, and loads the
-model that a request names. This document defines the
+Spork runs Basalt on RTX Spark and on Linux x86-64 with an RTX Blackwell GPU, and loads
+models on demand. This document defines the
 product and architecture. See [decisions/](decisions/README.md) for the decisions and
 their reasons, [roadmap.md](roadmap.md) for the plan,
 [field-notes.md](field-notes.md) for the machine knowledge, and [brand.md](brand.md) for

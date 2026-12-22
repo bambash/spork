@@ -105,7 +105,7 @@ it adds `context_length`, `context_window`, `max_output_tokens`, `max_completion
 
 A request for a model that is not loaded, of an engine in `gateway.on_demand_engines`, loads the
 model and waits. When another model is loaded, Spork swaps the models: it waits up to 30 seconds for
-the requests in flight, unloads the loaded model, and loads the one that the request names. If a
+the requests in flight, unloads the loaded model, and loads the requested one. If a
 reply still runs then, the request gets the error `model_busy`, and the loaded model stays.
 
 A swap never unloads a pinned model.
