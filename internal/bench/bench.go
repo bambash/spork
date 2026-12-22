@@ -397,7 +397,34 @@ func (s *Service) snapshot(ctx context.Context) apitypes.BenchMachine {
 	if p.GPU != nil {
 		m.GPU, m.DriverVersion, m.GPUMemoryShareBytes = p.GPU.Name, p.GPU.DriverVersion, p.GPU.MemoryShareBytes
 	}
+	m.OS, m.Arch, m.MemoryKind = p.OS, p.Architecture, p.MemoryKind
+	m.WSL2 = wsl2Of(p)
+	if p.Memory != nil {
+		// The RAM that the system sees. On an RTX Spark it does not include
+		// the share of the GPU. Under WSL2 it is the RAM of the virtual machine.
+		m.RAMBytes = p.Memory.VisibleBytes
+	}
 	return m
+}
+
+// wsl2Of says whether the system of a profile is Linux under WSL2. It is nil
+// when the profile does not say: no system, or a Linux system whose kernel
+// release was not read. A false from a kernel that was not read would be a
+// claim that Spork did not make. Off Linux the answer is false.
+func wsl2Of(p apitypes.MachineProfile) *bool {
+	var v bool
+	switch p.OS {
+	case "":
+		return nil
+	case apitypes.MachineOSLinux:
+		if p.Linux == nil || p.Linux.Kernel == "" {
+			return nil
+		}
+		v = p.Linux.WSL2
+	default:
+		v = false
+	}
+	return &v
 }
 
 // newID returns a new run ID: "b-", the start time in UTC, and 4 random
@@ -412,7 +439,9 @@ func (s *Service) newID() (string, error) {
 
 // cloneRun returns a copy that shares no slice, map or changing pointer
 // with run, so a caller can read it while the run goes on. The samples are
-// never changed after they are added, so their pointers are shared.
+// never changed after they are added, so their pointers are shared. The
+// pointer of Machine.WSL2 is shared too: nothing changes it after the
+// snapshot.
 func cloneRun(run apitypes.BenchRun) apitypes.BenchRun {
 	out := run
 	out.Target.LaunchSettings = maps.Clone(run.Target.LaunchSettings)

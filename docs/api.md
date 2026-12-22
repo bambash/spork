@@ -345,6 +345,25 @@ The reply speed is `decode_tokens` divided by `decode_seconds`, over any set of 
 | `memory_kind` | `unified`: the CPU and the GPU share one memory. `discrete`: the GPU has its own memory. `unknown`: Spork cannot tell. |
 | `linux` | On Linux only: `distribution`, `version`, `kernel`, and `wsl2`. A text is empty when Spork cannot read it. `kernel` holds the version numbers only. |
 
+### Fields of the machine of a benchmark
+
+The `machine` of a benchmark holds these fields. The first five are always present. A text is empty, and a size is `0`, when Spork could not read it.
+
+A field that is missing was not recorded. A benchmark that an older version saved has none of the last five fields.
+
+| Field | Meaning |
+|---|---|
+| `maker` | The company that made the machine. |
+| `product` | The product name of the machine, as its firmware gives it. |
+| `gpu` | The name of the GPU that Spork uses. |
+| `driver_version` | The version of the NVIDIA driver. |
+| `gpu_memory_share_bytes` | The memory of the GPU, in bytes. |
+| `os` | The system: `windows` or `linux`, or another name of the system. |
+| `arch` | The processor architecture of the system, such as `arm64` or `amd64`. |
+| `wsl2` | `true` on Linux under WSL2, and `false` on another system. It is missing when Spork did not read the Linux kernel. |
+| `ram_bytes` | The RAM that the system sees, in bytes. On an RTX Spark, it does not include the GPU share. Under WSL2, it is the RAM of WSL2. |
+| `memory_kind` | `unified`: the CPU and the GPU share one memory. `discrete`: the GPU has its own memory. `unknown`: Spork cannot tell. |
+
 ### Errors of the device report route
 
 `POST /api/v1/bench/report` takes `{"runs": [...]}`, a list of saved benchmark IDs. These are the errors of this route:
