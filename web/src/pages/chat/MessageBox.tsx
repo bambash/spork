@@ -13,6 +13,7 @@ import {
 import { useT } from "../../strings";
 import { Button, IconButton } from "../../ui/Button";
 import { IconChevronDown, IconFailure, IconModel, IconSend, IconSettings, IconStop } from "../../ui/icons";
+import { Switch } from "../../ui/Switch";
 import { TextArea } from "../../ui/TextArea";
 import type { ConversationSettings } from "../../api/types.gen";
 import { BoxPanel } from "./BoxPanel";
@@ -40,6 +41,8 @@ export interface MessageBoxProps {
   readonly settings: ConversationSettings;
   /** Gets the settings when the panel closes with values that read. */
   readonly onSettings: (settings: ConversationSettings) => void;
+  /** True when the chosen model can answer without thinking. The switch shows only then. */
+  readonly thinkingSwitch: boolean;
   /** True while the box holds the last message for a change. */
   readonly editing: boolean;
   /** Ends the edit and leaves the message as it was. */
@@ -76,11 +79,13 @@ export function MessageBox({
   onChooseModel,
   settings,
   onSettings,
+  thinkingSwitch,
   editing,
   onCancelEdit,
 }: MessageBoxProps) {
   const t = useT();
   const hintId = useId();
+  const thinkingHintId = useId();
   const panelId = useId();
   const settingsId = useId();
   const modelButton = useRef<HTMLButtonElement>(null);
@@ -258,6 +263,27 @@ export function MessageBox({
               >
                 <span className={styles.settingsName}>{t("chat.settings")}</span>
               </Button>
+              {/* The switch is disabled while a reply runs. Enter on it must not submit the form. */}
+              {thinkingSwitch ? (
+                <>
+                  <Switch
+                    className={styles.thinking}
+                    label={t("chat.thinking.switch")}
+                    aria-describedby={thinkingHintId}
+                    checked={!settings.thinking_off}
+                    disabled={streaming}
+                    onChange={(event) => onSettings({ ...settings, thinking_off: !event.target.checked })}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                      }
+                    }}
+                  />
+                  <span id={thinkingHintId} className="visually-hidden">
+                    {t("chat.thinking.switch.hint")}
+                  </span>
+                </>
+              ) : null}
               {current === undefined ? null : (
                 <Button
                   ref={modelButton}
@@ -265,7 +291,7 @@ export function MessageBox({
                   variant="quiet"
                   className={styles.model}
                   disabled={streaming}
-                  icon={<IconModel size={16} />}
+                  icon={<IconModel size={16} className={styles.modelIcon} />}
                   title={current.name}
                   aria-label={t("chat.model.button", { name: current.name })}
                   aria-haspopup="menu"

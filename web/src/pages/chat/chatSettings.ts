@@ -99,5 +99,10 @@ export function readDraft(
 
 /** Reports whether two settings hold the same values. */
 export function sameSettings(a: ConversationSettings, b: ConversationSettings): boolean {
-  return a.instructions === b.instructions && a.temperature === b.temperature && a.max_tokens === b.max_tokens;
+  return (
+    a.instructions === b.instructions &&
+    a.temperature === b.temperature &&
+    a.max_tokens === b.max_tokens &&
+    a.thinking_off === b.thinking_off
+  );
 }

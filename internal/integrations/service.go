@@ -292,7 +292,7 @@ func (s *Service) settings(ctx context.Context, key string, needModel bool) (Set
 		out.Model, out.ContextLength = servedName(in), in.ContextLength
 	} else if needModel {
 		return Settings{}, &Error{Code: apitypes.CodeIntegrationNoModel,
-			Message: "No model is loaded, so Spork has no model name to write. Load a model on the Serve page, then preview again."}
+			Message: "No model is loaded, so Spork has no model name to write. Load a model on the Models page, then preview again."}
 	}
 	if needModel && out.Origin == "" {
 		return Settings{}, &Error{Code: apitypes.CodeIntegrationCannotApply,
@@ -777,7 +777,7 @@ func (s *Service) Test(ctx context.Context, id string) (apitypes.IntegrationTest
 	}
 	if _, ok := s.loaded(target.Model); !ok {
 		return apitypes.IntegrationTestResult{Model: target.Model,
-			Message: fmt.Sprintf("The model %s is not loaded. Load it on the Serve page, then test again.", target.Model)}, nil
+			Message: fmt.Sprintf("The model %s is not loaded. Load it on the Models page, then test again.", target.Model)}, nil
 	}
 	key := target.Key
 	if key == "" {

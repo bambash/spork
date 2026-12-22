@@ -6,6 +6,7 @@ import { testApi, type TestApi } from "../../test/api";
 import { FakeChats } from "../../test/fakeChats";
 import { chatEnd, chatEvent, ChatStream, FakeDaemon, progressChunk, textChunk } from "../../test/fakeDaemon";
 import { settleUntil } from "../../test/sessionEnv";
+import { NO_SETTINGS } from "./chatSettings";
 import { ChatSession, troubleOf, type ChatSessionState } from "./chatSession";
 
 let current: TestApi | null = null;
@@ -21,7 +22,7 @@ const microtaskFrame = (callback: () => void) => {
   return () => undefined;
 };
 
-const target = { served_name: "demo-chat", model_name: "Demo Chat 1B", reports_prompt_progress: false };
+const target = { served_name: "demo-chat", model_name: "Demo Chat 1B", reports_prompt_progress: false, thinking_switch: false };
 
 /** A started API that is signed in to the daemon, with the store of the conversations in front of it. */
 async function signedIn(daemon: FakeDaemon, chats: FakeChats): Promise<TestApi> {
@@ -654,6 +655,28 @@ describe("ChatSession settings", () => {
     expect(chats.writes()).toHaveLength(1);
   });
 
+  test("a change of the switch is saved at once, and counts from the next message", async () => {
+    const daemon = new FakeDaemon();
+    const chats = new FakeChats(daemon);
+    const made = await signedIn(daemon, chats);
+    const stored = chats.add({ title: "Stored", revision: 1 });
+    const session = sessionOf(made, stored.id);
+    await session.load();
+
+    session.setSettings({ ...NO_SETTINGS, thinking_off: true });
+    await session.close();
+    expect(chats.conversations.get(stored.id)?.settings).toMatchObject({ thinking_off: true });
+
+    reply(daemon, "Hi");
+    await session.send("Hello", { ...target, thinking_switch: true });
+    expect(daemon.chats.at(-1)).toMatchObject({ reasoning_effort: "none" });
+
+    // A model without the switch gets no field, and the stored choice stays.
+    await session.send("Again", target);
+    expect(daemon.chats.at(-1)).not.toHaveProperty("reasoning_effort");
+    expect(session.getState().settings).toMatchObject({ thinking_off: true });
+  });
+
   test("a rename keeps the settings", async () => {
     const daemon = new FakeDaemon();
     const chats = new FakeChats(daemon);
@@ -889,7 +912,7 @@ describe("ChatSession model", () => {
     const session = sessionOf(made, stored.id);
     await session.load();
 
-    const other = { served_name: "other-model", model_name: "Other Model", reports_prompt_progress: false };
+    const other = { served_name: "other-model", model_name: "Other Model", reports_prompt_progress: false, thinking_switch: false };
     const pending = session.send("Second", other);
     session.stop();
     await pending;
@@ -917,7 +940,7 @@ describe("ChatSession model", () => {
 });
 
 describe("ChatSession reading", () => {
-  const reading = { served_name: "demo-chat", model_name: "Demo Chat 1B", reports_prompt_progress: true };
+  const reading = { served_name: "demo-chat", model_name: "Demo Chat 1B", reports_prompt_progress: true, thinking_switch: false };
 
   test("shows the reports of the prompt until the first word, and no write holds them", async () => {
     const daemon = new FakeDaemon();

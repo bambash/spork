@@ -12,7 +12,7 @@ with the one-step setup, or with `spork launch`.
 
 ## Set up an agent in one step
 
-1. Start Spork and load a model on the **Serve** page. The setup writes the name of the newest loaded
+1. Start Spork and load a model on the **Models** page. The setup writes the name of the newest loaded
    model.
 2. Open the **Integrations** page. Each agent shows its state: **Found, not set up**, **Set up**,
    **Changed after setup**, **Not found**, or **Set up by hand**.

@@ -23,9 +23,8 @@ type InstanceState string
 // engine that ends by itself lead to failed. An instance in the state
 // stopped or failed has ended, and its state does not change any more.
 const (
-	// InstanceQueued: the instance waits for its turn to load. This daemon
-	// starts a load at once or refuses it, so it gives no instance this
-	// state.
+	// InstanceQueued: the instance waits until the replies of the model that
+	// it replaces end. It has no process, port, or log yet.
 	InstanceQueued InstanceState = "queued"
 	// InstanceStarting: the engine process runs, and its load has not begun.
 	InstanceStarting InstanceState = "starting"
@@ -73,7 +72,8 @@ type Instance struct {
 	Port int `json:"port"`
 	// PID is the process ID of the engine process.
 	PID int `json:"pid"`
-	// StartedAt is when the engine process started.
+	// StartedAt is when the engine process started. For a queued instance it
+	// is when the load was asked for.
 	StartedAt time.Time `json:"started_at"`
 	// ReadyAt is when the engine became ready. It is null for an instance
 	// that never was ready.
@@ -144,7 +144,40 @@ type Instance struct {
 	// request that waits for a load does not count. The state file keeps no
 	// count.
 	InFlight int `json:"in_flight"`
+	// Replaces names the instance that this load replaces. It is left out
+	// for a load that replaces none.
+	Replaces *InstanceReplaces `json:"replaces,omitempty"`
 }
+
+// InstanceReplaces is the loaded model that a load replaces.
+type InstanceReplaces struct {
+	// Instance is the ID of the replaced instance.
+	Instance string `json:"instance"`
+	// Model is the ID of the replaced model.
+	Model string `json:"model"`
+	// ModelName is the name of the replaced model that people read.
+	ModelName string `json:"model_name"`
+	// Unload is how far the unload of the replaced model is.
+	Unload ReplaceUnload `json:"unload"`
+}
+
+// ReplaceUnload is how far the unload of the replaced model is: one of the
+// ReplaceUnload constants.
+type ReplaceUnload string
+
+const (
+	// ReplaceUnloadNotStarted says that this load did not unload the model.
+	ReplaceUnloadNotStarted ReplaceUnload = "not_started"
+	// ReplaceUnloadStarted says that the unload runs, and a cancel does not
+	// undo it.
+	ReplaceUnloadStarted ReplaceUnload = "started"
+	// ReplaceUnloadDone says that Spork unloaded the model for this load.
+	ReplaceUnloadDone ReplaceUnload = "done"
+)
+
+// ReplaceWaitMaxSeconds is how long a queued load waits for the replies of
+// the model that it replaces, in seconds.
+const ReplaceWaitMaxSeconds = 1800
 
 // InstanceFailure says why an instance ended.
 type InstanceFailure struct {
@@ -236,6 +269,9 @@ const (
 	// ended. The process may still run, and no other model starts until a
 	// stop of this instance confirms the end. The state is stopped.
 	FailureStopFailed = "stop_failed"
+	// FailureRepliesRunning: the loaded model still answered at the end of
+	// the wait of a queued load. Nothing was unloaded.
+	FailureRepliesRunning = "replies_running"
 )
 
 // The values of Instance.StopReason.
@@ -374,7 +410,8 @@ type FleetResponse struct {
 }
 
 // StartInstanceRequest is the body of POST /api/v1/fleet/instances. The
-// answer is the Instance in the state starting, with the status 202.
+// answer is the Instance in the state starting, with the status 202. With
+// Replace the answer is the Instance in the state queued.
 type StartInstanceRequest struct {
 	// Model is the ID of the model to serve.
 	Model string `json:"model"`
@@ -394,6 +431,15 @@ type StartInstanceRequest struct {
 	// know its architecture. The check is skipped, so the load may fail
 	// after the running model has stopped. The field can be left out.
 	IgnoreUnsupported bool `json:"ignore_unsupported,omitempty"`
+	// Replace is the ID of the loaded instance that this load replaces. The
+	// answer is then an Instance in the state queued: Spork waits until the
+	// replies of that instance end, unloads it, and loads this model. Another
+	// loaded instance than the named one gives the code CodeBusy. The field
+	// can be left out. With no loaded model it changes nothing.
+	Replace string `json:"replace,omitempty"`
+	// ReplacePinned lets Replace unload a pinned model. Without it such a
+	// request gets the code CodeModelPinned.
+	ReplacePinned bool `json:"replace_pinned,omitempty"`
 }
 
 // The limits of the launch settings of StartInstanceRequest. A request
@@ -799,7 +845,13 @@ const (
 	// the list "problems".
 	CodeOptionPathRefused = "option_path_refused"
 	// CodeModelPinned: the loaded model is pinned, so Spork does not stop it
-	// to load another model on demand. The detail names the instance as
-	// "instance" and its model as "model". The status is 409.
+	// to load another model on demand, and a start with replace and without
+	// replace_pinned does not stop it either. The detail names the instance
+	// as "instance" and its model as "model". The status is 409.
 	CodeModelPinned = "model_pinned"
+	// CodeModelWontFit: the fit verdict of the model with these launch
+	// settings is will_not_fit, so Spork does not unload the loaded model for
+	// it. The detail holds "model", and "limit" when the verdict names one.
+	// The status is 409.
+	CodeModelWontFit = "model_wont_fit"
 )

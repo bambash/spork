@@ -55,7 +55,7 @@ const (
 
 // The names of the parameters of the notifications.
 const (
-	// NotifyParamModelName is the name of a model as the Serve page shows
+	// NotifyParamModelName is the name of a model as the Models page shows
 	// it.
 	NotifyParamModelName = "model_name"
 	// NotifyParamClass is why an engine ended: InstanceFailure.Class.

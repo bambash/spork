@@ -91,5 +91,7 @@ describe("sameSettings", () => {
     expect(sameSettings(NO_SETTINGS, { instructions: "", temperature: null, max_tokens: null, thinking_off: false })).toBe(true);
     expect(sameSettings({ ...NO_SETTINGS, temperature: 0 }, NO_SETTINGS)).toBe(false);
     expect(sameSettings({ ...NO_SETTINGS, max_tokens: 3 }, { ...NO_SETTINGS, max_tokens: 3 })).toBe(true);
+    expect(sameSettings({ ...NO_SETTINGS, thinking_off: true }, NO_SETTINGS)).toBe(false);
+    expect(sameSettings({ ...NO_SETTINGS, thinking_off: true }, { ...NO_SETTINGS, thinking_off: true })).toBe(true);
   });
 });

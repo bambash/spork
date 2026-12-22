@@ -393,6 +393,7 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
         onChooseModel={(servedName) => setOpen({ ...open, chosen: servedName })}
         settings={state.settings}
         onSettings={(next) => session.setSettings(next)}
+        thinkingSwitch={ready?.thinking_switch ?? false}
         note={note}
         takeFocus={open.key === focusKey}
         focusIfFree={open.stored}
