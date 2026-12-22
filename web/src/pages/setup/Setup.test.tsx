@@ -771,6 +771,18 @@ describe("the setup page: the engine install", () => {
     expect(within(step).getByRole("link", { name: "Open Engines" })).toHaveAttribute("href", "/models/engines");
     expect(within(step).queryByRole("button", { name: /^Install Basalt/ })).not.toBeInTheDocument();
   });
+
+  test("the other engines of the install step link to the Engines tab and its folders", async () => {
+    const user = userEvent.setup();
+    await renderSetup(installDaemon());
+    const step = stepOf("1. Install an engine");
+    await user.click(await within(step).findByRole("button", { name: "Other engines and copies" }));
+    expect(within(step).getByRole("link", { name: "Basalt is already on this laptop? Add its folder." })).toHaveAttribute(
+      "href",
+      "/models/engines#folders",
+    );
+    expect(within(step).getByRole("link", { name: "Install llama.cpp or vLLM." })).toHaveAttribute("href", "/models/engines");
+  });
 });
 
 describe("the setup page: the other models", () => {
