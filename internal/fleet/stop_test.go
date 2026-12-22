@@ -3,10 +3,12 @@ package fleet
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -735,5 +737,54 @@ func TestStopAllStopsEveryInstanceThatHasNotEnded(t *testing.T) {
 	}
 	if err := h.m.StopAll(t.Context()); err != nil {
 		t.Errorf("StopAll with nothing running: %v", err)
+	}
+}
+
+// gateLog holds the goroutine that logs the message until release closes.
+type gateLog struct {
+	slog.Handler
+	message string
+	reached chan<- struct{}
+	release <-chan struct{}
+}
+
+func (g gateLog) Handle(ctx context.Context, r slog.Record) error {
+	if r.Message == g.message {
+		g.reached <- struct{}{}
+		<-g.release
+	}
+	return g.Handler.Handle(ctx, r)
+}
+
+func TestCloseWaitsForTheSaveOfAStop(t *testing.T) {
+	reached, gate := make(chan struct{}, 1), make(chan struct{})
+	h := newHarness(t, func(d *Deps) {
+		d.Logger = slog.New(gateLog{
+			Handler: d.Logger.Handler(),
+			message: "a stop of an instance was asked for",
+			reached: reached,
+			release: gate,
+		})
+	})
+	release := sync.OnceFunc(func() { close(gate) })
+	defer release()
+	ready := h.untilState(h.start(nil).ID, apitypes.InstanceReady)
+	savedReady(h, ready.ID)
+
+	stopped := make(chan error, 1)
+	go func() {
+		_, err := h.m.RequestStop(ready.ID)
+		stopped <- err
+	}()
+	<-reached
+
+	wantCloseWaits(h)
+	release()
+	if err := <-stopped; err != nil {
+		t.Errorf("RequestStop: %v", err)
+	}
+	h.close()
+	if saved := h.savedState().Instances; len(saved) != 1 || saved[0].Instance.State != apitypes.InstanceStopped {
+		t.Errorf("the state file after Close = %+v, want the instance as stopped", saved)
 	}
 }

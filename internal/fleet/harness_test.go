@@ -815,7 +815,10 @@ type harness struct {
 	// instance loads: the watcher, and nothing else in most tests. The
 	// pretend time moves only when that many goroutines sleep.
 	sleepers int
-	m        *Manager
+	// whileUnsaved, when it is set, runs each time stateText finds a change
+	// that the state file does not hold yet.
+	whileUnsaved func()
+	m            *Manager
 }
 
 // newLayout returns a layout in a new temporary home directory with its
@@ -1111,14 +1114,49 @@ func (h *harness) statePath() string {
 	return filepath.Join(h.layout.StateDir(), stateFileName)
 }
 
-// stateText returns the state file as it is on the disk.
+// stateText returns the state file once it holds every change of the state so
+// far. A snapshot shows a change before its save ends. On Windows, an open
+// fails while a rename replaces the file, so the read holds the mutex of the
+// saves.
 func (h *harness) stateText() string {
 	h.t.Helper()
+	h.eventually("the save of the last change", func() bool {
+		if h.allSaved() {
+			return true
+		}
+		if h.whileUnsaved != nil {
+			h.whileUnsaved()
+		}
+		return false
+	})
+	h.m.saveMu.Lock()
+	defer h.m.saveMu.Unlock()
 	data, err := os.ReadFile(h.statePath())
 	if err != nil {
 		h.t.Fatalf("read the state file: %v", err)
 	}
 	return string(data)
+}
+
+// allSaved reports whether a finished save covers every change of the state. A
+// durable event stays in the outbox until then.
+func (h *harness) allSaved() bool {
+	h.m.mu.Lock()
+	defer h.m.mu.Unlock()
+	return !slices.ContainsFunc(h.m.outbox, func(q queued) bool {
+		return q.durable && q.seq > h.m.savedSeq
+	})
+}
+
+// wantCloseWaits checks that Close does not finish while a save is held. Close
+// then returns the error of its context.
+func wantCloseWaits(h *harness) {
+	h.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if err := h.m.Close(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		h.t.Errorf("Close = %v while a save was under way, want the error of its context", err)
+	}
 }
 
 // savedState returns the content of the state file.
