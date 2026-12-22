@@ -11,6 +11,8 @@ and the limits of a conversation, and how to edit your last message.
 
 The list holds the loaded models. The button is off while a reply runs.
 
+- While a model loads, you can send a message. Spork sends it to the model when the model is ready.
+
 ## Set the instructions and the limits
 
 1. Select **Settings** in the message box.

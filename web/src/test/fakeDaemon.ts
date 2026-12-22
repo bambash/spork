@@ -676,6 +676,8 @@ export class FakeDaemon {
   refuseStream = false;
   /** "off" answers every fleet route with 503 not_available, as a daemon without the fleet. */
   fleet: "on" | "off" = "on";
+  /** The reads of the fleet that the fake daemon refused while the fleet is off. */
+  refusedFleetReads = 0;
   /** "off" answers the chat route with 503 not_available. */
   chatService: "on" | "off" = "on";
   models: Model[] = [fakeModel];
@@ -1092,6 +1094,16 @@ export class FakeDaemon {
     this.instances[index] = updated;
     this.publish(TopicFleetInstance, updated);
     return updated;
+  }
+
+  /** Removes an instance from the list, as a daemon that lost it does, and publishes a fleet event. */
+  forgetInstance(id: string): void {
+    const index = this.instances.findIndex((instance) => instance.id === id);
+    const [gone] = this.instances.splice(index, 1);
+    if (!gone) {
+      throw new Error(`The fake daemon has no instance ${id}.`);
+    }
+    this.publish(TopicFleetInstance, gone);
   }
 
   /** Adds a vitals sample and publishes its event, as the sampler does. */
@@ -1662,6 +1674,7 @@ export class FakeDaemon {
   // A route of the fleet answers 503 when this daemon has no fleet.
   #fleet(answer: () => Response): Response {
     if (this.fleet === "off") {
+      this.refusedFleetReads += 1;
       return error(503, "not_available", "This Spork runs without the service that this route needs: fleet.", {
         feature: "fleet",
       });
