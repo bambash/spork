@@ -169,16 +169,15 @@ func checkReusedProcessIDIsLeftAlone(t *testing.T, boot string) {
 // A process whose program the fleet cannot prove is left alone, and the
 // fleet asks nothing of its port.
 func TestARestartLeavesAloneAProcessItCannotProve(t *testing.T) {
-	unreadable := func(p *fakeProcs) {
-		p.set(func(p *fakeProcs) { p.listErr = errors.New("the pretend system cannot list its processes") })
-	}
+	// The unreadable process table is not here: a take-over with it asks the
+	// key question (TestATakeOverWithoutAProofNeedsAnAnswerForTheKey).
 	cases := map[string]struct {
 		boot   string
+		now    string
 		change func(p *fakeProcs)
 	}{
-		"another program":                                    {"", func(p *fakeProcs) { p.rename(firstEngine, "another-program.exe") }},
-		"an unreadable process table":                        {"", unreadable},
-		"an unreadable process table, with the same boot ID": {"boot-a", unreadable},
+		"another program":                    {boot: "", change: func(p *fakeProcs) { p.rename(firstEngine, "another-program.exe") }},
+		"another program, and a boot ID now": {boot: "", now: "boot-a", change: func(p *fakeProcs) { p.rename(firstEngine, "another-program.exe") }},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -187,7 +186,11 @@ func TestARestartLeavesAloneAProcessItCannotProve(t *testing.T) {
 			tc.change(first.procs)
 			asked := first.procs.questions()
 
-			second := first.restart(onBoot(tc.boot))
+			now := tc.now
+			if now == "" {
+				now = tc.boot
+			}
+			second := first.restart(onBoot(now))
 			failure := wantFailure(t, second.get(ready.ID), apitypes.FailureLeftRunning, engine.ExitUnknown)
 			for _, want := range []string{"left the process", "40001", "GPU memory"} {
 				if !strings.Contains(failure.Message, want) {

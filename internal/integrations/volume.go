@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 
 	"github.com/bambash/spork/internal/api/apitypes"
 )
@@ -39,12 +40,16 @@ const onlyYouNote = "Only your account can open the file while it holds the key.
 // rights of the volume before the write.
 const checkFirstNote = "Before Spork creates the key, it checks that it can make a file in the settings folder that only your account can open. If it cannot, Apply stops and does not change the settings file."
 
-// keyRemedy says what to do instead of a key in the settings file.
+// keyRemedy names the way that needs no key in a file. New refuses a tool with
+// a key in its file and no such launch, so the advice always works (D1389-2).
 func keyRemedy(t Tool) string {
-	if t.LaunchEnv != nil && !t.LaunchNeedsFile {
-		return fmt.Sprintf(" To use %s with Spork, run spork launch %s: it writes no key to a file.", t.Title, t.ID)
-	}
-	return " Move the settings folder to a drive that keeps access rights, then preview the change again."
+	return fmt.Sprintf(" To use %s with Spork, run spork launch %s: it writes no key to a file.", t.Title, t.ID)
+}
+
+// launchesWithoutFile reports whether "spork launch" starts the tool without
+// its settings file.
+func launchesWithoutFile(t Tool) bool {
+	return t.LaunchEnv != nil && !t.LaunchNeedsFile
 }
 
 // noRights refuses a key on a volume that keeps no access rights.
@@ -106,7 +111,7 @@ func (s *Service) proveOwnerOnly(t Tool, path, backup string) error {
 		}
 		defer func() {
 			if err := os.Remove(probe); err != nil {
-				s.log.Warn("an integration could not remove its empty proof file", "integration", t.ID, "path", path, "error", err)
+				s.log.Warn("an integration could not remove its empty proof file", "integration", t.ID, "error", causeOf(err))
 			}
 		}()
 	}
@@ -114,17 +119,33 @@ func (s *Service) proveOwnerOnly(t Tool, path, backup string) error {
 	if err == nil && owner {
 		return nil
 	}
-	s.log.Warn("an integration cannot prove that a new file is owner only", "integration", t.ID, "path", path, "error", err)
+	cause := "the system reports rights for other accounts, or another owner"
+	if err != nil {
+		cause = causeOf(err)
+	}
+	s.log.Warn("an integration cannot prove that a new file is owner only", "integration", t.ID, "error", cause)
 	return noProof(t)
 }
 
-// copyFailure turns the failure of a copy into the answer of Apply. A volume
-// that refuses the owner-only mode gives a permission error, and so does a
-// folder that cannot be written.
+// copyFailure turns a failure to make the folder or the copy into the answer
+// of Apply. For a tool with a key it is a failed proof, whatever the cause: a
+// file system can answer with any error (D1389). The answer does not hold the
+// cause, so the log does.
 func (s *Service) copyFailure(t Tool, err error) error {
-	if t.KeyInFile && errors.Is(err, fs.ErrPermission) {
-		s.log.Warn("an integration cannot write a copy", "integration", t.ID, "error", err)
-		return noProof(t)
+	if !t.KeyInFile {
+		return err
 	}
-	return err
+	s.log.Warn("an integration cannot make the file that proves the access rights", "integration", t.ID, "error", causeOf(err))
+	return noProof(t)
+}
+
+// causeOf returns the system error inside err as text. The text around it can
+// hold the path of a file, so an error without a system error gives a fixed
+// text.
+func causeOf(err error) string {
+	var errno syscall.Errno
+	if errors.As(err, &errno) {
+		return errno.Error()
+	}
+	return "not a system error"
 }

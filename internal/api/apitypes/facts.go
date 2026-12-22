@@ -47,6 +47,10 @@ type ModelFacts struct {
 	ReasoningLevels []string `json:"reasoning_levels"`
 	// Owner holds the facts that the owner set. A null field is not set.
 	Owner ModelFactsRequest `json:"owner"`
+	// RequestName is the name that a request sends for the model: the short
+	// name when the owner set one, else the served name, else the model ID.
+	// A request that sends it names this model alone.
+	RequestName string `json:"request_name,omitempty"`
 }
 
 // ModelFactsRequest is the body of PUT /api/v1/models/{id}/facts: the facts
@@ -56,6 +60,11 @@ type ModelFacts struct {
 // The saved launch settings of the model do not change. The answer is the
 // ModelFacts after the save.
 type ModelFactsRequest struct {
+	// Alias is the short name that a request can send for the model. It is
+	// 1 to 64 lower case letters, digits, dots or dashes, and it starts and
+	// ends with a letter or a digit. An empty text sets no short name. No
+	// other model can have the name, and a draft takes none.
+	Alias string `json:"alias,omitempty"`
 	// MaxOutputTokens is the longest reply in tokens: a whole number from 1
 	// to the context that the model list states, or to MaxOutputMost when
 	// that context is not known.
@@ -134,6 +143,7 @@ const (
 
 // The fields that an error with the code CodeFactInvalid names.
 const (
+	FactFieldAlias           = "alias"
 	FactFieldMaxOutputTokens = "max_output_tokens"
 	FactFieldReasoningLevels = "reasoning_levels"
 )

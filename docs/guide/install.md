@@ -4,9 +4,12 @@ This page tells you what Spork needs, how to get it, where it keeps its files, a
 
 ## What you need
 
+This table is for RTX Spark. For Linux x86-64 with an RTX Blackwell GPU, see
+[Linux and WSL2](#linux-and-wsl2).
+
 | Need | What |
 |---|---|
-| Device | A laptop with the NVIDIA RTX Spark chip. Spork also starts on other machines. Doctor then says that the machine is not an RTX Spark, and skips the checks that are for an RTX Spark only. |
+| Device | A laptop with the NVIDIA RTX Spark chip. |
 | System | Windows 11 on Arm. |
 | Driver | NVIDIA driver branch R616 or newer. Older drivers cannot run CUDA on Windows on Arm. |
 | Memory | The firmware gives the GPU a fixed share of the memory, and Windows sees only the rest. The page file needs an initial size of at least the GPU share, or loads fail while the GPU still has free memory. Doctor checks both. |
@@ -15,7 +18,8 @@ This page tells you what Spork needs, how to get it, where it keeps its files, a
 | Account | None. |
 
 [Field notes](../field-notes.md) FN-06, FN-07, and FN-32 explain the memory and driver rules.
-Spork is tested on one RTX Spark laptop. [Devices](../devices.md) lists it.
+[Devices](../devices.md) lists the devices that Spork was tried on. Spork also starts on machines
+that are neither of these two targets, but makes no promise there.
 
 ## Get Spork
 
@@ -65,7 +69,7 @@ The examples in this guide write `spork`. Run the program by its path, for examp
    The script builds the workbench, then the program. It writes the program to `bin\spork.exe`.
 
 The script also writes the commit and the build date into the program. It builds two packages at
-a time, so a laptop that has a model loaded keeps its memory.
+a time, so a machine that has a model loaded keeps its memory.
 
 On a system without PowerShell, run the same build as plain commands:
 
@@ -81,7 +85,7 @@ go build -o bin/ ./cmd/...
 ## Linux and WSL2
 
 A source build can install and run Basalt on Linux x86-64, also under WSL2. No release of Spork
-is built for Linux. The rest of Spork still targets RTX Spark.
+is built for Linux. On Linux, Spork runs only Basalt and proposes no launch settings.
 
 What is measured ([FN-49](../field-notes.md)):
 

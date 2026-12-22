@@ -56,7 +56,11 @@ type call struct {
 	start    time.Time
 	instance string
 	code     string
-	listed   bool
+	// failed is the status of an error that took the place of the reply after a
+	// load on demand, or 0. A stream has sent the status 200 by then, so the log
+	// and the observer read the status here.
+	failed int
+	listed bool
 	// keyID and keyName name the API key of a request that passed the key
 	// check of the public listener. Both are empty for a request without a
 	// key. They never hold the value of the key.
@@ -112,6 +116,9 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, public bool) {
 				// engine fails in the middle of a reply.
 				status = http.StatusBadGateway
 			}
+		}
+		if c.failed != 0 {
+			status = c.failed
 		}
 		// forward panics when a reply breaks off after its head. The client saw
 		// the status of the head; the log and the observer get the failure. A
@@ -320,6 +327,27 @@ func (g *Gateway) forwardReady(w http.ResponseWriter, r *http.Request, c *call, 
 	return true
 }
 
+// tryReady forwards the request to the ready target t. It returns true when
+// the request is answered: forwarded, or refused because the gateway stops or
+// a replacement holds t. It returns false, and answers nothing, when a swap
+// is about to stop t.
+func (g *Gateway) tryReady(w http.ResponseWriter, r *http.Request, c *call, route string, body *heldBody, t Target) bool {
+	if g.forwardReady(w, r, c, route, body, t) {
+		return true
+	}
+	if g.demand.isStopping() {
+		refuse(w, r, c, gatewayStopping)
+		return true
+	}
+	// A replacement holds this instance: it takes no request while its
+	// replies end. The request is refused here, not sent to a load.
+	if g.demand.isHeld(t.InstanceID) {
+		refuse(w, r, c, swapping)
+		return true
+	}
+	return false
+}
+
 // serveProxy reads the body, picks the target and forwards the request.
 // With load on demand, a request that names a servable model that is not
 // loaded loads it first, when the engine of the model loads on demand. A
@@ -348,17 +376,13 @@ func (g *Gateway) serveProxy(w http.ResponseWriter, r *http.Request, c *call, ro
 			g.forward(w, r, c, route, body, t)
 			return
 		}
-		if g.forwardReady(w, r, c, route, body, t) {
-			return
+		if named {
+			if conflict := g.demand.aliasConflict(r.Context(), name, t, c.scope); conflict != nil {
+				refuse(w, r, c, *conflict)
+				return
+			}
 		}
-		if g.demand.isStopping() {
-			refuse(w, r, c, gatewayStopping)
-			return
-		}
-		// A replacement holds this instance: it takes no request while its
-		// replies end. The request is refused here, not sent to a load.
-		if g.demand.isHeld(t.InstanceID) {
-			refuse(w, r, c, swapping)
+		if g.tryReady(w, r, c, route, body, t) {
 			return
 		}
 		// A swap is about to stop this instance.
@@ -368,8 +392,14 @@ func (g *Gateway) serveProxy(w http.ResponseWriter, r *http.Request, c *call, ro
 		refuse(w, r, c, *p)
 		return
 	}
-	m, ok := g.demand.find(r.Context(), name)
-	if !ok {
+	m, found, lp := g.demand.lookup(r.Context(), name, c.scope)
+	// While a swap drains the loaded twin, the name answers as it does on
+	// main: 503 model_busy, which a retry gets past.
+	if lp != nil && !retiring {
+		refuse(w, r, c, *lp)
+		return
+	}
+	if !found {
 		refuse(w, r, c, *p)
 		return
 	}
@@ -380,6 +410,21 @@ func (g *Gateway) serveProxy(w http.ResponseWriter, r *http.Request, c *call, ro
 	if m.Draft {
 		refuse(w, r, c, draftRefusal)
 		return
+	}
+	// The engine knows only the served name, so a request that used a short
+	// name carries the served name. From here the model is named by its ID,
+	// which each target holds.
+	sendAs(body, facts, m)
+	name = m.ID
+	// A loaded model answers a short name too. This holds with load on demand
+	// off, and for an engine that does not load on demand.
+	if !retiring {
+		if t, p := g.pick(name, true); p == nil {
+			if g.tryReady(w, r, c, route, body, t) {
+				return
+			}
+			retiring = true
+		}
 	}
 	if !g.demand.enabled {
 		refuse(w, r, c, *p)

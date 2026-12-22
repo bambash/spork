@@ -29,6 +29,7 @@ func (f *waitFleet) Models(context.Context) ([]Model, error)              { retu
 func (f *waitFleet) Swap(context.Context, string, string) (string, error) { return "", nil }
 func (f *waitFleet) CheckLoad(context.Context, string) error              { return nil }
 func (f *waitFleet) PrepareLoad(context.Context, string) error            { return nil }
+func (f *waitFleet) AliasOwners(string) ([]string, error)                 { return nil, nil }
 
 func (f *waitFleet) Ready(id string) (bool, error) {
 	f.mu.Lock()
@@ -116,6 +117,10 @@ func TestAwaitReadyGivesTheFailureWhenNothingLoadsAgain(t *testing.T) {
 	var failed *LoadFailure
 	if !errors.As(err, &failed) || failed != errFirstFailed {
 		t.Fatalf("awaitReady = %v, want the failure of the load", err)
+	}
+	var ended *endedInstance
+	if !errors.As(err, &ended) || ended.id != "inst-1" {
+		t.Fatalf("awaitReady = %v, want an error that names the instance inst-1", err)
 	}
 }
 

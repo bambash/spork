@@ -10,12 +10,16 @@ import (
 
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/modelname"
 )
 
 // OwnerFacts are the facts of a model that the owner set for the model list
 // of the gateway. A nil field, or an empty list, is not set. They never
 // change how an engine starts.
 type OwnerFacts struct {
+	// Alias is the short name of the model that a request can send. It is
+	// empty when the owner set none.
+	Alias string `json:"alias,omitempty"`
 	// MaxOutputTokens is the longest reply in tokens.
 	MaxOutputTokens *int `json:"max_output_tokens,omitempty"`
 	// Vision says whether the model takes images.
@@ -29,12 +33,12 @@ type OwnerFacts struct {
 
 // isEmpty reports whether no fact is set.
 func (o OwnerFacts) isEmpty() bool {
-	return o.MaxOutputTokens == nil && o.Vision == nil && o.Reasoning == nil && len(o.ReasoningLevels) == 0
+	return o.Alias == "" && o.MaxOutputTokens == nil && o.Vision == nil && o.Reasoning == nil && len(o.ReasoningLevels) == 0
 }
 
 // clone returns a copy that shares no memory with o.
 func (o OwnerFacts) clone() OwnerFacts {
-	out := OwnerFacts{ReasoningLevels: slices.Clone(o.ReasoningLevels)}
+	out := OwnerFacts{Alias: o.Alias, ReasoningLevels: slices.Clone(o.ReasoningLevels)}
 	if o.MaxOutputTokens != nil {
 		n := *o.MaxOutputTokens
 		out.MaxOutputTokens = &n
@@ -86,6 +90,10 @@ type ModelFacts struct {
 	ReasoningLevels []string
 	// Owner holds what the owner set.
 	Owner OwnerFacts
+	// RequestName is the name that a request sends for the model: the short
+	// name, else the served name, else the model ID (see modelname.Public).
+	// Facts, SaveFacts and ClearFacts fill it. Advertised leaves it empty.
+	RequestName string
 }
 
 // Advertised is one model of the model source with the facts that the
@@ -149,7 +157,7 @@ func (m *Manager) Facts(ctx context.Context, modelID string) (ModelFacts, error)
 	if err := m.facts.known(); err != nil {
 		return ModelFacts{}, err
 	}
-	return m.factsOf(entry, m.instanceContexts()), nil
+	return m.withRequestName(ctx, entry.Ref.ID, m.factsOf(entry, m.instanceContexts()))
 }
 
 // SaveFacts checks the facts and saves them as the facts that the owner set
@@ -175,10 +183,15 @@ func (m *Manager) SaveFacts(ctx context.Context, modelID string, facts OwnerFact
 	if err != nil {
 		return ModelFacts{}, err
 	}
+	if checked.Alias != "" {
+		if err := m.checkAlias(ctx, entry, checked.Alias); err != nil {
+			return ModelFacts{}, err
+		}
+	}
 	if err := m.facts.set(entry.Ref.ID, checked); err != nil {
 		return ModelFacts{}, err
 	}
-	return m.factsOf(entry, contexts), nil
+	return m.withRequestName(ctx, entry.Ref.ID, m.factsOf(entry, contexts))
 }
 
 // ClearFacts removes the facts that the owner set for the model and returns
@@ -193,7 +206,7 @@ func (m *Manager) ClearFacts(ctx context.Context, modelID string) (ModelFacts, e
 	if err := m.facts.set(entry.Ref.ID, OwnerFacts{}); err != nil {
 		return ModelFacts{}, err
 	}
-	return m.factsOf(entry, m.instanceContexts()), nil
+	return m.withRequestName(ctx, entry.Ref.ID, m.factsOf(entry, m.instanceContexts()))
 }
 
 // resolveModel returns the model with the ID, or an error with the code
@@ -246,6 +259,24 @@ func (m *Manager) factsOf(entry ModelEntry, contexts map[string]int) ModelFacts 
 		out.ReasoningLevels = slices.Clone(owner.ReasoningLevels)
 	}
 	return out
+}
+
+// withRequestName fills in the name that a request sends for the model. The
+// name depends on the other models, so it reads the model source.
+func (m *Manager) withRequestName(ctx context.Context, modelID string, facts ModelFacts) (ModelFacts, error) {
+	entries, err := m.models.List(ctx)
+	if err != nil {
+		return ModelFacts{}, fmt.Errorf("list the models: %w", err)
+	}
+	names := modelname.Public(m.nameEntries(entries))
+	facts.RequestName = modelID
+	for i, e := range entries {
+		if e.Ref.ID == modelID {
+			facts.RequestName = names[i]
+			break
+		}
+	}
+	return facts, nil
 }
 
 // contextOf returns the context length that a request for the model gets,
@@ -362,6 +393,10 @@ func defaultMaxOutput(contextLength int) int {
 // is the context that the list states, or 0 when it is not known.
 func checkOwnerFacts(in OwnerFacts, contextLength int) (OwnerFacts, error) {
 	out := in.clone()
+	if out.Alias != "" && modelname.CheckAlias(out.Alias) != nil {
+		return OwnerFacts{}, errFactInvalid(apitypes.FactFieldAlias,
+			"The short name must have 1 to 64 lower case letters, digits, dots or dashes, and must start and end with a letter or a digit.")
+	}
 	if n := out.MaxOutputTokens; n != nil {
 		most, bound := contextLength, "the context that the model list states"
 		if most <= 0 {

@@ -64,6 +64,15 @@ func (b *blockingReady) Ready(ctx context.Context, _ engine.Endpoint) (engine.Re
 	}
 }
 
+// ChecksKey passes the key question on to the fake adapter.
+func (b *blockingReady) ChecksKey(ctx context.Context, ep engine.Endpoint) (bool, error) {
+	checker, ok := b.Engine.(engine.KeyChecker)
+	if !ok {
+		return false, errors.New("the adapter has no key question")
+	}
+	return checker.ChecksKey(ctx, ep)
+}
+
 // blockingQuestion puts a blockingReady in the place of the fake adapter.
 func blockingQuestion(t *testing.T, b *blockingReady) func(*Deps) {
 	return func(d *Deps) {

@@ -429,10 +429,10 @@ with `gh` signed in to the owner's account. A contributor or an agent never runs
 
 In **General**:
 
-- **Description**: `The local inference workshoppe for RTX Spark: one program that checks
-  the laptop, manages inference engines and models, and serves them.` (one line)
+- **Description**: `Run Basalt on RTX Spark and RTX Blackwell. Loads the model that a request
+  names. Windows 11 on Arm and Linux x86-64.` (one line)
 - **Website**: `https://rtxspork.com`.
-- **Topics**: `rtx-spark`, `local-llm`, `llm-inference`, `inference-server`,
+- **Topics**: `rtx-spark`, `basalt`, `local-llm`, `llm-inference`, `inference-server`,
   `windows-on-arm`, `llama-cpp`, `vllm`, `openai-api`, `anthropic-api`, `go`, `react`.
 - **Features**: Issues on. Wikis, Projects and Discussions off.
 - **Pull Requests**: allow squash merging only, with the default commit message "Pull request
@@ -452,7 +452,7 @@ makes `bug` in a new repository. Make `device-report` once.
 
 ```
 gh api -X PATCH repos/bambash/spork \
-  -f description='The local inference workshoppe for RTX Spark: one program that checks the laptop, manages inference engines and models, and serves them.' \
+  -f description='Run Basalt on RTX Spark and RTX Blackwell. Loads the model that a request names. Windows 11 on Arm and Linux x86-64.' \
   -f homepage='https://rtxspork.com' \
   -F has_issues=true -F has_wiki=false -F has_projects=false -F has_discussions=false \
   -F allow_squash_merge=true -F allow_merge_commit=false -F allow_rebase_merge=false \
@@ -460,7 +460,7 @@ gh api -X PATCH repos/bambash/spork \
   -F allow_update_branch=true -F delete_branch_on_merge=true -F allow_auto_merge=false \
   -F web_commit_signoff_required=false
 gh api -X PUT repos/bambash/spork/topics \
-  -f 'names[]=rtx-spark' -f 'names[]=local-llm' -f 'names[]=llm-inference' \
+  -f 'names[]=rtx-spark' -f 'names[]=basalt' -f 'names[]=local-llm' -f 'names[]=llm-inference' \
   -f 'names[]=inference-server' -f 'names[]=windows-on-arm' -f 'names[]=llama-cpp' \
   -f 'names[]=vllm' -f 'names[]=openai-api' -f 'names[]=anthropic-api' \
   -f 'names[]=go' -f 'names[]=react'

@@ -84,6 +84,14 @@ func (a *Adapter) Ready(ctx context.Context, ep engine.Endpoint) (engine.Readine
 	return out, nil
 }
 
+var _ engine.KeyChecker = (*Adapter)(nil)
+
+// ChecksKey asks vLLM for its model list, the route that refuses a request
+// without the key. See engine.AsksForKey.
+func (a *Adapter) ChecksKey(ctx context.Context, ep engine.Endpoint) (bool, error) {
+	return engine.AsksForKey(ctx, a.http, ep, "/v1/models", maxModelsBytes)
+}
+
 // notThisServer is the error for an answer that vLLM would not give.
 func notThisServer() error {
 	return engine.NewError(engine.CodeEngineReply, "",

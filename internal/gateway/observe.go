@@ -31,11 +31,13 @@ type Observer interface {
 type Finished struct {
 	// Start is when the gateway received the request.
 	Start time.Time
-	// InstanceID is the instance that answered.
+	// InstanceID is the instance that answered. For a request that waited for a
+	// load that failed, it is the instance that failed.
 	InstanceID string
 	// Route is the path of the allow-list, such as /v1/chat/completions.
 	Route string
-	// Status is the status of the reply. A reply that broke off is 502.
+	// Status is the status of the reply. A reply that broke off is 502. A stream
+	// that sent 200 before a load failed has the status of the failure.
 	Status int
 	// Stream says whether the reply was an event stream.
 	Stream bool
@@ -188,7 +190,8 @@ func (g *Gateway) loadEnds(w http.ResponseWriter) {
 
 // observe gives the observer the record of a request that reached an
 // engine. A request that reached none, such as a refused one, is only in
-// the log.
+// the log. A request that waited for a load which failed is recorded against
+// the instance that failed, with the status of the failure.
 func (g *Gateway) observe(r *http.Request, c *call, t *tap, status int, start time.Time) {
 	if g.observer == nil || t == nil || c.instance == "" {
 		return
@@ -204,7 +207,8 @@ func (g *Gateway) observe(r *http.Request, c *call, t *tap, status int, start ti
 		Tokens:     usageOf(r.URL.Path, t.head, t.tail),
 		KeyName:    c.keyName,
 	}
-	if !t.first.IsZero() {
+	// An error that took the place of a reply is not a first token.
+	if !t.first.IsZero() && c.failed == 0 {
 		f.FirstByte = t.first.Sub(start)
 	}
 	if !t.loadFrom.IsZero() {
