@@ -190,9 +190,10 @@ The full instructions for a lane are in [docs/lane-brief.md](docs/lane-brief.md)
 1. **Plan** (read-only): read the issue, the design sections it names, and the code. Post
    the plan as an issue comment with `gh issue comment`: files, types, tests, risks, open
    questions. The lane then continues, unless the issue is wrong or blocked.
-2. **Implement**: follow the plan. Change only the files the issue allows, and the test
-   files beside them. Push the branch to `bambash/spork` and open the pull request, ready
-   for review: a draft runs no CI. Do not merge.
+2. **Implement**: follow the plan. Change only the files the issue allows, the test
+   files beside them, and a new decision file for the issue in `docs/decisions/`. Push
+   the branch to `bambash/spork` and open the pull request, ready for review: a draft
+   runs no CI. Do not merge.
 3. **Review**: a cold read of the diff by a different model, against the issue and this
    file. Findings go back to the implementing lane.
 4. **Land**: a maintainer checks that `Required checks` and `Private terms` pass, runs the
