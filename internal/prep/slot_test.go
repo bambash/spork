@@ -304,6 +304,10 @@ func TestCloseDuringAStartLeavesNoJob(t *testing.T) {
 
 func TestStartAfterCloseIsRefused(t *testing.T) {
 	h := newHarness(t, nil, nil)
+	// The daemon runs Recover before it offers the service, so the state is known.
+	if err := h.svc.Recover(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	if err := h.svc.Close(context.Background()); err != nil {
 		t.Fatal(err)
 	}

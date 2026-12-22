@@ -3,10 +3,14 @@ package prep
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -701,5 +705,330 @@ func settleMissingState(t *testing.T, h *harness) {
 	err := h.svc.file.Read(func([]byte) error { return nil })
 	if !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("the state of a new service = %v, want a missing file", err)
+	}
+}
+
+// TestEveryReadIsRefusedWhileTheStateIsUnknown: each prep read answers the error
+// of the file while the file is held. The bytes do not change. When the file can
+// be read again, the job list and the cancel of the ended job answer.
+func TestEveryReadIsRefusedWhileTheStateIsUnknown(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	const endedID = "p-111111111111"
+	path := filepath.Join(h.home, "state", "prep.json")
+	ended := Record{JobID: endedID, ModelID: h.src.ModelID, State: apitypes.PrepJobDone}
+	if err := saveStateAt(path, stateFile{History: []Record{ended}}); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hold := holdStateFile(h)
+	hold.held = true
+	ctx := context.Background()
+	if err := h.svc.Recover(ctx); err == nil {
+		t.Fatal("Recover accepted a state file it cannot read")
+	}
+
+	reads := []struct {
+		name string
+		call func() error
+	}{
+		{"Overview", func() error { _, err := h.svc.Overview(ctx); return err }},
+		{"Jobs", func() error { _, err := h.svc.Jobs(ctx); return err }},
+		{"Plan", func() error { _, err := h.svc.Plan(ctx, h.request()); return err }},
+		{"Cancel of the ended job", func() error { _, err := h.svc.Cancel(ctx, endedID); return err }},
+		{"Cancel of an unknown job", func() error { _, err := h.svc.Cancel(ctx, "p-999999999999"); return err }},
+	}
+	for _, read := range reads {
+		var unread *store.NotReadError
+		if err := read.call(); !errors.As(err, &unread) {
+			t.Errorf("%s while the state is unknown = %v, want a *store.NotReadError", read.name, err)
+		}
+	}
+	if after, _ := os.ReadFile(path); !bytes.Equal(after, before) {
+		t.Error("the state file changed while it was not read")
+	}
+
+	hold.held = false
+	hold.now = hold.now.Add(2 * time.Second)
+	list, err := h.svc.Jobs(ctx)
+	if err != nil {
+		t.Fatalf("Jobs after the file can be read = %v", err)
+	}
+	if len(list.Jobs) != 1 || list.Jobs[0].ID != endedID {
+		t.Errorf("jobs = %+v, want the ended job", list.Jobs)
+	}
+	if _, err := h.svc.Cancel(ctx, endedID); errorCode(err) != apitypes.CodePrepJobEnded {
+		t.Errorf("Cancel of the ended job = %v, want %s", err, apitypes.CodePrepJobEnded)
+	}
+}
+
+// readLoop holds a state file that a test holds, and returns the channel that
+// the tests of the read loop send their ticks on.
+func readLoop(t *testing.T, h *harness) (hold *stateHold, tick chan time.Time) {
+	t.Helper()
+	hold = holdStateFile(h)
+	hold.held = true
+	tick = make(chan time.Time, 1)
+	h.svc.after = func(time.Duration) <-chan time.Time { return tick }
+	return hold, tick
+}
+
+// TestTheStateIsReadAgainWithoutARequest: the state is read again on a tick, with
+// no request. The converter of the state is then known, and it still runs, so the
+// fleet sees the job as running.
+func TestTheStateIsReadAgainWithoutARequest(t *testing.T) {
+	h := newHarness(t, blockConverter, nil)
+	const jobID = "p-0123456789ab"
+	id := unfinished(t, h)
+	r := runningFor(h, jobID)
+	r.Process = id
+	saveRunning(t, h, r)
+	h.procs.ignoreStop = true
+	h.procs.began = make(chan struct{}, 4)
+	hold, tick := readLoop(t, h)
+	if err := h.svc.Recover(context.Background()); err == nil {
+		t.Fatal("Recover accepted a state file it cannot read")
+	}
+	hold.held = false
+	hold.now = hold.now.Add(2 * time.Second)
+	tick <- time.Now()
+
+	awaitValue(t, h.procs.began, "the converter of the state was stopped")
+	// The settle holds the lock until it ends, so a locked read waits for it.
+	h.svc.mu.Lock()
+	h.svc.mu.Unlock()
+	if busy, job := h.svc.Running(); !busy || job != jobID {
+		t.Errorf("Running = %v, %s; want true, %s", busy, job, jobID)
+	}
+}
+
+// TestTheReadLoopEndsAtClose: the read loop of a held state ends with Close. No
+// tick is sent.
+func TestTheReadLoopEndsAtClose(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	if err := saveStateAt(filepath.Join(h.home, "state", "prep.json"), stateFile{}); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = readLoop(t, h)
+	if err := h.svc.Recover(context.Background()); err == nil {
+		t.Fatal("Recover accepted a state file it cannot read")
+	}
+	if err := h.svc.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		h.svc.readers.Wait()
+		close(done)
+	}()
+	awaitValue(t, done, "the read loop ended")
+}
+
+// TestCloseCutsOffALateSettle: a late settle that waits for a converter does not
+// hold Close. The converter's stop ends with the cancel of Close, and the entry
+// stays pending.
+func TestCloseCutsOffALateSettle(t *testing.T) {
+	h := newHarness(t, blockConverter, nil)
+	const jobID = "p-0123456789ab"
+	id := unfinished(t, h)
+	r := runningFor(h, jobID)
+	r.Process = id
+	saveRunning(t, h, r)
+	hold := holdStateFile(h)
+	hold.held = true
+	if err := h.svc.Recover(context.Background()); err == nil {
+		t.Fatal("Recover accepted a state file it cannot read")
+	}
+	hold.held = false
+	hold.now = hold.now.Add(2 * time.Second)
+	h.procs.holdStop = true
+	h.procs.began = make(chan struct{}, 4)
+	h.procs.ended = make(chan error, 4)
+
+	jobs := make(chan error, 1)
+	go func() {
+		_, err := h.svc.Jobs(context.Background())
+		jobs <- err
+	}()
+	awaitValue(t, h.procs.began, "the stop of the converter began")
+	closed := make(chan error, 1)
+	go func() { closed <- h.svc.Close(context.Background()) }()
+	if err := awaitValue(t, closed, "Close returned during a late settle"); err != nil {
+		t.Fatalf("Close = %v", err)
+	}
+	// The fake reports the end of its context. A cancel is the end of Close; a
+	// deadline would be the 5 s limit of the late settle.
+	if err := awaitValue(t, h.procs.ended, "the stop ended"); !errors.Is(err, context.Canceled) {
+		t.Errorf("the stop ended with %v, want a cancel", err)
+	}
+	if err := awaitValue(t, jobs, "Jobs returned"); err != nil {
+		t.Errorf("Jobs = %v", err)
+	}
+	st := stateOf(t, h)
+	if len(st.Pending) != 1 || st.Pending[0].JobID != jobID {
+		t.Errorf("pending = %+v, want the job %s", st.Pending, jobID)
+	}
+}
+
+// TestNoLateSettleAfterClose: after Close, a held state stays unknown. No read
+// settles it, no converter is stopped, and the bytes do not change.
+func TestNoLateSettleAfterClose(t *testing.T) {
+	h := newHarness(t, blockConverter, nil)
+	const jobID = "p-0123456789ab"
+	id := unfinished(t, h)
+	r := runningFor(h, jobID)
+	r.Process = id
+	saveRunning(t, h, r)
+	path := filepath.Join(h.home, "state", "prep.json")
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hold := holdStateFile(h)
+	hold.held = true
+	if err := h.svc.Recover(context.Background()); err == nil {
+		t.Fatal("Recover accepted a state file it cannot read")
+	}
+	if err := h.svc.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	hold.held = false
+	hold.now = hold.now.Add(2 * time.Second)
+	stops := len(h.procs.stopCalls())
+
+	_, err = h.svc.Jobs(context.Background())
+	var unread *store.NotReadError
+	if !errors.As(err, &unread) {
+		t.Fatalf("Jobs after Close = %v, want a *store.NotReadError", err)
+	}
+	if n := len(h.procs.stopCalls()); n != stops {
+		t.Errorf("Stop was called %d more times after Close", n-stops)
+	}
+	if after, _ := os.ReadFile(path); !bytes.Equal(after, before) {
+		t.Error("the state file changed after Close")
+	}
+}
+
+// TestADamagedStateNamesItsConverter: a damaged state names the converters that
+// it can read. The log names a converter that may run, and never stops it.
+func TestADamagedStateNamesItsConverter(t *testing.T) {
+	const (
+		jobID = "p-0123456789ab"
+		other = "p-111111111111"
+	)
+	cases := []struct {
+		name string
+		// body returns the content of the state, given the identity of a live
+		// converter.
+		body func(t *testing.T, live proc.Identity) string
+		// boot is the boot ID of the service. Empty means none.
+		boot string
+		// want and wantNot are the parts of the log that must and must not hold.
+		want, wantNot []string
+	}{
+		{
+			name: "a live converter with a wrong type in the history",
+			body: func(t *testing.T, live proc.Identity) string {
+				return fmt.Sprintf(`{"history": "wrong", "pending": [{"job_id": %q, "process": %s}]}`, jobID, identityJSON(t, live))
+			},
+			want:    []string{"may still run", "job=" + jobID, "pid="},
+			wantNot: []string{"cannot name a converter"},
+		},
+		{
+			name: "a converter that ended",
+			body: func(t *testing.T, _ proc.Identity) string {
+				gone := proc.Identity{PID: 4242, Created: 7}
+				return fmt.Sprintf(`{"history": "wrong", "pending": [{"job_id": %q, "process": %s}]}`, jobID, identityJSON(t, gone))
+			},
+			wantNot: []string{"may still run", "cannot name a converter"},
+		},
+		{
+			name: "a converter of an earlier run of the system",
+			boot: "boot-now",
+			body: func(t *testing.T, live proc.Identity) string {
+				return fmt.Sprintf(`{"history": "wrong", "pending": [{"job_id": %q, "process": %s, "boot": "boot-before"}]}`, jobID, identityJSON(t, live))
+			},
+			wantNot: []string{"may still run"},
+		},
+		{
+			name:    "cut-off JSON",
+			body:    func(t *testing.T, _ proc.Identity) string { return `{"running": {"job_id"` },
+			want:    []string{"cannot name a converter"},
+			wantNot: []string{"names a converter that may still run"},
+		},
+		{
+			name: "a job name with a path",
+			body: func(t *testing.T, live proc.Identity) string {
+				return fmt.Sprintf(`{"history": "wrong", "pending": [{"job_id": %q, "process": %s}, {"job_id": %q, "process": %s}]}`,
+					`..\..\secret`, identityJSON(t, live), other, identityJSON(t, proc.Identity{}))
+			},
+			want:    []string{"may still run"},
+			wantNot: []string{" job=", "secret"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			h := newHarness(t, blockConverter, func(o *Options, h *harness) {
+				o.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+				if tc.boot != "" {
+					o.BootID = func() (string, error) { return tc.boot, nil }
+				}
+			})
+			live := unfinished(t, h)
+			writeFile(t, filepath.Join(h.home, "state", "prep.json"), tc.body(t, live))
+			if err := h.svc.Recover(context.Background()); err != nil {
+				t.Fatalf("Recover refused a damaged state: %v", err)
+			}
+			text := logs.String()
+			for _, s := range tc.want {
+				if !strings.Contains(text, s) {
+					t.Errorf("log lacks %q:\n%s", s, text)
+				}
+			}
+			for _, s := range tc.wantNot {
+				if strings.Contains(text, s) {
+					t.Errorf("log holds %q:\n%s", s, text)
+				}
+			}
+			if stops := h.procs.stopCalls(); len(stops) != 0 {
+				t.Errorf("Stop was called %d times, want none", len(stops))
+			}
+		})
+	}
+}
+
+// identityJSON returns the JSON of a process identity, as the state holds it.
+func identityJSON(t *testing.T, id proc.Identity) string {
+	t.Helper()
+	data, err := json.Marshal(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+// TestAFailedSaveLogsNoPath: a failed save of the state logs the name of its
+// folder, and no path of the home folder.
+func TestAFailedSaveLogsNoPath(t *testing.T) {
+	var logs bytes.Buffer
+	h := newHarness(t, nil, func(o *Options, h *harness) {
+		o.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+	})
+	// The state folder is a file, so the save cannot make it.
+	writeFile(t, filepath.Join(h.home, "state"), "not a folder")
+	h.svc.mu.Lock()
+	h.svc.saveLocked()
+	h.svc.mu.Unlock()
+	text := logs.String()
+	if !strings.Contains(text, "save the prep state") {
+		t.Fatalf("no save warning was logged: %q", text)
+	}
+	// The text handler quotes a value, so the backslashes of a path are doubled.
+	escaped := strings.ReplaceAll(h.home, `\`, `\\`)
+	if strings.Contains(text, h.home) || strings.Contains(text, escaped) {
+		t.Errorf("the log holds the home folder: %s", text)
 	}
 }
