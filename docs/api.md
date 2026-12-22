@@ -218,7 +218,7 @@ where the table says otherwise. The wire types are in
 
 A route of a service that this daemon does not have answers 503 with the code `not_available`.
 
-A change that needs the prep state, the engine records, the saved launch settings, the facts or the setup choices while Spork cannot read that file answers 503 with the code `state_unreadable`. `detail.file` names the file. Nothing changes.
+A change that needs the prep state, the engine records, the saved launch settings, the facts, the setup choices or the download list while Spork cannot read that file answers 503 with the code `state_unreadable`. `detail.file` names the file. Nothing changes.
 
 A request with a session of another device, a sign-in with the password, and a sign-in with a login code of another device (`POST /api/v1/auth/session`) answer the same way while Spork cannot read the password file. No session ends.
 

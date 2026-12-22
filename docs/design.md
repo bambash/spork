@@ -232,6 +232,8 @@ rule. A held file is read again at the next use, without a wait. A usage day tha
 its counts in memory until the file can be read. The Doctor check `stores-readable` reads these files,
 and the usage days too, and names each one that cannot be read.
 
+The download list is read again every 2 seconds while it cannot be read. Until then each download route and the delete of a model answer `state_unreadable`.
+
 While the password file exists and cannot be read, no session ends. These answer 503 `state_unreadable`:
 
 - A request with a session of another device.

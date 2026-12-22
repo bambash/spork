@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"math"
 	"net/http"
@@ -18,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/bambash/spork/internal/api/apitypes"
@@ -41,6 +41,9 @@ const (
 	maxChoiceIDBytes = 16 + maxFilePathBytes
 	// publishEvery is the shortest time between two progress events.
 	publishEvery = 500 * time.Millisecond
+	// unreadRetry is the time between two tries to read a download list that
+	// cannot be read. A request that comes in between tries it as well.
+	unreadRetry = 2 * time.Second
 	// defaultDownloadMargin is the free space that must stay on the volume
 	// of the models folder when the caller names no other margin.
 	defaultDownloadMargin = 2 << 30
@@ -96,6 +99,9 @@ type DownloadOptions struct {
 	Now func() time.Time
 	// Logger gets the log records. Nil drops them.
 	Logger *slog.Logger
+	// ReadFile reads the download list. Nil means the system. A test gives a
+	// function that fails.
+	ReadFile func(path string) ([]byte, error)
 }
 
 // Downloads is the download manager of the Hub: a list of downloads that
@@ -110,16 +116,28 @@ type DownloadOptions struct {
 // stopped. A paused download waits for Resume.
 type Downloads struct {
 	client    *Client
-	stateFile string
+	file      *store.File
 	modelsDir func() string
 	events    events.Publisher
 	freeSpace func(dir string) (uint64, error)
 	margin    uint64
 	now       func() time.Time
 	log       *slog.Logger
+	// after returns the channel that Run waits on while the list cannot be
+	// read. Tests replace it.
+	after func(time.Duration) <-chan time.Time
+	// joinedHook is called inside the read that joins the list, once the jobs
+	// are set and before the read ends. Tests only; nil in production.
+	joinedHook func()
 
 	// wake tells Run that a download may wait. It holds one signal at most.
 	wake chan struct{}
+	// ready is set once the list is settled: read, moved aside, or missing.
+	// The list is then never read again.
+	ready atomic.Bool
+	// saveMu serializes the writes of the list. It is taken before mu, and
+	// never while mu is held.
+	saveMu sync.Mutex
 
 	// mu guards the fields below.
 	mu   sync.Mutex
@@ -159,13 +177,13 @@ func NewDownloads(opts DownloadOptions) (*Downloads, error) {
 	}
 	d := &Downloads{
 		client:    opts.Client,
-		stateFile: opts.StateFile,
 		modelsDir: opts.ModelsDir,
 		events:    opts.Events,
 		freeSpace: opts.FreeSpace,
 		margin:    opts.SpaceMargin,
 		now:       opts.Now,
 		log:       opts.Logger,
+		after:     time.After,
 		wake:      make(chan struct{}, 1),
 		removing:  map[string]bool{},
 	}
@@ -181,9 +199,10 @@ func NewDownloads(opts DownloadOptions) (*Downloads, error) {
 	if d.log == nil {
 		d.log = slog.New(slog.DiscardHandler)
 	}
-	if err := d.load(); err != nil {
-		return nil, err
-	}
+	// The list is read here once and waits for a held file. A list that still
+	// cannot be read is tried again by Run and by the requests.
+	d.file = store.NewFile(opts.StateFile, store.FileOptions{Now: d.now, ReadFile: opts.ReadFile})
+	d.settled(d.file.Read(d.adopt))
 	return d, nil
 }
 
@@ -193,22 +212,16 @@ func systemFreeSpace(dir string) (uint64, error) {
 	return space.FreeBytes, err
 }
 
-// load reads the state file. A file that does not exist is an empty list.
-// A file that does not parse is moved aside under a new name, and the list
-// starts empty. A download that is not valid is left out: the file is data
-// on the disk.
-func (d *Downloads) load() error {
-	data, err := os.ReadFile(d.stateFile)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("read the download list: %w", err)
-	}
+// adopt sets the list from the content of the state file. It runs inside the
+// read of the file, so the file cannot change under it. A file that does not
+// decode returns its error, and the file is moved aside. A download that is
+// not valid is left out: the file is data on the disk.
+func (d *Downloads) adopt(data []byte) error {
 	var state downloadState
 	if err := json.Unmarshal(data, &state); err != nil {
-		return d.quarantine()
+		return err
 	}
+	jobs := make([]*apitypes.HubDownload, 0, len(state.Jobs))
 	for _, job := range state.Jobs {
 		if !validJob(job) {
 			d.log.Warn("hub: a download in the list is not valid, so it is left out", "id", job.ID)
@@ -225,23 +238,77 @@ func (d *Downloads) load() error {
 				job.Files[i].State = apitypes.HubDownloadFileWaiting
 			}
 		}
-		d.jobs = append(d.jobs, &job)
+		jobs = append(jobs, &job)
+	}
+	d.mu.Lock()
+	d.jobs = jobs
+	d.mu.Unlock()
+	if d.joinedHook != nil {
+		d.joinedHook()
 	}
 	return nil
 }
 
-// quarantine moves the state file that does not parse to a new name in the
-// same folder, and the list starts empty. The name holds the UTC time, so a
-// second file does not replace the first. The file name goes to the log, and
-// the content does not.
-func (d *Downloads) quarantine() error {
-	name := filepath.Base(d.stateFile)
-	bad := d.stateFile + ".bad-" + d.now().UTC().Format("20060102T150405Z")
-	if err := os.Rename(d.stateFile, bad); err != nil {
-		return fmt.Errorf("move the download list that does not parse: %w", err)
+// settled records the first read of the state file, at the start. A file
+// that cannot be read keeps the downloads waiting, and known tries again.
+// Any other outcome settles the list.
+func (d *Downloads) settled(err error) {
+	var unread *store.NotReadError
+	if errors.As(err, &unread) {
+		d.log.Warn("hub: the download list cannot be read, so the downloads wait; Spork tries again",
+			"file", unread.File, "error", unread.Err)
+		return
 	}
-	d.log.Warn("hub: the download list does not parse, so it was moved aside and the list starts empty",
-		"file", name, "moved_to", filepath.Base(bad))
+	d.ready.Store(true)
+	d.logDamaged(err)
+}
+
+// logDamaged logs a state file that was moved aside. The file name goes to
+// the log, and the content does not.
+func (d *Downloads) logDamaged(err error) {
+	var damaged *store.DamagedError
+	if errors.As(err, &damaged) {
+		d.log.Warn("hub: the download list does not parse, so it was moved aside and the list starts empty",
+			"file", damaged.File, "moved_to", damaged.MovedTo)
+	}
+}
+
+// joined runs when a try of the read has settled the list after the start.
+// It publishes one event, so that an open page reads the list again, and it
+// wakes Run. The event is that of the first download that has not failed: a
+// failed download would raise its notice a second time.
+func (d *Downloads) joined(err error) {
+	if err == nil {
+		d.log.Info("hub: the download list can be read now")
+	}
+	d.logDamaged(err)
+	d.mu.Lock()
+	for _, job := range d.jobs {
+		if job.State != apitypes.HubDownloadFailed {
+			d.publishLocked(apitypes.TopicHubDownload, job)
+			break
+		}
+	}
+	d.mu.Unlock()
+	d.signal()
+}
+
+// known returns nil when the download list is settled. Otherwise it tries to
+// read the file once, and returns the *store.NotReadError of that try. It
+// holds no lock: the read takes the lock of the file, and then mu.
+func (d *Downloads) known() error {
+	if d.ready.Load() {
+		return nil
+	}
+	settled, err := d.file.Retry(d.adopt)
+	var unread *store.NotReadError
+	if errors.As(err, &unread) {
+		return unread
+	}
+	d.ready.Store(true)
+	if settled {
+		d.joined(err)
+	}
 	return nil
 }
 
@@ -275,6 +342,9 @@ func validJob(j apitypes.HubDownload) bool {
 
 // List returns the downloads in the order they were added.
 func (d *Downloads) List(context.Context) (apitypes.HubDownloadList, error) {
+	if err := d.known(); err != nil {
+		return apitypes.HubDownloadList{}, err
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	out := apitypes.HubDownloadList{Downloads: make([]apitypes.HubDownload, 0, len(d.jobs))}
@@ -290,6 +360,9 @@ func (d *Downloads) List(context.Context) (apitypes.HubDownloadList, error) {
 // the answer names. It makes the folder of the download at once and writes
 // the source record into it.
 func (d *Downloads) Add(ctx context.Context, req apitypes.HubDownloadRequest) (apitypes.HubDownload, error) {
+	if err := d.known(); err != nil {
+		return apitypes.HubDownload{}, err
+	}
 	if req.Choice == "" || len(req.Choice) > maxChoiceIDBytes {
 		return apitypes.HubDownload{}, invalid(apitypes.HubChoiceParameter,
 			"The choice is missing or too long. Give the ID of a choice of the repo.")
@@ -321,8 +394,9 @@ func (d *Downloads) Add(ctx context.Context, req apitypes.HubDownloadRequest) (a
 	}
 	folder := filepath.Join(root, folderName(repo.ID, choice))
 
+	save := false
 	d.mu.Lock()
-	defer d.mu.Unlock()
+	defer d.unlock(&save)
 	active := 0
 	for _, job := range d.jobs {
 		if isEnded(job.State) {
@@ -355,7 +429,7 @@ func (d *Downloads) Add(ctx context.Context, req apitypes.HubDownloadRequest) (a
 	}
 	d.jobs = append(d.jobs, job)
 	d.trimLocked()
-	d.saveLocked()
+	save = true
 	d.publishLocked(apitypes.TopicHubDownload, job)
 	d.signal()
 	return cloneJob(job), nil
@@ -387,8 +461,12 @@ func downloadFiles(choice apitypes.HubChoice) (files []apitypes.HubDownloadFile,
 // Pause stops a download that runs or waits. Its part files stay, and
 // Resume goes on from them.
 func (d *Downloads) Pause(_ context.Context, id string) (apitypes.HubDownload, error) {
+	if err := d.known(); err != nil {
+		return apitypes.HubDownload{}, err
+	}
+	save := false
 	d.mu.Lock()
-	defer d.mu.Unlock()
+	defer d.unlock(&save)
 	job, err := d.jobInLocked(id, "pause", apitypes.HubDownloadQueued, apitypes.HubDownloadRunning)
 	if err != nil {
 		return apitypes.HubDownload{}, err
@@ -397,15 +475,19 @@ func (d *Downloads) Pause(_ context.Context, id string) (apitypes.HubDownload, e
 		d.stopRun()
 	}
 	job.State, job.BytesPerSecond = apitypes.HubDownloadPaused, 0
-	d.saveLocked()
+	save = true
 	d.publishLocked(apitypes.TopicHubDownload, job)
 	return cloneJob(job), nil
 }
 
 // Resume puts a paused download back in the queue.
 func (d *Downloads) Resume(_ context.Context, id string) (apitypes.HubDownload, error) {
+	if err := d.known(); err != nil {
+		return apitypes.HubDownload{}, err
+	}
+	save := false
 	d.mu.Lock()
-	defer d.mu.Unlock()
+	defer d.unlock(&save)
 	job, err := d.jobInLocked(id, "resume", apitypes.HubDownloadPaused)
 	if err != nil {
 		return apitypes.HubDownload{}, err
@@ -414,7 +496,7 @@ func (d *Downloads) Resume(_ context.Context, id string) (apitypes.HubDownload, 
 		return apitypes.HubDownload{}, removingError("resume")
 	}
 	job.State = apitypes.HubDownloadQueued
-	d.saveLocked()
+	save = true
 	d.publishLocked(apitypes.TopicHubDownload, job)
 	d.signal()
 	return cloneJob(job), nil
@@ -423,8 +505,12 @@ func (d *Downloads) Resume(_ context.Context, id string) (apitypes.HubDownload, 
 // Retry puts a failed or cancelled download back in the queue. A file that
 // failed its check downloads again; the part files of the others count.
 func (d *Downloads) Retry(_ context.Context, id string) (apitypes.HubDownload, error) {
+	if err := d.known(); err != nil {
+		return apitypes.HubDownload{}, err
+	}
+	save := false
 	d.mu.Lock()
-	defer d.mu.Unlock()
+	defer d.unlock(&save)
 	job, err := d.jobInLocked(id, "retry", apitypes.HubDownloadFailed, apitypes.HubDownloadCancelled)
 	if err != nil {
 		return apitypes.HubDownload{}, err
@@ -438,7 +524,7 @@ func (d *Downloads) Retry(_ context.Context, id string) (apitypes.HubDownload, e
 			job.Files[i].State = apitypes.HubDownloadFileWaiting
 		}
 	}
-	d.saveLocked()
+	save = true
 	d.publishLocked(apitypes.TopicHubDownload, job)
 	d.signal()
 	return cloneJob(job), nil
@@ -449,6 +535,9 @@ func (d *Downloads) Retry(_ context.Context, id string) (apitypes.HubDownload, e
 // has let go of its files. Without it the files stay, and Retry goes on from
 // them.
 func (d *Downloads) Cancel(ctx context.Context, id string, removeFiles bool) (apitypes.HubDownload, error) {
+	if err := d.known(); err != nil {
+		return apitypes.HubDownload{}, err
+	}
 	d.mu.Lock()
 	job, err := d.jobInLocked(id, "cancel", apitypes.HubDownloadQueued, apitypes.HubDownloadRunning,
 		apitypes.HubDownloadPaused, apitypes.HubDownloadFailed, apitypes.HubDownloadCancelled)
@@ -470,10 +559,12 @@ func (d *Downloads) Cancel(ctx context.Context, id string, removeFiles bool) (ap
 		d.removing[id] = true
 	}
 	d.trimLocked()
-	d.saveLocked()
 	d.publishLocked(apitypes.TopicHubDownload, job)
 	snapshot := cloneJob(job)
 	d.mu.Unlock()
+	// The write runs without mu. removing is set already, so a request that
+	// comes in now cannot start the folder again.
+	d.save()
 	if !removeFiles {
 		return snapshot, nil
 	}
@@ -485,8 +576,9 @@ func (d *Downloads) Cancel(ctx context.Context, id string, removeFiles bool) (ap
 // files of the download. The removal runs without the lock.
 func (d *Downloads) removeAfterRun(ctx context.Context, id string, running chan struct{}, snapshot apitypes.HubDownload) (apitypes.HubDownload, error) {
 	err := d.waitAndRemove(ctx, running, snapshot)
+	save := false
 	d.mu.Lock()
-	defer d.mu.Unlock()
+	defer d.unlock(&save)
 	delete(d.removing, id)
 	if err != nil {
 		return apitypes.HubDownload{}, err
@@ -499,7 +591,7 @@ func (d *Downloads) removeAfterRun(ctx context.Context, id string, running chan 
 		job.Files[i].State, job.Files[i].DoneBytes = apitypes.HubDownloadFileWaiting, 0
 	}
 	job.DoneBytes = 0
-	d.saveLocked()
+	save = true
 	d.publishLocked(apitypes.TopicHubDownload, job)
 	return cloneJob(job), nil
 }
@@ -535,8 +627,12 @@ func removingError(verb string) error {
 // carries the download as it was; the workbench reads the list again on
 // every event of the topic.
 func (d *Downloads) Forget(_ context.Context, folder string) error {
+	if err := d.known(); err != nil {
+		return err
+	}
+	save := false
 	d.mu.Lock()
-	defer d.mu.Unlock()
+	defer d.unlock(&save)
 	var gone []*apitypes.HubDownload
 	for _, job := range d.jobs {
 		if !sameDir(job.Folder, folder) {
@@ -551,7 +647,7 @@ func (d *Downloads) Forget(_ context.Context, folder string) error {
 		return nil
 	}
 	d.jobs = slices.DeleteFunc(d.jobs, func(job *apitypes.HubDownload) bool { return slices.Contains(gone, job) })
-	d.saveLocked()
+	save = true
 	for _, job := range gone {
 		d.publishLocked(apitypes.TopicHubDownload, job)
 	}
@@ -564,6 +660,17 @@ func (d *Downloads) Forget(_ context.Context, folder string) error {
 // daemon runs it in a goroutine of its own.
 func (d *Downloads) Run(ctx context.Context) {
 	for ctx.Err() == nil {
+		if d.known() != nil {
+			// The list cannot be read, so nothing runs. A request or the
+			// timer tries the read again.
+			select {
+			case <-ctx.Done():
+				return
+			case <-d.wake:
+			case <-d.after(unreadRetry):
+			}
+			continue
+		}
 		job, runCtx, ok := d.next(ctx)
 		if !ok {
 			select {
@@ -581,8 +688,9 @@ func (d *Downloads) Run(ctx context.Context) {
 // next marks the first waiting download as running and returns it with the
 // context of its run. ok is false when no download waits.
 func (d *Downloads) next(ctx context.Context) (apitypes.HubDownload, context.Context, bool) {
+	save := false
 	d.mu.Lock()
-	defer d.mu.Unlock()
+	defer d.unlock(&save)
 	for _, job := range d.jobs {
 		if job.State != apitypes.HubDownloadQueued || d.removing[job.ID] {
 			continue
@@ -592,7 +700,7 @@ func (d *Downloads) next(ctx context.Context) (apitypes.HubDownload, context.Con
 		runCtx, stop := context.WithCancel(ctx)
 		d.runID, d.stopRun, d.runDone = job.ID, stop, make(chan struct{})
 		d.speedAt = time.Time{}
-		d.saveLocked()
+		save = true
 		d.publishLocked(apitypes.TopicHubDownload, job)
 		return cloneJob(job), runCtx, true
 	}
@@ -680,8 +788,9 @@ func (d *Downloads) downloadFile(ctx context.Context, job apitypes.HubDownload, 
 // cancelled keeps the state of that action. A download whose run ended
 // because ctx ended stays running, so the next start goes on with it.
 func (d *Downloads) finish(ctx context.Context, id string, err error) {
+	save := false
 	d.mu.Lock()
-	defer d.mu.Unlock()
+	defer d.unlock(&save)
 	d.stopRun()
 	close(d.runDone)
 	d.runID, d.stopRun, d.runDone = "", nil, nil
@@ -701,7 +810,7 @@ func (d *Downloads) finish(ctx context.Context, id string, err error) {
 		}
 		d.trimLocked()
 	}
-	d.saveLocked()
+	save = true
 	d.publishLocked(apitypes.TopicHubDownload, job)
 	if job.State == apitypes.HubDownloadDone {
 		d.publishLocked(apitypes.TopicHubDownloadFinished, job)
@@ -711,8 +820,9 @@ func (d *Downloads) finish(ctx context.Context, id string, err error) {
 // setFile sets the state of a file of a download. done is the bytes of the
 // file on the disk, or -1 to keep the number that the download holds.
 func (d *Downloads) setFile(id string, index int, state apitypes.HubDownloadFileState, done int64) {
+	save := false
 	d.mu.Lock()
-	defer d.mu.Unlock()
+	defer d.unlock(&save)
 	job := d.findLocked(id)
 	if job == nil || index >= len(job.Files) {
 		return
@@ -725,7 +835,7 @@ func (d *Downloads) setFile(id string, index int, state apitypes.HubDownloadFile
 	// A file that starts reports the bytes of an earlier run first. They
 	// are no speed.
 	d.speedAt = time.Time{}
-	d.saveLocked()
+	save = true
 	d.publishLocked(apitypes.TopicHubDownload, job)
 }
 
@@ -830,14 +940,30 @@ func (d *Downloads) trimLocked() {
 	})
 }
 
-// saveLocked writes the state file. A failure is logged: the list in
-// memory stays right, and the next change writes the file again.
-func (d *Downloads) saveLocked() {
+// unlock releases mu, then saves the list when *save is set. A method sets
+// save where it changed the list. The write runs without mu, so a progress
+// event or a request does not wait for the disk.
+func (d *Downloads) unlock(save *bool) {
+	d.mu.Unlock()
+	if *save {
+		d.save()
+	}
+}
+
+// save writes the list to the state file. The copy is taken under mu, and
+// the write is not. saveMu keeps two writes in the order of their copies. A
+// failure is logged: the list in memory stays right, and the next change
+// writes the file again. The caller must not hold mu.
+func (d *Downloads) save() {
+	d.saveMu.Lock()
+	defer d.saveMu.Unlock()
+	d.mu.Lock()
 	state := downloadState{Jobs: make([]apitypes.HubDownload, 0, len(d.jobs))}
 	for _, job := range d.jobs {
 		state.Jobs = append(state.Jobs, cloneJob(job))
 	}
-	if err := store.WriteJSON(d.stateFile, state, 0o600); err != nil {
+	d.mu.Unlock()
+	if err := d.file.Save(func(path string) error { return store.WriteJSON(path, state, 0o600) }); err != nil {
 		d.log.Warn("hub: the download list could not be saved", "error", err)
 	}
 }
