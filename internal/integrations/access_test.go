@@ -366,32 +366,38 @@ func TestSecondApplyKeepsTheFirstRecord(t *testing.T) {
 // TestFailedApplyPutsTheAccessRightsBack checks that a failed apply puts the
 // access rights back, as it puts the content back. The journal is broken, as
 // in TestApplyFailureRevokesTheKeyAndPutsTheFileBack.
-// The journal can fail before or after the write, and the platforms differ
-// on which: a broken journal stops the apply before the write on Linux. So
-// this test puts the write and the failure in order by hand.
+// TestFailedApplyPutsTheAccessRightsBack drives Apply into a failure after its
+// write: the journal can be read, but its save fails. The old content and the
+// old rights must come back. The platform hook blockJournalSave makes the save
+// fail: a read-only state folder on Linux, an open journal file on Windows.
 func TestFailedApplyPutsTheAccessRightsBack(t *testing.T) {
+	ctx := context.Background()
 	e, f := rightsEnv(t)
 	e.install(t)
 	writeFile(t, e.settingsPath(), sampleSettings)
-	tool, err := e.svc.tool("claude-code")
+	if err := e.svc.journal.save(journalFile{}); err != nil {
+		t.Fatal(err)
+	}
+	f.state[e.settingsPath()] = "closed"
+	p, err := e.svc.Preview(ctx, "claude-code")
 	if err != nil {
 		t.Fatal(err)
 	}
-	v, err := e.svc.look(tool)
-	if err != nil {
-		t.Fatal(err)
+	blockJournalSave(t, e.svc.journal)
+	if _, err := e.svc.Apply(ctx, "claude-code", p.Token); err == nil {
+		t.Fatal("apply succeeded with a journal that cannot be saved")
 	}
-	// The apply wrote its content, and then it failed.
-	writeFile(t, e.settingsPath(), sampleApplied)
-	e.svc.putBack(v, fakePrefix+"open")
-	if len(f.restores) != 1 || f.restores[0] != fakePrefix+"open" {
-		t.Errorf("the failed apply restored the access rights %d times, want 1", len(f.restores))
+	if len(f.restores) != 1 || f.restores[0] != fakePrefix+"closed" {
+		t.Errorf("the failed apply restored the access rights %d times, want 1 with the rights it read", len(f.restores))
 	}
-	if f.state[e.settingsPath()] != "open" {
+	if f.state[e.settingsPath()] != "closed" {
 		t.Error("the failed apply did not put the access rights back")
 	}
 	if got := readFile(t, e.settingsPath()); got != sampleSettings {
 		t.Error("the failed apply did not put the content back")
+	}
+	if len(e.keys.live) != 0 {
+		t.Error("the failed apply left its key live")
 	}
 }
 
