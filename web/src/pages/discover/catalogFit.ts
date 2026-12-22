@@ -43,18 +43,22 @@ export function loadedKey(instances: readonly Instance[]): string {
 /**
  * Reads GET /api/v1/catalog/fit while signed in and enabled. loaded is part of
  * the key, so the page asks again when the active instances change. A daemon
- * without the route gives an error, and the page shows no label. The list of
- * the earlier key stays on screen until the new list answers, so an open
- * section keeps its height and Setup keeps its first pick.
+ * without the route gives an error, and the page shows no label. While it is on,
+ * the list of the earlier key stays on screen until the new list answers, so an
+ * open section keeps its height and Setup keeps its first pick. While it is off,
+ * there is no list.
  */
 export function useCatalogFit(enabled: boolean, loaded: string): UseQueryResult<FitListResponse> {
   const client = useApiClient();
   const state = useSessionState();
+  const on = state.kind === "signedIn" && enabled;
   return useQuery({
-    queryKey: [CATALOG_FIT_KEY, loaded],
+    // Off, the query has a key of its own with no data. So no label of an earlier state shows,
+    // and the labels are read again when the query is on again.
+    queryKey: on ? [CATALOG_FIT_KEY, loaded] : [CATALOG_FIT_KEY, loaded, "off"],
     queryFn: ({ signal }) => client.request<FitListResponse>("GET", "/catalog/fit", { signal }),
-    enabled: state.kind === "signedIn" && enabled,
-    placeholderData: keepPreviousData,
+    enabled: on,
+    placeholderData: (previous) => (on ? previous : undefined),
     staleTime: Number.POSITIVE_INFINITY,
     // A kept answer of an earlier load would show again when the key returns.
     gcTime: 0,
