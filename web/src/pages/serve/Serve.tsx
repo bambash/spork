@@ -27,6 +27,7 @@ import {
   currentInstance,
   formatClockTime,
   isActive,
+  isDraft,
   isNotAvailable,
   lastAutoUnload,
   lastComeback,
@@ -369,7 +370,8 @@ export function Serve() {
   }
 
   const list: Model[] = servable ?? [];
-  const drafts = (models.data?.models.length ?? 0) - list.length;
+  // A file of an unknown type is no draft, so it is not counted here.
+  const drafts = (models.data?.models ?? []).filter(isDraft).length;
   let modelList: ReactNode;
   if (modelsOff) {
     modelList = <p className={styles.quiet}>{t("serve.notAvailable.short")}</p>;

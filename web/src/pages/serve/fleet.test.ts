@@ -1,9 +1,10 @@
 import { describe, expect, test } from "vitest";
 
 import { ApiError, NoAnswerError } from "../../api/errors";
-import { ModelKindDraft, ModelKindModel } from "../../api/types.gen";
+import { ModelKindDraft, ModelKindModel, ModelKindOther } from "../../api/types.gen";
 import { fakeInstance, fakeModel } from "../../test/fakeDaemon";
 import {
+  canLoad,
   canUnload,
   currentInstance,
   formatClockTime,
@@ -11,6 +12,7 @@ import {
   isActive,
   isDraft,
   isNotAvailable,
+  isOther,
   isPinned,
   lastAutoUnload,
   lastComeback,
@@ -166,5 +168,23 @@ describe("isDraft", () => {
   test("withoutDrafts keeps the models in their order", () => {
     const other = { ...fakeModel, id: "tern-9b", name: "Tern 9B" };
     expect(withoutDrafts([draft, fakeModel, other]).map((m) => m.id)).toEqual(["demo-chat", "tern-9b"]);
+  });
+
+  test.each([
+    [undefined, true, false],
+    ["", true, false],
+    [ModelKindModel, true, false],
+    [ModelKindDraft, false, false],
+    [ModelKindOther, false, true],
+  ])("canLoad and isOther for the kind %j", (kind, loadable, unknown) => {
+    // A model without a kind has no kind field at all, as the daemon sends it.
+    const model = kind === undefined ? {} : { kind };
+    expect(canLoad(model)).toBe(loadable);
+    expect(isOther(model)).toBe(unknown);
+  });
+
+  test("withoutDrafts drops a draft and a file of an unknown type", () => {
+    const file = { ...fakeModel, id: "gguf-tern-stats-9e8d7c6b", engine: "", kind: ModelKindOther };
+    expect(withoutDrafts([file, draft, fakeModel]).map((m) => m.id)).toEqual(["demo-chat"]);
   });
 });

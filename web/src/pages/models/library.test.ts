@@ -59,6 +59,11 @@ describe("the Models page helpers", () => {
     expect(distinct([tern, plover, gull], "engine")).toEqual(["basalt", "llamacpp"]);
   });
 
+  test("distinct leaves out an empty engine, as a file of an unknown type has none", () => {
+    const file = { ...gull, id: "gguf-invented-stats-9e8d7c6b", name: "invented-stats.gguf", engine: "" };
+    expect(distinct([tern, plover, gull, file], "engine")).toEqual(["basalt", "llamacpp"]);
+  });
+
   test("storageByFormat counts the models and adds up the sizes that can be right", () => {
     expect(storageByFormat([tern, plover, gull])).toEqual({
       rows: [

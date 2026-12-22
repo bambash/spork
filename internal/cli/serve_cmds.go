@@ -877,6 +877,10 @@ func resolveModel(ctx context.Context, api fleetAPI, fleet []apitypes.Instance, 
 	var cands []modelRef
 	index := map[string]int{}
 	for _, m := range models {
+		// A file of an unknown type is left out: no command can load it.
+		if m.Kind == apitypes.ModelKindOther {
+			continue
+		}
 		index[m.ID] = len(cands)
 		cands = append(cands, modelRef{ID: m.ID, Name: m.Name})
 	}
