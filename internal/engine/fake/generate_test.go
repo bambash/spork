@@ -1,6 +1,7 @@
 package fake
 
 import (
+	"bufio"
 	"context"
 	"io"
 	"net/http"
@@ -197,5 +198,52 @@ func TestRequestsWaitForASlot(t *testing.T) {
 	})
 	if st := srv.Stats(); st.Running != 1 {
 		t.Errorf("the first request did not keep its slot: %+v", st)
+	}
+}
+
+// TestCloseDuringThePromptEndsAReportedStream checks that a server that
+// closes while it reads the prompt ends a stream with reports without the
+// end marker and without an error object: the stream has already begun.
+func TestCloseDuringThePromptEndsAReportedStream(t *testing.T) {
+	srv, ts := realServer(t, func(c *Config) {
+		c.PromptProgress = true
+		c.PromptSpeed = 20
+	})
+	prompt := strings.Repeat("alpha beta gamma ", 430)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, ts.URL+"/v1/chat/completions",
+		bodyReader(t, chat(prompt, map[string]any{"stream": true, "return_progress": true})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+testKey)
+	resp, err := ts.Client().Do(req)
+	if err != nil {
+		t.Fatalf("start a stream: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("start a stream: status %d", resp.StatusCode)
+	}
+
+	// Read until the first report, which the engine sends while it reads.
+	lines := bufio.NewScanner(resp.Body)
+	var seen []string
+	for lines.Scan() {
+		seen = append(seen, lines.Text())
+		if strings.Contains(lines.Text(), "prompt_progress") {
+			break
+		}
+	}
+	if len(seen) == 0 || !strings.Contains(seen[len(seen)-1], "prompt_progress") {
+		t.Fatalf("no report before the end of the stream: %q", seen)
+	}
+
+	srv.Close()
+	rest, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read the rest of the stream: %v", err)
+	}
+	if strings.Contains(string(rest), "[DONE]") || strings.Contains(string(rest), `"error"`) {
+		t.Errorf("the rest of the stream = %q, want neither the end marker nor an error", rest)
 	}
 }

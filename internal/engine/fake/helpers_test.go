@@ -209,12 +209,21 @@ type wireChoice struct {
 }
 
 type wireOpenAI struct {
-	ID      string          `json:"id"`
-	Object  string          `json:"object"`
-	Created int64           `json:"created"`
-	Model   string          `json:"model"`
-	Choices []wireChoice    `json:"choices"`
-	Usage   json.RawMessage `json:"usage"`
+	ID             string          `json:"id"`
+	Object         string          `json:"object"`
+	Created        int64           `json:"created"`
+	Model          string          `json:"model"`
+	Choices        []wireChoice    `json:"choices"`
+	Usage          json.RawMessage `json:"usage"`
+	PromptProgress *wireProgress   `json:"prompt_progress"`
+}
+
+// wireProgress is the "prompt_progress" of a report of the prompt.
+type wireProgress struct {
+	Total     int `json:"total"`
+	Cache     int `json:"cache"`
+	Processed int `json:"processed"`
+	TimeMS    int `json:"time_ms"`
 }
 
 // usage returns the usage of an answer, or nil when it has none or null.

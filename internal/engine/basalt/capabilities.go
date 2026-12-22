@@ -157,6 +157,9 @@ func features(printed []string, configCheck bool) []string {
 	add(has("grammar"), FeatureGrammar)
 	add(has("kv-resident"), FeatureKVStreaming)
 	add(has("conversation-cache-mib"), FeatureConversationCache)
+	// No option names the request field. health-loading is newer than the
+	// field, so a build that prints it takes the field.
+	add(has("health-loading"), engine.FeaturePromptProgress)
 	add(configCheck, FeatureConfigCheck)
 	return out
 }

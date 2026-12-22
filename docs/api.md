@@ -93,6 +93,9 @@ A client that goes away does not stop the load.
 A stream passes through as the engine sends it, one whole event at a time. When a client closes
 the connection, the gateway closes the connection to the engine, which stops the generation.
 
+A chat request can hold `return_progress: true`, which Spork passes to the engine. An engine that
+supports it sends `prompt_progress` chunks before the first token. Spork does not check support.
+
 When Spork stops while a reply runs, it waits for the time of `spork stop --wait`, and then cuts the
 reply. A cut stream ends with one last event that holds an error with the code `gateway_stopping`:
 a `data:` line in the OpenAI API, and an `event: error` in the Anthropic API.
