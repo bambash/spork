@@ -96,6 +96,9 @@ type Options struct {
 	Link func(oldname, newname string) error
 	// RemoveAll removes a folder tree. Nil means os.RemoveAll.
 	RemoveAll func(path string) error
+	// BootID returns the text that names this run of the system, or an empty
+	// text when the system needs none. Nil means proc.BootID.
+	BootID func() (string, error)
 	// Logger receives the messages of the service. Nil drops them.
 	Logger *slog.Logger
 }
@@ -120,6 +123,12 @@ type Service struct {
 	// entries: jobs that ended while a process of theirs may still run. It is written
 	// under mu and read without it.
 	lingering atomic.Pointer[[]pendingProc]
+
+	// boot names this run of the system. It is set once, in New.
+	boot string
+	// bootless is true when the system needs no boot ID: its creation stamps are
+	// dates. It is false when the boot ID could not be read.
+	bootless bool
 
 	mu       sync.Mutex
 	st       stateFile // guarded by mu
@@ -178,6 +187,15 @@ func New(opts Options) (*Service, error) {
 		opts.RemoveAll = os.RemoveAll
 	}
 	opts.Logger = logger(opts.Logger)
+	readBoot := opts.BootID
+	if readBoot == nil {
+		readBoot = proc.BootID
+	}
+	boot, bootErr := readBoot()
+	if bootErr != nil {
+		opts.Logger.Warn("the prep service cannot read the boot ID; a converter of an earlier run of the system is left alone", "error", bootErr.Error())
+		boot = ""
+	}
 	life, endLife := context.WithCancel(context.Background())
 	return &Service{
 		opts:      opts,
@@ -186,7 +204,27 @@ func New(opts Options) (*Service, error) {
 		life:      life,
 		endLife:   endLife,
 		foldNames: runtime.GOOS == "windows",
+		boot:      boot,
+		bootless:  bootErr == nil && boot == "",
 	}, nil
+}
+
+// stampProves reports whether the process ID and the creation stamp of a running
+// record name one process now. A stamp on Linux counts from the start of the
+// system, so it needs an equal boot ID. A system that needs no boot ID has a date
+// as its stamp. An unknown boot ID proves nothing.
+func (s *Service) stampProves(r *running) bool {
+	if s.bootless {
+		return r.Boot == ""
+	}
+	return s.boot != "" && r.Boot == s.boot
+}
+
+// fromEarlierBoot reports whether the converter of a running record started in an
+// earlier run of the system. Such a converter has ended, whatever runs under its
+// ID now.
+func (s *Service) fromEarlierBoot(r *running) bool {
+	return r.Boot != "" && s.boot != "" && r.Boot != s.boot
 }
 
 // randomID returns a job ID: "p-" and 12 random hex digits.
@@ -275,7 +313,8 @@ func (s *Service) viewLocked() stateView {
 //
 // It acts only on the entries that the state file names. Each entry must name a
 // folder that the job ID and the models folder give. A converter that still runs
-// is stopped first. A folder that is still there after that is left, and logged.
+// is stopped first, when the record proves it. A folder that is still there after
+// that is left, and logged.
 // A folder under .spork-prep that the state does not name is never removed: it
 // may belong to another Spork that shares the models folder.
 //
@@ -330,6 +369,24 @@ func (s *Service) Recover(ctx context.Context) error {
 // and only when the proofs hold for the models folder that is set now.
 func (s *Service) settle(ctx context.Context, dir string, r *running, st *stateFile) (keep bool) {
 	log := s.opts.Logger
+	// A converter of another run of the system has ended. It is not asked and not
+	// stopped: its ID can belong to another process now.
+	if r.Process != (proc.Identity{}) && s.fromEarlierBoot(r) {
+		log.Info("the converter of a prep job ended with an earlier run of the system", "job", r.JobID)
+		r.Process, r.Boot = proc.Identity{}, ""
+	}
+	// A converter that the record does not prove is never signalled. When it runs,
+	// the entry waits, as a converter that did not stop does. When it does not run,
+	// nothing is left to stop.
+	if r.Process != (proc.Identity{}) && !s.stampProves(r) {
+		if s.opts.Procs.Alive(r.Process) {
+			log.Warn("the converter of an unfinished prep job may still run, and Spork cannot prove that the process is its own; end it if it is the converter",
+				"job", r.JobID, "pid", r.Process.PID)
+			s.recordInterrupted(r, st, r.Published)
+			return true
+		}
+		r.Process = proc.Identity{}
+	}
 	// The group can hold processes also when the first process has ended.
 	if r.Process != (proc.Identity{}) && (r.Process.Group != "" || s.opts.Procs.Alive(r.Process)) {
 		stopped := true

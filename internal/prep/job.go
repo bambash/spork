@@ -205,7 +205,7 @@ func (s *Service) convert(ctx context.Context, j *job, conv Converter) *Error {
 		return &Error{Code: apitypes.PrepFailureConverter, Message: "The converter did not start."}
 	}
 	s.mu.Lock()
-	j.run.Process = id
+	j.run.Process, j.run.Boot = id, s.boot
 	s.saveLocked()
 	s.mu.Unlock()
 

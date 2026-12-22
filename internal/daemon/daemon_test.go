@@ -1020,3 +1020,35 @@ func TestAFailedStartKeepsAStaleRunFile(t *testing.T) {
 		t.Errorf("the log says that the run file was replaced:\n%s", logged.String())
 	}
 }
+
+// TestTheRunFileNamesTheBoot: the run file holds the boot ID that the system gives.
+// A system that cannot give one is not a failure: the daemon runs without the field.
+func TestTheRunFileNamesTheBoot(t *testing.T) {
+	want, err := proc.BootID()
+	if err != nil {
+		t.Skipf("the boot ID of this system is not readable: %v", err)
+	}
+	tests := []struct {
+		name     string
+		boot     func() (string, error)
+		wantBoot string
+	}{
+		{"the boot ID of the system", func() (string, error) { return want, nil }, want},
+		{"no boot ID", func() (string, error) { return "", errors.New("the boot ID file is missing") }, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opts := testOptions(t)
+			sys := realSystem()
+			sys.checkUpdates = false
+			sys.boot = tt.boot
+			d := startWith(t, opts, sys)
+			if d.info.Boot != tt.wantBoot {
+				t.Errorf("run file boot = %q, want %q", d.info.Boot, tt.wantBoot)
+			}
+			if err := d.stop(t); err != nil {
+				t.Fatalf("Run after the cancel: %v", err)
+			}
+		})
+	}
+}
