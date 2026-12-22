@@ -24,6 +24,7 @@ import (
 	"github.com/bambash/spork/internal/models/gguf"
 	"github.com/bambash/spork/internal/prep"
 	"github.com/bambash/spork/internal/proc"
+	"github.com/bambash/spork/internal/telemetry"
 )
 
 // prepLibrary returns the library of one folder, with invented models in it:
@@ -199,6 +200,7 @@ func TestPrepEnginesVersionWithAV(t *testing.T) {
 	opts.Converters = readyConverter{script: filepath.Join(home, "convert.py")}
 	opts.Fleet = idleFleet{}
 	opts.Memory = idleMemory{}
+	opts.System = idleSystem
 	opts.FreeSpace = func(string) (uint64, error) { return 1 << 40, nil }
 	svc, err := prep.New(opts)
 	if err != nil {
@@ -404,6 +406,7 @@ func TestPrepConverterEnvironmentHasNoSecrets(t *testing.T) {
 	opts.Procs = recorder
 	opts.Fleet = idleFleet{}
 	opts.Memory = idleMemory{}
+	opts.System = idleSystem
 	opts.FreeSpace = func(string) (uint64, error) { return 1 << 40, nil }
 	opts.OnEnd = func(job apitypes.PrepJob) { ended <- job }
 	svc, err := prep.New(opts)
@@ -583,6 +586,9 @@ type idleMemory struct{}
 
 func (idleMemory) AvailableRAM() (int64, bool) { return 0, false }
 
+// idleSystem names no system, as a daemon with no sample does.
+func idleSystem() apitypes.MemorySystem { return "" }
+
 // TestPrepStopDoesNotHangOnAJob: the daemon stops within its wait while a
 // conversion runs. The job is cancelled and its end is saved.
 func TestPrepStopDoesNotHangOnAJob(t *testing.T) {
@@ -605,6 +611,7 @@ func TestPrepStopDoesNotHangOnAJob(t *testing.T) {
 	opts.Converters = blockingConverters{entered: entered}
 	opts.Fleet = idleFleet{}
 	opts.Memory = idleMemory{}
+	opts.System = idleSystem
 	opts.FreeSpace = func(string) (uint64, error) { return 1 << 40, nil }
 	svc, err := prep.New(opts)
 	if err != nil {
@@ -661,5 +668,47 @@ func TestPrepSourcesLeaveOutAnUnknownType(t *testing.T) {
 	}
 	if _, err := src.Get(context.Background(), id); !errors.Is(err, prep.ErrSourceNotFound) {
 		t.Errorf("Get of the file = %v, want ErrSourceNotFound", err)
+	}
+}
+
+// TestMemorySystemOf checks that the prep service learns the system of the memory from
+// the newest sample, and that no sample names no system.
+func TestMemorySystemOf(t *testing.T) {
+	linux := telemetry.Sample{Memory: telemetry.Memory{System: apitypes.MemorySystemLinux}}
+	windows := telemetry.Sample{}
+	tests := []struct {
+		name   string
+		sample telemetry.Sample
+		ok     bool
+		want   apitypes.MemorySystem
+	}{
+		{"no sample", linux, false, ""},
+		{"linux sample", linux, true, apitypes.MemorySystemLinux},
+		{"windows sample", windows, true, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := memorySystemOf(tt.sample, tt.ok); got != tt.want {
+				t.Errorf("memorySystemOf = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestPrepOptionsWireTheSystemOfTheSampler: the prep service learns the system of the
+// memory from the sampler. Without this line a Linux daemon would block a start on RAM.
+func TestPrepOptionsWireTheSystemOfTheSampler(t *testing.T) {
+	home := t.TempDir()
+	w := &wiring{layout: config.Layout{Home: home}, log: testLogger(&syncBuffer{}), clock: realClock{}, hub: events.NewHubWithClock(time.Now)}
+	sampler := telemetry.New(telemetry.Options{})
+	opts, err := prepOptions(w, prepDeps{installs: fakeBasaltInstalls{}, fetch: fetch.New(fetch.Options{}), fleet: &fakePrepFleet{}, sampler: sampler})
+	if err != nil {
+		t.Fatalf("prepOptions: %v", err)
+	}
+	if opts.System == nil {
+		t.Fatal("prepOptions leaves out the system of the memory")
+	}
+	if got := opts.System(); got != "" {
+		t.Errorf("System before any sample = %q, want empty", got)
 	}
 }

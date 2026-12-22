@@ -74,6 +74,9 @@ const (
 	PrepNoticeRAMUnknown = "ram_unknown"
 	// PrepNoticeSpaceUnknown says that the free space could not be read.
 	PrepNoticeSpaceUnknown = "space_unknown"
+	// PrepNoticeRAMFloorUnmeasured says that little RAM is free, on a system where the need of a
+	// conversion is not measured. The start is not stopped.
+	PrepNoticeRAMFloorUnmeasured = "ram_floor_unmeasured"
 )
 
 // The codes of a failed or cancelled job, in PrepJob.Code.
@@ -192,7 +195,7 @@ type PrepPlan struct {
 	NeedFreeBytes int64 `json:"need_free_bytes"`
 	// FreeBytes is the free space of the models folder, or null when unknown.
 	FreeBytes *int64 `json:"free_bytes" tstype:"number | null,required"`
-	// NeedRAMBytes is the free RAM that a start needs.
+	// NeedRAMBytes is the free RAM that a start needs, or 0 when the need is not known.
 	NeedRAMBytes int64 `json:"need_ram_bytes"`
 	// AvailableRAMBytes is the free RAM, or null when unknown.
 	AvailableRAMBytes *int64 `json:"available_ram_bytes" tstype:"number | null,required"`

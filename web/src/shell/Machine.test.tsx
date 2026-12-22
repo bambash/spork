@@ -8,6 +8,7 @@ import { PrefsProvider } from "../app/prefs";
 import { signedInApi, testApi, type TestApi } from "../test/api";
 import { FakeDaemon, fakeVitals } from "../test/fakeDaemon";
 import { settle } from "../test/sessionEnv";
+import { LinuxWords } from "../vitals/LinuxWords";
 import { ClockContext, useVitals, type Clock } from "../vitals/vitalsData";
 import { Machine, type MachineProps } from "./Machine";
 
@@ -57,9 +58,11 @@ function renderMachine(api: Api, clock: Clock, props: MachineProps = {}) {
     <Router hook={hook}>
       <PrefsProvider>
         <ApiProvider api={api}>
-          <ClockContext.Provider value={clock}>
-            <Machine {...props} />
-          </ClockContext.Provider>
+          <LinuxWords>
+            <ClockContext.Provider value={clock}>
+              <Machine {...props} />
+            </ClockContext.Provider>
+          </LinuxWords>
         </ApiProvider>
       </PrefsProvider>
     </Router>,
@@ -86,6 +89,18 @@ describe("Machine", () => {
       "Machine: GPU memory 12 GB of 64 GB, Windows RAM 12 GB of 32 GB, GPU use 37%. Open Home.",
     );
     expect(shown(link)).toBe("GPU memory 12 GB of 64 GB Windows RAM 12 GB of 32 GB GPU use 37%");
+  });
+
+  test("says RAM, not Windows RAM, on a Linux daemon", async () => {
+    const { clock } = fakeClock();
+    const daemon = new FakeDaemon();
+    daemon.vitals = [fakeVitals({ at: sampleAt(0), memory: { ...fakeVitals().memory, system: "linux" } })];
+    const link = await renderSignedIn(daemon, clock);
+    await waitFor(() => expect(shown(link)).toContain("GPU use 37%"));
+    expect(plain(link.getAttribute("aria-label"))).toBe(
+      "Machine: GPU memory 12 GB of 64 GB, RAM 12 GB of 32 GB, GPU use 37%. Open Home.",
+    );
+    expect(shown(link)).toBe("GPU memory 12 GB of 64 GB RAM 12 GB of 32 GB GPU use 37%");
   });
 
   test("lists the readings in the order of their priority, so GPU use gives way first", async () => {

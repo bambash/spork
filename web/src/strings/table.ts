@@ -155,6 +155,7 @@ export const table = {
   "home.plate.ram": "Windows RAM",
   "home.plate.hint":
     "One bar for each limit: the GPU memory share and Windows RAM. Commit charge is the memory that Windows has promised, against the most it can promise.",
+  "home.plate.hintNoCommit": "One bar for each limit: the GPU memory and the RAM.",
   "home.vitals.title": "Vitals",
   "home.vitals.empty": "No readings yet.",
   "home.vitals.hint": "Live readings of the machine appear here.",
@@ -868,6 +869,7 @@ export const table = {
   "prep.notice.source": "The source model files do not change.",
   "prep.notice.converterDownload": "Spork downloads the converter when the first prep starts.",
   "prep.notice.ramUnknown": "Spork could not read the free memory.",
+  "prep.notice.ramFloorUnmeasured": "Little memory is free. Spork has not measured how much a conversion needs on Linux, so it can run out of memory.",
   "prep.notice.spaceUnknown": "Spork could not read the free space of the models folder.",
   "prep.blocker.prep_no_engine": "Install Basalt on the Engines page first.",
   "prep.blocker.prep_recipe_not_found": "Spork has no recipe with this ID.",
@@ -2171,3 +2173,27 @@ export const table = {
 
 /** A key of the string table. */
 export type StringKey = keyof typeof table;
+
+/**
+ * The words of the keys whose fact differs on Linux. A key that is absent
+ * reads the same on every system. Each entry is literal and holds the same
+ * `{name}` marks as the entry of the table.
+ */
+export const linuxTable: Readonly<Partial<Record<StringKey, string>>> = {
+  "machine.ram": "RAM",
+  "home.plate.gpu": "GPU memory",
+  "home.plate.ram": "RAM",
+  "home.plate.hint":
+    "One bar for each limit: the GPU memory and the RAM. Commit charge is the memory that the system has promised, against the most it can promise.",
+  "serve.fit.limitName.windows_ram": "Free RAM",
+  "serve.fit.limitName.commit_limit": "Commit limit",
+  "serve.fit.limit.windows_ram.over": "The system does not have enough free RAM.",
+  "serve.fit.limit.windows_ram.tight": "The free RAM is nearly used up.",
+  "serve.fit.limit.commit_limit.over": "The system cannot commit this much memory.",
+  "serve.fit.limit.commit_limit.tight": "The memory that the system can commit is nearly used up.",
+  "settings.gateway.lan.body":
+    "With this address, every machine that reaches this one on the network can send requests to the loaded model with an API key. Clients use the IP address, not the name of this machine.",
+  "prep.notice.power": "Keep the machine on and awake until the conversion ends. Spork does not keep it awake.",
+  "prep.blocker.prep_ram_low": "The system has {available} of free memory. Prep needs {need}.",
+  "prep.blocker.prep_name_reserved": "The name {name} is reserved. Spork cannot write a pack with it.",
+};

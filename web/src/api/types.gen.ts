@@ -7133,6 +7133,11 @@ export const PrepNoticeRAMUnknown = "ram_unknown";
  */
 export const PrepNoticeSpaceUnknown = "space_unknown";
 /**
+ * PrepNoticeRAMFloorUnmeasured says that little RAM is free, on a system where the need of a
+ * conversion is not measured. The start is not stopped.
+ */
+export const PrepNoticeRAMFloorUnmeasured = "ram_floor_unmeasured";
+/**
  * PrepFailureCancelled means that the user cancelled the job.
  */
 export const PrepFailureCancelled = "cancelled";
@@ -7336,7 +7341,7 @@ export interface PrepPlan {
    */
   free_bytes: number | null;
   /**
-   * NeedRAMBytes is the free RAM that a start needs.
+   * NeedRAMBytes is the free RAM that a start needs, or 0 when the need is not known.
    */
   need_ram_bytes: number /* int64 */;
   /**

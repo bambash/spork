@@ -4,9 +4,11 @@ package integrations
 
 import (
 	"context"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 )
 
@@ -20,12 +22,28 @@ func modeOf(t *testing.T, path string) fs.FileMode {
 	return info.Mode().Perm()
 }
 
+// skipWithoutAccessLists skips the test on a system that cannot read access
+// lists. There a file that Spork restores stays owner only, so the test of the
+// rights does not hold.
+func skipWithoutAccessLists(t *testing.T) {
+	t.Helper()
+	f, err := os.CreateTemp(t.TempDir(), "probe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := hasAccessList(f); errors.Is(err, errors.ErrUnsupported) {
+		t.Skip("this system cannot read access lists")
+	}
+}
+
 // TestModesOfASettingsFile checks the real permission bits of a settings file
 // around an apply and an undo. A tool with a key makes the file owner only
 // until undo. A tool without a key keeps its bits. The copy and the journal
 // are owner only.
 func TestModesOfASettingsFile(t *testing.T) {
 	ctx := context.Background()
+	skipWithoutAccessLists(t)
 	t.Run("a tool with a key", func(t *testing.T) {
 		e := newTestEnv(t)
 		e.install(t)
@@ -91,14 +109,16 @@ func TestModesOfASettingsFile(t *testing.T) {
 // form of this system is refused, and that a refused record changes no mode.
 // A record of the form it writes is restored.
 func TestRestoreRefusesAnUnknownRecord(t *testing.T) {
+	skipWithoutAccessLists(t)
 	path := filepath.Join(t.TempDir(), "settings.json")
-	writeFile(t, path, "{}")
+	content := "{}"
+	writeFile(t, path, content)
 	if err := os.Chmod(path, 0o640); err != nil {
 		t.Fatal(err)
 	}
 	rights := systemRights()
-	for i, record := range []string{"", "sddl:x", "mode:9", "mode:7777"} {
-		if err := rights.restore(path, record); err == nil {
+	for i, record := range []string{"", "sddl:x", "mode:9", "mode:7777", "mode:0640 gid:x"} {
+		if err := rights.restore(path, record, []byte(content)); err == nil {
 			t.Errorf("record %d was accepted", i)
 		}
 	}
@@ -113,10 +133,86 @@ func TestRestoreRefusesAnUnknownRecord(t *testing.T) {
 	if err := os.Chmod(path, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := rights.restore(path, record); err != nil {
+	if err := rights.restore(path, record, []byte(content)); err != nil {
 		t.Fatalf("restore the record: %v", err)
 	}
 	if got := modeOf(t, path); got != 0o640 {
 		t.Errorf("restore gave mode %o, want 640", got)
+	}
+}
+
+// groupOf returns the group of a file.
+func groupOf(t *testing.T, path string) int {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return int(info.Sys().(*syscall.Stat_t).Gid)
+}
+
+// TestGroupOfASettingsFile checks that a settings file with another group of
+// the test account keeps its group and its mode after apply and undo. The
+// test needs a second group of the account, and skips without one.
+func TestGroupOfASettingsFile(t *testing.T) {
+	skipWithoutAccessLists(t)
+	groups, err := os.Getgroups()
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := -1
+	for _, g := range groups {
+		if g != os.Getgid() && g != os.Getegid() {
+			other = g
+			break
+		}
+	}
+	if other < 0 {
+		t.Skip("the test account has no second group")
+	}
+	ctx := context.Background()
+	tool := toolByID(t, "pi")
+	e := newTestEnv(t, pinnedTool(tool))
+	path := filepath.Join(append([]string{e.home}, tool.File...)...)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, path, piSample)
+	if err := os.Chown(path, -1, other); err != nil {
+		t.Skipf("the account cannot set its second group on a file: %v", err)
+	}
+	if err := os.Chmod(path, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	p, err := e.svc.Preview(ctx, "pi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.Apply(ctx, "pi", p.Token); err != nil {
+		t.Fatal(err)
+	}
+	if got := groupOf(t, path); got != other {
+		t.Errorf("apply changed the group of the settings file")
+	}
+	if got := modeOf(t, path); got != 0o640 {
+		t.Errorf("mode after apply = %o, want 640", got)
+	}
+	if _, err := e.svc.Undo(ctx, "pi"); err != nil {
+		t.Fatal(err)
+	}
+	if got := groupOf(t, path); got != other {
+		t.Errorf("undo changed the group of the settings file")
+	}
+	if got := modeOf(t, path); got != 0o640 {
+		t.Errorf("mode after undo = %o, want 640", got)
+	}
+}
+
+// makeOtherRights gives the file at path rights that differ from the rights of
+// the record of the tests, so a restore that reached the file would show.
+func makeOtherRights(t *testing.T, path string) {
+	t.Helper()
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -96,7 +96,8 @@ function PlanView({
     { label: t("prep.plan.space"), value: sizeText(t, plan.need_free_bytes) },
     { label: t("prep.plan.free"), value: sizeText(t, plan.free_bytes) },
     { label: t("prep.plan.time"), value: durationText(t, plan.estimate_seconds) ?? t("prep.plan.time.unknown") },
-    { label: t("prep.plan.ram"), value: sizeText(t, plan.need_ram_bytes) },
+    // Zero is the need of a system where it is not measured (Linux). It shows as not known.
+    { label: t("prep.plan.ram"), value: plan.need_ram_bytes > 0 ? sizeText(t, plan.need_ram_bytes) : null },
     { label: t("prep.plan.ramNow"), value: sizeText(t, plan.available_ram_bytes) },
   ];
   return (

@@ -1,7 +1,17 @@
 import { describe, expect, test } from "vitest";
 
 import { fakeVitals } from "../test/fakeDaemon";
-import { appendSample, commitCharge, gpuMemory, isStaleSince, seriesOf, usedOf, VITALS_MAX_GAP_MS, windowsRam } from "./vitalsData";
+import {
+  appendSample,
+  commitCharge,
+  gpuMemory,
+  isStaleSince,
+  onLinux,
+  seriesOf,
+  usedOf,
+  VITALS_MAX_GAP_MS,
+  windowsRam,
+} from "./vitalsData";
 
 const GIB = 2 ** 30;
 
@@ -74,5 +84,15 @@ describe("isStaleSince", () => {
 
   test("a sample that arrived longer ago than the gap is stale", () => {
     expect(isStaleSince(arrived, arrived + VITALS_MAX_GAP_MS + 1)).toBe(true);
+  });
+});
+
+describe("onLinux", () => {
+  test("is true when a sample names Linux, and false for a sample with no system", () => {
+    const linux = fakeVitals({ memory: { ...fakeVitals().memory, system: "linux" } });
+    expect(onLinux([])).toBe(false);
+    expect(onLinux([fakeVitals()])).toBe(false);
+    expect(onLinux([fakeVitals(), linux])).toBe(true);
+    expect(onLinux([linux, fakeVitals()])).toBe(true);
   });
 });

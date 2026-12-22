@@ -580,15 +580,18 @@ func (s *Service) Apply(ctx context.Context, id, token string) (apitypes.Integra
 	undo = append(undo, func() { s.putBack(v, rights) })
 	lost := ""
 	if !t.KeyInFile && v.exists {
-		lost = s.restoreRights(id, v.path, rights)
+		lost = s.restoreRights(id, v.path, rights, written)
 	}
 	entry.Written = digest(written)
 	if err := s.journal.put(entry); err != nil {
 		return apitypes.IntegrationResult{}, fail(fmt.Errorf("record %s in the integrations journal: %w", t.Title, err))
 	}
 	notes := []string{}
-	if v.exists && !known || lost != "" {
+	if v.exists && !known {
 		notes = append(notes, rightsLost)
+	}
+	if lost != "" {
+		notes = append(notes, lost)
 	}
 	if v.applied && v.entry.KeyID != "" {
 		if n := s.revoke(ctx, v.entry.KeyID, v.entry.KeyName); n != "" {
@@ -638,7 +641,7 @@ func (s *Service) putBack(v view, rights string) {
 	var err error
 	if v.exists {
 		if err = store.WriteSecretFile(v.path, v.content); err == nil {
-			_ = s.restoreRights(v.tool.ID, v.path, rights)
+			_ = s.restoreRights(v.tool.ID, v.path, rights, v.content)
 		}
 	} else {
 		err = os.Remove(v.path)
@@ -698,7 +701,7 @@ func (s *Service) Undo(ctx context.Context, id string) (apitypes.IntegrationResu
 		return apitypes.IntegrationResult{}, &Error{Code: apitypes.CodeIntegrationFileChanged, Message: msg}
 	}
 	s.removeLeftovers(id, path)
-	lostRights := false
+	lost := ""
 	if entry.Created {
 		if err := os.Remove(path); err != nil {
 			return apitypes.IntegrationResult{}, fmt.Errorf("remove %s: %w", path, err)
@@ -718,14 +721,16 @@ func (s *Service) Undo(ctx context.Context, id string) (apitypes.IntegrationResu
 		if err := store.WriteSecretFile(path, old); err != nil {
 			return apitypes.IntegrationResult{}, fmt.Errorf("put back %s: %w", path, err)
 		}
-		if !known || s.restoreRights(id, path, record) != "" {
-			lostRights = true
+		if known {
+			lost = s.restoreRights(id, path, record, old)
+		} else {
+			lost = rightsLost
 		}
 		_ = os.Remove(entry.Backup)
 	}
 	notes := []string{}
-	if lostRights {
-		notes = append(notes, rightsLost)
+	if lost != "" {
+		notes = append(notes, lost)
 	}
 	if entry.KeyID != "" {
 		if n := s.revoke(ctx, entry.KeyID, entry.KeyName); n != "" {

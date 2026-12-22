@@ -6,7 +6,7 @@ import { Disclosure } from "../../ui/Disclosure";
 import { Meter } from "../../ui/Meter";
 import { Plate, PlateBar } from "../../ui/Plate";
 import { Section } from "../../ui/Section";
-import { commitCharge, gpuMemory, windowsRam, type UsedOfTotal } from "../../vitals/vitalsData";
+import { commitCharge, gpuMemory, onLinux, windowsRam, type UsedOfTotal } from "../../vitals/vitalsData";
 import { VitalsReadings } from "./VitalsReadings";
 import styles from "./MachineReadings.module.css";
 
@@ -23,14 +23,19 @@ function MemoryPlate({ sample }: { readonly sample: Vitals | null }) {
       ? { limit: null }
       : { limit: reading.total, segments: [{ id: "used", label: inUse, bytes: reading.used }] };
   const commit = commitCharge(sample);
+  // Linux gives no commit limit in the modes that do not enforce one. Then
+  // there is no bar to draw, and the hint says so.
+  const noCommit = sample !== null && onLinux([sample]) && sample.memory.commit_limit_bytes === null;
   return (
     <Section title={t("home.plate.title")}>
       <Plate label={t("home.plate.title")}>
         <PlateBar label={t("home.plate.gpu")} {...bar(gpuMemory(sample))} />
         <PlateBar label={t("home.plate.ram")} {...bar(windowsRam(sample))} />
       </Plate>
-      <Meter label={t("home.plate.commit")} value={commit?.used ?? null} max={commit?.total ?? 0} />
-      <p className={styles.hint}>{t("home.plate.hint")}</p>
+      {noCommit ? null : (
+        <Meter label={t("home.plate.commit")} value={commit?.used ?? null} max={commit?.total ?? 0} />
+      )}
+      <p className={styles.hint}>{t(noCommit ? "home.plate.hintNoCommit" : "home.plate.hint")}</p>
     </Section>
   );
 }
