@@ -15,7 +15,7 @@ import { stateView } from "../serve/InstanceTicket";
 import type { LoadInput, ModelLoad } from "../serve/swap";
 import { DownloadRow } from "./DownloadRow";
 import { RowProgress } from "./RowProgress";
-import { rowFacts, rowStateOf, type RowState } from "./rows";
+import { rowFacts, rowStateOf, stateText, type RowState } from "./rows";
 import styles from "./ModelTable.module.css";
 
 /** The panel that a row opens: the launch settings, the files, or the reason of a failed load. */
@@ -73,30 +73,6 @@ function toneOf(state: RowState): StatusTone {
     return "failure";
   }
   return state.instance === null ? "neutral" : (stateView[state.instance.state]?.tone ?? "neutral");
-}
-
-// The word of a row's state: the count of a wait, the state of the instance, or the state of the files.
-function stateText(t: Translate, state: RowState): string {
-  switch (state.kind) {
-    case "waiting":
-      return state.replies === 1
-        ? t("models.state.waiting.one", { model: state.replaces ?? "" })
-        : t("models.state.waiting.other", { count: formatAmount(state.replies), model: state.replaces ?? "" });
-    case "unloadingFirst":
-      return t("models.state.unloadingFirst", { model: state.replaces ?? "" });
-    case "starting":
-      return t("instance.state.starting");
-    case "loaded":
-      return t("models.state.loaded");
-    case "notConfirmed":
-      return t("models.state.notConfirmed");
-    case "failed":
-      return t("instance.state.failed");
-    case "progress":
-      return state.instance === null ? "" : t(stateView[state.instance.state]?.text ?? "instance.state.unknown");
-    default:
-      return t("models.state.onDisk");
-  }
 }
 
 // The line of the requests that a loaded model answers now.

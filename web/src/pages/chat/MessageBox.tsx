@@ -31,11 +31,20 @@ export interface MessageBoxProps {
   /** False when the box cannot send: no model is ready, or the page cannot write. */
   readonly canSend: boolean;
   readonly streaming: boolean;
+  /** True while a message waits for its model. The text is then read-only, and Stop ends the wait. */
+  readonly waiting: boolean;
   /** Sends the draft. Enter and the send button call it. */
   readonly onSubmit: () => void;
   readonly onStop: () => void;
-  /** The rows of the model list. The one that is chosen names the model on the button. */
+  /** The rows of the model list. The one that is chosen is the model of the ready state. */
   readonly models: readonly ModelRow[];
+  /**
+   * The model that gets the next message, named on the button, or null for no button. True in
+   * `loading` while a load is that model: the button then shows the name and is off.
+   */
+  readonly named: { readonly name: string; readonly loading: boolean } | null;
+  /** The ID of the line above the box. A waiting box describes itself by it. */
+  readonly lineId: string;
   readonly onChooseModel: (id: string) => void;
   /** The settings of the conversation, as the daemon holds them. */
   readonly settings: ConversationSettings;
@@ -48,6 +57,13 @@ export interface MessageBoxProps {
   /** Ends the edit and leaves the message as it was. */
   readonly onCancelEdit: () => void;
 }
+
+/**
+ * The time in milliseconds after a Stop in which a pointer click on Send does nothing. The second click of a
+ * double click lands on the button that the first click turned into Send. A desktop double click is about
+ * 500 ms, so a later click is a click of its own.
+ */
+export const STOP_DOUBLE_CLICK_MS = 500;
 
 // The panel that is open above the box. One at a time.
 type OpenPanel = "model" | "settings" | null;
@@ -73,9 +89,12 @@ export function MessageBox({
   onDraftChange,
   canSend,
   streaming,
+  waiting,
   onSubmit,
   onStop,
   models,
+  named,
+  lineId,
   onChooseModel,
   settings,
   onSettings,
@@ -90,11 +109,14 @@ export function MessageBox({
   const settingsId = useId();
   const modelButton = useRef<HTMLButtonElement>(null);
   const settingsButton = useRef<HTMLButtonElement>(null);
+  // When the last Stop was pressed, from Date.now(), or null. A Send click soon after it may be a double click.
+  const stoppedAt = useRef<number | null>(null);
   const [open, setOpen] = useState<OpenPanel>(null);
   // The text that the panel keeps: all fields while it is open, and after a close only the fields that
   // do not read. Every other field shows the settings of the conversation, which can change elsewhere.
   const [edit, setEdit] = useState<Partial<SettingsDraft> | null>(null);
-  const current = models.find((row) => row.chosen);
+  // A reply that runs and a message that waits both keep the box in place: Stop is shown, and nothing can change.
+  const busy = streaming || waiting;
   const base = draftOf(settings);
   const shown: SettingsDraft = {
     instructions: edit?.instructions ?? base.instructions,
@@ -105,7 +127,7 @@ export function MessageBox({
   const problem = Object.keys(problems).length > 0;
 
   // The list closes when a reply starts, or when no model can be chosen: the button is then off or gone.
-  if (open === "model" && (streaming || current === undefined)) {
+  if (open === "model" && (busy || named === null || named.loading)) {
     setOpen(null);
   }
 
@@ -200,7 +222,7 @@ export function MessageBox({
   // Escape stops a reply that runs, and it cancels an edit. It works wherever the focus is in the form,
   // also on the button: an open tooltip would take the key first, so the button has none while it streams.
   const onFormKeyDown = (event: KeyboardEvent<HTMLFormElement>): void => {
-    if (event.key === "Escape" && streaming) {
+    if (event.key === "Escape" && busy) {
       event.preventDefault();
       onStop();
     } else if (event.key === "Escape" && editing && !event.nativeEvent.isComposing) {
@@ -231,7 +253,7 @@ export function MessageBox({
         {editing ? (
           <div className={styles.editing}>
             <p>{t("chat.edit.label")}</p>
-            <Button size="small" variant="quiet" onClick={onCancelEdit}>
+            <Button size="small" variant="quiet" disabled={waiting} onClick={onCancelEdit}>
               {t("action.cancel")}
             </Button>
           </div>
@@ -242,9 +264,10 @@ export function MessageBox({
           label={t(editing ? "chat.edit.label" : "chat.input.label")}
           hideLabel
           placeholder={t("chat.input.placeholder")}
-          aria-describedby={hintId}
+          aria-describedby={waiting ? lineId : hintId}
           rows={1}
           value={draft}
+          readOnly={waiting}
           onChange={(event) => onDraftChange(event.target.value)}
           onKeyDown={onKeyDown}
           bar={
@@ -271,7 +294,7 @@ export function MessageBox({
                     label={t("chat.thinking.switch")}
                     aria-describedby={thinkingHintId}
                     checked={!settings.thinking_off}
-                    disabled={streaming}
+                    disabled={busy}
                     onChange={(event) => onSettings({ ...settings, thinking_off: !event.target.checked })}
                     onKeyDown={(event) => {
                       if (event.key === "Enter") {
@@ -284,29 +307,40 @@ export function MessageBox({
                   </span>
                 </>
               ) : null}
-              {current === undefined ? null : (
+              {named === null ? null : (
                 <Button
                   ref={modelButton}
                   size="small"
                   variant="quiet"
                   className={styles.model}
-                  disabled={streaming}
+                  disabled={busy || named.loading}
                   icon={<IconModel size={16} className={styles.modelIcon} />}
-                  title={current.name}
-                  aria-label={t("chat.model.button", { name: current.name })}
+                  title={named.name}
+                  aria-label={t("chat.model.button", { name: named.name })}
                   aria-haspopup="menu"
                   aria-expanded={open === "model"}
                   aria-controls={open === "model" ? panelId : undefined}
                   onClick={toggleModels}
                 >
-                  <span className={styles.name}>{current.name}</span>
+                  <span className={styles.name}>{named.name}</span>
                   <IconChevronDown size={16} />
                 </Button>
               )}
               <div className={styles.send}>
                 {/* One button for both: the focus stays on it from Send to Stop and back. */}
-                {streaming ? (
-                  <IconButton label={t("action.stop")} variant="primary" type="button" hideTooltip onClick={onStop}>
+                {busy ? (
+                  <IconButton
+                    label={t("action.stop")}
+                    variant="primary"
+                    type="button"
+                    hideTooltip
+                    onClick={(event) => {
+                      // The button turns into Send while the state changes, and a default action would submit the form.
+                      event.preventDefault();
+                      stoppedAt.current = Date.now();
+                      onStop();
+                    }}
+                  >
                     <IconStop />
                   </IconButton>
                 ) : (
@@ -316,6 +350,14 @@ export function MessageBox({
                     type="submit"
                     disabled={!canSend}
                     hideTooltip={editing}
+                    onClick={(event) => {
+                      // The second click of a double click on Stop lands on Send. A pointer click (detail is 0 for
+                      // Enter and Space) within the double-click time of a Stop does not send.
+                      const afterStop = stoppedAt.current !== null && Date.now() - stoppedAt.current < STOP_DOUBLE_CLICK_MS;
+                      if (afterStop && event.detail > 0) {
+                        event.preventDefault();
+                      }
+                    }}
                   >
                     <IconSend />
                   </IconButton>
