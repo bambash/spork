@@ -764,9 +764,9 @@ func TestFitBasaltWeightsThatFillTheGPUKeepTheirStep(t *testing.T) {
 }
 
 // TestFitReadsTheDiskOfTheModels checks which disk the disk limit reads. A vLLM
-// pack holds an engine cache of 29 GiB on the disk, so a disk with less free
-// space is over. The limit reads the models disk, and the home disk only when
-// the models disk has no reading in the window.
+// pack holds an engine cache of 29 GiB on the disk, and the place of that cache
+// is not recorded. So the limit counts the disk with less free space of the
+// models disk and the home disk, and a disk with no reading is left out.
 func TestFitReadsTheDiskOfTheModels(t *testing.T) {
 	diskOf := func(role apitypes.MachineFolderRole, free int64) apitypes.VitalsDisk {
 		return apitypes.VitalsDisk{Role: role, FreeBytes: ptrInt(free * fitGiBTest)}
@@ -779,10 +779,11 @@ func TestFitReadsTheDiskOfTheModels(t *testing.T) {
 		disks []apitypes.VitalsDisk
 		over  bool
 	}{
-		{"models disk short, home disk free", []apitypes.VitalsDisk{diskOf(apitypes.MachineFolderHome, 400), diskOf(apitypes.MachineFolderModels, 10)}, true},
-		{"models disk free, home disk short", []apitypes.VitalsDisk{diskOf(apitypes.MachineFolderHome, 10), diskOf(apitypes.MachineFolderModels, 400)}, false},
-		{"no models disk, home disk short", []apitypes.VitalsDisk{diskOf(apitypes.MachineFolderHome, 10)}, true},
-		{"models disk has no reading, home disk free", []apitypes.VitalsDisk{diskOf(apitypes.MachineFolderHome, 400), nullDisk(apitypes.MachineFolderModels)}, false},
+		{"models 10 GiB, home 400 GiB", []apitypes.VitalsDisk{diskOf(apitypes.MachineFolderHome, 400), diskOf(apitypes.MachineFolderModels, 10)}, true},
+		{"models 400 GiB, home 10 GiB", []apitypes.VitalsDisk{diskOf(apitypes.MachineFolderHome, 10), diskOf(apitypes.MachineFolderModels, 400)}, true},
+		{"no models entry, home 10 GiB", []apitypes.VitalsDisk{diskOf(apitypes.MachineFolderHome, 10)}, true},
+		{"models entry with no reading, home 400 GiB", []apitypes.VitalsDisk{diskOf(apitypes.MachineFolderHome, 400), nullDisk(apitypes.MachineFolderModels)}, false},
+		{"both 400 GiB", []apitypes.VitalsDisk{diskOf(apitypes.MachineFolderHome, 400), diskOf(apitypes.MachineFolderModels, 400)}, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

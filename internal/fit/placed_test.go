@@ -242,6 +242,16 @@ func TestUncappedTierHoldsOnlyWhereItWasMeasured(t *testing.T) {
 			in.Machine = split96()
 			return in
 		}},
+		{"a plan with no RAM tier", func() Input {
+			in := base()
+			in.Plan = &EnginePlan{GPUFree: true}
+			return in
+		}},
+		{"a resident cache, which FN-46 does not record", func() Input {
+			in := base()
+			in.Settings.KVResidentTokens = 524288
+			return in
+		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -253,5 +263,76 @@ func TestUncappedTierHoldsOnlyWhereItWasMeasured(t *testing.T) {
 				t.Errorf("label %q, want tight: reasons %v", v.Label, v.Reasons)
 			}
 		})
+	}
+}
+
+// TestUncappedTierHoldsAtItsExactBounds checks that each bound of the measured
+// case is inclusive: the pack of exactly the bound size, the Windows RAM at
+// exactly the band, and the share at exactly 78 GiB each give a known tier.
+func TestUncappedTierHoldsAtItsExactBounds(t *testing.T) {
+	base := func() Input {
+		pk := fp8Pack()
+		pk.SizeBytes = 59005 * mib
+		return Input{Engine: EngineBasalt, Model: pk, Settings: basaltCap(0), Machine: split80()}
+	}
+	cases := []struct {
+		name string
+		in   func() Input
+	}{
+		{"pack of exactly 61,871,688,510 bytes", func() Input {
+			in := base()
+			in.Model.SizeBytes = basaltUncappedPackBytes
+			return in
+		}},
+		{"Windows RAM of exactly 45 GiB", func() Input {
+			in := base()
+			in.Machine.WindowsRAMBytes = 45 << 30
+			return in
+		}},
+		{"Windows RAM of exactly 48 GiB", func() Input {
+			in := base()
+			in.Machine.WindowsRAMBytes = 48 << 30
+			return in
+		}},
+		{"GPU share of exactly 78 GiB", func() Input {
+			in := base()
+			in.Machine.GPUShareBytes = 78 << 30
+			return in
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			v := evalChecked(t, tc.in(), testCoefficients())
+			if tier := termOf(t, limitOf(t, v, LimitLockedRAM), TermRAMTier); !tier.Known {
+				t.Errorf("locked_ram ram_tier %+v, want a known tier", tier)
+			}
+		})
+	}
+}
+
+// TestUncappedTierIsSoftInEveryLimit checks that the estimated tier cannot make a
+// label will not fit. Qwen4 35B-A3B NVFP4 has 32 GiB of weights and no cap at the
+// 80 GB split. Its hard commit sum is 36 GiB. With a commit limit of 44 GiB the
+// estimate would make the sum 52 GiB, which passes the limit with the hard terms
+// alone, so the commit limit is tight and not over.
+func TestUncappedTierIsSoftInEveryLimit(t *testing.T) {
+	m := split80()
+	m.CommitLimitBytes = ptr(int64(44 * 1024 * mib))
+	pk := Model{Format: "pack", SizeBytes: 32768 * mib, OnDisk: true, Quant: "NVFP4", Geometry: Geometry{
+		Layers: 40, KVLayers: 10, KVHeads: 2, KeyDim: 256, ValueDim: 256,
+	}}
+	// The cache pool grows with the conversations, as the default does, so the
+	// cache of the whole context is soft and not in the hard commit sum.
+	s := Settings{ContextTokens: 1048576, KVGrows: true}
+	v := evalChecked(t, Input{Engine: EngineBasalt, Model: pk, Settings: s, Machine: m}, testCoefficients())
+	commit := limitOf(t, v, LimitCommit)
+	if commit.Status != StatusTight {
+		t.Errorf("commit status %q, want tight: sum %d, capacity %d", commit.Status, commit.SumBytes, commit.CapacityBytes)
+	}
+	if v.Label == LabelWillNotFit {
+		t.Errorf("label %q, want no will_not_fit from the estimate: reasons %v", v.Label, v.Reasons)
+	}
+	if tier := termOf(t, commit, TermRAMTier); !tier.Known || !tier.Soft {
+		t.Errorf("commit ram_tier %+v, want a known soft term", tier)
 	}
 }

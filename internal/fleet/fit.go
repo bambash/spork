@@ -383,21 +383,31 @@ func (m *Manager) fitReadingOf(st fitState) fitReading {
 	return fitReading{basis: apitypes.FitBasisCurrent, machine: machine}
 }
 
-// fitDiskRole returns the folder whose disk the fit check reads: the models
-// folder, or the home when no sample since the given time holds the free space
-// of the models disk. A machine with no models folder set has only the home.
-func fitDiskRole(samples []apitypes.Vitals, since time.Time) apitypes.MachineFolderRole {
+// fitDiskFree returns the least free space of the models disk and the home disk
+// in the samples since the given time. A disk with no reading is left out, and
+// the result is nil when neither disk has one. The place of an engine's cache is
+// not recorded, so the fit check counts the disk with less space: a cache can sit
+// on either disk.
+func fitDiskFree(samples []apitypes.Vitals, since time.Time) *int64 {
+	var least *int64
 	for _, s := range samples {
 		if s.At.Before(since) {
 			continue
 		}
 		for _, d := range s.Disks {
-			if d.Role == apitypes.MachineFolderModels && d.FreeBytes != nil {
-				return apitypes.MachineFolderModels
+			if d.Role != apitypes.MachineFolderModels && d.Role != apitypes.MachineFolderHome {
+				continue
+			}
+			if d.FreeBytes == nil {
+				continue
+			}
+			if least == nil || *d.FreeBytes < *least {
+				v := *d.FreeBytes
+				least = &v
 			}
 		}
 	}
-	return apitypes.MachineFolderHome
+	return least
 }
 
 // idleReading returns the worst reading of the window that starts at the later
@@ -415,10 +425,13 @@ func (m *Manager) idleReading(lastEnd time.Time) (fit.Machine, bool) {
 		since = settled
 	}
 	samples := m.fitSamples()
-	machine, ok := fit.MachineFromSamples(samples, since, fitDiskRole(samples, since))
+	machine, ok := fit.MachineFromSamples(samples, since, apitypes.MachineFolderHome)
 	if !ok {
 		return fit.Machine{}, false
 	}
+	// The disk of the reading is the least free space of both disks, not the disk
+	// of one folder: MachineFromSamples reads the home disk only to fill the field.
+	machine.DiskFreeBytes = fitDiskFree(samples, since)
 	var newest time.Time
 	for _, s := range samples {
 		if !s.At.Before(since) && s.At.After(newest) {

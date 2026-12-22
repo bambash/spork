@@ -1,4 +1,4 @@
-package catalog
+package catalog_test
 
 import (
 	"io/fs"
@@ -9,13 +9,11 @@ import (
 	"testing"
 
 	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/catalog"
 	"github.com/bambash/spork/internal/fit"
 	"github.com/bambash/spork/internal/hub"
 	"github.com/bambash/spork/internal/models/basaltpack"
 )
-
-// The package is internal so that the test can reach packFactsDiffer, which
-// compares the facts of the catalog with a pack.
 
 // Limits of the walk over the model folders. They match the walk of the reader's
 // own test.
@@ -147,7 +145,7 @@ func TestCatalogFactsMatchThePacksOnDisk(t *testing.T) {
 	if len(roots) == 0 {
 		t.Skip("SPORK_TEST_MODEL_DIRS is not set")
 	}
-	cat, err := Embedded(Names{RepoID: hub.ValidRepoID, FilePath: hub.ValidFilePath})
+	cat, err := catalog.Embedded(catalog.Names{RepoID: hub.ValidRepoID, FilePath: hub.ValidFilePath})
 	if err != nil {
 		t.Fatalf("the embedded catalog: %v", err)
 	}

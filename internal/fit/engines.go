@@ -133,12 +133,16 @@ const (
 // uncappedTier returns the RAM tier of a load with no cap, for the one case
 // that FN-46 records as loaded. No measurement says how much RAM the engine
 // took, so the term is the most that a recorded load locked at this Windows
-// RAM. The error is then toward tight. It returns false outside that case, and
-// with a plan, so the tier stays unknown there.
+// RAM. The term is soft in every limit that counts it, so the estimate can make
+// a label tight but never will not fit. It returns false outside that case, with
+// a plan, and with a resident cache, which FN-46 does not record. The tier then
+// stays unknown.
 func (st *evalState) uncappedTier(w Term) (Term, bool) {
 	wr := st.m.WindowsRAMBytes
 	switch {
 	case st.plan != nil:
+		return Term{}, false
+	case st.s.KVResidentTokens > 0:
 		return Term{}, false
 	case !st.sizeKnown || st.size > basaltUncappedPackBytes:
 		return Term{}, false
@@ -154,7 +158,9 @@ func (st *evalState) uncappedTier(w Term) (Term, bool) {
 		return Term{}, false
 	}
 	b := min(st.size, floorMulDiv(loaded.lockedMiB, wr, loaded.windowsMiB))
-	return known(TermRAMTier, b, SourceEstimate, "FN-46"), true
+	tier := known(TermRAMTier, b, SourceEstimate, "FN-46")
+	tier.Soft = true
+	return tier, true
 }
 
 // basaltTier returns the RAM tier of Basalt twice. The first term is the one
