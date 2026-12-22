@@ -206,7 +206,7 @@ A route of a service that this daemon does not have answers 503 with the code `n
 
 ### Fields of the usage history
 
-`GET /api/v1/usage/history` returns the totals of each model in each hour. The first field counts the replies without token counts. The other three count the streamed replies that have a speed, and their times. An hour that an older build wrote has `0` in each of them.
+`GET /api/v1/usage/history` returns the totals of each model in each hour. The fields below count replies without token counts, and streamed replies with a speed. An hour that an older build wrote has `0` in each of them.
 
 | Field | Meaning |
 |---|---|
