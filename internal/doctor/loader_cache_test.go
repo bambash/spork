@@ -3,6 +3,7 @@ package doctor
 import (
 	"encoding/binary"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -105,6 +106,7 @@ func TestLoaderLibrariesRefusesDamage(t *testing.T) {
 			return b
 		})},
 		{"a text without an end", loaderCache(exampleEntries...)[:len(loaderCache(exampleEntries...))-1]},
+		{"a text of 4097 bytes", loaderCache(loaderEntry{0x0303, "libexample.so.1", strings.Repeat("p", ldCacheTextMax+1)})},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -112,6 +114,19 @@ func TestLoaderLibrariesRefusesDamage(t *testing.T) {
 				t.Errorf("loaderLibraries accepted the damage %q", tt.name)
 			}
 		})
+	}
+}
+
+// TestLoaderLibrariesAcceptsTextAtTheLimit checks that a text of exactly the
+// limit parses, and that its value is kept whole.
+func TestLoaderLibrariesAcceptsTextAtTheLimit(t *testing.T) {
+	long := strings.Repeat("p", ldCacheTextMax)
+	got, err := loaderLibraries(loaderCache(loaderEntry{0x0303, "libexample.so.1", long}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, map[string][]string{"libexample.so.1": {long}}) {
+		t.Errorf("the text at the limit was not kept whole")
 	}
 }
 

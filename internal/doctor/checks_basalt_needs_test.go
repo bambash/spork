@@ -117,7 +117,7 @@ func TestBasaltNeeds(t *testing.T) {
 			env := healthyEnv()
 			env.versions["/example/lib/"+stdcxxLibrary] = []string{"GLIBCXX_3.4.29"}
 			return env
-		}, rtxLinuxProfile(), apitypes.DoctorFail, "GLIBCXX_3.4.32 of libstdc++", "GCC 13"},
+		}, rtxLinuxProfile(), apitypes.DoctorFail, "GLIBCXX_3.4.32 of libstdc++", "GCC 13.2"},
 		{"an older GPU alone", func() EnvFacts { return healthyEnv() }, gpuProfile("NVIDIA GeForce RTX 4090"),
 			apitypes.DoctorFail, "a Blackwell GPU", "NVIDIA tool names the GPU"},
 		{"an older GPU beside a Blackwell GPU", func() EnvFacts { return healthyEnv() }, func() machine.Profile {

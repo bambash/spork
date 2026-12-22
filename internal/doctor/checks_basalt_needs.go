@@ -27,7 +27,7 @@ const (
 const (
 	fixCuBLAS = `Install the cuBLAS package of CUDA 13, then run "sudo ldconfig". The output of "ldconfig -p" must list libcublas.so.13 and libcublasLt.so.13. Spork does not pass LD_LIBRARY_PATH to Basalt.`
 	fixGlibc  = "Basalt does not start with an older glibc. Use a newer release of your distribution."
-	fixStdcxx = "Basalt needs the libstdc++ of GCC 13 or newer. Use a newer release of your distribution."
+	fixStdcxx = "Basalt needs the libstdc++ of GCC 13.2 or newer. Use a newer release of your distribution."
 	fixGPU    = "Basalt for Linux x86-64 runs on Blackwell GPUs only. The NVIDIA tool names the GPU %q."
 	// fixNoGPU is the fix when the NVIDIA tool names no GPU.
 	fixNoGPU = "Basalt for Linux x86-64 runs on Blackwell GPUs only. Spork found no NVIDIA GPU."

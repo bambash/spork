@@ -19,6 +19,9 @@ const (
 	// ldCacheX8664Glibc is the flag of an entry for the glibc loader on
 	// x86-64. An i386 library has 0x0003 and is left out.
 	ldCacheX8664Glibc = 0x0303
+	// ldCacheTextMax is the longest library name or path that Spork reads,
+	// without its zero byte. A real name or path is far shorter.
+	ldCacheTextMax = 4096
 )
 
 // loaderLibraries returns the paths of each x86-64 library in a loader cache,
@@ -62,14 +65,20 @@ func loaderLibraries(cache []byte) (map[string][]string, error) {
 	return libs, nil
 }
 
-// cacheText returns the zero-terminated text at an offset of the table.
+// cacheText returns the zero-terminated text at an offset of the table. A
+// text longer than ldCacheTextMax is an error. Each entry copies its text, so
+// the bound keeps the memory of many entries that point at one long text small.
 func cacheText(data []byte, off uint32) (string, error) {
 	if uint64(off) >= uint64(len(data)) {
 		return "", errors.New("the offset is outside the table")
 	}
 	rest := data[off:]
-	end := bytes.IndexByte(rest, 0)
+	look := min(len(rest), ldCacheTextMax+1)
+	end := bytes.IndexByte(rest[:look], 0)
 	if end < 0 {
+		if len(rest) > ldCacheTextMax {
+			return "", errors.New("the text is longer than the limit")
+		}
 		return "", errors.New("the text has no end")
 	}
 	return string(rest[:end]), nil
