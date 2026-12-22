@@ -7,6 +7,7 @@ import { test } from "node:test";
 import {
   formVerdict,
   isPolicyFailure,
+  isStartFailure,
   loginRefused,
   noteLine,
   noteRoute,
@@ -99,4 +100,11 @@ test("a 401 under the API means the login code was not accepted", () => {
   assert.equal(loginRefused([logged(401, "/api/v1/auth/session")]), true);
   assert.equal(loginRefused([logged(401, "/assets/x.js")]), false);
   assert.equal(loginRefused([logged(503, "/api/v1/auth/session")]), false);
+});
+
+test("only a browser that did not open its debugging port is retried", () => {
+  assert.equal(isStartFailure(new Error("the browser /x did not open its debugging port")), true);
+  assert.equal(isStartFailure(new Error("no Edge or Chrome found")), false);
+  assert.equal(isStartFailure(new Error("cannot connect to the browser")), false);
+  assert.equal(isStartFailure(undefined), false);
 });

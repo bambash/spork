@@ -76,6 +76,14 @@ export function loginRefused(failures) {
   return failures.some((failure) => isApiAnswerError(failure, 401) && /\/api\/v1\//.test(String(failure.url ?? "")));
 }
 
+/**
+ * True for the one start failure that the check retries: the browser did not
+ * open its debugging port. Every other failure is final.
+ */
+export function isStartFailure(error) {
+  return /did not open its debugging port/.test(String(error?.message ?? ""));
+}
+
 /** True for the errors that a signed-out page raises as expected. The sign-in phase ignores them. */
 export function isSignInPhaseFailure(failure) {
   return isPolicyFailure(failure) || failure.kind === "exception";

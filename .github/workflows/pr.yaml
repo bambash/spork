@@ -198,6 +198,8 @@ jobs:
       # policy, in the Google Chrome of the runner image. The runner image also
       # holds a Chromium that cannot start its sandbox there, so the script
       # must name Google Chrome itself.
+      - name: Show the browser
+        run: /usr/bin/google-chrome --version
       - name: Check every page under the content security policy
         env:
           SITE_BROWSER: /usr/bin/google-chrome

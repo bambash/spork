@@ -29,6 +29,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { openBrowser } from "../../site/lib/browser.mjs";
 import {
   formVerdict,
+  isStartFailure,
   isSignInPhaseFailure,
   loginRefused,
   noteLine,
@@ -405,6 +406,22 @@ function signInPhaseFailures(failures) {
   return early.length;
 }
 
+/**
+ * Starts the headless browser. When the browser does not open its debugging
+ * port, the start runs once more. The helper removes the profile folder of a
+ * failed start, so the second start gets a fresh one. A second failure is final.
+ * Nothing else is retried.
+ */
+async function startBrowser(connect) {
+  try {
+    return await openBrowser({ connect });
+  } catch (error) {
+    if (!isStartFailure(error)) throw error;
+    console.log("note: the browser did not open its debugging port, so it was started once more");
+    return openBrowser({ connect });
+  }
+}
+
 /** Runs the policy against the built workbench and the fake daemon. */
 async function runDefault() {
   if (!existsSync(join(DIST, "index.html"))) {
@@ -421,7 +438,7 @@ async function runDefault() {
     const daemon = await bundleDaemon(bundle);
     server = await startServer(makeAnswer({ policy, daemon, selfTest: false }));
     const token = daemon.signIn(`127.0.0.1:${server.port}`);
-    browser = await openBrowser({ connect: connectRecording(failures) });
+    browser = await startBrowser(connectRecording(failures));
     // The fake daemon answers the session with this token. A page that holds it is signed in.
     await browser.open(`${server.origin}/`, { width: 1280, height: 800 });
     await browser.waitFor(READY);
@@ -456,7 +473,7 @@ async function runSelfTest() {
   let browser = null;
   try {
     server = await startServer(makeAnswer({ policy: readPolicy(), daemon: null, selfTest: true }));
-    browser = await openBrowser({ connect: connectRecording(failures) });
+    browser = await startBrowser(connectRecording(failures));
     await browser.open(`${server.origin}/`, { width: 1280, height: 800 });
     await browser.waitFor(READY);
     await sleep(800);
@@ -499,7 +516,7 @@ async function runDaemon() {
   const tally = { count: 0, routes: new Set() };
   let browser = null;
   try {
-    browser = await openBrowser({ connect: connectRecording(failures) });
+    browser = await startBrowser(connectRecording(failures));
     await browser.open(address, { width: 1280, height: 800 });
     try {
       await browser.waitFor(`location.hash === "" && ${HEADING}`, 30000);
