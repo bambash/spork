@@ -3,6 +3,7 @@ package bench
 import (
 	"fmt"
 	"math"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/user"
@@ -52,6 +53,21 @@ const (
 	// engineDefaults is the launch settings text of an instance without
 	// settings of its own.
 	engineDefaults = "engine defaults"
+	// thisMachine is the cell of a result that was measured on this machine.
+	thisMachine = "This machine"
+	// firstResultsKind is the cell of the first result when Spork could not
+	// read this machine, so the first result stands in for it.
+	firstResultsKind = "Same as the first result"
+	// differentMachine and differentSetup start the cell of a result that
+	// differs. They are the words of the Bench page, in the singular.
+	differentMachine = "Different machine"
+	differentSetup   = "Different system or memory"
+	// otherRunsNote stands above a table that has the column Machine.
+	otherRunsNote = "Some results are from another machine, or from another system or memory. " +
+		"The column **Machine** compares each result with the machine of this report."
+	// otherRunsUnread stands there when Spork could not read this machine.
+	otherRunsUnread = "Some results are from different machines, or from a different system or memory. " +
+		"Spork could not read this machine, so the column **Machine** compares each result with the first one."
 )
 
 // withheld replaces a value that the cleaner does not pass.
@@ -89,7 +105,8 @@ type ReportInput struct {
 	// Doctor is the last report of Doctor, or nil.
 	Doctor *apitypes.DoctorReport
 	// Private are the words that the report must not hold: the user name,
-	// the full name, the host name and the name of the home folder.
+	// the full name, the host name and its short form, and the name of the
+	// home folder.
 	Private []string
 }
 
@@ -99,31 +116,31 @@ type ReportInput struct {
 func RenderReport(in ReportInput) apitypes.BenchReport {
 	c := newCleaner(in.Private)
 
-	laptop := laptopText(in, c)
+	device := deviceText(in, c)
 	gpu := gpuText(in.Profile, c)
 	// The system row names the system that the report was made on. The
 	// form keeps the field ID "windows" for the issue form, and gets the same
 	// value.
-	osName, systemRow, system := "Windows", "Windows", windowsText(in.Profile, c)
-	if in.Version.OS == "linux" {
-		osName, systemRow = "Linux", "System"
-		system = c.text("Linux, " + in.Version.Arch)
+	systemLabel, system := systemRow(in.Profile, in.Version, c)
+	osName := "Windows"
+	if systemOS(in.Profile, in.Version) == apitypes.MachineOSLinux {
+		osName = "Linux"
 	}
 	memory := memoryText(in.Profile, osName)
 	driver := driverText(in.Profile, c)
 	spork := c.text(in.Version.String())
 	engines := enginesText(in.Engines, c)
 	facts := [][2]string{
-		{"Laptop", laptop},
+		{"Device", device},
 		{"GPU", gpu},
 		{"Memory", memory},
 		{"NVIDIA driver", driver},
-		{systemRow, system},
+		{systemLabel, system},
 		{"Spork", spork},
 		{"Engines", engines},
 	}
 
-	benchBody := benchmarkBody(in.Runs, c)
+	benchBody := benchmarkBody(in, c)
 	doctorBody := doctorBody(in.Doctor, c)
 
 	var table strings.Builder
@@ -136,7 +153,7 @@ func RenderReport(in ReportInput) apitypes.BenchReport {
 	}
 
 	intro := "Spork wrote this report on " + in.Now.UTC().Format("2006-01-02") +
-		" from what it knows of this laptop. Spork sends it nowhere. " +
+		" from what it knows of this machine. Spork sends it nowhere. " +
 		"It holds no user name, host name, serial number, or path."
 	parts := []string{
 		"## Spork device report",
@@ -155,8 +172,8 @@ func RenderReport(in ReportInput) apitypes.BenchReport {
 
 	fields := url.Values{}
 	fields.Set("template", DeviceFormTemplate)
-	fields.Set("title", c.guard("Device report: "+orText(laptop, notRead)))
-	fields.Set("device", c.guard(orText(laptop, notRead)))
+	fields.Set("title", c.guard("Device report: "+orText(device, notRead)))
+	fields.Set("device", c.guard(orText(device, notRead)))
 	fields.Set("memory", c.guard(orText(memory, notRead)))
 	fields.Set("driver", c.guard(orText(driver, notRead)))
 	fields.Set("windows", c.guard(orText(system, notRead)))
@@ -206,11 +223,11 @@ func SystemPrivateWords() []string {
 }
 
 // PrivateWordsFrom returns the words that a report must not hold: the host
-// name, the user name (with and without its domain), the full name and each
-// of its words of three letters or more, and the last element of the home
-// folder. It leaves out empty words, words without a letter or digit, and
-// duplicates. A source that fails or gives nothing is left out, so the result
-// is empty when no source gives a word.
+// name and its short form, the user name (with and without its domain), the
+// full name and each of its words of three letters or more, and the last
+// element of the home folder. It leaves out empty words, words without a
+// letter or digit, and duplicates. A source that fails or gives nothing is
+// left out, so the result is empty when no source gives a word.
 func PrivateWordsFrom(src Sources) []string {
 	var out []string
 	add := func(s string) {
@@ -222,13 +239,30 @@ func PrivateWordsFrom(src Sources) []string {
 	}
 	if src.Hostname != nil {
 		if host, err := src.Hostname(); err == nil {
+			host = strings.TrimSuffix(strings.TrimSpace(host), ".")
 			add(host)
+			// The full name stays first: guard replaces the words in order, and a
+			// short form replaced first leaves the rest of the name in the text.
+			if _, err := netip.ParseAddr(host); err != nil {
+				if short, rest, dotted := strings.Cut(host, "."); dotted {
+					// Digits alone name no machine, and they would withhold numbers.
+					if strings.ContainsFunc(short, unicode.IsLetter) {
+						add(short)
+					}
+					if strings.Contains(rest, ".") {
+						add(rest)
+					}
+				}
+			}
 		}
 	}
 	if src.CurrentUser != nil {
 		if u, err := src.CurrentUser(); err == nil && u != nil {
 			add(u.Username)
+			// The part before the separator is the domain, or the machine name
+			// of a local account.
 			if i := strings.LastIndex(u.Username, `\`); i >= 0 {
+				add(u.Username[:i])
 				add(u.Username[i+1:])
 			}
 			add(u.Name)
@@ -275,6 +309,8 @@ var (
 	// value or follows a character that is not a letter or a digit, and a letter,
 	// a digit, "." or "_" follows it. "tokens/s" and "n/a" do not match.
 	rootedInPattern = regexp.MustCompile(`(^|[^\p{L}\p{N}])~?/[\p{L}\p{N}._]`)
+	// emailPattern matches a mail address.
+	emailPattern = regexp.MustCompile(`[^\s@]+@[^\s@]+\.[A-Za-z]{2,}`)
 )
 
 // The parts of a whole-word pattern. Only a letter or a digit is a word
@@ -332,15 +368,37 @@ func (c cleaner) text(s string) string {
 }
 
 // withholds reports whether a cleaned value looks private: a path, a MAC
-// address, an environment variable, or a private word.
+// address, an environment variable, a network address, a mail address, or a
+// private word.
 func (c cleaner) withholds(s string) bool {
 	if strings.Contains(s, `\`) || drivePattern.MatchString(s) || rootedPattern.MatchString(s) ||
 		driveInPattern.MatchString(s) || doubleSlashPattern.MatchString(s) || rootedInPattern.MatchString(s) ||
-		envVarPattern.MatchString(s) || macPattern.MatchString(s) {
+		envVarPattern.MatchString(s) || macPattern.MatchString(s) ||
+		emailPattern.MatchString(s) || holdsNetworkAddress(s) {
 		return true
 	}
 	for _, w := range c.words {
 		if w.MatchString(s) {
+			return true
+		}
+	}
+	return false
+}
+
+// holdsNetworkAddress reports whether a value holds an IP address, with or
+// without a port. A version of four numbers that are all at most 255 reads as
+// an address. The versions of Basalt, llama.cpp and the driver do not have
+// that form.
+func holdsNetworkAddress(s string) bool {
+	tokens := strings.FieldsFunc(s, func(r rune) bool {
+		return unicode.IsSpace(r) || strings.ContainsRune("()[]{}<>,;=|/\"'`", r)
+	})
+	for _, token := range tokens {
+		token = strings.TrimRight(token, ".!?")
+		if _, err := netip.ParseAddr(token); err == nil {
+			return true
+		}
+		if _, err := netip.ParseAddrPort(token); err == nil {
 			return true
 		}
 	}
@@ -376,35 +434,73 @@ func orText(s, fallback string) string {
 	return s
 }
 
-// joinText joins the parts that are not empty, with one space between them.
-func joinText(parts ...string) string {
-	var kept []string
-	for _, p := range parts {
-		if p != "" {
-			kept = append(kept, p)
+// deviceText names the device of the report. It is the first of these that is
+// not empty: the maker and model of the profile, the GPU of the profile, the
+// maker and product of the first run, and the GPU of the first run.
+func deviceText(in ReportInput, c cleaner) string {
+	if in.Profile != nil && in.Profile.Device != nil {
+		if text := deviceName(in.Profile.Device.Maker, in.Profile.Device.Model, c); text != "" {
+			return text
 		}
 	}
-	return strings.Join(kept, " ")
+	if text := gpuText(in.Profile, c); text != "" {
+		return text
+	}
+	if len(in.Runs) > 0 {
+		m := in.Runs[0].Run.Machine
+		if text := deviceName(m.Maker, m.Product, c); text != "" {
+			return text
+		}
+		return c.text(m.GPU)
+	}
+	return ""
 }
 
-// laptopText names the laptop. The model alone is written when it already
-// starts with the maker. The run's machine is the source when the profile has
-// no device.
-func laptopText(in ReportInput, c cleaner) string {
-	var maker, model string
-	if in.Profile != nil && in.Profile.Device != nil {
-		maker, model = in.Profile.Device.Maker, in.Profile.Device.Model
-	} else if len(in.Runs) > 0 {
-		m := in.Runs[0].Run.Machine
-		maker, model = m.Maker, m.Product
+// systemOS returns the system of the report: the profile's, else the build's.
+func systemOS(p *apitypes.MachineProfile, v version.Info) string {
+	if p != nil && p.OS != "" {
+		return p.OS
 	}
-	var text string
-	if maker != "" && strings.HasPrefix(strings.ToLower(model), strings.ToLower(maker)) {
-		text = c.text(model)
-	} else {
-		text = joinText(c.text(maker), c.text(model))
+	return v.OS
+}
+
+// systemRow returns the label and the text of the row of the system. Linux
+// has its own row text. Any other system keeps the Windows row.
+func systemRow(p *apitypes.MachineProfile, v version.Info, c cleaner) (label, text string) {
+	if systemOS(p, v) == apitypes.MachineOSLinux {
+		return "System", linuxText(p, v, c)
 	}
-	return text
+	return "Windows", windowsText(p, c)
+}
+
+// profileWSL2 says whether the profile names Linux under WSL2.
+func profileWSL2(p *apitypes.MachineProfile) bool {
+	return p != nil && p.Linux != nil && p.Linux.WSL2
+}
+
+// linuxText writes the system of a machine on Linux: the system, the
+// distribution and its version, the kernel release numbers, and the
+// architecture. An empty fact is left out. The facts are those of D1450-2.
+func linuxText(p *apitypes.MachineProfile, v version.Info, c cleaner) string {
+	var distribution, distVersion, kernel string
+	if p != nil && p.Linux != nil {
+		distribution = c.text(p.Linux.Distribution)
+		distVersion = c.text(p.Linux.Version)
+		kernel = c.text(p.Linux.Kernel)
+	}
+	if kernel != "" {
+		kernel = "kernel " + kernel
+	}
+	arch := v.Arch
+	if p != nil && p.Architecture != "" {
+		arch = p.Architecture
+	}
+	return joinWith(", ",
+		systemName(apitypes.MachineOSLinux, profileWSL2(p), c),
+		joinWith(" ", distribution, distVersion),
+		kernel,
+		archName(arch, c),
+	)
 }
 
 // gpuText names the GPU that Spork uses.
@@ -428,21 +524,41 @@ func sizeText(n int64) (string, bool) {
 	return size.String(), true
 }
 
-// memoryText writes the memory that the system sees, and the share of the GPU.
-// osName is the name of the system, "Windows" or "Linux".
+// memoryText writes the memory of the machine. Unified memory is written as the
+// memory that the system sees and the share of the GPU. Any other kind, and an
+// unknown one, is written as the RAM and the memory of the GPU, because the
+// GPU has memory of its own. osName is the name of the system, "Windows" or
+// "Linux".
 func memoryText(p *apitypes.MachineProfile, osName string) string {
 	if p == nil {
 		return ""
 	}
 	var parts []string
+	if p.MemoryKind == apitypes.MachineMemoryUnified {
+		if p.Memory != nil {
+			if s, ok := sizeText(p.Memory.VisibleBytes); ok {
+				parts = append(parts, s+" visible to "+osName)
+			}
+		}
+		if p.GPU != nil {
+			if s, ok := sizeText(p.GPU.MemoryShareBytes); ok {
+				parts = append(parts, s+" given to the GPU")
+			}
+		}
+		return strings.Join(parts, ", ")
+	}
 	if p.Memory != nil {
 		if s, ok := sizeText(p.Memory.VisibleBytes); ok {
-			parts = append(parts, s+" visible to "+osName)
+			if profileWSL2(p) {
+				parts = append(parts, s+" RAM in WSL2")
+			} else {
+				parts = append(parts, s+" RAM")
+			}
 		}
 	}
 	if p.GPU != nil {
 		if s, ok := sizeText(p.GPU.MemoryShareBytes); ok {
-			parts = append(parts, s+" given to the GPU")
+			parts = append(parts, s+" GPU memory")
 		}
 	}
 	return strings.Join(parts, ", ")
@@ -513,17 +629,28 @@ func enginesText(e *apitypes.EnginesResponse, c cleaner) string {
 
 // benchmarkBody writes the part under "Benchmark results": the suite line
 // and the table of the runs.
-func benchmarkBody(runs []ReportRun, c cleaner) string {
-	if len(runs) == 0 {
+func benchmarkBody(in ReportInput, c cleaner) string {
+	if len(in.Runs) == 0 {
 		return noResults
 	}
 	var suites []string
-	for _, r := range runs {
+	for _, r := range in.Runs {
 		s := c.text(r.Run.Suite)
 		if s != "" && !slices.Contains(suites, s) {
 			suites = append(suites, s)
 		}
 	}
+
+	// A table with a run of another machine gets the column Machine. A table
+	// where every run matches has no such column and no note.
+	ref, read := reportMachine(in)
+	cmps := make([]machineComparison, len(in.Runs))
+	marked := false
+	for i, r := range in.Runs {
+		cmps[i] = compareMachines(ref, r.Run.Machine)
+		marked = marked || cmps[i].kind != sameMachine
+	}
+
 	var b strings.Builder
 	if len(suites) > 0 {
 		quoted := make([]string, len(suites))
@@ -536,24 +663,86 @@ func benchmarkBody(runs []ReportRun, c cleaner) string {
 		}
 		b.WriteString(suiteLine + " ")
 	}
-	b.WriteString("Each speed is the median of the measured runs.\n\n")
-	b.WriteString("| Date | Engine | Model | Launch settings | Context | Conversation | First token | Prompt | Load | Driver |\n")
-	b.WriteString("|---|---|---|---|---|---|---|---|---|---|\n")
-	for i, r := range runs {
+	b.WriteString("Each speed is the median of the measured runs.")
+	if marked {
+		note := otherRunsNote
+		if !read {
+			note = otherRunsUnread
+		}
+		b.WriteString(" " + note)
+	}
+	b.WriteString("\n\n")
+
+	head := []string{"Date"}
+	if marked {
+		head = append(head, "Machine")
+	}
+	head = append(head, "Engine", "Model", "Launch settings", "Context", "Conversation", "First token", "Prompt", "Load", "Driver")
+	b.WriteString("| " + strings.Join(head, " | ") + " |\n")
+	b.WriteString("|" + strings.Repeat("---|", len(head)) + "\n")
+	for i, r := range in.Runs {
 		if i > 0 {
 			b.WriteString("\n")
 		}
-		b.WriteString(runRow(r, c))
+		machine := ""
+		if marked {
+			machine = machineCell(cmps[i], r.Run.Machine, read, c)
+		}
+		b.WriteString(runRow(r, machine, c))
 	}
 	return b.String()
 }
 
-// runRow writes one row of the table of the runs.
-func runRow(r ReportRun, c cleaner) string {
+// reportMachine returns the machine that the runs are compared with: the
+// machine of the profile. read is false when the profile names neither a
+// product nor a GPU, and then the first run stands in.
+func reportMachine(in ReportInput) (apitypes.BenchMachine, bool) {
+	if in.Profile != nil {
+		if m := machineOf(*in.Profile); m.Product != "" || m.GPU != "" {
+			return m, true
+		}
+	}
+	if len(in.Runs) > 0 {
+		return in.Runs[0].Run.Machine, false
+	}
+	return apitypes.BenchMachine{}, false
+}
+
+// machineCell writes the cell of the column Machine for a run. m is the
+// machine of the run, and cmp compares it with the machine of the report.
+func machineCell(cmp machineComparison, m apitypes.BenchMachine, read bool, c cleaner) string {
+	if cmp.kind == sameMachine {
+		if m.Product == "" && m.GPU == "" {
+			return notRecorded
+		}
+		if !read {
+			return firstResultsKind
+		}
+		return thisMachine
+	}
+	kind := differentSetup
+	if cmp.kind == otherMachine {
+		kind = differentMachine
+	}
+	facts := make([]string, 0, len(cmp.differs))
+	for _, f := range cmp.differs {
+		facts = append(facts, f.label()+": "+f.value(m, c))
+	}
+	return kind + ". " + strings.Join(facts, "; ")
+}
+
+// runRow writes one row of the table of the runs. machine is the cell of the
+// column Machine, or "" when the table has no such column.
+func runRow(r ReportRun, machine string, c cleaner) string {
 	run := r.Run
 	t := run.Target
 	cells := []string{
 		run.StartedAt.UTC().Format("2006-01-02"),
+	}
+	if machine != "" {
+		cells = append(cells, machine)
+	}
+	cells = append(cells,
 		engineCell(t, c),
 		orText(c.text(t.ModelName), notRecorded),
 		launchCell(t, c),
@@ -563,7 +752,7 @@ func runRow(r ReportRun, c cleaner) string {
 		promptCell(run),
 		loadCell(loadSecondsOf(r)),
 		orText(c.text(run.Machine.DriverVersion), notRecorded),
-	}
+	)
 	for i := range cells {
 		cells[i] = cell(cells[i])
 	}
@@ -706,13 +895,32 @@ func doctorBody(d *apitypes.DoctorReport, c cleaner) string {
 			if f.Status == apitypes.DoctorOK {
 				continue
 			}
-			items = append(items, "- "+string(f.Status)+" `"+c.text(f.Check)+"`: "+c.text(f.Title))
+			items = append(items, "- "+string(f.Status)+" `"+c.text(f.Check)+"`: "+findingText(f, c))
 		}
 	}
 	if len(items) == 0 {
 		return line + "\n\n" + allChecksPass
 	}
 	return line + "\n\n" + strings.Join(items, "\n")
+}
+
+// findingText writes what a finding says: its summary, or its title when the
+// summary is empty. The summaries of env.ports and device.wifi name programs
+// and adapters after a colon, so they end before it. The explanation and the
+// evidence stay out.
+func findingText(f apitypes.DoctorFinding, c cleaner) string {
+	text := f.Summary
+	if text == "" {
+		text = f.Title
+	}
+	// These summaries name programs or adapters of the person after a colon.
+	switch f.Check {
+	case "env.ports", "device.wifi":
+		if head, _, found := strings.Cut(text, ": "); found {
+			text = head + "."
+		}
+	}
+	return c.text(text)
 }
 
 // groupDigits writes a count with a comma between thousands: "12,345".

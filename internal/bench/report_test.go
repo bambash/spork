@@ -4,7 +4,10 @@ import (
 	"errors"
 	"math"
 	"net/url"
+	"os"
 	"os/user"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -37,10 +40,13 @@ var reportVersion = version.Info{Version: "0.4.0", Commit: "1a2b3c4d5e6f", OS: "
 // reportProfile is a machine profile with invented values.
 func reportProfile() *apitypes.MachineProfile {
 	return &apitypes.MachineProfile{
-		Device:  &apitypes.MachineDevice{Maker: "Example Maker", Model: "Book 16 AB1234", FirmwareVersion: "1.00"},
-		GPU:     &apitypes.MachineGPU{Name: "NVIDIA Example GPU", DriverVersion: "618.03", MemoryShareBytes: 103079215104},
-		Memory:  &apitypes.MachineMemory{VisibleBytes: 34359738368},
-		Windows: &apitypes.MachineWindows{Version: "10.0", Build: 26200, Edition: "Professional", Architecture: "arm64"},
+		OS:           apitypes.MachineOSWindows,
+		Architecture: apitypes.MachineArchARM64,
+		MemoryKind:   apitypes.MachineMemoryUnified,
+		Device:       &apitypes.MachineDevice{Maker: "Example Maker", Model: "Book 16 AB1234", FirmwareVersion: "1.00"},
+		GPU:          &apitypes.MachineGPU{Name: "NVIDIA Example GPU", DriverVersion: "618.03", MemoryShareBytes: 103079215104},
+		Memory:       &apitypes.MachineMemory{VisibleBytes: 34359738368},
+		Windows:      &apitypes.MachineWindows{Version: "10.0", Build: 26200, Edition: "Professional", Architecture: "arm64"},
 	}
 }
 
@@ -96,9 +102,9 @@ func reportDoctor() *apitypes.DoctorReport {
 		Groups: []apitypes.DoctorGroup{{
 			ID: "spork", Title: "Spork",
 			Findings: []apitypes.DoctorFinding{
-				{Check: "spork.version", Title: "Spork version", Status: apitypes.DoctorOK},
-				{Check: "memory.share", Title: "GPU memory share", Status: apitypes.DoctorWarn},
-				{Check: "engines.copy", Title: "Engine copies", Status: apitypes.DoctorOK},
+				{Check: "spork.version", Title: "Spork version", Status: apitypes.DoctorOK, Summary: "Spork is version 0.4.0."},
+				{Check: "memory.share", Title: "GPU memory share", Status: apitypes.DoctorWarn, Summary: "The GPU has a share of 96 GB."},
+				{Check: "engines.copy", Title: "Engine copies", Status: apitypes.DoctorOK, Summary: "Each engine copy runs."},
 			},
 		}},
 	}
@@ -143,10 +149,10 @@ func TestRenderReportWritesTheLayout(t *testing.T) {
 	got := RenderReport(in)
 
 	want := "## Spork device report\n\n" +
-		"Spork wrote this report on 2026-12-20 from what it knows of this laptop. Spork sends it nowhere. It holds no user name, host name, serial number, or path.\n\n" +
+		"Spork wrote this report on 2026-12-20 from what it knows of this machine. Spork sends it nowhere. It holds no user name, host name, serial number, or path.\n\n" +
 		"| Fact | Value |\n" +
 		"|---|---|\n" +
-		"| Laptop | Example Maker Book 16 AB1234 |\n" +
+		"| Device | Example Maker Book 16 AB1234 |\n" +
 		"| GPU | NVIDIA Example GPU |\n" +
 		"| Memory | 32 GB visible to Windows, 96 GB given to the GPU |\n" +
 		"| NVIDIA driver | 618.03 |\n" +
@@ -160,7 +166,7 @@ func TestRenderReportWritesTheLayout(t *testing.T) {
 		"| 2026-12-19 | Basalt 0.10.0 | Example Model 7B NVFP4 | engine defaults | 32,768 | 110.4 tok/s | 0.21 s | 2,950 tok/s (2,000 words) | 15.2 s | 618.03 |\n\n" +
 		"### Doctor\n\n" +
 		"Grade B. One check needs a look.\n\n" +
-		"- warn `memory.share`: GPU memory share\n"
+		"- warn `memory.share`: The GPU has a share of 96 GB.\n"
 	if got.Markdown != want {
 		t.Errorf("Markdown differs.\n got:\n%s\nwant:\n%s", got.Markdown, want)
 	}
@@ -188,15 +194,23 @@ func TestRenderReportHoldsNothingPrivate(t *testing.T) {
 	doctor := reportDoctor()
 	doctor.GradeReason = "Check failed at " + homePath
 	doctor.Groups[0].Findings[1].Title = "Folder of quillon"
+	doctor.Groups[0].Findings[1].Summary = "Folder of quillon has a share of 96 GB."
 	engines := reportEngines()
 	engines.Engines[0].Version = "0.10.0 " + userPath
+	engines.Engines[1].Version = "b6123 192.0.2.7"
+	// A run of another machine: its product holds the host name.
+	other := reportRun(reportCase(caseConversation, 0, 90, 0.3, 0))
+	other.Machine = apitypes.BenchMachine{
+		Maker: "Example Maker", Product: "Book 16 QUILLON-DESK", GPU: "NVIDIA Example GPU",
+		DriverVersion: "618.03", OS: "windows", Arch: "arm64", MemoryKind: apitypes.MachineMemoryUnified,
+	}
 
 	got := RenderReport(ReportInput{
 		Now:     reportNow,
 		Profile: profile,
 		Version: reportVersion,
 		Engines: engines,
-		Runs:    []ReportRun{{Run: run}},
+		Runs:    []ReportRun{{Run: run}, {Run: other}},
 		Doctor:  doctor,
 		Private: privateTest,
 	})
@@ -209,7 +223,7 @@ func TestRenderReportHoldsNothingPrivate(t *testing.T) {
 	query = strings.ToLower(query)
 	for _, bad := range []string{
 		"quillon", "quill onson", "quillon-desk", `\users\`, "/home/", `:\`, `\\nas01`,
-		strings.ToLower(macAddress),
+		strings.ToLower(macAddress), "192.0.2.7",
 	} {
 		if strings.Contains(body, bad) {
 			t.Errorf("the Markdown holds %q:\n%s", bad, got.Markdown)
@@ -225,7 +239,7 @@ func TestRenderReportHoldsNothingPrivate(t *testing.T) {
 func TestRenderReportSaysWhatIsMissing(t *testing.T) {
 	got := RenderReport(ReportInput{Now: reportNow, Version: reportVersion})
 	for _, part := range []string{
-		"| Laptop | Not read |",
+		"| Device | Not read |",
 		"| Memory | Not read |",
 		"| Engines | Not read |",
 		"No benchmark results.",
@@ -235,26 +249,365 @@ func TestRenderReportSaysWhatIsMissing(t *testing.T) {
 	}
 }
 
-// TestReportOnLinux checks the system row of a report made on Linux. The
-// report names no Windows fact, and the form keeps its field "windows" with
-// the same value.
+// TestReportOnLinux checks the rows of a report made on Linux: the device, the
+// memory and the system. The form keeps its field "windows" with the same
+// value of the system.
 func TestReportOnLinux(t *testing.T) {
 	linux := version.Info{Version: "0.4.0", Commit: "1a2b3c4d5e6f", OS: "linux", Arch: "amd64"}
-	profile := reportProfile()
-	profile.Windows = nil
-	got := RenderReport(ReportInput{Now: reportNow, Profile: profile, Version: linux, Engines: reportEngines(), Private: privateTest})
-	for _, part := range []string{"| System | Linux, amd64 |", "visible to Linux"} {
+	gpu := &apitypes.MachineGPU{Name: "Example GPU 16", DriverVersion: "600.01", MemoryShareBytes: 17179869184}
+	tower := &apitypes.MachineProfile{
+		OS: apitypes.MachineOSLinux, Architecture: apitypes.MachineArchAMD64, MemoryKind: apitypes.MachineMemoryDiscrete,
+		Device: &apitypes.MachineDevice{Maker: "Example Maker", Model: "Example Tower 1"},
+		GPU:    gpu,
+		Memory: &apitypes.MachineMemory{VisibleBytes: 68719476736},
+		Linux:  &apitypes.MachineLinux{Distribution: "Ubuntu", Version: "24.04", Kernel: "6.8.0"},
+	}
+	wsl := &apitypes.MachineProfile{
+		OS: apitypes.MachineOSLinux, Architecture: apitypes.MachineArchAMD64, MemoryKind: apitypes.MachineMemoryDiscrete,
+		GPU:    gpu,
+		Memory: &apitypes.MachineMemory{VisibleBytes: 25769803776},
+		Linux:  &apitypes.MachineLinux{Distribution: "Ubuntu", Version: "24.04", Kernel: "5.15.167", WSL2: true},
+	}
+	bare := &apitypes.MachineProfile{
+		OS: apitypes.MachineOSLinux, MemoryKind: apitypes.MachineMemoryDiscrete, GPU: gpu,
+		Memory: &apitypes.MachineMemory{VisibleBytes: 68719476736},
+	}
+	// The words that a row with a device or a GPU must not hold.
+	withDevice := []string{"Laptop", "| Device | Not read |", "given to the GPU", "amd64 |", "Windows"}
+	tests := []struct {
+		name    string
+		profile *apitypes.MachineProfile
+		rows    []string
+		title   string
+		windows string
+		absent  []string
+	}{
+		{
+			name: "x86-64 with a device and a discrete GPU", profile: tower,
+			rows:    []string{"| Device | Example Maker Example Tower 1 |", "| Memory | 64 GB RAM, 16 GB GPU memory |", "| System | Linux, Ubuntu 24.04, kernel 6.8.0, x86-64 |"},
+			title:   "Device report: Example Maker Example Tower 1",
+			windows: "Linux, Ubuntu 24.04, kernel 6.8.0, x86-64",
+			absent:  withDevice,
+		},
+		{
+			name: "WSL2 without a device", profile: wsl,
+			rows:    []string{"| Device | Example GPU 16 |", "| Memory | 24 GB RAM in WSL2, 16 GB GPU memory |", "| System | Linux under WSL2, Ubuntu 24.04, kernel 5.15.167, x86-64 |"},
+			title:   "Device report: Example GPU 16",
+			windows: "Linux under WSL2, Ubuntu 24.04, kernel 5.15.167, x86-64",
+			absent:  withDevice,
+		},
+		{
+			name: "a profile without Linux facts", profile: bare,
+			rows:    []string{"| Device | Example GPU 16 |", "| System | Linux, x86-64 |"},
+			title:   "Device report: Example GPU 16",
+			windows: "Linux, x86-64",
+			absent:  withDevice,
+		},
+		{
+			name: "no profile", profile: nil,
+			rows:    []string{"| Device | Not read |", "| Memory | Not read |", "| System | Linux, x86-64 |"},
+			title:   "Device report: Not read",
+			windows: "Linux, x86-64",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := RenderReport(ReportInput{Now: reportNow, Profile: tt.profile, Version: linux, Engines: reportEngines(), Private: privateTest})
+			for _, part := range tt.rows {
+				wantContains(t, got.Markdown, part)
+			}
+			for _, part := range tt.absent {
+				if strings.Contains(got.Markdown, part) {
+					t.Errorf("the report holds %q:\n%s", part, got.Markdown)
+				}
+			}
+			query := formQuery(t, got.FormURL)
+			if v := query.Get("title"); v != tt.title {
+				t.Errorf("the form title = %q, want %q", v, tt.title)
+			}
+			if v := query.Get("windows"); v != tt.windows {
+				t.Errorf("the form field windows = %q, want %q", v, tt.windows)
+			}
+		})
+	}
+}
+
+func TestMemoryTextByTheKindOfMemory(t *testing.T) {
+	const gib = int64(1) << 30
+	gpu := func(share int64) *apitypes.MachineGPU {
+		return &apitypes.MachineGPU{Name: "Example GPU", MemoryShareBytes: share}
+	}
+	mem := func(visible int64) *apitypes.MachineMemory { return &apitypes.MachineMemory{VisibleBytes: visible} }
+	tests := []struct {
+		name   string
+		p      *apitypes.MachineProfile
+		osName string
+		want   string
+	}{
+		{
+			name: "unified on Windows", osName: "Windows", want: "32 GB visible to Windows, 96 GB given to the GPU",
+			p: &apitypes.MachineProfile{MemoryKind: apitypes.MachineMemoryUnified, Memory: mem(32 * gib), GPU: gpu(96 * gib)},
+		},
+		{
+			name: "unified on Linux", osName: "Linux", want: "32 GB visible to Linux, 96 GB given to the GPU",
+			p: &apitypes.MachineProfile{MemoryKind: apitypes.MachineMemoryUnified, Memory: mem(32 * gib), GPU: gpu(96 * gib)},
+		},
+		{
+			name: "discrete", osName: "Linux", want: "64 GB RAM, 16 GB GPU memory",
+			p: &apitypes.MachineProfile{MemoryKind: apitypes.MachineMemoryDiscrete, Memory: mem(64 * gib), GPU: gpu(16 * gib)},
+		},
+		{
+			name: "unknown", osName: "Linux", want: "64 GB RAM, 16 GB GPU memory",
+			p: &apitypes.MachineProfile{MemoryKind: apitypes.MachineMemoryUnknown, Memory: mem(64 * gib), GPU: gpu(16 * gib)},
+		},
+		{
+			name: "no kind", osName: "Linux", want: "64 GB RAM, 16 GB GPU memory",
+			p: &apitypes.MachineProfile{Memory: mem(64 * gib), GPU: gpu(16 * gib)},
+		},
+		{
+			name: "discrete under WSL2", osName: "Linux", want: "24 GB RAM in WSL2, 16 GB GPU memory",
+			p: &apitypes.MachineProfile{MemoryKind: apitypes.MachineMemoryDiscrete, Memory: mem(24 * gib), GPU: gpu(16 * gib),
+				Linux: &apitypes.MachineLinux{WSL2: true}},
+		},
+		{
+			name: "discrete without RAM", osName: "Linux", want: "16 GB GPU memory",
+			p: &apitypes.MachineProfile{MemoryKind: apitypes.MachineMemoryDiscrete, GPU: gpu(16 * gib)},
+		},
+		{
+			name: "discrete without a GPU", osName: "Linux", want: "64 GB RAM",
+			p: &apitypes.MachineProfile{MemoryKind: apitypes.MachineMemoryDiscrete, Memory: mem(64 * gib)},
+		},
+		{name: "no profile", osName: "Linux", want: "", p: nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := memoryText(tt.p, tt.osName); got != tt.want {
+				t.Errorf("memoryText = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// tableCells counts the cells of a line of a table: the bars that end and
+// separate them.
+func tableCells(line string) int {
+	return strings.Count(line, "|")
+}
+
+// benchTable returns the lines of the table of the runs of a report: the head,
+// the separator and the rows, after the heading of the benchmark results.
+func benchTable(t *testing.T, markdown string) []string {
+	t.Helper()
+	_, after, found := strings.Cut(markdown, "### Benchmark results\n")
+	if !found {
+		t.Fatalf("the report has no benchmark results:\n%s", markdown)
+	}
+	var lines []string
+	for _, line := range strings.Split(after, "\n") {
+		if strings.HasPrefix(line, "| ") || strings.HasPrefix(line, "|---") {
+			lines = append(lines, line)
+		}
+	}
+	return lines
+}
+
+func TestReportMarksARunOfAnotherMachine(t *testing.T) {
+	const gib = int64(1) << 30
+	laptop := reportProfile()
+	// The machine of the profile, as a run of this laptop records it.
+	same := apitypes.BenchMachine{
+		Maker: "Example Maker", Product: "Book 16 AB1234", GPU: "NVIDIA Example GPU", DriverVersion: "618.03",
+		GPUMemoryShareBytes: 103079215104, OS: "windows", Arch: "arm64", WSL2: boolPointer(false),
+		RAMBytes: 34359738368, MemoryKind: apitypes.MachineMemoryUnified,
+	}
+	tower := apitypes.BenchMachine{
+		Maker: "Example Maker", Product: "Example Tower 1", GPU: "Example GPU 16", DriverVersion: "600.01",
+		GPUMemoryShareBytes: 16 * gib, OS: "linux", Arch: "amd64", WSL2: boolPointer(false),
+		RAMBytes: 64 * gib, MemoryKind: apitypes.MachineMemoryDiscrete,
+	}
+	underWSL := same
+	underWSL.OS, underWSL.WSL2, underWSL.RAMBytes = "linux", boolPointer(true), 24*gib
+	bare := apitypes.BenchMachine{DriverVersion: "618.03"}
+	run := func(m apitypes.BenchMachine) ReportRun {
+		r := reportRun(reportCase(caseConversation, 0, 90, 0.3, 0))
+		r.Machine = m
+		return ReportRun{Run: r}
+	}
+
+	tests := []struct {
+		name    string
+		profile *apitypes.MachineProfile
+		runs    []ReportRun
+		cells   []string // cells that the rows must hold
+		note    bool     // the table has a note
+		column  bool     // the table has the column Machine
+	}{
+		{
+			name: "a same run and a tower", profile: laptop,
+			runs:   []ReportRun{run(same), run(tower)},
+			cells:  []string{thisMachine, "Different machine. Device: Example Maker Example Tower 1; GPU: Example GPU 16; System: Linux, x86-64"},
+			note:   true,
+			column: true,
+		},
+		{
+			name: "a same run and a WSL2 run", profile: laptop,
+			runs:   []ReportRun{run(same), run(underWSL)},
+			cells:  []string{thisMachine, "Different system or memory. System: Linux under WSL2, Arm64"},
+			note:   true,
+			column: true,
+		},
+		{
+			name: "only same runs", profile: laptop,
+			runs: []ReportRun{run(same), run(same)},
+		},
+		{
+			name: "a run without a product and a GPU in a marked table", profile: laptop,
+			runs:   []ReportRun{run(tower), run(bare)},
+			cells:  []string{notRecorded},
+			note:   true,
+			column: true,
+		},
+		{
+			name: "no profile and two different runs", profile: nil,
+			runs:   []ReportRun{run(same), run(tower)},
+			cells:  []string{firstResultsKind, "Different machine. Device: Example Maker Example Tower 1"},
+			note:   true,
+			column: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := RenderReport(ReportInput{Now: reportNow, Profile: tt.profile, Version: reportVersion, Runs: tt.runs, Private: privateTest})
+			if has := strings.Contains(got.Markdown, otherRunsNote) || strings.Contains(got.Markdown, otherRunsUnread); has != tt.note {
+				t.Errorf("the note is %v, want %v:\n%s", has, tt.note, got.Markdown)
+			}
+			lines := benchTable(t, got.Markdown)
+			head := lines[0]
+			if has := strings.Contains(head, "| Machine |"); has != tt.column {
+				t.Errorf("the column Machine is %v, want %v: %s", has, tt.column, head)
+			}
+			for _, line := range lines {
+				if tableCells(line) != tableCells(head) {
+					t.Errorf("the line has %d bars, the head has %d: %s", tableCells(line), tableCells(head), line)
+				}
+			}
+			for _, cell := range tt.cells {
+				wantContains(t, got.Markdown, "| 2026-12-19 | "+cell)
+			}
+		})
+	}
+}
+
+// boolPointer returns a pointer to v, for a field that is nil when unknown.
+func boolPointer(v bool) *bool { return &v }
+
+func TestDoctorPartSaysWhatDoctorFound(t *testing.T) {
+	doctor := &apitypes.DoctorReport{
+		Grade: apitypes.DoctorGradeC, GradeReason: "Some checks need a look.",
+		Groups: []apitypes.DoctorGroup{{ID: "g", Title: "Group", Findings: []apitypes.DoctorFinding{
+			{Check: "memory.share", Title: "The memory share of the GPU", Status: apitypes.DoctorWarn,
+				Summary: "The GPU has a share of 96 GB.", Explanation: "Not in the report.", Evidence: []apitypes.DoctorEvidence{{Label: "x", Value: "Evidence not in the report"}}},
+			{Check: "engine.example", Title: "The example engine", Status: apitypes.DoctorFail,
+				Summary: "Example engine cannot run."},
+			{Check: "spork.info", Title: "Example title", Status: apitypes.DoctorInfo, Summary: "Spork has no reader here."},
+			{Check: "example.empty", Title: "Example title", Status: apitypes.DoctorWarn},
+			{Check: "env.ports", Title: "Other programs on the ports", Status: apitypes.DoctorInfo,
+				Summary: "Other programs hold watched ports: examplesrv, otherprog."},
+			{Check: "env.ports", Title: "Other programs on the ports", Status: apitypes.DoctorOK,
+				Summary: "No other program holds a port of Spork."},
+			{Check: "device.wifi", Title: "The network adapters work", Status: apitypes.DoctorWarn,
+				Summary: "A network adapter reports a problem: Example Adapter 1."},
+			{Check: "engine.path", Title: "The path", Status: apitypes.DoctorWarn,
+				Summary: "Example engine cannot run: /usr/lib/example/libexample.so.1 is missing."},
+			{Check: "network.example", Title: "The address", Status: apitypes.DoctorWarn,
+				Summary: "Spork reached 192.0.2.7 on the network."},
+		}}},
+	}
+	got := RenderReport(ReportInput{Now: reportNow, Version: reportVersion, Doctor: doctor, Private: privateTest})
+	for _, part := range []string{
+		"- warn `memory.share`: The GPU has a share of 96 GB.",
+		"- fail `engine.example`: Example engine cannot run.",
+		"- info `spork.info`: Spork has no reader here.",
+		"- warn `example.empty`: Example title",
+		"- info `env.ports`: Other programs hold watched ports.",
+		"- warn `device.wifi`: A network adapter reports a problem.",
+		"- warn `engine.path`: (withheld)",
+		"- warn `network.example`: (withheld)",
+	} {
 		wantContains(t, got.Markdown, part)
 	}
-	if strings.Contains(got.Markdown, "Windows") {
-		t.Errorf("the report on Linux names Windows:\n%s", got.Markdown)
+	for _, bad := range []string{"Example Adapter 1", "examplesrv", "otherprog", "libexample", "192.0.2.7", "Evidence not in the report", "Not in the report", "ok `env.ports`"} {
+		if strings.Contains(got.Markdown, bad) {
+			t.Errorf("the Doctor part holds %q:\n%s", bad, got.Markdown)
+		}
 	}
-	form, err := url.Parse(got.FormURL)
+}
+
+func TestPrivateWordsOfAHostNameWithDots(t *testing.T) {
+	tests := []struct {
+		name string
+		host string
+		want []string
+	}{
+		{name: "a dotted host name", host: "quillon-desk.example.lan", want: []string{"quillon-desk.example.lan", "quillon-desk", "example.lan"}},
+		{name: "a host name of .local", host: "quillon-desk.local", want: []string{"quillon-desk.local", "quillon-desk"}},
+		{name: "an address as the host name", host: "192.0.2.7", want: []string{"192.0.2.7"}},
+		{name: "a short form of digits", host: "7.example.lan", want: []string{"7.example.lan", "example.lan"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			src := Sources{Hostname: func() (string, error) { return tt.host, nil }}
+			if got := PrivateWordsFrom(src); !slices.Equal(got, tt.want) {
+				t.Errorf("PrivateWordsFrom = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRenderReportWithholdsTheShortHostName(t *testing.T) {
+	src := Sources{Hostname: func() (string, error) { return "quillon-desk.example.lan", nil }}
+	run := reportRun(reportCase(caseConversation, 0, 90, 0.3, 0))
+	run.Target.ModelName = "finetune of quillon-desk"
+	got := RenderReport(ReportInput{Now: reportNow, Version: reportVersion, Private: PrivateWordsFrom(src), Runs: []ReportRun{{Run: run}}})
+	query, err := url.QueryUnescape(got.FormURL)
 	if err != nil {
-		t.Fatalf("FormURL: %v", err)
+		t.Fatalf("unescape the form address: %v", err)
 	}
-	if v := form.Query().Get("windows"); v != "Linux, amd64" {
-		t.Errorf("the form field windows = %q, want %q", v, "Linux, amd64")
+	for _, part := range []string{"quillon-desk", "example.lan"} {
+		if strings.Contains(got.Markdown, part) {
+			t.Errorf("the Markdown holds %q:\n%s", part, got.Markdown)
+		}
+		if strings.Contains(query, part) {
+			t.Errorf("the form address holds %q: %s", part, got.FormURL)
+		}
+	}
+	wantContains(t, got.Markdown, withheld)
+}
+
+func TestTheReportLinkFillsTheForm(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", ".github", "ISSUE_TEMPLATE", DeviceFormTemplate))
+	if err != nil {
+		t.Fatalf("read the form: %v", err)
+	}
+	ids := map[string]bool{}
+	for _, m := range regexp.MustCompile(`(?m)^    id: (\S+)$`).FindAllStringSubmatch(string(raw), -1) {
+		ids[m[1]] = true
+	}
+	if len(ids) == 0 {
+		t.Fatal("the form has no field ID")
+	}
+	got := RenderReport(ReportInput{Now: reportNow, Version: reportVersion, Profile: reportProfile(),
+		Engines: reportEngines(), Doctor: reportDoctor(), Runs: []ReportRun{{Run: reportRun(reportCase(caseConversation, 0, 90, 0.3, 0))}}})
+	if !got.FormComplete {
+		t.Fatal("the report of the test is too long for the link")
+	}
+	for key := range formQuery(t, got.FormURL) {
+		if key == "template" || key == "title" {
+			continue
+		}
+		if !ids[key] {
+			t.Errorf("the link fills %q, which is no field ID of the form", key)
+		}
 	}
 }
 
@@ -268,7 +621,7 @@ func TestRenderReportUsesTheRunMachineWhenTheProfileHasNoDevice(t *testing.T) {
 		Profile: &apitypes.MachineProfile{},
 		Runs:    []ReportRun{{Run: run}},
 	})
-	wantContains(t, got.Markdown, "| Laptop | Example Maker Example Laptop 14 |")
+	wantContains(t, got.Markdown, "| Device | Example Maker Example Laptop 14 |")
 }
 
 func TestRenderReportPromptPrefersTheLongestCase(t *testing.T) {
@@ -399,6 +752,24 @@ func TestCleanerWithholds(t *testing.T) {
 		{name: "a unit with a slash", in: "tokens/s", want: "tokens/s"},
 		{name: "a short unit with a slash", in: "n/a", want: "n/a"},
 		{name: "a version", in: "0.10.0", want: "0.10.0"},
+		{name: "an IPv4 address", in: "192.0.2.7", want: withheld},
+		{name: "an IPv4 address with a port", in: "192.0.2.7:8080", want: withheld},
+		{name: "an IPv6 address with a port", in: "[2001:db8::1]:8080", want: withheld},
+		{name: "an address in a setting", in: "host=192.0.2.7", want: withheld},
+		{name: "an IPv6 address", in: "fe80::1", want: withheld},
+		{name: "a private IPv4 address", in: "10.0.0.5", want: withheld},
+		{name: "a URL with an address and a port", in: "http://192.0.2.7:8765/", want: withheld},
+		{name: "a mail address", in: "user@example.com", want: withheld},
+		{name: "a version of three numbers", in: "580.95.05", want: "580.95.05"},
+		{name: "a version with two numbers", in: "24.04", want: "24.04"},
+		{name: "a time without seconds", in: "12:30", want: "12:30"},
+		{name: "a time with seconds", in: "12:30:05", want: "12:30:05"},
+		{name: "a speed with two decimals", in: "610.88", want: "610.88"},
+		{name: "a driver version", in: "621.12", want: "621.12"},
+		{name: "a version of three numbers, with a zero and a six", in: "6.6.87", want: "6.6.87"},
+		{name: "a date", in: "2026-12-22", want: "2026-12-22"},
+		{name: "a tag", in: "v0.5.0", want: "v0.5.0"},
+		{name: "a count with separators", in: "1,048,576", want: "1,048,576"},
 		{name: "an empty value", in: "", want: ""},
 		{name: "a control character only", in: "\t\n\r", want: ""},
 	}
@@ -423,6 +794,8 @@ func pathRules() map[string]func(string) bool {
 		"doubleSlash": doubleSlashPattern.MatchString,
 		"envVar":      envVarPattern.MatchString,
 		"mac":         macPattern.MatchString,
+		"email":       emailPattern.MatchString,
+		"network":     holdsNetworkAddress,
 	}
 }
 
@@ -450,6 +823,9 @@ func TestCleanerPathRulesWithoutAPrivateWord(t *testing.T) {
 		{name: "two slashes and a host", in: "/" + "/" + "host" + "/" + "share", want: []string{"doubleSlash", "rooted", "rootedIn"}},
 		{name: "an environment variable", in: "%" + "PROGRAMDATA" + "%", want: []string{"envVar"}},
 		{name: "a MAC address", in: strings.Join([]string{"0a", "1b", "2c", "3d", "4e", "5f"}, "-"), want: []string{"mac"}},
+		{name: "a mail address", in: "user@example.com", want: []string{"email"}},
+		{name: "an IPv4 address", in: "192.0.2.7", want: []string{"network"}},
+		{name: "an IPv4 address with a port", in: "192.0.2.7:8080", want: []string{"network"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -576,7 +952,7 @@ func inventedSources() Sources {
 
 func TestPrivateWordsFromTheSources(t *testing.T) {
 	got := PrivateWordsFrom(inventedSources())
-	want := []string{"QUILLON-DESK", `QUILLON` + sep + "quillon", "quillon", "Quill Onson", "Quill", "Onson"}
+	want := []string{"QUILLON-DESK", `QUILLON` + sep + "quillon", "QUILLON", "quillon", "Quill Onson", "Quill", "Onson"}
 	if !slices.Equal(got, want) {
 		t.Errorf("PrivateWordsFrom = %q, want %q", got, want)
 	}
@@ -588,7 +964,7 @@ func TestPrivateWordsFromLeavesOutASourceThatFails(t *testing.T) {
 	src.Hostname = func() (string, error) { return "", failing }
 	src.HomeDir = func() (string, error) { return "/", nil }
 	got := PrivateWordsFrom(src)
-	want := []string{`QUILLON` + sep + "quillon", "quillon", "Quill Onson", "Quill", "Onson"}
+	want := []string{`QUILLON` + sep + "quillon", "QUILLON", "quillon", "Quill Onson", "Quill", "Onson"}
 	if !slices.Equal(got, want) {
 		t.Errorf("PrivateWordsFrom = %q, want %q: the failed host name and the root folder are left out", got, want)
 	}

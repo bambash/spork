@@ -1,0 +1,323 @@
+[
+  {
+    "name": "two memory splits of one laptop",
+    "first": {
+      "maker": "Example Maker", "product": "Example Laptop 14", "gpu": "Example GPU",
+      "driver_version": "600.01", "gpu_memory_share_bytes": 68719476736,
+      "os": "windows", "arch": "arm64", "wsl2": false,
+      "ram_bytes": 68719476736, "memory_kind": "unified"
+    },
+    "second": {
+      "maker": "Example Maker", "product": "Example Laptop 14", "gpu": "Example GPU",
+      "driver_version": "600.01", "gpu_memory_share_bytes": 34359738368,
+      "os": "windows", "arch": "arm64", "wsl2": false,
+      "ram_bytes": 103079215104, "memory_kind": "unified"
+    },
+    "kind": "setup",
+    "differs": ["gpu_memory", "ram"]
+  },
+  {
+    "name": "the same machine",
+    "first": {
+      "maker": "Example Maker", "product": "Example Laptop 14", "gpu": "Example GPU",
+      "driver_version": "600.01", "gpu_memory_share_bytes": 68719476736,
+      "os": "windows", "arch": "arm64", "wsl2": false,
+      "ram_bytes": 68719476736, "memory_kind": "unified"
+    },
+    "second": {
+      "maker": "Example Maker", "product": "Example Laptop 14", "gpu": "Example GPU",
+      "driver_version": "600.01", "gpu_memory_share_bytes": 68719476736,
+      "os": "windows", "arch": "arm64", "wsl2": false,
+      "ram_bytes": 68719476736, "memory_kind": "unified"
+    },
+    "kind": "same",
+    "differs": []
+  },
+  {
+    "name": "another driver",
+    "first": {
+      "maker": "Example Maker", "product": "Example Laptop 14", "gpu": "Example GPU",
+      "driver_version": "600.01", "gpu_memory_share_bytes": 68719476736,
+      "os": "windows", "arch": "arm64", "wsl2": false,
+      "ram_bytes": 68719476736, "memory_kind": "unified"
+    },
+    "second": {
+      "maker": "Example Maker", "product": "Example Laptop 14", "gpu": "Example GPU",
+      "driver_version": "601.00", "gpu_memory_share_bytes": 68719476736,
+      "os": "windows", "arch": "arm64", "wsl2": false,
+      "ram_bytes": 68719476736, "memory_kind": "unified"
+    },
+    "kind": "same",
+    "differs": []
+  },
+  {
+    "name": "case and spaces",
+    "first": {
+      "maker": "Example Maker", "product": "Example Laptop 14", "gpu": "Example GPU",
+      "driver_version": "600.01", "gpu_memory_share_bytes": 68719476736,
+      "os": "windows", "arch": "arm64", "wsl2": false,
+      "ram_bytes": 68719476736, "memory_kind": "unified"
+    },
+    "second": {
+      "maker": "Example Maker", "product": " example laptop 14 ", "gpu": "Example GPU",
+      "driver_version": "600.01", "gpu_memory_share_bytes": 68719476736,
+      "os": "windows", "arch": "arm64", "wsl2": false,
+      "ram_bytes": 68719476736, "memory_kind": "unified"
+    },
+    "kind": "same",
+    "differs": []
+  },
+  {
+    "name": "another product",
+    "first": {
+      "maker": "Example Maker", "product": "Example Laptop 14", "gpu": "Example GPU",
+      "driver_version": "600.01", "gpu_memory_share_bytes": 68719476736,
+      "os": "windows", "arch": "arm64", "wsl2": false,
+      "ram_bytes": 68719476736, "memory_kind": "unified"
+    },
+    "second": {
+      "maker": "Example Maker", "product": "Example Laptop 16", "gpu": "Example GPU",
+      "driver_version": "600.01", "gpu_memory_share_bytes": 68719476736,
+      "os": "windows", "arch": "arm64", "wsl2": false,
+      "ram_bytes": 68719476736, "memory_kind": "unified"
+    },
+    "kind": "machine",
+    "differs": ["device"]
+  },
+  {
+    "name": "another maker",
+    "first": {
+      "maker": "Example Maker", "product": "Example Laptop 14", "gpu": "Example GPU",
+      "driver_version": "600.01", "gpu_memory_share_bytes": 68719476736,
+      "os": "windows", "arch": "arm64", "wsl2": false,
+      "ram_bytes": 68719476736, "memory_kind": "unified"
+    },
+    "second": {
+      "maker": "Other Maker", "product": "Example Laptop 14", "gpu": "Example GPU",
+      "driver_version": "600.01", "gpu_memory_share_bytes": 68719476736,
+      "os": "windows", "arch": "arm64", "wsl2": false,
+      "ram_bytes": 68719476736, "memory_kind": "unified"
+    },
+    "kind": "machine",
+    "differs": ["device"]
+  },
+  {
+    "name": "one maker is empty",
+    "first": {
+      "maker": "Example Maker", "product": "Example Laptop 14", "gpu": "Example GPU",
+      "driver_version": "600.01", "gpu_memory_share_bytes": 68719476736,
+      "os": "windows", "arch": "arm64", "wsl2": false,
+      "ram_bytes": 68719476736, "memory_kind": "unified"
+    },
+    "second": {
+      "maker": "", "product": "Example Laptop 14", "gpu": "Example GPU",
+      "driver_version": "600.01", "gpu_memory_share_bytes": 68719476736,
+      "os": "windows", "arch": "arm64", "wsl2": false,
+      "ram_bytes": 68719476736, "memory_kind": "unified"
+    },
+    "kind": "same",
+    "differs": []
+  },
+  {
+    "name": "one product is empty",
+    "first": {
+      "maker": "Example Maker", "product": "Example Laptop 14", "gpu": "Example GPU",
+      "driver_version": "600.01", "gpu_memory_share_bytes": 68719476736,
+      "os": "windows", "arch": "arm64", "wsl2": false,
+      "ram_bytes": 68719476736, "memory_kind": "unified"
+    },
+    "second": {
+      "maker": "Other Maker", "product": "", "gpu": "Example GPU",
+      "driver_version": "600.01", "gpu_memory_share_bytes": 68719476736,
+      "os": "windows", "arch": "arm64", "wsl2": false,
+      "ram_bytes": 68719476736, "memory_kind": "unified"
+    },
+    "kind": "same",
+    "differs": []
+  },
+  {
+    "name": "another GPU",
+    "first": {
+      "maker": "Example Maker", "product": "Example Tower 1", "gpu": "Example GPU 16",
+      "driver_version": "600.01", "gpu_memory_share_bytes": 17179869184,
+      "os": "linux", "arch": "amd64", "wsl2": false,
+      "ram_bytes": 68719476736, "memory_kind": "discrete"
+    },
+    "second": {
+      "maker": "Example Maker", "product": "Example Tower 1", "gpu": "Example GPU 8",
+      "driver_version": "600.01", "gpu_memory_share_bytes": 17179869184,
+      "os": "linux", "arch": "amd64", "wsl2": false,
+      "ram_bytes": 68719476736, "memory_kind": "discrete"
+    },
+    "kind": "machine",
+    "differs": ["gpu"]
+  },
+  {
+    "name": "another architecture",
+    "first": {
+      "maker": "Example Maker", "product": "Example Laptop 14", "gpu": "Example GPU",
+      "driver_version": "600.01", "gpu_memory_share_bytes": 68719476736,
+      "os": "windows", "arch": "arm64", "wsl2": false,
+      "ram_bytes": 68719476736, "memory_kind": "unified"
+    },
+    "second": {
+      "maker": "Example Maker", "product": "Example Laptop 14", "gpu": "Example GPU",
+      "driver_version": "600.01", "gpu_memory_share_bytes": 68719476736,
+      "os": "windows", "arch": "amd64", "wsl2": false,
+      "ram_bytes": 68719476736, "memory_kind": "unified"
+    },
+    "kind": "machine",
+    "differs": ["system"]
+  },
+  {
+    "name": "Windows and WSL2",
+    "first": {
+      "maker": "Example Maker", "product": "Example Laptop 14", "gpu": "Example GPU",
+      "driver_version": "600.01", "gpu_memory_share_bytes": 68719476736,
+      "os": "windows", "arch": "arm64", "wsl2": false,
+      "ram_bytes": 68719476736, "memory_kind": "unified"
+    },
+    "second": {
+      "maker": "Example Maker", "product": "Example Laptop 14", "gpu": "Example GPU",
+      "driver_version": "600.01", "gpu_memory_share_bytes": 68719476736,
+      "os": "linux", "arch": "arm64", "wsl2": true,
+      "ram_bytes": 68719476736, "memory_kind": "unified"
+    },
+    "kind": "setup",
+    "differs": ["system"]
+  },
+  {
+    "name": "no WSL2 mark",
+    "first": {
+      "maker": "Example Maker", "product": "Example Tower 1", "gpu": "Example GPU 16",
+      "driver_version": "600.01", "gpu_memory_share_bytes": 17179869184,
+      "os": "linux", "arch": "amd64", "wsl2": false,
+      "ram_bytes": 68719476736, "memory_kind": "discrete"
+    },
+    "second": {
+      "maker": "Example Maker", "product": "Example Tower 1", "gpu": "Example GPU 16",
+      "driver_version": "600.01", "gpu_memory_share_bytes": 17179869184,
+      "os": "linux", "arch": "amd64",
+      "ram_bytes": 68719476736, "memory_kind": "discrete"
+    },
+    "kind": "same",
+    "differs": []
+  },
+  {
+    "name": "RAM 100 and 98 bytes",
+    "first": {
+      "maker": "Example Maker", "product": "Example Laptop 14", "gpu": "Example GPU",
+      "driver_version": "600.01", "gpu_memory_share_bytes": 68719476736,
+      "os": "windows", "arch": "arm64", "wsl2": false,
+      "ram_bytes": 100, "memory_kind": "unified"
+    },
+    "second": {
+      "maker": "Example Maker", "product": "Example Laptop 14", "gpu": "Example GPU",
+      "driver_version": "600.01", "gpu_memory_share_bytes": 68719476736,
+      "os": "windows", "arch": "arm64", "wsl2": false,
+      "ram_bytes": 98, "memory_kind": "unified"
+    },
+    "kind": "same",
+    "differs": []
+  },
+  {
+    "name": "RAM 100 and 97 bytes",
+    "first": {
+      "maker": "Example Maker", "product": "Example Laptop 14", "gpu": "Example GPU",
+      "driver_version": "600.01", "gpu_memory_share_bytes": 68719476736,
+      "os": "windows", "arch": "arm64", "wsl2": false,
+      "ram_bytes": 100, "memory_kind": "unified"
+    },
+    "second": {
+      "maker": "Example Maker", "product": "Example Laptop 14", "gpu": "Example GPU",
+      "driver_version": "600.01", "gpu_memory_share_bytes": 68719476736,
+      "os": "windows", "arch": "arm64", "wsl2": false,
+      "ram_bytes": 97, "memory_kind": "unified"
+    },
+    "kind": "setup",
+    "differs": ["ram"]
+  },
+  {
+    "name": "a size of 0",
+    "first": {
+      "maker": "Example Maker", "product": "Example Laptop 14", "gpu": "Example GPU",
+      "driver_version": "600.01", "gpu_memory_share_bytes": 68719476736,
+      "os": "windows", "arch": "arm64", "wsl2": false,
+      "ram_bytes": 68719476736, "memory_kind": "unified"
+    },
+    "second": {
+      "maker": "Example Maker", "product": "Example Laptop 14", "gpu": "Example GPU",
+      "driver_version": "600.01", "gpu_memory_share_bytes": 0,
+      "os": "windows", "arch": "arm64", "wsl2": false,
+      "ram_bytes": 68719476736, "memory_kind": "unified"
+    },
+    "kind": "same",
+    "differs": []
+  },
+  {
+    "name": "kind of memory unknown",
+    "first": {
+      "maker": "Example Maker", "product": "Example Laptop 14", "gpu": "Example GPU",
+      "driver_version": "600.01", "gpu_memory_share_bytes": 68719476736,
+      "os": "windows", "arch": "arm64", "wsl2": false,
+      "ram_bytes": 68719476736, "memory_kind": "unified"
+    },
+    "second": {
+      "maker": "Example Maker", "product": "Example Laptop 14", "gpu": "Example GPU",
+      "driver_version": "600.01", "gpu_memory_share_bytes": 68719476736,
+      "os": "windows", "arch": "arm64", "wsl2": false,
+      "ram_bytes": 68719476736, "memory_kind": "unknown"
+    },
+    "kind": "same",
+    "differs": []
+  },
+  {
+    "name": "another kind of memory",
+    "first": {
+      "maker": "Example Maker", "product": "Example Laptop 14", "gpu": "Example GPU",
+      "driver_version": "600.01", "gpu_memory_share_bytes": 68719476736,
+      "os": "windows", "arch": "arm64", "wsl2": false,
+      "ram_bytes": 68719476736, "memory_kind": "unified"
+    },
+    "second": {
+      "maker": "Example Maker", "product": "Example Laptop 14", "gpu": "Example GPU",
+      "driver_version": "600.01", "gpu_memory_share_bytes": 68719476736,
+      "os": "windows", "arch": "arm64", "wsl2": false,
+      "ram_bytes": 68719476736, "memory_kind": "discrete"
+    },
+    "kind": "machine",
+    "differs": ["memory_kind"]
+  },
+  {
+    "name": "an old run",
+    "first": {
+      "maker": "Example Maker", "product": "Example Laptop 14", "gpu": "Example GPU",
+      "driver_version": "600.01", "gpu_memory_share_bytes": 68719476736,
+      "os": "windows", "arch": "arm64", "wsl2": false,
+      "ram_bytes": 68719476736, "memory_kind": "unified"
+    },
+    "second": {
+      "maker": "Example Maker", "product": "Example Laptop 14", "gpu": "Example GPU",
+      "driver_version": "600.01", "gpu_memory_share_bytes": 68719476736
+    },
+    "kind": "same",
+    "differs": []
+  },
+  {
+    "name": "every fact",
+    "first": {
+      "maker": "Example Maker", "product": "Example Laptop 14", "gpu": "Example GPU",
+      "driver_version": "600.01", "gpu_memory_share_bytes": 68719476736,
+      "os": "windows", "arch": "arm64", "wsl2": false,
+      "ram_bytes": 68719476736, "memory_kind": "unified"
+    },
+    "second": {
+      "maker": "Example Maker", "product": "Example Tower 1", "gpu": "Example GPU 16",
+      "driver_version": "600.01", "gpu_memory_share_bytes": 17179869184,
+      "os": "linux", "arch": "amd64", "wsl2": false,
+      "ram_bytes": 34359738368, "memory_kind": "discrete"
+    },
+    "kind": "machine",
+    "differs": ["device", "gpu", "system", "gpu_memory", "ram", "memory_kind"]
+  }
+]
