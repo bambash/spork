@@ -46,16 +46,21 @@ func (c *countingProcs) stopCount() int {
 	return c.stops
 }
 
-// waitConverter waits until the saved state names the converter of the running job.
-func waitConverter(t *testing.T, h *harness) {
+// readStateWhen reads the saved state and its bytes once the state matches. The job
+// writes the file in the background, and on Windows a read during a write fails, so a
+// failed read is tried again.
+func readStateWhen(t *testing.T, h *harness, ok func(stateFile) bool) (stateFile, []byte) {
 	t.Helper()
+	path := filepath.Join(h.home, "state", "prep.json")
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		if st := stateOf(t, h); st.Running != nil && st.Running.Process != (proc.Identity{}) {
-			return
+		st, err := loadState(path)
+		data, readErr := os.ReadFile(path)
+		if err == nil && readErr == nil && ok(st) {
+			return st, data
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("the state does not name the converter")
+			t.Fatalf("the saved state does not match: load %v, read %v", err, readErr)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -79,13 +84,11 @@ func TestTheStateNamesTheBootOfTheConverter(t *testing.T) {
 				t.Fatal(err)
 			}
 			<-h.procs.started
-			waitConverter(t, h)
-			if got := stateOf(t, h).Running.Boot; got != tt.boot {
+			st, data := readStateWhen(t, h, func(st stateFile) bool {
+				return st.Running != nil && st.Running.Process != (proc.Identity{})
+			})
+			if got := st.Running.Boot; got != tt.boot {
 				t.Errorf("the state names boot %q, want %q", got, tt.boot)
-			}
-			data, err := os.ReadFile(filepath.Join(h.home, "state", "prep.json"))
-			if err != nil {
-				t.Fatal(err)
 			}
 			if has := strings.Contains(string(data), `"boot"`); has != (tt.boot != "") {
 				t.Errorf("the state has a boot field = %v, want %v: %s", has, tt.boot != "", data)
