@@ -383,28 +383,14 @@ func (s *Service) update(a *active, change func(r *apitypes.BenchRun)) {
 // be read stays empty. It copies no firmware version and nothing that
 // names the user or the machine itself.
 func (s *Service) snapshot(ctx context.Context) apitypes.BenchMachine {
-	var m apitypes.BenchMachine
 	if s.machine == nil {
-		return m
+		return apitypes.BenchMachine{}
 	}
 	p, err := s.machine.Read(ctx)
 	if err != nil {
-		return m
+		return apitypes.BenchMachine{}
 	}
-	if p.Device != nil {
-		m.Maker, m.Product = p.Device.Maker, p.Device.Model
-	}
-	if p.GPU != nil {
-		m.GPU, m.DriverVersion, m.GPUMemoryShareBytes = p.GPU.Name, p.GPU.DriverVersion, p.GPU.MemoryShareBytes
-	}
-	m.OS, m.Arch, m.MemoryKind = p.OS, p.Architecture, p.MemoryKind
-	m.WSL2 = wsl2Of(p)
-	if p.Memory != nil {
-		// The RAM that the system sees. On an RTX Spark it does not include
-		// the share of the GPU. Under WSL2 it is the RAM of the virtual machine.
-		m.RAMBytes = p.Memory.VisibleBytes
-	}
-	return m
+	return machineOf(p)
 }
 
 // wsl2Of says whether the system of a profile is Linux under WSL2. It is nil

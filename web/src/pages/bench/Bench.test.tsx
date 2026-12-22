@@ -434,7 +434,7 @@ describe("the device report", () => {
     daemon.benchRuns = [];
     await renderBench(daemon);
 
-    expect(await screen.findByText("No benchmark has finished yet. The report then names the laptop alone.")).toBeInTheDocument();
+    expect(await screen.findByText("No benchmark has finished yet. The report then names the machine alone.")).toBeInTheDocument();
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Make the report" }));
