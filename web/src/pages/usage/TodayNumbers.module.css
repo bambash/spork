@@ -1,15 +1,20 @@
 /* The three numbers of today: each tile is a figure with a note under it.
    Two tiles share a row at 360 pixels, and the grid wraps by itself. */
-/* The strip is one frame, drawn with lines and no filled area. The grid draws
-   the right and bottom edges; each tile draws its left and top edges. A cell
-   with no tile stays blank, so no area of line colour shows at any width. The
-   negative margin takes the strip to the edge of its card. */
+/* The strip has one frame: the border of its card. Each tile draws only its
+   right and bottom line, so every line is a divider between two tiles, and no
+   tile draws an edge. The grid runs one line past the right and bottom of the
+   strip, and the strip clips that line, so the outer edges show no line. A
+   cell with no tile stays blank, and its edges come from the tiles beside and
+   above it. */
+.strip {
+  overflow: hidden;
+  margin: calc(-1 * var(--space-4));
+}
+
 .tiles {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr));
-  margin: calc(-1 * var(--space-4));
-  border-right: var(--line) solid var(--rule);
-  border-bottom: var(--line) solid var(--rule);
+  margin: 0 calc(-1 * var(--line)) calc(-1 * var(--line)) 0;
 }
 
 .tile {
@@ -18,8 +23,8 @@
   gap: var(--space-1);
   min-width: 0;
   padding: var(--space-3) var(--space-4);
-  border-top: var(--line) solid var(--rule);
-  border-left: var(--line) solid var(--rule);
+  border-right: var(--line) solid var(--rule);
+  border-bottom: var(--line) solid var(--rule);
   background: var(--surface);
 }
 

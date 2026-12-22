@@ -102,14 +102,22 @@ describe("TodayNumbers", () => {
     expect(screen.queryByText(/prompt speed/i)).not.toBeInTheDocument();
   });
 
-  test("draws the strip with lines and no filled area of the line colour", () => {
-    const tiles = /\.tiles \{([^}]*)\}/.exec(numbersCss)?.[1] ?? "";
-    expect(tiles).not.toMatch(/background:\s*var\(--rule\)/);
-    expect(tiles).toMatch(/border-right:/);
-    expect(tiles).toMatch(/border-bottom:/);
-    const tile = /\.tile \{([^}]*)\}/.exec(numbersCss)?.[1] ?? "";
-    expect(tile).toMatch(/border-left:/);
-    expect(tile).toMatch(/border-top:/);
+  test("draws one frame, the card's, with single dividers between tiles only", () => {
+    const rule = (selector: string) => new RegExp(String.raw`\.${selector} \{([^}]*)\}`).exec(numbersCss)?.[1] ?? "";
+    // The strip clips the lines that would sit on its outer edges.
+    expect(rule("strip")).toMatch(/overflow:\s*hidden/);
+    // The grid runs past the right and the bottom, where the clipped lines fall.
+    expect(rule("tiles")).toMatch(/margin:\s*0 calc\(-1 \* var\(--line\)\) calc\(-1 \* var\(--line\)\) 0/);
+    expect(rule("tiles")).not.toMatch(/border/);
+    expect(rule("tiles")).not.toMatch(/background/);
+    // Each tile draws its right and bottom line only: no edge of the strip is drawn by a tile.
+    const tile = rule("tile");
+    expect(tile).toMatch(/border-right:/);
+    expect(tile).toMatch(/border-bottom:/);
+    expect(tile).not.toMatch(/border-top:/);
+    expect(tile).not.toMatch(/border-left:/);
+    // No filled area of the line colour anywhere in the strip.
+    expect(numbersCss).not.toMatch(/background:\s*var\(--rule\)/);
   });
 
   test("holds the three numbers in one strip, inside a frame", () => {
@@ -118,7 +126,9 @@ describe("TodayNumbers", () => {
     expect(strip.children).toHaveLength(3);
     expect(within(strip).getByText("Output tokens", { selector: "dt" })).toBeInTheDocument();
     expect(within(strip).getByText("Cache hits", { selector: "dt" })).toBeInTheDocument();
-    expect(strip.parentElement?.className).toMatch(/card/);
+    // The grid sits in the clipping strip, and the strip sits in the card.
+    expect(strip.parentElement?.className).toMatch(/strip/);
+    expect(strip.parentElement?.parentElement?.className).toMatch(/card/);
   });
 
 });

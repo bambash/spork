@@ -62,6 +62,7 @@ function Tiles({ today }: { readonly today: TodayUsage }) {
   return (
     <>
       <Card>
+      <div className={styles.strip}>
       <dl className={styles.tiles}>
         <div className={styles.tile}>
           <dt>{t("home.today.requests")}</dt>
@@ -83,6 +84,7 @@ function Tiles({ today }: { readonly today: TodayUsage }) {
           <dd className={styles.note}>{share === null ? t("home.today.cacheNone") : t("home.today.cacheNote")}</dd>
         </div>
       </dl>
+      </div>
       </Card>
       <p className={styles.hint}>{t("home.today.uncounted")}</p>
     </>
