@@ -296,7 +296,7 @@ machine is busy, most often with the load of a model, which can make Windows pag
     it over.
   - If the error comes back, close the program that holds the file, such as a backup or
     antivirus program, or check the access rights of the file.
-  - Do not delete the file. Spork cannot find a running model without it.
+  - Do not delete `state\fleet.json`. Spork cannot find a running model without it.
   - Run `spork doctor --check fleet-state` to see what the check finds for the file.
   - For `run\admin.token`, run `spork doctor --check stores-readable` to see what the check finds
     for the token file. Do not delete the token file. A new token ends every session, and a

@@ -30,9 +30,6 @@ const (
 	tokenBytes = 32
 	// maxTokenFile is more than a token file ever holds.
 	maxTokenFile = 4096
-	// tokenReadGap is the least time between two reads of the token file by
-	// a request. A request within it gets the answer of the last read.
-	tokenReadGap = 250 * time.Millisecond
 
 	// nonceLife is the time for which a login code works.
 	nonceLife = 60 * time.Second
@@ -92,9 +89,6 @@ type authenticator struct {
 
 	// tokenMatches compares a token with the admin token in constant time.
 	tokenMatches func(token string) bool
-	// adminFile is the token file. A request that presents a token is
-	// answered only while the file can be read.
-	adminFile *tokenFile
 	// prove answers a challenge of the ping route for the host of the
 	// request. It returns false for a value that is not a challenge.
 	prove func(challenge, host string) (proof string, ok bool)
@@ -184,7 +178,6 @@ func newAuthenticator(layout config.Layout, endSessions bool, now func() time.Ti
 			sum := sha256.Sum256([]byte(candidate))
 			return subtle.ConstantTimeCompare(sum[:], digest[:]) == 1
 		},
-		adminFile: adminFile,
 		prove:     key.Prove,
 		sessions:  sessions,
 		passwords: passwords,
@@ -200,36 +193,22 @@ var errUnusableToken = errors.New("the admin token file is not usable")
 var errNotAFile = errors.New("it is not a file")
 
 // tokenFile is the admin token file. The start reads it and waits for a file
-// that another program holds. A request that presents a token reads it at
-// most once every tokenReadGap, and does not wait.
+// that another program holds. No request reads it.
 type tokenFile struct {
 	// file is the store of the file. Its content is the token.
 	file *store.File
-	// now is the clock of the checks of a request.
-	now func() time.Time
-	// read reads the file once and does not wait. It is readFile, or a test
-	// read.
-	read func(path string) ([]byte, error)
 	// mode is the mode of the file that readFile read last. Windows has no
 	// file modes, so there it is ignored.
 	mode fs.FileMode
-
-	// mu guards checked and unread.
-	mu sync.Mutex
-	// checked is the time of the last check of a request.
-	checked time.Time
-	// unread is the answer of that check: nil, or a *store.NotReadError.
-	unread error
 }
 
 // tokenStore returns the admin token file at path. read reads the file, and
-// nil means readFile. now is the clock of the checks of a request.
+// nil means readFile.
 func tokenStore(path string, read func(path string) ([]byte, error), now func() time.Time) *tokenFile {
-	t := &tokenFile{now: now}
+	t := &tokenFile{}
 	if read == nil {
 		read = t.readFile
 	}
-	t.read = read
 	t.file = store.NewFile(path, store.FileOptions{Damaged: store.ReplaceDamaged, MaxBytes: maxTokenFile, Now: now, ReadFile: read})
 	return t
 }
@@ -253,34 +232,6 @@ func (t *tokenFile) readFile(path string) ([]byte, error) {
 	// One byte more than a token file holds, so the store sees a file that is
 	// too large.
 	return io.ReadAll(io.LimitReader(f, maxTokenFile+1))
-}
-
-// check reports whether a request that presents a token may be answered. It
-// returns nil, or the *store.NotReadError of a file that cannot be read now.
-// It reads the file once every tokenReadGap, and keeps the answer between the
-// reads. The read does not wait, and it holds no lock of the store.
-func (t *tokenFile) check() error {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	now := t.now()
-	if d := now.Sub(t.checked); !t.checked.IsZero() && d >= 0 && d < tokenReadGap {
-		return t.unread
-	}
-	t.checked = now
-	t.unread = nil
-	if _, err := t.read(t.file.Path()); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		t.unread = &store.NotReadError{File: t.file.Name(), Err: unreadCause(err)}
-	}
-	return t.unread
-}
-
-// unreadCause returns the cause of a failed read without its path.
-func unreadCause(err error) error {
-	var path *fs.PathError
-	if errors.As(err, &path) {
-		return path.Err
-	}
-	return err
 }
 
 // loadToken reads the admin token from its file. The error is
@@ -362,11 +313,6 @@ func (a *authenticator) identify(r *http.Request) caller {
 		return caller{}
 	}
 	if a.tokenMatches(token) {
-		// The admin token works only while its file can be read. A
-		// request that presents it gets 503 for the file, and never 200.
-		if err := a.adminFile.check(); err != nil {
-			return caller{unread: err}
-		}
 		return caller{how: byToken}
 	}
 	id, found, err := a.sessions.use(token, r.Host)
@@ -377,12 +323,6 @@ func (a *authenticator) identify(r *http.Request) caller {
 	if found {
 		network, overTLS := a.sessions.madeBy(id)
 		return caller{how: bySession, session: id, network: network, limited: network && !overTLS}
-	}
-	// A token that is no session may be the admin token that this daemon
-	// cannot check now. It gets the same 503 and not 401, so that the
-	// workbench does not sign out on a file that cannot be read.
-	if err := a.adminFile.check(); err != nil {
-		return caller{unread: err}
 	}
 	return caller{}
 }

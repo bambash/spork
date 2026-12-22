@@ -217,8 +217,8 @@ type sessionList struct {
 // value is the system.
 type storeSeams struct {
 	read func(path string) ([]byte, error)
-	// readToken reads the admin token file, at the start and at each check
-	// of a request. A test fails it. Nil in use.
+	// readToken reads the admin token file at the start. A test fails it.
+	// Nil in use.
 	readToken   func(path string) ([]byte, error)
 	beforeWrite func() error
 }
