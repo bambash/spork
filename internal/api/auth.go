@@ -157,6 +157,10 @@ func newAuthenticator(layout config.Layout, endSessions bool, now func() time.Ti
 			return nil, err
 		}
 	}
+	// The run challenge is new for every start. It is in no file and no log.
+	if sessions.run, err = proof.NewChallenge(random); err != nil {
+		return nil, fmt.Errorf("make the run challenge: %w", err)
+	}
 	key, err := proof.ServerKey(token)
 	if err != nil {
 		return nil, err
@@ -258,7 +262,7 @@ func (a *authenticator) identify(r *http.Request) caller {
 	if a.tokenMatches(token) {
 		return caller{how: byToken}
 	}
-	if id, ok := a.sessions.use(token); ok {
+	if id, ok := a.sessions.use(token, r.Host); ok {
 		network, overTLS := a.sessions.madeBy(id)
 		return caller{how: bySession, session: id, network: network, limited: network && !overTLS}
 	}

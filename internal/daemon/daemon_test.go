@@ -3,12 +3,14 @@ package daemon
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -19,6 +21,7 @@ import (
 
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/api/client"
+	"github.com/bambash/spork/internal/api/proof"
 	"github.com/bambash/spork/internal/config"
 	"github.com/bambash/spork/internal/proc"
 	"github.com/bambash/spork/internal/telemetry"
@@ -440,11 +443,52 @@ func signIn(t *testing.T, layout config.Layout, addr string) string {
 	return answer.Token
 }
 
-// sessionWorks reports whether the daemon at addr takes the session token.
+// credentialOf returns the credential of a session token for the daemon at
+// addr. Like the workbench, it asks the ping route for the run of that daemon
+// with a challenge of its own, and signs the run with the session. The
+// result is false when the daemon knows no such session.
+func credentialOf(t *testing.T, addr, token string) (string, bool) {
+	t.Helper()
+	return credentialVia(t, http.DefaultClient, "http://"+addr, token)
+}
+
+// credentialVia is credentialOf for a client and a base address of its own,
+// such as a TLS client. The host of the credential is the host of the base
+// address.
+func credentialVia(t *testing.T, client *http.Client, base, token string) (string, bool) {
+	t.Helper()
+	challenge, err := proof.NewChallenge(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	query := url.Values{"challenge": {challenge}, "session": {proof.SessionID(proof.SessionDigest(token))}}
+	req, _ := http.NewRequestWithContext(callContext(t), http.MethodGet, base+"/api/v1/ping?"+query.Encode(), nil)
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("GET ping: %v", err)
+	}
+	defer resp.Body.Close()
+	var ping apitypes.Ping
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&ping) != nil || ping.Run == "" {
+		return "", false
+	}
+	u, err := url.Parse(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return proof.SessionCredential(token, ping.Run, u.Host)
+}
+
+// sessionWorks reports whether the daemon at addr takes the session token,
+// as a credential of its run.
 func sessionWorks(t *testing.T, addr, token string) bool {
 	t.Helper()
+	credential, ok := credentialOf(t, addr, token)
+	if !ok {
+		return false
+	}
 	req, _ := http.NewRequestWithContext(callContext(t), http.MethodGet, "http://"+addr+"/api/v1/meta", nil)
-	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Authorization", "Bearer "+credential)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatalf("GET meta with the session: %v", err)
@@ -482,6 +526,10 @@ func TestSessionsLiveThroughACleanStopAndEndAfterAStaleRunFile(t *testing.T) {
 	if !sessionWorks(t, first.info.ControlAddr, token) {
 		t.Fatal("the new session does not work")
 	}
+	oldCredential, ok := credentialOf(t, first.info.ControlAddr, token)
+	if !ok {
+		t.Fatal("the new session gives no run")
+	}
 	if err := first.stop(t); err != nil {
 		t.Fatal(err)
 	}
@@ -489,6 +537,17 @@ func TestSessionsLiveThroughACleanStopAndEndAfterAStaleRunFile(t *testing.T) {
 	second := start(t, opts)
 	if !sessionWorks(t, second.info.ControlAddr, token) {
 		t.Error("the session ended with a clean stop")
+	}
+	// The credential of the run before the stop does not open the next run.
+	req, _ := http.NewRequestWithContext(callContext(t), http.MethodGet, "http://"+second.info.ControlAddr+"/api/v1/meta", nil)
+	req.Header.Set("Authorization", "Bearer "+oldCredential)
+	if resp, err := http.DefaultClient.Do(req); err != nil {
+		t.Fatalf("GET meta with the old credential: %v", err)
+	} else {
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Errorf("the credential of the earlier run gets %d, want 401", resp.StatusCode)
+		}
 	}
 	if err := second.stop(t); err != nil {
 		t.Fatal(err)

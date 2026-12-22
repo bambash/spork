@@ -8,6 +8,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useSyncExter
 import type { ApiClient } from "./client";
 import { proofHost } from "./devHost";
 import { EventStream, type StreamStatus, type TopicListener } from "./events";
+import { browserKeyStore } from "./keyStore";
 import { followPage } from "./pageLife";
 import { createQueryClient, linkTopics, queryKeys } from "./queries";
 import { Session, type SessionEnv, type SessionState } from "./session";
@@ -41,6 +42,11 @@ export function browserEnv(): SessionEnv {
     // crypto.getRandomValues works on plain HTTP too. A browser without it
     // gets no session: a challenge of zeros would prove nothing.
     fillRandom: random ? (bytes) => random.getRandomValues(bytes) : undefined,
+    // Web Crypto is there only in a secure context: on plain HTTP at an
+    // address of the network the session keeps no keys.
+    subtle: crypto?.subtle,
+    keys: browserKeyStore(() => window.indexedDB),
+    secure: window.isSecureContext,
     proofHost: proofHost(window.location.host),
     now: () => Date.now(),
     random: () => Math.random(),

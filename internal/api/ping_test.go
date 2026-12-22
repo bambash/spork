@@ -52,8 +52,12 @@ func sessionKey(t *testing.T, sessionToken string) *proof.Key {
 }
 
 // publicID returns the public ID of the session of a session token, as the
-// workbench computes it.
+// workbench computes it. A credential holds the same ID, so the helper takes
+// either form: the ID is the part of the credential before its separator.
 func publicID(sessionToken string) string {
+	if id, _, ok := proof.SplitCredential(sessionToken); ok {
+		return id
+	}
 	return proof.SessionID(proof.SessionDigest(sessionToken))
 }
 
@@ -284,6 +288,47 @@ func TestPingProofIsNotForAPageOfAnotherOrigin(t *testing.T) {
 	}
 }
 
+// The run challenge comes with a session proof and with nothing else. It is
+// the same for every answer of one run, and it differs for the next run.
+func TestPingGivesTheRunOnlyWithASession(t *testing.T) {
+	h := newHarness(t)
+	token := h.signInToken()
+	id := publicID(token)
+	challenge := newChallenge(t)
+
+	cases := map[string]*http.Request{
+		"no challenge":               request(http.MethodGet, "/api/v1/ping"),
+		"a challenge and no session": pingWith(challenge),
+		"a session that is unknown":  pingFor(challenge, publicID("no-session-has-this-token")),
+	}
+	for name, req := range cases {
+		t.Run(name, func(t *testing.T) {
+			if got := pingOf(t, h.serve(req)).Run; got != "" {
+				t.Errorf("the ping gives a run: %q", got)
+			}
+		})
+	}
+
+	known := pingOf(t, h.serve(pingFor(challenge, id)))
+	if known.Run == "" || known.Run != h.srv.auth.sessions.run {
+		t.Fatalf("the ping with a session gives the run %q, want the run of this daemon", known.Run)
+	}
+	if !proof.ValidChallenge(known.Run) {
+		t.Errorf("the run %q is not a challenge", known.Run)
+	}
+	if again := pingOf(t, h.serve(pingFor(newChallenge(t), id))).Run; again != known.Run {
+		t.Error("the run differs between two answers of one run")
+	}
+
+	next := newHarnessIn(t, h.layout)
+	if got := pingOf(t, next.serve(pingFor(challenge, id))).Run; got == known.Run || got == "" {
+		t.Error("the run of the next daemon is the run of the old one")
+	}
+	if strings.Contains(h.logs.String(), known.Run) || strings.Contains(next.logs.String(), known.Run) {
+		t.Error("the run challenge is in the log")
+	}
+}
+
 // The log of the daemon holds no query string, so it holds no challenge and
 // no public ID of a session.
 func TestPingChallengeIsNotInTheLog(t *testing.T) {
@@ -316,7 +361,7 @@ func TestPingChallengeIsNotInTheLog(t *testing.T) {
 // that took the port.
 func TestPingProvesThatTheDaemonKnowsTheSession(t *testing.T) {
 	h := newHarness(t)
-	sessionToken := h.signIn()
+	sessionToken := h.signInToken()
 	key := sessionKey(t, sessionToken)
 
 	challenge := newChallenge(t)
@@ -347,7 +392,7 @@ func TestPingProvesThatTheDaemonKnowsTheSession(t *testing.T) {
 // it, and the proof of one session says nothing about another session.
 func TestSessionProofIsForOneChallengeAndOneSession(t *testing.T) {
 	h := newHarness(t)
-	first, second := h.signIn(), h.signIn()
+	first, second := h.signInToken(), h.signInToken()
 	challenge, other := newChallenge(t), newChallenge(t)
 
 	proofOfFirst := pingOf(t, h.serve(pingFor(challenge, publicID(first)))).SessionProof
@@ -379,7 +424,7 @@ func TestSessionProofIsForOneChallengeAndOneSession(t *testing.T) {
 func TestSessionProofRelayedFromADaemonOnAnotherPortFails(t *testing.T) {
 	layout := newLayout(t)
 	h := newHarnessIn(t, layout)
-	sessionToken := h.signIn()
+	sessionToken := h.signInToken()
 	// A daemon on the same home knows the session.
 	elsewhere := newHarnessIn(t, layout, func(o *Options) { o.ControlPort = testPort + 1 })
 	key := sessionKey(t, sessionToken)
@@ -555,9 +600,9 @@ func TestPingGivesTheTestVectorsOfTheProofs(t *testing.T) {
 		if err := os.WriteFile(layout.AdminTokenFile(), []byte(adminToken+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		// The login code takes the first 32 random bytes, and the session
-		// token the next 32.
-		random := io.MultiReader(bytes.NewReader(make([]byte, 32)), &countingBytes{next: 0x20})
+		// The run challenge and the login code take the first 64 random
+		// bytes, and the session token the next 32.
+		random := io.MultiReader(bytes.NewReader(make([]byte, 64)), &countingBytes{next: 0x20})
 		h := newHarnessIn(t, layout, func(o *Options) {
 			o.ControlPort = tt.port
 			o.Rand = random
@@ -565,7 +610,7 @@ func TestPingGivesTheTestVectorsOfTheProofs(t *testing.T) {
 		if h.token != adminToken {
 			t.Fatal("the server did not take the admin token of the vectors")
 		}
-		if got := h.signIn(); got != sessionToken {
+		if got := h.signInToken(); got != sessionToken {
 			t.Fatalf("session token = %q, want the one of the vectors", got)
 		}
 		if got := publicID(sessionToken); got != sessionID {

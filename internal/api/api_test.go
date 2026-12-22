@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/api/proof"
 	"github.com/bambash/spork/internal/config"
 	"github.com/bambash/spork/internal/config/configtest"
 	"github.com/bambash/spork/internal/events"
@@ -375,12 +376,31 @@ func wantStatus(t *testing.T, rec *httptest.ResponseRecorder, status int) {
 	}
 }
 
-// signIn signs a workbench in the way 'spork open' and the workbench do: a
-// login code from the admin token, and then the trade for a session. It
-// returns the session token.
+// signIn signs a workbench in the way 'spork open' and the workbench do, and
+// returns the credential of the session for the host of the harness.
 func (h *harness) signIn() string {
 	h.t.Helper()
+	return h.credential(h.signInToken(), h.host)
+}
+
+// signInToken signs a workbench in and returns the session token itself. Only
+// a test that looks at the session ID, the digest or the session file uses
+// it: a request sends the credential.
+func (h *harness) signInToken() string {
+	h.t.Helper()
 	return h.trade(h.nonce().Nonce).Token
+}
+
+// credential returns the credential of a session token for the host, for the
+// run of the daemon of this harness. A test that reads the run of a restart
+// asks for a new credential.
+func (h *harness) credential(token, host string) string {
+	h.t.Helper()
+	credential, ok := proof.SessionCredential(token, h.srv.auth.sessions.run, host)
+	if !ok {
+		h.t.Fatal("make a credential: the run challenge is not valid")
+	}
+	return credential
 }
 
 // nonce asks for a login code with the admin token.

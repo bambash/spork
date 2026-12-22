@@ -379,7 +379,11 @@ func TestASignInOverTLSFromTheNetworkIsAFullSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+session.Token)
+	credential, ok := credentialVia(t, secure, base, session.Token)
+	if !ok {
+		t.Fatal("the ping over TLS gives no run for the session")
+	}
+	req.Header.Set("Authorization", "Bearer "+credential)
 	resp, err = secure.Do(req)
 	if err != nil {
 		t.Fatal(err)

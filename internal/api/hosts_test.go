@@ -98,6 +98,13 @@ func withRemote(addr string) func(*http.Request) {
 // over HTTPS: a device of the network signs in only over HTTPS.
 func (h *harness) signInFrom(remote string) string {
 	h.t.Helper()
+	return h.credential(h.signInTokenFrom(remote), h.host)
+}
+
+// signInTokenFrom is signInFrom for a test that needs the session token
+// itself, for example to sign in again on a new run of the daemon.
+func (h *harness) signInTokenFrom(remote string) string {
+	h.t.Helper()
 	rec := h.serve(tradeRequest(h.nonce().Nonce, withRemote(remote), withTLS()))
 	wantStatus(h.t, rec, http.StatusOK)
 	var session apitypes.SessionResponse
@@ -237,7 +244,7 @@ func TestFromThisMachine(t *testing.T) {
 
 func TestTheProofsCoverTheHostOfEachName(t *testing.T) {
 	h, _ := newNetworkHarness(t)
-	token := h.signInFrom(testRemote)
+	token := h.signInTokenFrom(testRemote)
 	digest := proof.SessionDigest(token)
 	key, err := proof.SessionKey(digest)
 	if err != nil {
@@ -276,6 +283,13 @@ func TestTheProofsCoverTheHostOfEachName(t *testing.T) {
 // way makes it with the session list, which the handlers below the check read.
 func (h *harness) plainNetworkSession() string {
 	h.t.Helper()
+	return h.credential(h.plainNetworkSessionToken(), h.host)
+}
+
+// plainNetworkSessionToken makes a session of the network over plain HTTP and
+// returns its token.
+func (h *harness) plainNetworkSessionToken() string {
+	h.t.Helper()
 	token, _, err := h.srv.auth.sessions.createFor(true, false, h.srv.auth.passwords.storedStamp())
 	if err != nil {
 		h.t.Fatalf("make a session of the network: %v", err)
@@ -303,6 +317,13 @@ func withTLS() func(*http.Request) {
 
 // signInOverTLSFrom signs a workbench in over TLS, from the remote address.
 func (h *harness) signInOverTLSFrom(remote string) string {
+	h.t.Helper()
+	return h.credential(h.signInTokenOverTLSFrom(remote), h.host)
+}
+
+// signInTokenOverTLSFrom is signInOverTLSFrom for a test that needs the
+// session token itself.
+func (h *harness) signInTokenOverTLSFrom(remote string) string {
 	h.t.Helper()
 	rec := h.serve(tradeRequest(h.nonce().Nonce, withRemote(remote), withTLS()))
 	wantStatus(h.t, rec, http.StatusOK)
