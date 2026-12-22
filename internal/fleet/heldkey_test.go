@@ -8,9 +8,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/proc"
 )
 
 // blockKey makes the key file of an instance unreadable on every system with
@@ -37,18 +39,28 @@ func blockKey(t *testing.T, h *harness, id string) (free func()) {
 	}
 }
 
-// blockingReady is the fake adapter with a question that never answers until
-// its context ends. started closes when the first question begins.
+// blockingReady is the fake adapter with a question that does not answer
+// until its context ends, or until release closes. Then it answers ready. The
+// question sends its answer to started when it begins.
 type blockingReady struct {
 	engine.Engine
 	started chan struct{}
 	once    sync.Once
+	release chan struct{}
 }
 
 func (b *blockingReady) Ready(ctx context.Context, _ engine.Endpoint) (engine.Readiness, error) {
 	b.once.Do(func() { close(b.started) })
-	<-ctx.Done()
-	return engine.Readiness{}, ctx.Err()
+	var released <-chan struct{}
+	if b.release != nil {
+		released = b.release
+	}
+	select {
+	case <-released:
+		return engine.Readiness{State: engine.StateReady}, nil
+	case <-ctx.Done():
+		return engine.Readiness{}, ctx.Err()
+	}
 }
 
 // blockingQuestion puts a blockingReady in the place of the fake adapter.
@@ -336,6 +348,118 @@ func TestACloseDuringTheQuestionToAHeldEngineStopsNothing(t *testing.T) {
 	}
 	if second.procs.running() != 1 {
 		t.Error("the engine does not run after the close")
+	}
+}
+
+// Another process that takes the process ID of a held engine is not the
+// engine. The fleet asks it nothing and signals nothing, also when the key file
+// reads again, and the record ends as a lost engine ends.
+func TestAnotherProcessWithTheIDOfAHeldEngineIsLeftAlone(t *testing.T) {
+	first := newHarness(t)
+	ready, _ := readyThenClosed(first)
+	free := blockKey(t, first, ready.ID)
+
+	asked := first.procs.questions()
+	second := first.restart()
+	wantWaiting(t, second, ready.ID, asked)
+	second.procs.exit(firstEngine, 0)
+	// The same process ID with another creation stamp is another process.
+	second.procs.adopt(proc.Identity{PID: firstEngine.PID, Created: firstEngine.Created + 1})
+	free()
+
+	got := second.ended(ready.ID)
+	wantFailure(t, got, apitypes.FailureEndedWhileAway, engine.ExitUnknown)
+	if n := second.procs.questions(); n != asked {
+		t.Errorf("%d questions went to a port after the restart, want none", n-asked)
+	}
+	if n := len(second.procs.stops()); n != 0 {
+		t.Errorf("%d stops of the other process, want none", n)
+	}
+	if second.procs.running() != 1 {
+		t.Error("the other process does not run any more")
+	}
+}
+
+// A stop asked for during the question to a held engine wins over the swap: the
+// engine is stopped, and Stop returns nil.
+func TestAStopAskedDuringTheQuestionWinsOverTheTakeOver(t *testing.T) {
+	first := newHarness(t)
+	ready, _ := readyThenClosed(first)
+	free := blockKey(t, first, ready.ID)
+
+	blocker := &blockingReady{started: make(chan struct{}), release: make(chan struct{})}
+	asked := first.procs.questions()
+	second := first.restart(blockingQuestion(t, blocker))
+	wantWaiting(t, second, ready.ID, asked)
+	free()
+	second.until("the question to the engine", func() bool {
+		select {
+		case <-blocker.started:
+			return true
+		default:
+			return false
+		}
+	})
+
+	stopped := make(chan error, 1)
+	go func() { stopped <- second.m.Stop(t.Context(), ready.ID) }()
+	second.until("the stop asked for", func() bool { return second.get(ready.ID).State == apitypes.InstanceStopping })
+	close(blocker.release)
+
+	select {
+	case err := <-stopped:
+		if err != nil {
+			t.Fatalf("Stop: %v", err)
+		}
+	case <-time.After(testWait):
+		t.Fatal("Stop did not return")
+	}
+	got := second.get(ready.ID)
+	if got.State != apitypes.InstanceStopped || got.Failure != nil {
+		t.Errorf("the instance = state %s and failure %+v, want stopped with no failure", got.State, got.Failure)
+	}
+	stops := second.procs.stops()
+	if len(stops) != 1 || stops[0].id != firstEngine {
+		t.Errorf("stops = %+v, want one stop of the saved identity", stops)
+	}
+}
+
+// A stop asked for while the fleet waits for the question to a held engine
+// shows as stopping in the state file.
+func TestAStopAskedForShowsAsStoppingInTheStateFile(t *testing.T) {
+	first := newHarness(t)
+	ready, _ := readyThenClosed(first)
+	free := blockKey(t, first, ready.ID)
+
+	blocker := &blockingReady{started: make(chan struct{}), release: make(chan struct{})}
+	asked := first.procs.questions()
+	second := first.restart(blockingQuestion(t, blocker))
+	wantWaiting(t, second, ready.ID, asked)
+	free()
+	second.until("the question to the engine", func() bool {
+		select {
+		case <-blocker.started:
+			return true
+		default:
+			return false
+		}
+	})
+
+	stopped := make(chan error, 1)
+	go func() { stopped <- second.m.Stop(t.Context(), ready.ID) }()
+	second.until("the state file says stopping", func() bool {
+		saved := second.savedState()
+		return len(saved.Instances) == 1 && saved.Instances[0].Instance.State == apitypes.InstanceStopping
+	})
+	close(blocker.release)
+
+	select {
+	case err := <-stopped:
+		if err != nil {
+			t.Fatalf("Stop: %v", err)
+		}
+	case <-time.After(testWait):
+		t.Fatal("Stop did not return")
 	}
 }
 

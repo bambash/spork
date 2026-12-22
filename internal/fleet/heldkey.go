@@ -21,6 +21,9 @@ const (
 	// endedHeldMessage takes the place of endedAwayMessage for an engine that
 	// ended while the daemon waited for its key file.
 	endedHeldMessage = "The engine ended before Spork could read its key file."
+	// heldStopWhy is the reason that endHeld gives endRestored. endRestored
+	// reads it to log the end.
+	heldStopWhy = "its stop was asked for"
 )
 
 // holdForKey makes the instance of a record that waits for its key file. The
@@ -129,7 +132,7 @@ func (m *Manager) endHeld(held *instance) {
 	// what it proves.
 	next := m.restored(*held.record)
 	next.stopRule.Grace = 0
-	m.endRestored(next, "its stop was asked for")
+	m.endRestored(next, heldStopWhy)
 	m.settleHeld(held, next)
 }
 

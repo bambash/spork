@@ -23,12 +23,19 @@ func TestAKeyFileHeldWithNoSharingKeepsTheEngine(t *testing.T) {
 	if err != nil {
 		t.Fatalf("hold the key file: %v", err)
 	}
-	t.Cleanup(func() { syscall.CloseHandle(holder) })
+	// The handle closes once: Windows can give the same value to a new handle.
+	closed := false
+	t.Cleanup(func() {
+		if !closed {
+			syscall.CloseHandle(holder)
+		}
+	})
 
 	asked := first.procs.questions()
 	second := first.restart()
 	wantWaiting(t, second, ready.ID, asked)
 
+	closed = true
 	if err := syscall.CloseHandle(holder); err != nil {
 		t.Fatalf("close the holder: %v", err)
 	}

@@ -189,6 +189,10 @@ running, and Spork sends it no requests.
 To stop waiting, unload the model and load it again. Do not delete the file: Spork then stops
 the engine.
 
+On Linux, **Unload** and a deleted key file both leave the engine of a model that has no boot ID in
+its record running, and Spork lists it as left running; it can still hold memory, so end it as the
+section **A process was left running** says.
+
 ## A model is missing from the list
 
 Spork leaves out a GGUF model that it cannot serve. The daemon log, `logs\daemon.log` in the home

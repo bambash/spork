@@ -422,6 +422,12 @@ const endedAwayMessage = "The engine ended while the Spork daemon did not run."
 // A record that does not prove its processes gets no signal: see leaveRestored.
 func (m *Manager) endRestored(in *instance, why string) {
 	log := m.log.With("instance", in.id, "pid", in.identity.PID)
+	// The text of the info lines below. A stop asked for while the key file
+	// could not be read has its own text: its engine did not end by itself.
+	endLog := "an engine of the daemon before this one has ended while no daemon ran"
+	if why == heldStopWhy {
+		endLog = "a stop was asked for while the key file of an engine could not be read; the fleet ends the wait"
+	}
 	proven := m.stampProves(in)
 	if !proven && len(m.leftOf(in)) > 0 {
 		m.leaveRestored(in, leftUnproven)
@@ -449,7 +455,7 @@ func (m *Manager) endRestored(in *instance, why string) {
 		case err == nil || unchecked || errors.Is(err, proc.ErrIdentityMismatch):
 			// The engine has ended. A process that has its ID now is not
 			// ours to stop.
-			log.Info("an engine of the daemon before this one has ended while no daemon ran")
+			log.Info(endLog)
 		default:
 			// Alive answers yes when the system cannot say, and Stop can
 			// then fail, as it does for a group that is not empty. One try
@@ -462,7 +468,7 @@ func (m *Manager) endRestored(in *instance, why string) {
 				"error", err.Error())
 		}
 	} else {
-		log.Info("an engine of the daemon before this one has ended while no daemon ran")
+		log.Info(endLog)
 	}
 	ended := false
 	if gone && !alive {
