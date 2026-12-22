@@ -351,12 +351,8 @@ func (m prepMemory) AvailableRAM() (int64, bool) {
 }
 
 // System returns the system of the memory counters, or "" until the sampler has
-// a sample. It reads the same sample as AvailableRAM. A nil sampler names no
-// system, so a test that replaces the memory reader does not need one.
+// a sample. It reads the same sample as AvailableRAM.
 func (m prepMemory) System() apitypes.MemorySystem {
-	if m.s == nil {
-		return ""
-	}
 	sample, ok := m.s.Latest()
 	return memorySystemOf(sample, ok)
 }

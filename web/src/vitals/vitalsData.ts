@@ -141,12 +141,7 @@ export interface VitalsHistory {
   readonly updatedAt: number;
 }
 
-/**
- * Returns the vitals samples of the last ten minutes, oldest first: the
- * history route, then each vitals.sample event. While the document is
- * hidden, the page reads nothing and drops the events. When it shows again,
- * it reads the history again, which holds the samples of the hidden time.
- */
+/** The query of the history route. The masthead and useOnLinux share it, so one request serves both. */
 function historyQuery(client: ApiClient) {
   return {
     queryKey: queryKeys.vitalsHistory,
@@ -155,6 +150,12 @@ function historyQuery(client: ApiClient) {
   };
 }
 
+/**
+ * Returns the vitals samples of the last ten minutes, oldest first: the
+ * history route, then each vitals.sample event. While the document is
+ * hidden, the page reads nothing and drops the events. When it shows again,
+ * it reads the history again, which holds the samples of the hidden time.
+ */
 export function useVitalsHistory(): VitalsHistory {
   const client = useApiClient();
   const queryClient = useQueryClient();
@@ -202,19 +203,32 @@ export function onLinux(samples: readonly Vitals[]): boolean {
 }
 
 /**
- * Returns true when the history names Linux. It never sends a request: the
- * masthead reads the history, and this hook only reads the cache. The select
- * returns a boolean, so a new sample renders the caller again only when the
- * answer changes.
+ * Returns true when the history or a live sample names Linux. It shares the
+ * history query of the masthead, so one request serves both. It reads the
+ * session, so a page that mounts it on a direct load, or after a sign-in,
+ * reads the history itself. The select returns a boolean, so a new sample
+ * renders the caller again only when the answer changes.
+ *
+ * A failed history read leaves the cache without data, and the events of the
+ * stream are then dropped. A live sample that names Linux still answers, so
+ * the words follow the daemon. The answer lives in the hook, so a caller that
+ * unmounts forgets it.
  */
 export function useOnLinux(): boolean {
   const client = useApiClient();
+  const signedIn = useSessionState().kind === "signedIn";
+  const [liveLinux, setLiveLinux] = useState(false);
+  useTopic(TopicVitals, (event) => {
+    if (onLinux([event.data as Vitals])) {
+      setLiveLinux(true);
+    }
+  });
   const query = useQuery({
     ...historyQuery(client),
-    enabled: false,
+    enabled: signedIn,
     select: (data: VitalsHistoryResponse) => onLinux(data.samples),
   });
-  return query.data ?? false;
+  return (query.data ?? false) || liveLinux;
 }
 
 /** The samples of the last ten minutes, oldest first. See useVitalsHistory. */
