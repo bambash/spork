@@ -41,7 +41,7 @@ the checksum of each file.
    Expand-Archive .\spork-windows-arm64.zip -DestinationPath spork
    ```
 
-The program is not signed. Windows SmartScreen can warn you the first time that you run it. Run it
+The program is not signed. Windows SmartScreen can warn you the first time you run it. Run it
 only after the checksum matches.
 
 If an antivirus program removes `spork.exe`, see
@@ -80,7 +80,7 @@ go build -o bin/ ./cmd/...
 
 ## Linux and WSL2
 
-A source build can install and run Basalt on Linux x86-64, also under WSL2. No release of Spork
+A source build can install and run Basalt on Linux x86-64 under WSL2. No release of Spork
 is built for Linux. The rest of Spork still targets RTX Spark.
 
 What is measured ([FN-49](../field-notes.md)):

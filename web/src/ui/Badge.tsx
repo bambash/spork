@@ -32,7 +32,7 @@ export function Badge({ tone = "neutral", children, className }: BadgeProps) {
   return <span className={cx(styles.badge, styles[tone], className)}>{children}</span>;
 }
 
-/** The state a status label shows. "live" is work in progress right now. */
+/** The state a status label shows. "live" marks active work. */
 export type StatusTone = Tone | "waiting" | "live";
 
 const statusIcons: Readonly<Record<StatusTone, Icon>> = {
