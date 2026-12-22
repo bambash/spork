@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { EXTRA, readRoutes, routeProblems } from "./pages.mjs";
+import { CHAT_PAGE, EXTRA, PAGES, pagesFor, readRoutes, routeProblems } from "./pages.mjs";
 
 const entry = (id, path, params) =>
   `  {\n    id: "${id}",\n    path: "${path}",\n${params ? `    params: "${params}",\n` : ""}    title: "nav.x",\n  },\n`;
@@ -16,11 +16,10 @@ test("every route of the workbench has a page, a skipped entry, or nothing to op
 });
 
 test("the real table has the routes that the page list names", () => {
-  const paths = readRoutes().map((route) => route.path);
-  assert.ok(paths.includes("/"));
-  assert.ok(paths.includes("/chat"));
-  assert.ok(paths.includes("/serve"));
-  assert.equal(readRoutes().find((route) => route.path === "/chat").params, "/:id?");
+  const routes = readRoutes();
+  assert.equal(routes.length, 14);
+  assert.ok(routes.some((route) => route.path === "/serve"));
+  assert.equal(routes.find((route) => route.path === "/chat").params, "/:id?");
 });
 
 test("a route with no page is reported by its path", () => {
@@ -44,7 +43,7 @@ test("a route with parameters and no page below it is reported", () => {
   assert.deepEqual(routeProblems(routes, ["/chat"], EXTRA, new Map()), [
     "route /chat takes parameters, and no page of PAGES is below it",
   ]);
-  assert.deepEqual(routeProblems(routes, ["/chat", "/chat/c-0000000000000001"], EXTRA, new Map()), []);
+  assert.deepEqual(routeProblems(routes, ["/chat", CHAT_PAGE], EXTRA, new Map()), []);
 });
 
 test("readRoutes reads the path and the params of each entry", () => {
@@ -55,9 +54,59 @@ test("readRoutes reads the path and the params of each entry", () => {
   ]);
 });
 
-test("readRoutes throws on a source with no routes, and when an entry has an id and no path", () => {
-  assert.throws(() => readRoutes("export const routes = [\n];\n"), /format does not match/);
+test("readRoutes throws on a list with no entries", () => {
+  assert.throws(() => readRoutes("export const routes = [\n];\n"), /no entries/);
   assert.throws(() => readRoutes("export const other = 1;\n"), /no export const routes/);
+});
+
+test("readRoutes throws on an entry with an id and no path", () => {
   const noPath = table(`  {\n    id: "broken",\n    title: "nav.x",\n  },\n`);
-  assert.throws(() => readRoutes(noPath), /format does not match|no path/);
+  assert.throws(() => readRoutes(noPath), /no id or no path/);
+});
+
+test("readRoutes throws on a one-line entry, which would pass unread", () => {
+  const oneLine = table(entry("home", "/"), `  { id: "x", path: "/x", title: "nav.x", element: <X /> },\n`);
+  assert.throws(() => readRoutes(oneLine), /not the start of an entry/);
+});
+
+test("readRoutes throws on a spread of another list", () => {
+  const spread = table(entry("home", "/"), "  ...labRoutes,\n");
+  assert.throws(() => readRoutes(spread), /not the start of an entry/);
+});
+
+test("readRoutes throws on a nested list inside an entry", () => {
+  const nested = table(
+    `  {\n    id: "parent",\n    path: "/parent",\n    title: "nav.x",\n    children: [\n      { id: "child", path: "/parent/child" },\n    ],\n  },\n`,
+  );
+  assert.throws(() => readRoutes(nested), /not a key of an entry in the known form/);
+});
+
+test("readRoutes throws on a path that is not a string literal", () => {
+  const constant = table(`  {\n    id: "x",\n    path: X_PATH,\n    title: "nav.x",\n  },\n`);
+  assert.throws(() => readRoutes(constant), /path must be one string literal|known form/);
+});
+
+test("readRoutes throws on an entry that is not closed before the end of the list", () => {
+  const open = `export const routes = [\n  {\n    id: "x",\n    path: "/x",\n    title: "nav.x",\n];\n`;
+  assert.throws(() => readRoutes(open), /ends inside an entry/);
+});
+
+test("the fake run opens every page, and the demo run leaves out the stored conversation", () => {
+  assert.deepEqual(pagesFor("fake"), PAGES);
+  assert.equal(pagesFor("fake").length, 15);
+  assert.ok(pagesFor("fake").includes(CHAT_PAGE));
+  assert.ok(!pagesFor("demo").includes(CHAT_PAGE));
+  assert.equal(pagesFor("demo").length, 14);
+  assert.deepEqual(pagesFor("demo"), PAGES.filter((page) => page !== CHAT_PAGE));
+});
+
+test("the demo run covers every route except the parameter page of the stored conversation", () => {
+  // The demo daemon has no stored conversation, so /chat has no page below it.
+  assert.deepEqual(routeProblems(readRoutes(), pagesFor("demo")), [
+    "route /chat takes parameters, and no page of PAGES is below it",
+  ]);
+});
+
+test("an unknown mode has no page list", () => {
+  assert.throws(() => pagesFor("daemon-bin"), /no page list/);
 });

@@ -38,7 +38,7 @@ import {
   reportOrder,
   splitNotes,
 } from "./classify.mjs";
-import { EXTRA, PAGES } from "./pages.mjs";
+import { EXTRA, PAGE_READY, pagesFor } from "./pages.mjs";
 import { PASSWORD_FORM, signInStates, stateAddress, stateFailures } from "./states.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -271,19 +271,21 @@ function report(page, theme, failures) {
 }
 
 /**
- * Opens each page in both themes. A page that never gets ready is a failure
- * too, and its report still prints. Returns the number of pages that failed.
+ * Opens each page of the list in both themes. A page that never gets ready is
+ * a failure too, and its report still prints. Returns the number of pages that failed.
  */
-async function checkPages(browser, origin, failures, tally, mode) {
+async function checkPages(browser, origin, failures, tally, mode, pages) {
   let bad = 0;
   for (const theme of THEMES) {
-    for (const path of PAGES) {
-      const firstPage = theme === THEMES[0] && path === PAGES[0];
+    for (const path of pages) {
+      const firstPage = theme === THEMES[0] && path === pages[0];
       let problem = null;
       try {
         await browser.open(`${origin}${path}?theme=${theme}`, { width: 1280, height: 800 });
         await browser.waitFor(READY);
         if (!EXTRA.has(path)) await browser.waitFor(HEADING);
+        // A page can draw its content after its heading. The check waits for it.
+        if (PAGE_READY.has(path)) await browser.waitFor(PAGE_READY.get(path), 20000);
       } catch (error) {
         problem = `the page did not become ready: ${cut(error.message)}`;
       }
@@ -455,9 +457,9 @@ async function runDefault() {
       console.log("FAIL sign-in: the navigation rail did not appear after the sign-in");
       return 1;
     }
-    bad += await checkPages(browser, server.origin, failures, tally, "fake");
+    bad += await checkPages(browser, server.origin, failures, tally, "fake", pagesFor("fake"));
     bad += await checkProbes(browser, server.origin, failures, tally, "fake");
-    return finish(bad, PAGES.length * THEMES.length, tally, "fake");
+    return finish(bad, pagesFor("fake").length * THEMES.length, tally, "fake");
   } finally {
     await browser?.close();
     await server?.close();
@@ -602,9 +604,9 @@ async function runDaemon() {
       }
       return 1;
     }
-    let bad = signInPhaseFailures(failures) + (await checkPages(browser, origin, failures, tally, "demo"));
+    let bad = signInPhaseFailures(failures) + (await checkPages(browser, origin, failures, tally, "demo", pagesFor("demo")));
     bad += await checkProbes(browser, origin, failures, tally, "demo");
-    return finish(bad, PAGES.length * THEMES.length, tally, "demo");
+    return finish(bad, pagesFor("demo").length * THEMES.length, tally, "demo");
   } finally {
     await browser?.close();
   }

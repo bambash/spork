@@ -21,8 +21,12 @@ export const PASSWORD_FORM = `document.querySelector('form input[type="password"
 /**
  * The states, in the order that the check runs them. The rail is the
  * JavaScript check of the signed-in workbench, which check.mjs passes in.
- * Every state sets the fake daemon that it needs, so the order does not
- * change what a state sees. The last state leaves the browser signed in.
+ *
+ * The order matters. The password state stores a session in the browser.
+ * The second-run and ended states need that session, and their ready checks
+ * fail without it. The code-refused and code states have no before, so they
+ * see the fake as the states before them left it. The code state comes last
+ * and leaves the browser signed in for the page checks.
  */
 export function signInStates(rail) {
   return [
@@ -63,6 +67,8 @@ export function signInStates(rail) {
         await typePassword(browser, "invented-wrong-password");
         await browser.waitFor(`document.body.innerText.includes("Password refused")`, 10000);
         await typePassword(browser, PASSWORD);
+        // A refused right password must fail this state, not a later one.
+        await browser.waitFor(rail, 10000);
       },
       expects: /status of 401 /,
     },
@@ -82,7 +88,8 @@ export function signInStates(rail) {
         fake.mode = "down";
       },
       ready: heading("Spork does not answer"),
-      expects: /net::ERR_/,
+      // The fake answers no request, so the browser logs an empty response.
+      expects: /net::ERR_EMPTY_RESPONSE/,
     },
     {
       name: "not-spork",
@@ -106,7 +113,7 @@ export function signInStates(rail) {
     {
       name: "code",
       path: (fake) => `/#code=${fake.newCode()}`,
-      ready: rail,
+      ready: `${rail} && location.hash === ""`,
       expects: null,
     },
   ];
