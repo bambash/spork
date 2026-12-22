@@ -1,6 +1,7 @@
 package integrations
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -12,17 +13,27 @@ import (
 	"time"
 
 	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/gateway"
 )
 
 // fakeRights keeps the access rights of the files in memory. The state of a
 // file is one word, and its record is the word with the prefix fake:. A file
 // without a state is open. restores holds the record of each restore that
 // was asked for, in order, and contents the content that came with it.
+//
+// The fake models a write. A write changes the content of the file, and the
+// file is then owner only, as WriteSecretFile leaves it. A test that changes
+// the rights sets them with set, which keeps the content of that moment.
 type fakeRights struct {
 	state map[string]string
+	// snaps holds the content of each file when its state was set or its
+	// record was read, or after a restore.
+	snaps map[string][]byte
 	// commons maps "first+now" to the word of the rights that both give. A
 	// pair that is not in it has no rights in common.
-	commons    map[string]string
+	commons map[string]string
+	// noRights makes the record empty: a volume that keeps no rights.
+	noRights   bool
 	recordErr  error
 	ownerErr   error
 	restoreErr error
@@ -37,7 +48,31 @@ const fakePrefix = "fake:"
 const fakeOwner = "owner"
 
 func newFakeRights() *fakeRights {
-	return &fakeRights{state: map[string]string{}, commons: map[string]string{}}
+	return &fakeRights{state: map[string]string{}, snaps: map[string][]byte{}, commons: map[string]string{}}
+}
+
+// fileBytes returns the content of path, or nil when it cannot be read.
+func fileBytes(path string) []byte {
+	b, _ := os.ReadFile(path)
+	return b
+}
+
+// set sets the state of path and keeps the content that the file has now.
+func (f *fakeRights) set(path, word string) {
+	f.state[path] = word
+	f.snaps[path] = fileBytes(path)
+}
+
+// observe returns the state of path. A write since the last observation made
+// the file owner only, so the state becomes owner only. The content is kept for
+// the next observation.
+func (f *fakeRights) observe(path string) string {
+	cur := fileBytes(path)
+	if snap, ok := f.snaps[path]; ok && !bytes.Equal(cur, snap) {
+		f.state[path] = fakeOwner
+	}
+	f.snaps[path] = cur
+	return f.word(path)
 }
 
 // word returns the state of path: "open" for a file without a state.
@@ -56,13 +91,17 @@ func (f *fakeRights) rights() accessRights {
 			if f.recordErr != nil {
 				return "", f.recordErr
 			}
-			return fakePrefix + f.word(path), nil
+			w := f.observe(path)
+			if f.noRights {
+				return "", nil
+			}
+			return fakePrefix + w, nil
 		},
 		ownerOnly: func(path string) (bool, error) {
 			if f.ownerErr != nil {
 				return false, f.ownerErr
 			}
-			return f.word(path) == fakeOwner, nil
+			return f.observe(path) == fakeOwner, nil
 		},
 		common: func(a, b string) (string, bool) {
 			wa, okA := strings.CutPrefix(a, fakePrefix)
@@ -86,7 +125,7 @@ func (f *fakeRights) rights() accessRights {
 			if !ok {
 				return errUnknownRecord
 			}
-			f.state[path] = word
+			f.set(path, word)
 			return nil
 		},
 	}
@@ -410,7 +449,7 @@ func TestSecondApplyChoosesTheRecord(t *testing.T) {
 				}
 			}
 			writeFile(t, e.settingsPath(), sampleApplied+"\n")
-			f.state[e.settingsPath()] = c.now
+			f.set(e.settingsPath(), c.now)
 			f.commons = c.commons
 			if c.recordErr {
 				f.recordErr = errors.New("the rights cannot be read")
@@ -430,8 +469,9 @@ func TestSecondApplyChoosesTheRecord(t *testing.T) {
 // TestUndoGivesNoMoreThanTheFileHas checks what Undo gives back after one
 // apply. The file has rights that differ from the first record. Undo gives
 // the rights that both have. When they have none, the file stays owner only,
-// with a note. An owner only file gets the first record back, and so does a
-// file whose rights Spork cannot read only as a note.
+// with a note. An owner only file gets the first record back. When the rights
+// cannot be read, or the volume keeps none, Undo gives no rights and says that
+// Spork cannot say who can open the file.
 func TestUndoGivesNoMoreThanTheFileHas(t *testing.T) {
 	ctx := context.Background()
 	cases := []struct {
@@ -439,6 +479,8 @@ func TestUndoGivesNoMoreThanTheFileHas(t *testing.T) {
 		now        string
 		commons    map[string]string
 		unreadable bool
+		noRights   bool
+		ownerErr   bool
 		want       string // the record that Undo restores; "" for none
 		note       string
 	}{
@@ -448,7 +490,11 @@ func TestUndoGivesNoMoreThanTheFileHas(t *testing.T) {
 		{name: "no rights in common", now: "other", note: rightsClosed},
 		// The file looks owner only, so a missing "cannot be read" check would
 		// give the first record and fail this row.
-		{name: "rights that cannot be read", now: fakeOwner, unreadable: true, note: rightsClosed},
+		{name: "rights that cannot be read", now: fakeOwner, unreadable: true, note: rightsNotKnown},
+		{name: "the volume keeps no rights", now: "other", noRights: true, note: rightsNotKnown},
+		// The rights of the file cannot be compared, so a missing check of the
+		// error would give the first record and fail this row.
+		{name: "owner only cannot be checked", now: "other", ownerErr: true, note: rightsClosed},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -456,10 +502,14 @@ func TestUndoGivesNoMoreThanTheFileHas(t *testing.T) {
 			e.install(t)
 			writeFile(t, e.settingsPath(), sampleSettings)
 			e.previewAndApply(t)
-			f.state[e.settingsPath()] = c.now
+			f.set(e.settingsPath(), c.now)
 			f.commons = c.commons
 			if c.unreadable {
 				f.recordErr = errors.New("the rights cannot be read")
+			}
+			f.noRights = c.noRights
+			if c.ownerErr {
+				f.ownerErr = errors.New("the rights cannot be compared")
 			}
 			res, err := e.svc.Undo(ctx, "claude-code")
 			if err != nil {
@@ -491,7 +541,7 @@ func TestFailedApplyPutsTheAccessRightsBack(t *testing.T) {
 	if err := e.svc.journal.save(journalFile{}); err != nil {
 		t.Fatal(err)
 	}
-	f.state[e.settingsPath()] = "closed"
+	f.set(e.settingsPath(), "closed")
 	p, err := e.svc.Preview(ctx, "claude-code")
 	if err != nil {
 		t.Fatal(err)
@@ -723,7 +773,7 @@ func TestUndoAfterASecondApplyKeepsOwnerOnly(t *testing.T) {
 	writeFile(t, e.settingsPath(), sampleSettings)
 	e.previewAndApply(t)
 	writeFile(t, e.settingsPath(), sampleApplied+"\n")
-	f.state[e.settingsPath()] = fakeOwner
+	f.set(e.settingsPath(), fakeOwner)
 	e.previewAndApply(t)
 	restores := len(f.restores)
 	res, err := e.svc.Undo(ctx, "claude-code")
@@ -741,6 +791,63 @@ func TestUndoAfterASecondApplyKeepsOwnerOnly(t *testing.T) {
 	}
 }
 
+// TestUndoOfAnOlderEntryWithTheKeyFieldStaysOwnerOnly checks an entry without a
+// record, as an older build may have written it, over a copy that holds the
+// key field. The check reads the copy, whichever build wrote the entry, so the
+// file stays owner only.
+func TestUndoOfAnOlderEntryWithTheKeyFieldStaysOwnerOnly(t *testing.T) {
+	ctx := context.Background()
+	e, f := rightsEnv(t)
+	e.install(t)
+	writeFile(t, e.settingsPath(), sampleSettings)
+	e.previewAndApply(t)
+	writeFile(t, e.settingsPath(), sampleApplied+"\n")
+	f.set(e.settingsPath(), fakeOwner)
+	e.previewAndApply(t)
+	entry, _, err := e.svc.journal.find("claude-code")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry.Access = ""
+	if err := e.svc.journal.put(entry); err != nil {
+		t.Fatal(err)
+	}
+	restores := len(f.restores)
+	res, err := e.svc.Undo(ctx, "claude-code")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.restores) != restores {
+		t.Errorf("undo restored the rights %d times, want none", len(f.restores)-restores)
+	}
+	if n := countNotes(res.Notes, rightsClosed); n != 1 {
+		t.Errorf("rights-closed notes = %d, want 1", n)
+	}
+}
+
+// TestRightsAfterAKeyRemovedAndSet is the sequence of the first acceptance box,
+// with the fake: the first record is open, which stands for 0644. The user
+// removes the key, sets the rights to "other", which stands for 0640 with the
+// same group, and applies again. Undo gives the rights both have: "mixed",
+// which stands for 0640. The real modes are in TestRightsAfterAKeyRemovedOnLinux.
+func TestRightsAfterAKeyRemovedAndSet(t *testing.T) {
+	ctx := context.Background()
+	e, f := rightsEnv(t)
+	e.install(t)
+	writeFile(t, e.settingsPath(), sampleSettings)
+	e.previewAndApply(t)
+	writeFile(t, e.settingsPath(), sampleSettings+"\n")
+	f.set(e.settingsPath(), "other")
+	f.commons = map[string]string{"open+other": "mixed"}
+	e.previewAndApply(t)
+	if _, err := e.svc.Undo(ctx, "claude-code"); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.restores) == 0 || f.restores[len(f.restores)-1] != fakePrefix+"mixed" {
+		t.Errorf("undo did not give the rights that both have")
+	}
+}
+
 // TestUndoAfterASecondApplyWithoutTheKey checks a second apply over a file in
 // which the user removed the key. The copy holds no key, so Undo gives what
 // undoRecord gives: the first record, with no note.
@@ -751,7 +858,7 @@ func TestUndoAfterASecondApplyWithoutTheKey(t *testing.T) {
 	writeFile(t, e.settingsPath(), sampleSettings)
 	e.previewAndApply(t)
 	writeFile(t, e.settingsPath(), sampleSettings+"\n")
-	f.state[e.settingsPath()] = fakeOwner
+	f.set(e.settingsPath(), fakeOwner)
 	e.previewAndApply(t)
 	restores := len(f.restores)
 	res, err := e.svc.Undo(ctx, "claude-code")
@@ -779,6 +886,13 @@ func TestHoldsKeyReadsTheKeyField(t *testing.T) {
 		{"the key field", sampleApplied, true},
 		{"no key field", sampleSettings, false},
 		{"unreadable", "{not json", true},
+		// A value that the person had in the key field closes the rights too:
+		// the check cannot tell it from a key, and closing is the safe side.
+		{"an empty value in the key field", `{"env": {"ANTHROPIC_AUTH_TOKEN": ""}}`, true},
+		{"null in the key field", `{"env": {"ANTHROPIC_AUTH_TOKEN": null}}`, true},
+		{"a reference in the key field", `{"env": {"ANTHROPIC_AUTH_TOKEN": "${VAR}"}}`, true},
+		{"a gateway key in another field", `{"theme": "` + gateway.KeyPrefix + `abc"}`, true},
+		{"a file with no key field and no prefix", `{"env": {"EXAMPLE_TIMEOUT_MS": "60000"}}`, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -820,7 +934,7 @@ func TestUndoOfAnOlderEntryKeepsTheCurrentRights(t *testing.T) {
 	if err := e.svc.journal.put(entry); err != nil {
 		t.Fatal(err)
 	}
-	f.state[e.settingsPath()] = "closed"
+	f.set(e.settingsPath(), "closed")
 	if _, err := e.svc.Undo(ctx, "claude-code"); err != nil {
 		t.Fatal(err)
 	}

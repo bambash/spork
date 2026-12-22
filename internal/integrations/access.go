@@ -31,9 +31,10 @@ type accessRights struct {
 	common func(a, b string) (string, bool)
 }
 
-// ownerOnlyRecord is the record of a file that stays owner only. Undo writes
-// it when the rights of the first record cannot be given back. An older build
-// refuses it as an unknown record, and the file stays owner only.
+// ownerOnlyRecord is the record of a file that stays owner only. A second
+// apply writes it to the journal when the first record cannot be kept, and
+// Undo then gives no rights back. An older build refuses it as an unknown
+// record, and the file stays owner only.
 const ownerOnlyRecord = "owner-only"
 
 // errUnknownRecord says that a record of access rights is not of a form that
@@ -56,9 +57,9 @@ const rightsLost = "Spork could not keep the access rights of the settings file.
 // rightsNotKnown is the note for a file whose rights Spork cannot prove.
 const rightsNotKnown = "Spork could not check who can open the settings file. Check its access rights."
 
-// rightsClosed is the note for an Undo that keeps the file owner only, because
-// the rights of the file changed after the setup.
-const rightsClosed = "The access rights of the settings file changed after the setup. Only your account can open it now."
+// rightsClosed is the note for an Undo that does not put the old rights back.
+// The file stays owner only, as the write left it.
+const rightsClosed = "Spork did not put back the old access rights of the settings file. Only your account can open it now."
 
 // recordRights returns the rights of a file. ok is false when they cannot be
 // read.

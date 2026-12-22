@@ -438,7 +438,7 @@ func (s *Service) notes(ctx context.Context, v view) []string {
 		}
 	}
 	if t.KeyInFile && v.exists {
-		out = append(out, "Only your account can open the file while it holds the key. Undo puts the old access rights back.")
+		out = append(out, "Only your account can open the file while it holds the key. Undo puts the old access rights back when that is safe.")
 	}
 	return out
 }
@@ -717,17 +717,19 @@ func (s *Service) Undo(ctx context.Context, id string) (apitypes.IntegrationResu
 		// that the file has now, and the write makes the file owner only.
 		now, known := s.recordRights(id, path)
 		record := s.undoRecord(id, path, entry.Access, now, known)
-		if holdsKey(t, old) {
-			// The copy holds a key that Apply wrote. The file stays owner only
-			// whatever the record says, as Apply kept it while the key was in it.
-			record = ownerOnlyRecord
-		}
+		keyed := holdsKey(t, old)
 		if err := store.WriteSecretFile(path, old); err != nil {
 			return apitypes.IntegrationResult{}, fmt.Errorf("put back %s: %w", path, err)
 		}
-		if entry.Access == "" && !known && record != ownerOnlyRecord {
-			lost = rightsLost
-		} else {
+		switch {
+		case keyed:
+			// The copy may hold a key that Apply wrote. The file stays owner
+			// only whatever the record says.
+			lost = s.restoreRights(id, path, ownerOnlyRecord, old)
+		case !known || now == "":
+			// Spork cannot say who can open the file that it wrote.
+			lost = rightsNotKnown
+		default:
 			lost = s.restoreRights(id, path, record, old)
 		}
 		_ = os.Remove(entry.Backup)
@@ -872,11 +874,15 @@ func digest(b []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// holdsKey reports whether content holds the gateway key that Apply writes into
-// the file of t. The key is the value of the edit that writes MaskedKey, so the
-// check reads the same path that Apply writes. Content that cannot be read is
-// taken to hold the key. A key of another product in the file is not seen.
+// holdsKey reports whether content may hold a gateway key that Apply wrote. It
+// is true when the key field of the tool has any value, including an empty
+// text, null or a reference, or when the content has the prefix of a gateway
+// key anywhere. Content that cannot be parsed counts as holding a key. A key
+// that is in another field and has no such prefix is not seen.
 func holdsKey(t Tool, content []byte) bool {
+	if bytes.Contains(content, []byte(gateway.KeyPrefix)) {
+		return true
+	}
 	if !t.KeyInFile {
 		return false
 	}

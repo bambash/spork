@@ -117,8 +117,9 @@ func TestRestoreRefusesAnUnknownRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	rights := systemRights()
-	// owner-only is the record that Undo writes for a file that stays owner
-	// only. An older build reads it as an unknown record, so it refuses it.
+	// owner-only is the record that a second apply can write to the journal.
+	// Undo reads it and gives no rights back. An older build reads it as an
+	// unknown record, so it refuses it.
 	for i, record := range []string{"", "sddl:x", "mode:9", "mode:7777", "mode:0640 gid:x", ownerOnlyRecord} {
 		if err := rights.restore(path, record, []byte(content)); err == nil {
 			t.Errorf("record %d was accepted", i)
@@ -248,6 +249,32 @@ func TestRightsAfterTwoApplies(t *testing.T) {
 			t.Errorf("mode after undo = %o, want 644", got)
 		}
 	})
+}
+
+// TestRightsAfterAKeyRemovedOnLinux is the sequence of the first acceptance box
+// with real modes. The first record is 0644. The user removes the key, sets
+// 0640 and applies again. Undo gives 0640: the rights that both have.
+func TestRightsAfterAKeyRemovedOnLinux(t *testing.T) {
+	ctx := context.Background()
+	skipWithoutAccessLists(t)
+	e := newTestEnv(t)
+	e.install(t)
+	writeFile(t, e.settingsPath(), sampleSettings)
+	if err := os.Chmod(e.settingsPath(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e.previewAndApply(t)
+	writeFile(t, e.settingsPath(), sampleSettings+"\n")
+	if err := os.Chmod(e.settingsPath(), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	e.previewAndApply(t)
+	if _, err := e.svc.Undo(ctx, "claude-code"); err != nil {
+		t.Fatal(err)
+	}
+	if got := modeOf(t, e.settingsPath()); got != 0o640 {
+		t.Errorf("mode after undo = %o, want 640", got)
+	}
 }
 
 // TestKeyCopyKeepsOwnerOnly checks with real modes the copy of a second apply
