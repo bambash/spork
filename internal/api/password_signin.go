@@ -32,8 +32,8 @@ const (
 )
 
 // unreadStampLife is how long an answer of a password file that cannot be
-// read is kept. A short life keeps a sign-in from waiting for a file that a
-// program holds, and it lets the next request read the file again soon.
+// read is kept. A short life limits how often session requests try the file,
+// and it lets them see a free file soon.
 const unreadStampLife = 250 * time.Millisecond
 
 // passwordStamp is the stamp of the password that is set now.

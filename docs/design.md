@@ -232,7 +232,13 @@ rule. A held file is read again at the next use, without a wait. A usage day tha
 its counts in memory until the file can be read. The Doctor check `stores-readable` reads these files,
 and the usage days too, and names each one that cannot be read.
 
-The password file follows the same rule. While it exists and cannot be read, no session ends. A session of another device and a password sign-in answer 503 `state_unreadable`. This machine and the admin token work. A damaged password file counts as no password.
+While the password file exists and cannot be read, no session ends. These answer 503 `state_unreadable`:
+
+- A request with a session of another device.
+- A sign-in with the password.
+- A sign-in with a live login code of another device.
+
+This machine and the admin token work. A damaged password file counts as no password.
 
 The key file of a ready engine follows the same rule. While it exists and cannot be read, the engine keeps running, its instance has the state `starting`, and the fleet tries the file again every 2 seconds. The key check of a gateway request reads the API key file once and does not wait.
 

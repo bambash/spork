@@ -1691,6 +1691,9 @@ func TestTheProofStaysWhileThePasswordIsUnread(t *testing.T) {
 	if ping.SessionProof == "" {
 		t.Error("the ping gives no session proof while the password file cannot be read")
 	}
+	if !ping.PasswordSignIn {
+		t.Error("the ping does not say that password sign-in is on while the password file cannot be read")
+	}
 	if h.srv.auth.sessions.alive(id) {
 		t.Error("a session of the network that waits for the password file is alive")
 	}

@@ -146,15 +146,15 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 	if !DecodeJSON(w, r, &in) {
 		return
 	}
-	// A session of another machine keeps the stamp of the password. While the
-	// password file cannot be read, that stamp is unknown, so a live login code
-	// of another machine is not used: it works again when the file can be read.
-	// A wrong code gets the same answer as always.
+	// A session of another machine keeps the stamp of the password. A wrong
+	// code reads no file, so the password file is read only for a live code.
+	// While the file cannot be read, that code is not used: it works again
+	// when the file can be read.
 	network := !s.hosts.fromThisMachine(r.RemoteAddr)
 	var stamp passwordStamp
-	if network {
+	if network && s.auth.holdsNonce(in.Code) {
 		stamp = s.auth.passwords.storedStamp()
-		if stamp.unread != nil && s.auth.holdsNonce(in.Code) {
+		if stamp.unread != nil {
 			writeFailure(w, stamp.unread, "Spork could not check the password file, so it did not start a session.")
 			return
 		}

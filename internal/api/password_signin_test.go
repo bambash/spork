@@ -655,6 +655,55 @@ func TestAnUnreadPasswordEndsNoSession(t *testing.T) {
 	wantStatus(t, h.serve(network()), http.StatusOK)
 }
 
+// A password that the command line changes while the file is unread ends the
+// sessions of the network, once the file can be read again.
+func TestAPasswordChangedWhileUnreadEndsTheSession(t *testing.T) {
+	h, _ := newNetworkHarness(t)
+	fastPasswords(h)
+	setPassword(t, h, testPassword)
+	token := h.signInTokenFrom(testRemote)
+	network := func() *http.Request {
+		return metaRequest(h, h.credential(token, h.host), withRemote(testRemote), withTLS())
+	}
+
+	held := holdPasswordFile(h)
+	held.Store(true)
+	h.clock.Advance(stampLife + time.Second)
+	stateUnreadableFile(t, h, h.serve(network()), filepath.Join("run", "password.json"))
+
+	// The command line sets another password while the file is held.
+	setPassword(t, h, "another invented test password")
+	stateUnreadableFile(t, h, h.serve(network()), filepath.Join("run", "password.json"))
+
+	held.Store(false)
+	h.clock.Advance(stampLife + time.Second)
+	wantError(t, h.serve(network()), http.StatusUnauthorized, apitypes.CodeUnauthorized)
+	if got := len(readSessionFile(t, h.layout).Sessions); got != 0 {
+		t.Errorf("the session file holds %d sessions after the password changed, want none", got)
+	}
+}
+
+// A wrong login code reads no password file, while the file is unread, and it
+// gets the answer that it always got.
+func TestAWrongLoginCodeReadsNoPasswordFile(t *testing.T) {
+	h, _ := newNetworkHarness(t)
+	held := holdPasswordFile(h)
+	held.Store(true)
+	g := h.srv.auth.passwords
+	read := g.read
+	reads := 0
+	g.read = func(path string) (password.Record, error) {
+		reads++
+		return read(path)
+	}
+
+	wantError(t, h.serve(tradeRequest("not-a-login-code", withRemote(testRemote), withTLS())),
+		http.StatusUnauthorized, apitypes.CodeInvalidLoginCode)
+	if reads != 0 {
+		t.Errorf("the password file was read %d times for a wrong login code, want none", reads)
+	}
+}
+
 func TestAnUnreadPasswordRefusesTheNetworkOnly(t *testing.T) {
 	h, _ := newNetworkHarness(t)
 	fastPasswords(h)
