@@ -496,7 +496,7 @@ func (s *Service) finish(j *job, fail *Error) {
 // saveLocked saves the state file. The caller holds s.mu. A failure is logged,
 // because the job itself has not failed.
 func (s *Service) saveLocked() {
-	if err := saveState(s.statePath, s.st); err != nil {
+	if err := saveState(s.file, s.st); err != nil {
 		s.opts.Logger.Warn("save the prep state", "error", err)
 	}
 }

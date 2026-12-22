@@ -3,12 +3,15 @@ package prep
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/proc"
+	"github.com/bambash/spork/internal/store"
 )
 
 // unfinished starts a process that runs until it is stopped, and returns its
@@ -28,7 +31,7 @@ func unfinished(t *testing.T, h *harness) proc.Identity {
 // saveRunning saves a state with one running job.
 func saveRunning(t *testing.T, h *harness, r *running) {
 	t.Helper()
-	if err := saveState(filepath.Join(h.home, "state", "prep.json"), stateFile{Running: r}); err != nil {
+	if err := saveStateAt(filepath.Join(h.home, "state", "prep.json"), stateFile{Running: r}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -36,7 +39,7 @@ func saveRunning(t *testing.T, h *harness, r *running) {
 // savePending saves a state with one entry that waits for Recover.
 func savePending(t *testing.T, h *harness, r *running) {
 	t.Helper()
-	if err := saveState(filepath.Join(h.home, "state", "prep.json"), stateFile{Pending: []*running{r}}); err != nil {
+	if err := saveStateAt(filepath.Join(h.home, "state", "prep.json"), stateFile{Pending: []*running{r}}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -178,6 +181,160 @@ func TestRecoverReadsABrokenStateFileAsEmpty(t *testing.T) {
 	}
 	if st := stateOf(t, h); st.Running != nil || len(st.History) != 0 || len(st.Pending) != 0 {
 		t.Errorf("state = %+v, want empty", st)
+	}
+	// The broken file is moved aside with its bytes, so a person can read it.
+	moved := filepath.Join(h.home, "state", "prep.unreadable-*.json")
+	matches, _ := filepath.Glob(moved)
+	if len(matches) != 1 {
+		t.Fatalf("the broken file was not moved aside: %v", matches)
+	}
+	if data, _ := os.ReadFile(matches[0]); string(data) != "{not json" {
+		t.Errorf("the file moved aside holds %q", data)
+	}
+}
+
+// loadState reads the state file at path for a test. A missing file is an empty
+// state. The product code has no loader: the state is read by Recover.
+func loadState(path string) (stateFile, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return stateFile{}, nil
+	}
+	if err != nil {
+		return stateFile{}, err
+	}
+	var st stateFile
+	if err := decodeState(&st)(data); err != nil {
+		return stateFile{}, err
+	}
+	return st, nil
+}
+
+// saveStateAt writes a state file at path for a test.
+func saveStateAt(path string, st stateFile) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	return store.WriteJSON(path, st, 0o600)
+}
+
+// stateHold replaces the state file of a service with one that a test can
+// hold. The reader of a held file fails with an error that no system calls
+// held, so a read does not wait. The clock is the test's.
+type stateHold struct {
+	held bool
+	now  time.Time
+}
+
+// holdStateFile replaces h.svc.file with a File that the test holds.
+func holdStateFile(h *harness) *stateHold {
+	hold := &stateHold{now: time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)}
+	h.svc.file = store.NewFile(h.svc.file.Path(), store.FileOptions{
+		Damaged: store.MoveDamagedAside,
+		Now:     func() time.Time { return hold.now },
+		ReadFile: func(p string) ([]byte, error) {
+			if _, err := os.Stat(p); hold.held && err == nil {
+				return nil, &fs.PathError{Op: "open", Path: p, Err: errors.New("held by a test")}
+			}
+			return os.ReadFile(p)
+		},
+	})
+	return hold
+}
+
+// TestRecoverKeepsAStateFileItCannotRead: a running record that cannot be read is
+// kept as it is. No converter stops, and no work folder is removed.
+func TestRecoverKeepsAStateFileItCannotRead(t *testing.T) {
+	h := newHarness(t, blockConverter, nil)
+	const jobID = "p-0123456789ab"
+	id := unfinished(t, h)
+	r := runningFor(h, jobID)
+	r.Process = id
+	writeFile(t, filepath.Join(r.WorkDir, "out", "Example.basalt"), "partial")
+	saveRunning(t, h, r)
+	path := filepath.Join(h.home, "state", "prep.json")
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	hold := holdStateFile(h)
+	hold.held = true
+	if err := h.svc.Recover(context.Background()); err == nil {
+		t.Fatal("Recover accepted a state file it cannot read")
+	}
+	if after, _ := os.ReadFile(path); string(after) != string(before) {
+		t.Error("the state file changed while it was not read")
+	}
+	if !h.procs.Alive(id) {
+		t.Error("the converter of the record was stopped while the state was not read")
+	}
+	if stops := h.procs.stopCalls(); len(stops) != 0 {
+		t.Errorf("Stop was called %d times, want none", len(stops))
+	}
+	if _, err := os.Stat(r.WorkDir); err != nil {
+		t.Errorf("the work folder was removed while the state was not read: %v", err)
+	}
+}
+
+// TestAStartIsRefusedWhileTheStateIsUnknown: a start answers the error of the
+// file before it takes the slot, and no file is made.
+func TestAStartIsRefusedWhileTheStateIsUnknown(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	if err := saveStateAt(filepath.Join(h.home, "state", "prep.json"), stateFile{}); err != nil {
+		t.Fatal(err)
+	}
+	hold := holdStateFile(h)
+	hold.held = true
+	_ = h.svc.Recover(context.Background())
+
+	_, err := h.svc.Start(context.Background(), h.request())
+	var unread *store.NotReadError
+	if !errors.As(err, &unread) {
+		t.Fatalf("Start of a job while the state is unknown = %v, want a *store.NotReadError", err)
+	}
+	if busy, job := h.svc.Running(); busy {
+		t.Errorf("the slot is taken by %s after the refusal", job)
+	}
+	if _, err := os.Stat(filepath.Join(h.models, workFolder)); err == nil {
+		t.Error("a work folder was made while the state is unknown")
+	}
+}
+
+// TestTheStateIsSettledWhenItCanBeRead: after the hold, the next Jobs settles the
+// state: the recorded converter stops and the old history shows.
+func TestTheStateIsSettledWhenItCanBeRead(t *testing.T) {
+	h := newHarness(t, blockConverter, nil)
+	const jobID, oldID = "p-0123456789ab", "p-111111111111"
+	id := unfinished(t, h)
+	r := runningFor(h, jobID)
+	r.Process = id
+	old := Record{JobID: oldID, ModelID: h.src.ModelID, State: apitypes.PrepJobDone}
+	if err := saveStateAt(filepath.Join(h.home, "state", "prep.json"), stateFile{Running: r, History: []Record{old}}); err != nil {
+		t.Fatal(err)
+	}
+
+	hold := holdStateFile(h)
+	hold.held = true
+	if err := h.svc.Recover(context.Background()); err == nil {
+		t.Fatal("Recover accepted a state file it cannot read")
+	}
+	hold.held = false
+	hold.now = hold.now.Add(2 * time.Second)
+
+	list, err := h.svc.Jobs(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.procs.Alive(id) {
+		t.Error("the recorded converter still runs after the state was read")
+	}
+	seen := map[string]bool{}
+	for _, j := range list.Jobs {
+		seen[j.ID] = true
+	}
+	if !seen[jobID] || !seen[oldID] {
+		t.Errorf("the job list = %v, want %s and %s", seen, jobID, oldID)
 	}
 }
 
@@ -524,5 +681,16 @@ func TestRecoverRecordsAJobWhoseStopFails(t *testing.T) {
 				t.Errorf("the folder stayed after the second Recover: %v", err)
 			}
 		})
+	}
+}
+
+// settleMissingState settles the state of a service whose state file does not
+// exist, as a first start does. It writes nothing, so a test can still check that
+// a file is not made. Without it a start is refused before the first Recover.
+func settleMissingState(t *testing.T, h *harness) {
+	t.Helper()
+	err := h.svc.file.Read(func([]byte) error { return nil })
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the state of a new service = %v, want a missing file", err)
 	}
 }

@@ -375,6 +375,7 @@ func TestReservedSlotIsSeenByEveryRead(t *testing.T) {
 	g := newGate()
 	g.on.Store(true)
 	h := newHarness(t, blockConverter, slowFreeSpace(g))
+	settleMissingState(t, h)
 	ctx := context.Background()
 	const reserved = "p-000000000001"
 	start := startAsync(h)
