@@ -415,6 +415,51 @@ func TestAReadIsBounded(t *testing.T) {
 	}
 }
 
+// TestNewFileBoundsItsSystemRead: a File with a size limit and no reader of its
+// own reads at most limit+1 bytes, so a file that is too large is never read
+// whole. A file of exactly the limit is read and settled, and a file one byte
+// over is damaged.
+func TestNewFileBoundsItsSystemRead(t *testing.T) {
+	clock := &testClock{now: time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)}
+	const limit = 16
+	dir := t.TempDir()
+	big := filepath.Join(dir, "big.json")
+	if err := os.WriteFile(big, bytes.Repeat([]byte("x"), 1<<20), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := NewFile(big, FileOptions{MaxBytes: limit, Now: clock.Now})
+	data, err := f.ops.readFile(big)
+	if err != nil {
+		t.Fatalf("the system read = %v", err)
+	}
+	if len(data) != limit+1 {
+		t.Errorf("the system read gave %d bytes, want %d", len(data), limit+1)
+	}
+
+	exact := filepath.Join(t.TempDir(), "prep.json")
+	if err := os.WriteFile(exact, bytes.Repeat([]byte("g"), limit), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var got []byte
+	fe := NewFile(exact, FileOptions{MaxBytes: limit, Now: clock.Now})
+	if err := fe.Read(func(d []byte) error { got = append([]byte(nil), d...); return nil }); err != nil {
+		t.Fatalf("Read of a file of exactly the limit = %v", err)
+	}
+	if len(got) != limit {
+		t.Errorf("Read gave %d bytes of a file of %d", len(got), limit)
+	}
+
+	over := filepath.Join(t.TempDir(), "prep.json")
+	if err := os.WriteFile(over, bytes.Repeat([]byte("o"), limit+1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var de *DamagedError
+	fo := NewFile(over, FileOptions{MaxBytes: limit, Now: clock.Now})
+	if err := fo.Read(func([]byte) error { return nil }); !errors.As(err, &de) {
+		t.Fatalf("Read of a file of limit+1 bytes = %v, want a *DamagedError", err)
+	}
+}
+
 // TestAFileThatGrewIsDamaged: a file that grows between its size check and its
 // read is damaged, and the file moved aside keeps every byte.
 func TestAFileThatGrewIsDamaged(t *testing.T) {
