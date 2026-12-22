@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { Router } from "wouter";
@@ -6,7 +6,7 @@ import { memoryLocation } from "wouter/memory-location";
 
 import { App } from "./App";
 import { nav } from "./app/nav";
-import { routeById, routes } from "./app/routes";
+import { routeById, routes, staysOnPage } from "./app/routes";
 import { translate } from "./strings";
 import { signedInApi, type TestApi } from "./test/api";
 
@@ -356,5 +356,33 @@ describe("the gallery", () => {
     const contrast = within(main).getByRole("table", { name: /contrast/i });
     expect(within(contrast).getAllByRole("row").length).toBeGreaterThan(50);
     expect(within(contrast).queryByRole("img", { name: /fail|short/i })).not.toBeInTheDocument();
+  });
+});
+
+describe("the chat page and its address", () => {
+  test("says that an address with two parameters after the page has no page", () => {
+    renderAt("/chat/c-0123456789abcdef/extra");
+    expect(pageTitle()).toHaveTextContent("Page not found");
+  });
+
+  test("a change from the new conversation to a kept one moves neither the focus nor the scroll position", async () => {
+    window.history.replaceState(null, "", "/chat");
+    render(<App api={current.api} />);
+    expect(pageTitle()).toHaveTextContent("Chat");
+    scrollTo.mockClear();
+
+    act(() => {
+      window.history.replaceState(null, "", "/chat/c-0123456789abcdef");
+    });
+
+    expect(scrollTo).not.toHaveBeenCalled();
+    expect(pageTitle()).not.toHaveFocus();
+  });
+
+  test("names the pages that take parameters, and no others", () => {
+    expect(staysOnPage("/chat", "/chat/c-0123456789abcdef")).toBe(true);
+    expect(staysOnPage("/chat/c-0123456789abcdef", "/chat")).toBe(true);
+    expect(staysOnPage("/chat", "/serve")).toBe(false);
+    expect(staysOnPage("/serve", "/serve/x")).toBe(false);
   });
 });

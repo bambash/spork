@@ -52,4 +52,12 @@ describe("historyOf", () => {
     ]);
     expect(JSON.stringify(messages)).not.toContain("thought");
   });
+
+  test("an exchange without a prompt gives the assistant message only", () => {
+    const exchanges = [exchange({ id: 0, prompt: "", text: "Reply alone." })];
+    expect(historyOf(exchanges, "Next")).toEqual([
+      { role: "assistant", content: "Reply alone." },
+      { role: "user", content: "Next" },
+    ]);
+  });
 });
