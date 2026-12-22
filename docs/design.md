@@ -918,10 +918,10 @@ The Hugging Face token, gateway keys, the admin token and engine keys never appe
 arguments, logs, error messages, API responses or the UI after creation.
 
 A file that holds a secret is private from the moment it exists. `store.WriteSecretFile` and
-`store.WriteSecretJSON` ignore the mode that a caller passes and make the file owner only. The
-engine key file of a start uses them. The other secret files are written through `store` with an
-owner-only mode, which gives the same access list. They move to the named write in a follow-up.
-A guard test fails on a raw `os` write outside `store` that is not on its allow list.
+`store.WriteSecretJSON` take no mode and make the file owner only. Every secret file and every
+conversation is written with them. A guard test reads the product code. It fails on a raw `os`
+write outside `store` that is not on its allow list, on a listed secret file that is written
+another way, and on any other write through `store` that has no entry with a reason.
 
 ### 7.4 Network traffic
 
@@ -1119,3 +1119,4 @@ edit old rows; supersede them.
 | D89 | 2026-12-21 | The daemon keeps the conversations of the workbench Chat, one JSON file each, and a full store refuses. The browser keeps none. | Several browsers share one daemon. A browser store shows another list in each. Deleting an old conversation without a question loses text that the owner wrote. |
 | D90 | 2026-12-21 | Adds to D75 and D85. The window of samples starts 6 seconds after the last instance ended, or 60 seconds back when that is later. A start that finds no usable sample within 16 seconds of that end keeps the reading from before the load of the ended instance. Without such a reading, as after a daemon restart, it keeps none, and the labels say `no_idle_reading`. With no instance, the kept reading is dropped 16 seconds after the last end. The commit charge of a Basalt load stays a soft term. | The memory of a pack of 55 GiB was free within 3 s of the stop (FN-21). The 6 s assume that the time grows with the size, up to a share of 96 GiB. A start does not wait for a sample, because a label must not hold up a load. A hard commit charge would refuse a pack larger than the share that loaded with a cap of 8 GiB (FN-46): with the 35.2 GiB charge of the idle machine, its sum passes the commit limit of 126.5 GiB. |
 | D91 | 2026-12-21 | Adds to D39. The state file keeps the boot ID of Linux with each instance. With an equal boot ID, the process ID and the start time prove the first process of an engine, whatever program it runs. With another boot ID, the process has ended, and Spork asks and stops nothing. With no boot ID, the program name must match as before. | `basalt serve` on Linux replaces itself with Python, so the program name changes while the process stays (FN-49). A start time on Linux counts from the start of the system, so it needs the boot ID to name one process. |
+| D92 | 2026-12-21 | Completes D82. Every secret file is written with `WriteSecretFile` or `WriteSecretJSON`. The guard test holds two lists: the functions that must use the named write, and the functions that write through `store` without it, each with its reason. The daemon removes the temporary files in the instance folders at its start, at any age. | A new write fails the build until somebody says whether it holds a secret. Only the fleet writes in an instance folder, and it does not run at that moment. |

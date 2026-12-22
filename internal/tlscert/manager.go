@@ -264,7 +264,7 @@ func (m *Manager) loadOrMakeAuthority(now time.Time) (*Authority, Outcome, error
 	if err := a.saveKey(m.files.CAKey); err != nil {
 		return nil, Outcome{}, err
 	}
-	if err := writeFile(m.files.CA, certPEM(a.der)); err != nil {
+	if err := writeCert(m.files.CA, certPEM(a.der)); err != nil {
 		return nil, Outcome{}, err
 	}
 	return a, outcome, nil
@@ -489,7 +489,7 @@ func (m *Manager) issue(want []netip.Addr, now time.Time) error {
 	m.mu.Lock()
 	m.leaf = leaf
 	m.mu.Unlock()
-	return writeFile(m.files.Cert, certPEM(leaf.Certificate[0]))
+	return writeCert(m.files.Cert, certPEM(leaf.Certificate[0]))
 }
 
 // GetCertificate returns the leaf. A connection to an address that the leaf does
@@ -560,8 +560,9 @@ func (m *Manager) TLSConfig() *tls.Config {
 	}
 }
 
-// writeFile writes a file of this package, owner only, in one step.
-func writeFile(path string, data []byte) error {
+// writeCert writes a certificate file, owner only, in one step. A certificate
+// is public. Never pass a key to it.
+func writeCert(path string, data []byte) error {
 	if err := store.WriteFileAtomic(path, data, fileMode); err != nil {
 		return fmt.Errorf("write %s: %w", filepath.Base(path), err)
 	}
