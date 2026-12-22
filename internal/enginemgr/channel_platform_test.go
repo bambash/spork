@@ -2,12 +2,16 @@ package enginemgr
 
 import (
 	"errors"
+	"net/http"
+	"net/url"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/engine/llamacpp"
 	"github.com/bambash/spork/internal/engine/vllm"
+	"github.com/bambash/spork/internal/fetch"
 )
 
 // channelRefusal returns the refusal of an install call, or fails the test
@@ -49,10 +53,27 @@ func TestChannelsCoverTheirPlatforms(t *testing.T) {
 	}
 }
 
+// routeGitHub makes the fixture's fetch clients send the GitHub hosts to the
+// fixture's server, so a request to a release feed is counted by totalHits.
+func (fx *fixture) routeGitHub() {
+	fx.t.Helper()
+	to, err := url.Parse(fx.srv.URL)
+	if err != nil {
+		fx.t.Fatal(err)
+	}
+	hc := &http.Client{Transport: hostRewrite{base: fx.srv.Client().Transport, to: to}}
+	space := func(string) (uint64, error) { return 1 << 40, nil }
+	fopts := fetch.Options{HTTPClient: hc, CacheDir: filepath.Join(fx.layout.CacheDir(), "releases"), FreeSpace: space}
+	fx.opts.Fetch = fetch.New(fopts)
+	fopts.Offline = true
+	fx.opts.Cached = fetch.New(fopts)
+}
+
 func TestAnUncoveredEngineHasNoChannel(t *testing.T) {
 	fx := newLinuxFixture(t)
 	fx.opts.Channels = append(fx.opts.Channels,
 		NewLlamaCppChannel(llamacpp.New(llamacpp.Deps{})), NewVLLMChannel(vllm.New(vllm.Options{})))
+	fx.routeGitHub()
 	in := fx.installer()
 	ctx := t.Context()
 	before := fx.totalHits()

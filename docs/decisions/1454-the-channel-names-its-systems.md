@@ -6,8 +6,8 @@ Date: 2026-12-22
 
 Adds to D1460. The release channel of an engine says for which systems the engine has releases.
 Spork leaves out a channel that does not cover the system it runs on. The field `has_channel` of
-the repository answer is the one place where a client reads this. The workbench and the command
-line never compare the name of a system.
+the repository answer is the one place where a client reads this. To decide whether Spork installs
+an engine, the workbench and the command line never compare the name of a system.
 
 An install of an engine without a channel on the system is refused with the code
 `engine_channel_not_found`, before any request leaves the machine.
