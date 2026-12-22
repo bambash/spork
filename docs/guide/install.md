@@ -125,10 +125,12 @@ You run them yourself.
    Linux under the default network of WSL2.
 2. In Linux, name the address of Windows. Choose one of these ways:
 
-   - Run `spork config set network.addresses 192.168.1.20`.
-   - On the **Settings** page, open **Gateway and network settings**. In the **Workbench address**
-     card, select **Every network address**. Type `192.168.1.20` in **Other addresses of this machine
-     (optional)**, and select **Save**.
+   - Run `spork config set network.addresses 192.168.1.20`. Use this way when you forward only the
+     gateway.
+   - On the **Settings** page, open **Gateway and network settings**, and select **Every network address**
+     in the **Workbench address** card. Type `192.168.1.20` in **Other addresses of this machine
+     (optional)**, and select **Save**. This way also turns on the network for the workbench, so use the
+     command instead when you forward only the gateway.
 
 3. Turn on the network for the [gateway](serving.md#use-the-gateway-from-another-machine), the
    [workbench](network.md#turn-on-network-mode), or both. Then run `spork restart`.

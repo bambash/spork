@@ -53,7 +53,7 @@ func (s *Server) handleControlSettingsPut(w http.ResponseWriter, r *http.Request
 			same = same && slices.Equal(c.Network.Addresses, addresses)
 			c.Network.Addresses = addresses
 		}
-		refused = controlProblems(*c, gatewayPort)
+		refused = controlProblems(*c, gatewayPort, in.Addresses != nil)
 		if refused != nil {
 			return refused
 		}
@@ -115,10 +115,12 @@ func (s *Server) gatewayPort() int {
 
 // controlProblems checks a config with a new workbench address. It runs
 // Validate on the config as the file will hold it, and again with the port
-// that the gateway holds now. Only the problems of the control settings
-// count, and the clash of the two ports. It returns nil, or the problems
+// that the gateway holds now. It counts the problems of the control settings
+// and the clash of the two ports. It counts a problem of network.addresses
+// only when withAddresses is true, so a bad list in the file does not refuse
+// a save that does not change the list. It returns nil, or the problems
 // joined.
-func controlProblems(cfg config.Config, gatewayPort int) error {
+func controlProblems(cfg config.Config, gatewayPort int, withAddresses bool) error {
 	live := cfg
 	if gatewayPort != 0 {
 		live.Gateway.Port = gatewayPort
@@ -126,10 +128,11 @@ func controlProblems(cfg config.Config, gatewayPort int) error {
 	var errs []error
 	seen := map[config.Problem]bool{}
 	for _, p := range append(cfg.Validate(), live.Validate()...) {
-		if controlFieldOf(p) != "" && !seen[p] {
-			seen[p] = true
-			errs = append(errs, p)
+		if controlFieldOf(p) == "" || (p.Key == "network.addresses" && !withAddresses) || seen[p] {
+			continue
 		}
+		seen[p] = true
+		errs = append(errs, p)
 	}
 	return errors.Join(errs...)
 }

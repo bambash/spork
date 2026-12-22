@@ -381,6 +381,44 @@ func TestControlSettingsAddressesNeedALocalSession(t *testing.T) {
 	}
 }
 
+// TestControlSettingsBadListInFileDoesNotBlockOtherSaves: a bad entry that is
+// already in the file does not refuse a save of the port or the host, as on the
+// main line. A request with the list refuses the same entry, and the file keeps
+// its values.
+func TestControlSettingsBadListInFileDoesNotBlockOtherSaves(t *testing.T) {
+	h := newHarness(t)
+	const bad = "[network]\naddresses = [\"192.0.2.10\"]\n"
+	if err := os.WriteFile(h.layout.ConfigFile(), []byte(bad), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := putControl(h, `{"host":"127.0.0.1","port":7780}`)
+	wantStatus(t, rec, http.StatusOK)
+	saved, err := config.Load(h.layout.ConfigFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Control.Port != 7780 {
+		t.Errorf("control.port = %d, want 7780", saved.Control.Port)
+	}
+	if got := savedAddresses(t, h); !equalStrings(got, []string{"192.0.2.10"}) {
+		t.Errorf("config file addresses = %q, want the bad list kept", got)
+	}
+
+	rec = putControl(h, `{"host":"127.0.0.1","port":7780,"addresses":["192.0.2.10"]}`)
+	info := wantError(t, rec, http.StatusBadRequest, config.CodeInvalidAddress)
+	if info.Detail["field"] != apitypes.ControlFieldAddresses {
+		t.Errorf("field = %v, want %q", info.Detail["field"], apitypes.ControlFieldAddresses)
+	}
+	after, err := config.Load(h.layout.ConfigFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Control.Port != 7780 || !equalStrings(after.Network.Addresses, []string{"192.0.2.10"}) {
+		t.Errorf("the refused save changed the file: port %d, addresses %q", after.Control.Port, after.Network.Addresses)
+	}
+}
+
 // equalSettings compares two answers of the settings route field by field.
 func equalSettings(a, b apitypes.ControlSettings) bool {
 	return a.Host == b.Host && a.Port == b.Port && a.LAN == b.LAN && a.BoundAddr == b.BoundAddr &&

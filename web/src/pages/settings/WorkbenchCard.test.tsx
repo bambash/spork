@@ -2,6 +2,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test } from "vitest";
 
+import { queryKeys } from "../../api/queries";
 import { ApiProvider } from "../../api/provider";
 import { PrefsProvider } from "../../app/prefs";
 import { signedInApi, type TestApi } from "../../test/api";
@@ -173,7 +174,9 @@ describe("Settings: further addresses", () => {
     await user.click(screen.getByRole("radio", { name: "Every network address" }));
     const field = screen.getByRole("textbox", { name: ADDRESSES });
     expect(field).toHaveValue("");
-    expect(screen.getByText("For a forwarded port, such as Windows in front of WSL2. Separate addresses with a comma.")).toBeInTheDocument();
+    expect(
+      screen.getByText("For a forwarded port, such as a port that a router forwards to this machine. Separate addresses with a comma."),
+    ).toBeInTheDocument();
   });
 
   test("shows the field when the saved list is not empty, and the saved entries in it", async () => {
@@ -242,5 +245,70 @@ describe("Settings: further addresses", () => {
     expect(screen.getByRole("textbox", { name: "Port" })).toHaveValue("7776");
     expect(screen.getByRole("radio", { name: "Every network address" })).toBeChecked();
     expect(screen.queryByText("The address was not saved")).not.toBeInTheDocument();
+  });
+
+  test("shows a refusal of the further addresses when the field is hidden", async () => {
+    const daemon = new FakeDaemon();
+    const message = "Entry 1 of network.addresses is \"192.0.2.10\". Use a private IPv4 address without a port.";
+    daemon.refuseControl = { status: 400, code: "invalid_address", message, field: "addresses" };
+    await renderCard(daemon);
+    expect(screen.queryByRole("textbox", { name: ADDRESSES })).not.toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(screen.getByText("The address was not saved")).toBeInTheDocument();
+  });
+
+  test("does not send an untouched list that changed behind the page, with another field's save", async () => {
+    const daemon = new FakeDaemon();
+    daemon.control = { ...daemon.control, addresses: ["192.168.1.20"] };
+    await renderCard(daemon);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("radio", { name: "Every network address" }));
+    // The list changes on the daemon, and the page reads the settings again without a remount.
+    daemon.control = { ...daemon.control, addresses: ["10.0.0.5"] };
+    await current!.api.queries.invalidateQueries({ queryKey: queryKeys.controlSettings });
+    await waitFor(() => expect(screen.getByRole("textbox", { name: ADDRESSES })).toHaveValue("10.0.0.5"));
+    const port = screen.getByRole("textbox", { name: "Port" });
+    await user.clear(port);
+    await user.type(port, "7790");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(daemon.controlPuts).toHaveLength(1));
+    expect(daemon.controlPuts[0]).toEqual({ host: "0.0.0.0", port: 7790 });
+    expect(daemon.controlPuts[0]).not.toHaveProperty("addresses");
+  });
+
+  test("does not send a list that the daemon emptied behind the page, with another field's save", async () => {
+    const daemon = new FakeDaemon();
+    daemon.control = { ...daemon.control, addresses: ["192.168.1.20"] };
+    await renderCard(daemon);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("radio", { name: "Every network address" }));
+    // The list is emptied on the daemon, and the page reads the settings again.
+    daemon.control = { ...daemon.control, addresses: [] };
+    await current!.api.queries.invalidateQueries({ queryKey: queryKeys.controlSettings });
+    await waitFor(() => expect(screen.getByRole("textbox", { name: ADDRESSES })).toHaveValue(""));
+    const port = screen.getByRole("textbox", { name: "Port" });
+    await user.clear(port);
+    await user.type(port, "7790");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(daemon.controlPuts).toHaveLength(1));
+    expect(daemon.controlPuts[0]).not.toHaveProperty("addresses");
+  });
+
+  test("sends what the person typed when the list changed behind the page after the edit", async () => {
+    const daemon = new FakeDaemon();
+    daemon.control = { ...daemon.control, addresses: ["192.168.1.20"] };
+    await renderCard(daemon);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("radio", { name: "Every network address" }));
+    const field = screen.getByRole("textbox", { name: ADDRESSES });
+    await user.clear(field);
+    await user.type(field, "172.16.0.9");
+    daemon.control = { ...daemon.control, addresses: ["10.0.0.5"] };
+    await current!.api.queries.invalidateQueries({ queryKey: queryKeys.controlSettings });
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(daemon.controlPuts).toHaveLength(1));
+    expect(daemon.controlPuts[0]).toEqual({ host: "0.0.0.0", port: 7776, addresses: ["172.16.0.9"] });
   });
 });
