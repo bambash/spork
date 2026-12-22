@@ -314,6 +314,7 @@ function CurrentStep({
         <ModelStep
           engines={facts.engines}
           freeBytes={facts.freeBytes}
+          gpuBytes={facts.gpuBytes}
           features={features}
           loaded={loadedKey(facts.instances)}
         />
