@@ -18,12 +18,7 @@ Without the answer, the process is left running. An engine whose program was not
 
 The key was made for this one start, so a server that refuses a request without it started in this run of the system. A ready answer alone can come from any server on the port.
 
-## What the check does not show
-
-- It does not read which process holds the port.
-- It sends no wrong key. A server that refuses a request with no key and takes any key passes.
-- A server that answers 401 or 403 to a request with no key receives the engine key. The key goes only to the loopback address and the saved port.
-- It does not show in which run of the system the process started. The boot ID does that, and the check does not replace it.
+The check does not read which process holds the port. It sends no wrong key, so a server that refuses a request with no key and takes any key passes. A server that answers 401 or 403 to a request with no key receives the engine key. The key goes only to the loopback address and the saved port. The check does not show in which run of the system the process started. The boot ID does that, and the check does not replace it.
 
 ## Rejected
 
