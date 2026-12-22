@@ -1156,18 +1156,23 @@ plays no sound.
 
 **A model that is not loaded.** The list of the Chat page holds every model that an engine can load. It reads the models, the fit, the engines, the downloads and the conversions only while the list is open. While nothing is loaded, the page also reads the models and the fit, the engines, the downloads and the conversions that the default of a send needs. A model that the list shows as off is never the default. While one of those reads is out or has failed, there is no default. A message to a model that is not loaded starts its load through the start route of the fleet, with `replace` when another model is loaded, and with no launch settings, so the saved ones apply. A choice starts no load: only a send does. The page does not use load on demand, because that setting is for clients of the gateway. The line above the box says what a send does, and which loaded model it unloads first. A model that does not fit, or whose engine is not ready, cannot be chosen. A pinned model asks before it is unloaded. A conversation that is opened again does not start a load without a choice.
 
-**Device report.** `POST /api/v1/bench/report` writes a device report in Markdown: the laptop, the
-GPU, the memory and the share of the GPU, the driver, Windows, Spork, the engines that work, the
+**Device report.** `POST /api/v1/bench/report` writes a device report in Markdown: the device, the
+GPU, the memory by its kind (D1450), the driver, the system, Spork, the engines that work, the
 finished benchmarks that the owner picks (at most 10), and the Doctor findings that are not OK.
+A result that was measured on another machine, or with another system or memory, is marked in the
+table (D1451-2).
 The Bench page shows it with a copy button and a link to the device report form on GitHub, and
 `spork report` prints it. Spork never sends it. The link fills the fields of the form through the
 query of its address while the address stays under 6,000 bytes, and else only the short fields.
 Opening the link makes the browser send that query to GitHub, so the report text goes to GitHub
 when the owner opens the link, before any submit.
 The report copies facts from an allow-list only. It copies no ID, path, served name, firmware
-version, Doctor summary or evidence. It withholds a whole value that looks like a path or holds
-the user name, the full name, the host name or the name of the home folder. The load time comes
-from the fleet while the fleet still lists the instance of a result.
+version, or Doctor evidence. A Doctor finding gives its summary, without the names of programs and
+adapters (D1451). It withholds a whole value that looks like a path or an address, or holds
+the user name, the full name, the host name, its short form, the rest of a dotted host name when
+that rest has a dot itself, the domain part of a Windows user name, or the name of the home folder.
+The kernel, the driver version and the engine version are the exception: Spork checks each against its own strict form first, and shows a value that has that form and holds no private word. Any other value of these fields goes through the general rule (D1451).
+The load time comes from the fleet while the fleet still lists the instance of a result.
 
 ## 9. Build, test and release
 
