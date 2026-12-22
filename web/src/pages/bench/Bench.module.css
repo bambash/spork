@@ -32,6 +32,16 @@
   color: var(--ink-2);
 }
 
+/* The differences of two results: no list marks, and a long GPU or product name wraps at a phone width. */
+.differences {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
 .choices {
   display: grid;
   gap: var(--space-2);

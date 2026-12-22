@@ -9,6 +9,11 @@ import { queryKeys } from "../../api/queries";
 import {
   BenchKindPrompt,
   BenchDone,
+  MachineMemoryDiscrete,
+  MachineMemoryUnified,
+  MachineMemoryUnknown,
+  MachineOSLinux,
+  MachineOSWindows,
   type BenchCaseResult,
   type BenchListResponse,
   type BenchMachine,
@@ -145,9 +150,27 @@ export function engineText(target: BenchTarget): string {
   return target.engine_version ? `${target.engine_name} ${target.engine_version}` : target.engine_name;
 }
 
-/** Returns the machine in one line: the product name, the GPU memory share and the driver. */
+/** Returns the name of a machine: the product, else the GPU, else the words for an unknown machine. */
+export function machineName(t: Translate, machine: BenchMachine): string {
+  return machine.product || machine.gpu || t("bench.machine.unknown");
+}
+
+/** Returns true when two texts are the same once they are trimmed and their case is ignored. */
+function sameText(a: string, b: string): boolean {
+  return a.trim().toLowerCase() === b.trim().toLowerCase();
+}
+
+/**
+ * Returns the machine in one line: its name, the GPU name of a discrete GPU
+ * that the name does not already hold, the GPU memory share and the driver.
+ * The GPU name of a shared memory stays out of the line; the details show it.
+ */
 export function machineText(t: Translate, machine: BenchMachine): string {
-  const parts = [machine.product || t("bench.machine.unknown")];
+  const name = machineName(t, machine);
+  const parts = [name];
+  if (machine.memory_kind === MachineMemoryDiscrete && machine.gpu && !sameText(machine.gpu, name)) {
+    parts.push(machine.gpu);
+  }
   const size = machine.gpu_memory_share_bytes > 0 ? sizeText(t, machine.gpu_memory_share_bytes) : null;
   if (size) {
     parts.push(t("bench.machine.share", { size }));
@@ -156,6 +179,198 @@ export function machineText(t: Translate, machine: BenchMachine): string {
     parts.push(t("bench.machine.driver", { version: machine.driver_version }));
   }
   return parts.join(", ");
+}
+
+/** Returns the architecture in the product's words, or null when the run does not record it. An architecture that this workbench does not know shows as the API sends it. */
+export function archText(t: Translate, arch: string | undefined): string | null {
+  const value = textOf(arch);
+  if (value === "") {
+    return null;
+  }
+  if (value === "amd64") {
+    return t("bench.machine.arch.amd64");
+  }
+  if (value === "arm64") {
+    return t("bench.machine.arch.arm64");
+  }
+  return value;
+}
+
+/** Returns the system with its architecture, or null when the run does not record it. */
+export function systemText(t: Translate, machine: BenchMachine): string | null {
+  if (!machine.os) {
+    return null;
+  }
+  let system: string;
+  if (machine.os === MachineOSWindows) {
+    system = t("bench.system.windows");
+  } else if (machine.os === MachineOSLinux) {
+    system = t(machine.wsl2 ? "bench.system.wsl2" : "bench.system.linux");
+  } else {
+    system = machine.os;
+  }
+  const arch = archText(t, machine.arch);
+  return arch ? t("bench.system.line", { system, arch }) : system;
+}
+
+/** Returns the RAM that the system sees, or null when the run does not record a size above zero. */
+export function ramText(t: Translate, machine: BenchMachine): string | null {
+  const bytes = machine.ram_bytes ?? 0;
+  if (!(bytes > 0)) {
+    return null;
+  }
+  const size = sizeText(t, bytes);
+  if (size === null) {
+    return null;
+  }
+  return machine.wsl2 ? t("bench.ram.wsl2", { size }) : size;
+}
+
+const MEMORY_KIND_NAMES: Readonly<Record<string, StringKey>> = {
+  [MachineMemoryUnified]: "bench.memoryKind.unified",
+  [MachineMemoryDiscrete]: "bench.memoryKind.discrete",
+  [MachineMemoryUnknown]: "bench.memoryKind.unknown",
+};
+
+/** Returns the kind of memory in words, or null when the run does not record it. A kind that this workbench does not know shows as it is. */
+export function memoryKindText(t: Translate, machine: BenchMachine): string | null {
+  if (!machine.memory_kind) {
+    return null;
+  }
+  const key = MEMORY_KIND_NAMES[machine.memory_kind];
+  return key ? t(key) : machine.memory_kind;
+}
+
+/** One fact of the details of a result: its label and its value, which reads "Not recorded" when the run does not hold it. */
+export interface MachineFact {
+  readonly label: string;
+  readonly value: string;
+}
+
+/** Returns the device as the text of its maker and product, without the empty parts. */
+function deviceText(machine: BenchMachine): string {
+  return [machine.maker, machine.product]
+    .map((part) => part.trim())
+    .filter((part) => part !== "")
+    .join(", ");
+}
+
+/** Returns the facts of a machine for the details of a result, in their order. */
+export function machineFacts(t: Translate, machine: BenchMachine): MachineFact[] {
+  const missing = t("bench.fact.notRecorded");
+  const fact = (key: StringKey, value: string | null): MachineFact => ({
+    label: t(key),
+    value: value || missing,
+  });
+  return [
+    fact("bench.fact.device", deviceText(machine)),
+    fact("bench.fact.gpu", machine.gpu),
+    fact("bench.fact.gpuMemory", machine.gpu_memory_share_bytes > 0 ? sizeText(t, machine.gpu_memory_share_bytes) : null),
+    fact("bench.fact.driver", machine.driver_version),
+    fact("bench.fact.system", systemText(t, machine)),
+    fact("bench.fact.ram", ramText(t, machine)),
+    fact("bench.fact.memoryKind", memoryKindText(t, machine)),
+  ];
+}
+
+/** One value that two results hold and that differs, with the label of the value. */
+export interface MachineDifference {
+  readonly label: string;
+  readonly first: string;
+  readonly second: string;
+}
+
+/** How two results compare as machines: the same, a different system or memory, or a different machine. */
+export interface MachineComparison {
+  readonly kind: "same" | "setup" | "machine";
+  readonly differences: readonly MachineDifference[];
+  /** True when one of the two runs does not record its system. */
+  readonly incomplete: boolean;
+}
+
+/** Returns the text of an optional value, trimmed, with no value as the empty text. */
+function textOf(value: string | undefined): string {
+  return (value ?? "").trim();
+}
+
+/** Returns true when a size and another size differ by more than 2 % of the larger. A size that is not above zero is not compared. */
+function sizesDiffer(a: number | undefined, b: number | undefined): boolean {
+  if (a === undefined || b === undefined || !(a > 0) || !(b > 0)) {
+    return false;
+  }
+  return Math.abs(a - b) > 0.02 * Math.max(a, b);
+}
+
+/**
+ * Compares two results as machines. Only a value that both runs hold takes
+ * part. A different device, GPU, architecture or kind of memory makes a
+ * different machine. A different system or memory on one machine makes a
+ * different setup. The driver never counts: the line of the machine shows it.
+ */
+export function machineDifferences(t: Translate, a: BenchMachine, b: BenchMachine): MachineComparison {
+  const differences: MachineDifference[] = [];
+  const missing = t("bench.fact.notRecorded");
+  let otherMachine = false;
+  let otherSetup = false;
+  const add = (key: StringKey, first: string, second: string, machine: boolean): void => {
+    differences.push({ label: t(key), first, second });
+    if (machine) {
+      otherMachine = true;
+    } else {
+      otherSetup = true;
+    }
+  };
+
+  // A device is compared only when both runs name a product. The maker counts when both have one.
+  if (textOf(a.product) !== "" && textOf(b.product) !== "") {
+    const makerDiffers = textOf(a.maker) !== "" && textOf(b.maker) !== "" && !sameText(a.maker, b.maker);
+    if (!sameText(a.product, b.product) || makerDiffers) {
+      add("bench.fact.device", deviceText(a), deviceText(b), true);
+    }
+  }
+  if (textOf(a.gpu) !== "" && textOf(b.gpu) !== "" && !sameText(a.gpu, b.gpu)) {
+    add("bench.fact.gpu", textOf(a.gpu), textOf(b.gpu), true);
+  }
+
+  // The system is one row. Its architecture makes a different machine; its OS or WSL2 mark makes a different setup.
+  const osDiffers = textOf(a.os) !== "" && textOf(b.os) !== "" && !sameText(a.os ?? "", b.os ?? "");
+  const archDiffers = textOf(a.arch) !== "" && textOf(b.arch) !== "" && !sameText(a.arch ?? "", b.arch ?? "");
+  const wsl2Differs = typeof a.wsl2 === "boolean" && typeof b.wsl2 === "boolean" && a.wsl2 !== b.wsl2;
+  if (osDiffers || archDiffers || wsl2Differs) {
+    add(
+      "bench.fact.system",
+      systemText(t, a) ?? missing,
+      systemText(t, b) ?? missing,
+      archDiffers,
+    );
+  }
+
+  if (sizesDiffer(a.gpu_memory_share_bytes, b.gpu_memory_share_bytes)) {
+    add(
+      "bench.fact.gpuMemory",
+      sizeText(t, a.gpu_memory_share_bytes) ?? missing,
+      sizeText(t, b.gpu_memory_share_bytes) ?? missing,
+      false,
+    );
+  }
+  if (sizesDiffer(a.ram_bytes, b.ram_bytes)) {
+    add("bench.fact.ram", ramText(t, a) ?? missing, ramText(t, b) ?? missing, false);
+  }
+
+  // A kind that is unknown on either side is not compared: Spork could not tell it.
+  const kindA = textOf(a.memory_kind);
+  const kindB = textOf(b.memory_kind);
+  if (kindA !== "" && kindB !== "" && kindA !== MachineMemoryUnknown && kindB !== MachineMemoryUnknown && !sameText(kindA, kindB)) {
+    add("bench.fact.memoryKind", memoryKindText(t, a) ?? missing, memoryKindText(t, b) ?? missing, true);
+  }
+
+  let kind: MachineComparison["kind"] = "same";
+  if (otherMachine) {
+    kind = "machine";
+  } else if (otherSetup) {
+    kind = "setup";
+  }
+  return { kind, differences, incomplete: textOf(a.os) === "" || textOf(b.os) === "" };
 }
 
 /** Returns the sentence that names what a result was measured on: the machine, the model, the engine and the settings. */

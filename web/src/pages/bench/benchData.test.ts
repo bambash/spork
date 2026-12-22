@@ -1,13 +1,17 @@
 import { describe, expect, test } from "vitest";
 
-import type { BenchCaseResult, BenchListResponse, BenchRun, BenchTarget } from "../../api/types.gen";
+import type { BenchCaseResult, BenchListResponse, BenchMachine, BenchRun, BenchTarget } from "../../api/types.gen";
 import { translate, type Translate } from "../../strings";
 import { benchSummaryOf, fakeBenchRun } from "../../test/fakeDaemon";
 import { formatAmount, sizeText } from "../../ui/format";
 import {
+  archText,
   BENCH_POLL_MS,
   caseLabel,
   compareRows,
+  machineDifferences,
+  machineFacts,
+  type MachineFact,
   measuredOn,
   machineText,
   pollInterval,
@@ -95,6 +99,42 @@ describe("settingsText", () => {
   });
 });
 
+/** A run of a laptop with memory shared by the CPU and the GPU, saved by a version that records the system. Invented values. */
+const sharedLaptop: BenchMachine = {
+  maker: "Example Maker",
+  product: "Example Laptop 14",
+  gpu: "Example GPU",
+  driver_version: "600.01",
+  gpu_memory_share_bytes: 64 * GIB,
+  os: "windows",
+  arch: "arm64",
+  wsl2: false,
+  ram_bytes: 128 * GIB,
+  memory_kind: "unified",
+};
+
+/** A run of a tower with a GPU of its own memory, on Linux on x86-64. Invented values. */
+const discreteTower: BenchMachine = {
+  maker: "Example Maker",
+  product: "Example Tower 1",
+  gpu: "Example GPU 16",
+  driver_version: "600.01",
+  gpu_memory_share_bytes: 16 * GIB,
+  os: "linux",
+  arch: "amd64",
+  wsl2: false,
+  ram_bytes: 64 * GIB,
+  memory_kind: "discrete",
+};
+
+/** A machine of a run that an older version saved: none of the five fields of this version. */
+const oldMachine: BenchMachine = fakeBenchRun().machine;
+
+/** Returns the value of a fact by its label, in English. */
+function factValue(facts: readonly MachineFact[], label: string): string | undefined {
+  return facts.find((fact) => fact.label === label)?.value;
+}
+
 describe("machineText", () => {
   test("names the product, the GPU memory share and the driver", () => {
     const machine = fakeBenchRun().machine;
@@ -105,6 +145,161 @@ describe("machineText", () => {
   test("says an unknown machine when the product is empty and nothing else is known", () => {
     const machine = { maker: "", product: "", gpu: "", driver_version: "", gpu_memory_share_bytes: 0 };
     expect(machineText(literal, machine)).toBe("an unknown machine");
+  });
+
+  test("keeps the GPU name out of the line of a shared memory", () => {
+    expect(machineText(literal, sharedLaptop)).toBe(`Example Laptop 14, ${sizeText(literal, 64 * GIB)} GPU memory, driver 600.01`);
+  });
+
+  test("names a discrete GPU beside its product", () => {
+    expect(machineText(literal, discreteTower)).toBe(
+      `Example Tower 1, Example GPU 16, ${sizeText(literal, 16 * GIB)} GPU memory, driver 600.01`,
+    );
+  });
+
+  test("names a discrete GPU alone when the product is not known", () => {
+    expect(machineText(literal, { ...discreteTower, product: "" })).toBe(
+      `Example GPU 16, ${sizeText(literal, 16 * GIB)} GPU memory, driver 600.01`,
+    );
+  });
+
+  test("names a run of an older version with no product by its GPU, once", () => {
+    expect(machineText(literal, { ...oldMachine, product: "" })).toBe(
+      `Example GPU, ${sizeText(literal, 64 * GIB)} GPU memory, driver 600.01`,
+    );
+  });
+
+  test("shows a product that equals the GPU name once", () => {
+    const text = machineText(literal, { ...discreteTower, product: "Example GPU 16" });
+    expect(text).toBe(`Example GPU 16, ${sizeText(literal, 16 * GIB)} GPU memory, driver 600.01`);
+  });
+});
+
+describe("machineFacts", () => {
+  test("names each fact of a run on Windows on Arm with a shared memory", () => {
+    const facts = machineFacts(literal, sharedLaptop);
+    expect(facts.map((fact) => fact.label)).toEqual([
+      "Device", "GPU", "GPU memory", "NVIDIA driver", "System", "RAM", "Kind of memory",
+    ]);
+    expect(factValue(facts, "Device")).toBe("Example Maker, Example Laptop 14");
+    expect(factValue(facts, "GPU")).toBe("Example GPU");
+    expect(factValue(facts, "System")).toBe("Windows, Arm64");
+    expect(factValue(facts, "RAM")).toBe(sizeText(literal, 128 * GIB));
+    expect(factValue(facts, "Kind of memory")).toBe("Unified: the CPU and the GPU share it");
+  });
+
+  test("names Linux, and Linux under WSL2 with its RAM", () => {
+    const linux = machineFacts(literal, discreteTower);
+    expect(factValue(linux, "System")).toBe("Linux, x86-64");
+    expect(factValue(linux, "Kind of memory")).toBe("Discrete: the GPU has its own");
+    const wsl2 = machineFacts(literal, { ...discreteTower, wsl2: true });
+    expect(factValue(wsl2, "System")).toBe("Linux under WSL2, x86-64");
+    expect(factValue(wsl2, "RAM")).toBe(`${sizeText(literal, 64 * GIB)} in WSL2`);
+  });
+
+  test("reads Not recorded for the system, the RAM and the kind of memory of an older run", () => {
+    const facts = machineFacts(literal, oldMachine);
+    expect(factValue(facts, "System")).toBe("Not recorded");
+    expect(factValue(facts, "RAM")).toBe("Not recorded");
+    expect(factValue(facts, "Kind of memory")).toBe("Not recorded");
+    expect(factValue(facts, "Device")).toBe("Example Maker, Example Laptop 14");
+  });
+
+  test("names an unknown kind of memory as unknown, not as not recorded", () => {
+    expect(factValue(machineFacts(literal, { ...sharedLaptop, memory_kind: "unknown" }), "Kind of memory")).toBe("Unknown");
+  });
+
+  test("shows a value that this workbench does not know as it is", () => {
+    const facts = machineFacts(literal, { ...sharedLaptop, os: "freebsd", memory_kind: "novel" });
+    expect(factValue(facts, "System")).toBe("freebsd, Arm64");
+    expect(factValue(facts, "Kind of memory")).toBe("novel");
+  });
+
+  test("passes an architecture that this workbench does not know, and leaves out a missing one", () => {
+    expect(archText(literal, "riscv64")).toBe("riscv64");
+    expect(archText(literal, "")).toBeNull();
+    expect(archText(literal, undefined)).toBeNull();
+    expect(factValue(machineFacts(literal, { ...discreteTower, arch: "riscv64" }), "System")).toBe("Linux, riscv64");
+    const noArch: BenchMachine = { ...discreteTower };
+    delete noArch.arch;
+    expect(factValue(machineFacts(literal, noArch), "System")).toBe("Linux");
+  });
+});
+
+describe("machineDifferences", () => {
+  test("finds the same machine when the two runs hold the same values", () => {
+    expect(machineDifferences(literal, sharedLaptop, { ...sharedLaptop })).toEqual({
+      kind: "same",
+      differences: [],
+      incomplete: false,
+    });
+  });
+
+  test("finds a different machine when the GPU differs", () => {
+    const result = machineDifferences(literal, discreteTower, { ...discreteTower, gpu: "Example GPU 8" });
+    expect(result.kind).toBe("machine");
+    expect(result.differences.map((d) => d.label)).toEqual(["GPU"]);
+    expect(result.differences[0]).toEqual({ label: "GPU", first: "Example GPU 16", second: "Example GPU 8" });
+  });
+
+  test("finds a different machine when the architecture differs", () => {
+    const result = machineDifferences(literal, sharedLaptop, { ...sharedLaptop, arch: "amd64" });
+    expect(result.kind).toBe("machine");
+    expect(result.differences.map((d) => d.label)).toEqual(["System"]);
+  });
+
+  test("finds a different machine when the product differs, or the maker when both have one", () => {
+    expect(machineDifferences(literal, sharedLaptop, { ...sharedLaptop, product: "Example Laptop 16" }).kind).toBe("machine");
+    expect(machineDifferences(literal, sharedLaptop, { ...sharedLaptop, maker: "Other Maker" }).kind).toBe("machine");
+  });
+
+  test("compares no device when one run names no product", () => {
+    const result = machineDifferences(literal, sharedLaptop, { ...sharedLaptop, product: "" });
+    expect(result.kind).toBe("same");
+  });
+
+  test("finds a different setup for the two memory splits of one laptop, never a different machine", () => {
+    const split = { ...sharedLaptop, ram_bytes: 96 * GIB, gpu_memory_share_bytes: 32 * GIB };
+    const result = machineDifferences(literal, sharedLaptop, split);
+    expect(result.kind).toBe("setup");
+    expect(result.differences.map((d) => d.label)).toEqual(["GPU memory", "RAM"]);
+  });
+
+  test("finds a different setup for Windows and Linux under WSL2 on one laptop", () => {
+    const result = machineDifferences(literal, sharedLaptop, { ...sharedLaptop, os: "linux", wsl2: true });
+    expect(result.kind).toBe("setup");
+    expect(result.differences).toEqual([
+      { label: "System", first: "Windows, Arm64", second: "Linux under WSL2, Arm64" },
+    ]);
+  });
+
+  test("ignores a RAM size that is 1 % apart, and marks one that is 10 % apart", () => {
+    const base = { ...sharedLaptop, ram_bytes: 100 * GIB };
+    expect(machineDifferences(literal, base, { ...base, ram_bytes: 101 * GIB }).kind).toBe("same");
+    expect(machineDifferences(literal, base, { ...base, ram_bytes: 110 * GIB }).kind).toBe("setup");
+  });
+
+  test("leaves a kind of memory that is unknown out of the comparison", () => {
+    expect(machineDifferences(literal, sharedLaptop, { ...sharedLaptop, memory_kind: "unknown" }).kind).toBe("same");
+  });
+
+  test("never compares the driver", () => {
+    expect(machineDifferences(literal, sharedLaptop, { ...sharedLaptop, driver_version: "601.00" })).toEqual({
+      kind: "same",
+      differences: [],
+      incomplete: false,
+    });
+  });
+
+  test("compares one older run and one new run on the values that both hold, and says it is incomplete", () => {
+    const result = machineDifferences(literal, oldMachine, { ...sharedLaptop });
+    expect(result).toEqual({ kind: "same", differences: [], incomplete: true });
+  });
+
+  test("finds a different machine between two older runs with other GPUs, and says it is incomplete", () => {
+    const result = machineDifferences(literal, oldMachine, { ...oldMachine, gpu: "Example GPU 8" });
+    expect(result.kind).toBe("machine");
+    expect(result.incomplete).toBe(true);
   });
 });
 

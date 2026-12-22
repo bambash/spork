@@ -211,6 +211,122 @@ describe("the Bench page", () => {
   });
 });
 
+/** Returns the region that a disclosure button controls, which holds the details of the result. */
+function detailsOf(button: HTMLElement): HTMLElement {
+  const region = document.getElementById(button.getAttribute("aria-controls") ?? "");
+  if (!region) {
+    throw new Error("the details are not linked to their button");
+  }
+  return region;
+}
+
+/** A run on a laptop with memory shared by the CPU and the GPU, saved with the system. Invented values. */
+const sharedRun = (overrides: Partial<ReturnType<typeof fakeBenchRun>> = {}) =>
+  fakeBenchRun({
+    machine: {
+      maker: "Example Maker", product: "Example Laptop 14", gpu: "Example GPU",
+      driver_version: "600.01", gpu_memory_share_bytes: 64 * 2 ** 30,
+      os: "windows", arch: "arm64", wsl2: false, ram_bytes: 128 * 2 ** 30, memory_kind: "unified",
+    },
+    ...overrides,
+  });
+
+describe("the machine of a result", () => {
+  test("shows the machine of the last result in a closed section, and opens it", async () => {
+    const user = userEvent.setup();
+    const daemon = new FakeDaemon();
+    daemon.benchRuns = [sharedRun()];
+    await renderBench(daemon);
+
+    const button = await screen.findByRole("button", { name: "Machine of this result" });
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    const group = detailsOf(button);
+    expect(group).not.toBeVisible();
+
+    await user.click(button);
+    expect(button).toHaveAttribute("aria-expanded", "true");
+    expect(within(group).getByText("System").closest("div")).toHaveTextContent("Windows, Arm64");
+    expect(within(group).getByText("Kind of memory").closest("div")).toHaveTextContent("Unified: the CPU and the GPU share it");
+  });
+
+  test("reads Not recorded for the system, RAM and kind of memory of an older result", async () => {
+    const user = userEvent.setup();
+    const daemon = new FakeDaemon();
+    daemon.benchRuns = [fakeBenchRun()];
+    await renderBench(daemon);
+
+    const button = await screen.findByRole("button", { name: "Machine of this result" });
+    await user.click(button);
+    const group = detailsOf(button);
+    for (const label of ["System", "RAM", "Kind of memory"]) {
+      expect(within(group).getByText(label).closest("div")).toHaveTextContent("Not recorded");
+    }
+  });
+
+  test("marks two results from different machines in words, outside the table", async () => {
+    const user = userEvent.setup();
+    const daemon = new FakeDaemon();
+    const tower = fakeBenchRun({
+      id: "b-20260102-000000-0a0b0c0e",
+      started_at: "2026-01-02T00:00:00Z",
+      machine: {
+        maker: "Example Maker", product: "Example Tower 1", gpu: "Example GPU 16",
+        driver_version: "600.01", gpu_memory_share_bytes: 16 * 2 ** 30,
+        os: "linux", arch: "amd64", wsl2: false, ram_bytes: 64 * 2 ** 30, memory_kind: "discrete",
+      },
+    });
+    daemon.benchRuns = [tower, sharedRun()];
+    await renderBench(daemon);
+
+    await user.selectOptions(await screen.findByLabelText("First result"), tower.id);
+    await user.selectOptions(screen.getByLabelText("Second result"), sharedRun().id);
+
+    const title = await screen.findByText("Different machines");
+    expect(title.closest("table")).toBeNull();
+    expect(screen.getByText(/^GPU: Example GPU 16 \(first\), Example GPU \(second\)$/)).toBeInTheDocument();
+    expect(screen.getByText("System: Linux, x86-64 (first), Windows, Arm64 (second)")).toBeInTheDocument();
+    expect(document.body.textContent ?? "").not.toContain("amd64");
+
+    // The last result is the tower, a Linux run on x86-64.
+    const button = screen.getByRole("button", { name: "Machine of this result" });
+    await user.click(button);
+    expect(within(detailsOf(button)).getByText("System").closest("div")).toHaveTextContent("Linux, x86-64");
+  });
+
+  test("marks two memory splits of one laptop as a different system or memory", async () => {
+    const user = userEvent.setup();
+    const daemon = new FakeDaemon();
+    const split = sharedRun({
+      id: "b-20260102-000000-0a0b0c0e",
+      started_at: "2026-01-02T00:00:00Z",
+      machine: { ...sharedRun().machine, ram_bytes: 96 * 2 ** 30, gpu_memory_share_bytes: 32 * 2 ** 30 },
+    });
+    daemon.benchRuns = [split, sharedRun()];
+    await renderBench(daemon);
+
+    await user.selectOptions(await screen.findByLabelText("First result"), split.id);
+    await user.selectOptions(screen.getByLabelText("Second result"), sharedRun().id);
+
+    expect(await screen.findByText("Different system or memory")).toBeInTheDocument();
+    expect(screen.queryByText("Different machines")).toBeNull();
+  });
+
+  test("shows no mark for two results of one machine", async () => {
+    const user = userEvent.setup();
+    const daemon = new FakeDaemon();
+    const second = sharedRun({ id: "b-20260102-000000-0a0b0c0e", started_at: "2026-01-02T00:00:00Z" });
+    daemon.benchRuns = [second, sharedRun()];
+    await renderBench(daemon);
+
+    await user.selectOptions(await screen.findByLabelText("First result"), sharedRun().id);
+    await user.selectOptions(screen.getByLabelText("Second result"), second.id);
+
+    await screen.findByRole("table", { name: "Medians of the two results by case" });
+    expect(screen.queryByText("Different machines")).toBeNull();
+    expect(screen.queryByText("Different system or memory")).toBeNull();
+  });
+});
+
 /** Two finished runs, newest first, with invented IDs. */
 function finishedRuns(): [newest: ReturnType<typeof fakeBenchRun>, older: ReturnType<typeof fakeBenchRun>] {
   return [
