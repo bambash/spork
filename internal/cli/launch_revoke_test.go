@@ -116,7 +116,9 @@ func TestLaunchGivesUpWhenTheLoadingInstanceIsMissing(t *testing.T) {
 	r.fake.instances = nil
 	r.deps.api = func(config.Layout) (launchAPI, error) { return dropFleet{r.fake}, nil }
 	err := r.launch("claude-code", launchModel)
-	if err == nil || !strings.Contains(err.Error(), "missing from the fleet") {
+	// The text is the one of spork load: the command cannot prove why the
+	// instance is gone, so it says only that the daemon no longer lists it.
+	if err == nil || !strings.Contains(err.Error(), "Spork no longer lists it. [load_missing]") {
 		t.Fatalf("launch error = %v, want the missing-instance sentence", err)
 	}
 	if len(r.cmds) != 0 {
