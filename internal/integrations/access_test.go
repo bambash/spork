@@ -533,6 +533,7 @@ func TestRestoreGetsTheWrittenContent(t *testing.T) {
 // link or a hard link, or to nothing, changes no rights. The answer is
 // errRightsNotKnown, and the rights of the other file stay as they are.
 func TestRestoreRefusesAReplacedFile(t *testing.T) {
+	skipWithoutAccessLists(t)
 	const written = "{\"written\": true}\n"
 	dir := t.TempDir()
 	other := filepath.Join(dir, "other.json")
@@ -551,32 +552,34 @@ func TestRestoreRefusesAReplacedFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// The other file holds other content, except in the symbolic link case:
+	// there the target holds the written content, so only the no-follow open
+	// and the check of the name refuse the restore.
 	cases := []struct {
-		name  string
-		plant func(t *testing.T)
+		name      string
+		otherText string
+		plant     func(t *testing.T)
 	}{
-		{"another plain file with other content", func(t *testing.T) {
+		{"another plain file with other content", "another file\n", func(t *testing.T) {
 			writeFile(t, path, "a file that Spork did not write\n")
 		}},
-		{"a hard link to another file", func(t *testing.T) {
+		{"a hard link to another file", "another file\n", func(t *testing.T) {
 			if err := os.Link(other, path); err != nil {
 				t.Skipf("the account cannot make a hard link here: %v", err)
 			}
 		}},
-		{"a symbolic link to another file", func(t *testing.T) {
+		{"a symbolic link to a file with the written content", written, func(t *testing.T) {
 			if err := os.Symlink(other, path); err != nil {
 				t.Skipf("the account cannot make a symbolic link here: %v", err)
 			}
 		}},
-		{"nothing", func(t *testing.T) {}},
+		{"nothing", "another file\n", func(t *testing.T) {}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			_ = os.Remove(path)
-			writeFile(t, other, "another file\n")
-			if err := os.Chmod(other, 0o644); err != nil {
-				t.Fatal(err)
-			}
+			writeFile(t, other, c.otherText)
+			makeOtherRights(t, other)
 			before, err := rights.record(other)
 			if err != nil {
 				t.Fatal(err)

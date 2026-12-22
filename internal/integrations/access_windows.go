@@ -1,9 +1,7 @@
 package integrations
 
 import (
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"strings"
 
@@ -82,11 +80,7 @@ func accessOwnerOnly(path string) (bool, error) {
 func openNoFollow(path string) (*os.File, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		var pe *fs.PathError
-		if errors.As(err, &pe) {
-			return nil, pe.Err
-		}
-		return nil, err
+		return nil, withoutPath(err)
 	}
 	return f, nil
 }

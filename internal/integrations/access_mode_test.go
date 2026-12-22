@@ -134,9 +134,9 @@ func TestApplyMode(t *testing.T) {
 		{name: "access list cannot be read", file: fakeMode{mode: 0o644, gid: 100, aclErr: errOther},
 			want: modeRecord{mode: 0o640, gid: 100, hasGroup: true}, mode: 0o600, wantErr: errOther},
 		{name: "chmod without effect", file: fakeMode{mode: 0o644, gid: 100, noChmod: true},
-			want: modeRecord{mode: 0o640, gid: 100, hasGroup: true}, mode: 0o644, wantErr: errRightsNotKnown},
+			want: modeRecord{mode: 0o640, gid: 100, hasGroup: true}, mode: 0o644, wantErr: errRightsNotKnown, wantChmodWithGid: 100},
 		{name: "mode differs after the change", file: fakeMode{mode: 0o600, gid: 100, chmodGives: 0o660},
-			want: modeRecord{mode: 0o640, gid: 100, hasGroup: true}, mode: 0o600, wantErr: errModeDiffers},
+			want: modeRecord{mode: 0o640, gid: 100, hasGroup: true}, mode: 0o600, wantErr: errModeDiffers, wantChmodWithGid: 100},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -154,7 +154,29 @@ func TestApplyMode(t *testing.T) {
 			if c.wantChmodWithGid != 0 {
 				checkWideChmods(t, f.calls, c.wantChmodWithGid)
 			}
+			// A refusal before the group is right must not set a wider mode.
+			if errors.Is(c.wantErr, errGroupNotKept) || errors.Is(c.wantErr, errHasAccessList) || errors.Is(c.wantErr, errOther) {
+				checkNoWideChmod(t, f.calls)
+			}
 		})
+	}
+}
+
+// checkNoWideChmod checks that no chmod in calls sets a mode other than 0600.
+func checkNoWideChmod(t *testing.T, calls []string) {
+	t.Helper()
+	for _, call := range calls {
+		if !strings.HasPrefix(call, "chmod") {
+			continue
+		}
+		var mode uint32
+		var got uint32
+		if _, err := fmt.Sscanf(call, "chmod %o gid %d", &mode, &got); err != nil {
+			t.Fatalf("unreadable call %q", call)
+		}
+		if mode != 0o600 {
+			t.Errorf("a wider mode was set in a refused case: %q", call)
+		}
 	}
 }
 

@@ -95,7 +95,7 @@ func openWritten(path string, content []byte) (*os.File, error) {
 func checkWritten(f *os.File, path string, content []byte) error {
 	opened, err := f.Stat()
 	if err != nil {
-		return fmt.Errorf("check the open settings file: %w", err)
+		return fmt.Errorf("check the open settings file: %w", withoutPath(err))
 	}
 	linked, err := os.Lstat(path)
 	if err != nil {
@@ -106,12 +106,23 @@ func checkWritten(f *os.File, path string, content []byte) error {
 	}
 	got, err := io.ReadAll(io.LimitReader(f, int64(len(content))+1))
 	if err != nil {
-		return fmt.Errorf("read the open settings file: %w", err)
+		return fmt.Errorf("read the open settings file: %w", withoutPath(err))
 	}
 	if !bytes.Equal(got, content) {
 		return errNotWritten
 	}
 	return nil
+}
+
+// withoutPath returns the cause of an error of an open file. The error of an
+// os.File holds the name of the file, and on Windows that name is the path.
+// errors.Is still finds the cause.
+func withoutPath(err error) error {
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		return pe.Err
+	}
+	return err
 }
 
 // removeLeftovers removes the temporary files that a write of Spork left in

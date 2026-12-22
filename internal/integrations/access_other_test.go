@@ -207,3 +207,12 @@ func TestGroupOfASettingsFile(t *testing.T) {
 		t.Errorf("mode after undo = %o, want 640", got)
 	}
 }
+
+// makeOtherRights gives the file at path rights that differ from the rights of
+// the record of the tests, so a restore that reached the file would show.
+func makeOtherRights(t *testing.T, path string) {
+	t.Helper()
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
