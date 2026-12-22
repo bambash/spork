@@ -485,6 +485,7 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
           const live = list.instances.find((entry) => entry.id === instance.id);
           const cancel = live === undefined ? null : cancelableOf([live], model);
           if (cancel !== null) {
+            setCanceledId(cancel.id);
             load.cancel(cancel.id);
           } else {
             setLeft({ key, model, name });

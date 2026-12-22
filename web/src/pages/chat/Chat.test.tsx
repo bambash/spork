@@ -2849,6 +2849,42 @@ describe("the smaller points of a message to any model", () => {
     expect(daemon.starts).toHaveLength(1);
   });
 
+  test("a Stop before the answer holds the box while the canceled load stops, and ends with Send", async () => {
+    const daemon = notLoadedDaemon();
+    daemon.cancelEnds = false;
+    let release: () => void = () => undefined;
+    daemon.startHold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const user = userEvent.setup({ delay: null });
+    await renderChat(daemon);
+    await chooseOther(user);
+    await user.type(await message(), "Hello{Enter}");
+    const button = await screen.findByRole("button", { name: "Stop" });
+    button.focus();
+    vi.setSystemTime(Date.now() + 600);
+    await user.keyboard("{Enter}");
+    expect(await within(screen.getByRole("log")).findByText("Stopping the load")).toBeInTheDocument();
+    act(() => {
+      release();
+    });
+    await waitFor(() => expect(daemon.cancels).toHaveLength(1));
+    // The canceled instance is still stopping: the box stays held, and Stop keeps the focus.
+    await waitFor(() => expect(lineText("Stopping the load")).toBeDefined());
+    expect(button).toHaveAccessibleName("Stop");
+    expect(button).toHaveFocus();
+    expect(await message()).toHaveAttribute("readonly");
+    expect(screen.queryByText("Another model is loading or unloading. Wait until it ends.")).not.toBeInTheDocument();
+
+    // The canceled instance ends: the box is free, and no message went out.
+    act(() => {
+      daemon.updateInstance(daemon.cancels[0] ?? "", { state: "stopped", stopped_at: "2026-01-01T00:10:00Z", stop_reason: "user" });
+    });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument());
+    expect(await message()).not.toHaveAttribute("readonly");
+    expect(daemon.chats).toHaveLength(0);
+  });
+
   test("a second Enter right after Unload and load does not stop the load", async () => {
     const daemon = notLoadedDaemon();
     daemon.policy = { ...daemon.policy, pinned: ["demo-chat"] };
