@@ -1231,7 +1231,7 @@ describe("a message during a load, through the store", () => {
     await renderAt(daemon, chats, "/chat");
     const user = userEvent.setup();
     await user.type(await screen.findByRole("textbox", { name: "Message" }), "Second{Enter}");
-    expect(await screen.findByText("Demo Chat 2B is loading. Your message goes to it when it is ready.")).toBeInTheDocument();
+    expect(await screen.findByText("Your message goes to Demo Chat 2B when it is ready.")).toBeInTheDocument();
 
     const list = await screen.findByRole("navigation", { name: "Conversations" });
     await user.click(within(list).getByRole("button", { name: "New conversation" }));
@@ -1261,7 +1261,7 @@ describe("a message during a load, through the store", () => {
     await user.clear(screen.getByRole("textbox", { name: "Edit your last message" }));
     await user.type(screen.getByRole("textbox", { name: "Edit your last message" }), "Second{Enter}");
     await user.click(await screen.findByRole("button", { name: "Replace and send" }));
-    await screen.findByText("Demo Chat 2B is loading. Your message goes to it when it is ready.");
+    await screen.findByText("Your message goes to Demo Chat 2B when it is ready.");
   }
 
   test("a waiting edit, with New conversation, keeps its text in the draft and sends nothing", async () => {

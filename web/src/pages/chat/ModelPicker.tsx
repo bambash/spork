@@ -9,10 +9,12 @@ import { useApiClient, useMeta, useSessionState } from "../../api/provider";
 import { queryKeys } from "../../api/queries";
 import {
   EngineStateWorking,
+  FailureStopFailed,
   FitLabelWillNotFit,
   InstanceQueued,
   InstanceReady,
   InstanceStarting,
+  InstanceStopped,
   InstanceLoading,
   InstanceStopping,
   PrepJobRunning,
@@ -76,6 +78,13 @@ export interface OffFacts {
   readonly converting: boolean;
   /** True when the unload of the model is not confirmed: the daemon refuses every start of it. */
   readonly notConfirmed: boolean;
+  /** The name of the model whose unload is not confirmed, or null. The daemon refuses every load until it is. */
+  readonly unloadFirst: string | null;
+}
+
+/** The instance whose unload is not confirmed, or null. */
+export function unconfirmedOf(instances: readonly Instance[]): Instance | null {
+  return instances.find((entry) => entry.state === InstanceStopped && entry.failure?.code === FailureStopFailed) ?? null;
 }
 
 /**
@@ -86,6 +95,9 @@ export interface OffFacts {
 export function offReasonOf(t: Translate, facts: OffFacts): string | null {
   if (facts.notConfirmed) {
     return t("models.state.notConfirmed");
+  }
+  if (facts.unloadFirst !== null) {
+    return t("chat.model.unloadFirst", { model: facts.unloadFirst });
   }
   if (facts.unsupported !== undefined) {
     return facts.unsupported.message;
@@ -245,6 +257,7 @@ function rowOf(t: Translate, candidate: Candidate, input: PickerInput, busy: boo
             engine,
             converting: input.converting.has(candidate.id),
             notConfirmed: state.kind === "notConfirmed",
+            unloadFirst: unconfirmedOf(input.instances)?.model_name ?? null,
           });
   const facts = [
     active || state.kind === "failed" || state.kind === "notConfirmed" ? stateText(t, state) : null,

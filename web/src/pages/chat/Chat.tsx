@@ -6,6 +6,8 @@ import { useMutationState, useQueryClient } from "@tanstack/react-query";
 import { useApiClient } from "../../api/provider";
 import { queryKeys } from "../../api/queries";
 import {
+  NotifyKindLoadFailed,
+  NotifyParamModelName,
   InstanceLoading,
   InstanceQueued,
   InstanceReady,
@@ -34,6 +36,7 @@ import { CANCEL_KEY, useModelLoad } from "../serve/swap";
 import { messageOf } from "../serve/Serve";
 import { activeDownloads, rowStateOf, withoutDownloading } from "../models/rows";
 import { PinnedDialog } from "../models/PinnedDialog";
+import { useNotificationsState } from "../../notify/NotificationsProvider";
 import { useChatDraft } from "./chatDraft";
 import { ChatSession, type SaveTrouble } from "./chatSession";
 import { ConversationPanel } from "./ConversationPanel";
@@ -43,7 +46,7 @@ import { DeleteConversation } from "./DeleteConversation";
 import { hasReplyText, type Exchange } from "./exchange";
 import { pageScroller, type LogScroller } from "./followEnd";
 import { chooseTarget, choiceName, type ChatChoice, type ChosenModel, type ModelRow } from "./ModelChoice";
-import { ModelPicker, offReasonOf, useDefaultReads } from "./ModelPicker";
+import { ModelPicker, offReasonOf, unconfirmedOf, useDefaultReads } from "./ModelPicker";
 import { LoadReply, saidOf } from "./LoadReply";
 import { WaitStore, waitView, type LoadWait, type Outgoing } from "./loadWait";
 import { NoModel, NoModelLine } from "./NoModel";
@@ -313,6 +316,7 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
       engine: defaults.engines?.get(model.engine),
       converting: defaults.converting.has(model.id),
       notConfirmed: rowStateOf(model, instances, null).kind === "notConfirmed",
+      unloadFirst: unconfirmedOf(instances)?.model_name ?? null,
     }) !== null;
   const defaultable =
     defaults.ready && loadable !== undefined
@@ -326,12 +330,30 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
   const thinkingOn = choice.kind === "ready" && choice.instance.thinking_switch;
   const chosenId = choice.kind === "none" ? null : choice.kind === "load" ? choice.model.id : choice.instance.model;
   const view = wait === null ? null : waitView(wait, instances, load);
+  // The place of the reply says why the load failed, so the popup of that failure closes. Its notification stays in the list.
+  const { popups, closePopup } = useNotificationsState();
+  const failedName = view?.kind === "failed" ? view.instance.model_name : null;
+  useLayoutEffect(() => {
+    for (const entry of popups) {
+      if (failedName !== null && entry.kind === NotifyKindLoadFailed && entry.params[NotifyParamModelName] === failedName) {
+        closePopup(entry.id);
+      }
+    }
+  }, [popups, closePopup, failedName]);
   // A message that waits takes the box as a reply does: the text is read-only and Stop ends the wait.
   const busy = view !== null && (view.kind === "waiting" || view.kind === "ready");
   // A load does not start while another one runs or a model unloads.
   const lockedNow = choice.kind === "load" && instances.some((instance) => instance.state === InstanceStopping);
   const sendable = choice.kind === "ready" || choice.kind === "loading" || (choice.kind === "load" && !lockedNow);
-  const canSend = !state.reloading && !busy && load.pending === null && sendable;
+  // A Stop ends when the daemon has answered the start and the cancel, and the canceled load is gone. Until
+  // then the button stays Stop, so it keeps the focus, and a second press does nothing.
+  const settling =
+    wait !== null &&
+    wait.stopped &&
+    (view?.kind === "stopping" ||
+      (wait.started && cancelling) ||
+      instances.some((entry) => entry.id === wait.instance?.id && entry.state === InstanceStopping));
+  const canSend = !state.reloading && !busy && !settling && load.pending === null && sendable;
 
   // The text of a waiting edit goes into the draft when its wait ends without a send. The edit is not
   // in the draft, so it would be lost. Alone when the draft is empty, else after an empty line.
@@ -685,7 +707,7 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
         entry.model === goesOnFrom.model &&
         (entry.state === InstanceQueued || entry.state === InstanceStarting || entry.state === InstanceLoading),
     );
-  const line = cancelling
+  const line = cancelling || settling
     ? t("chat.load.stopping")
     : pinAsking
       ? lineOf(t, choice, readyLoaded, lockedNow)
@@ -775,7 +797,8 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
         thinkingSwitch={thinkingOn}
         note={note}
         loading={loadingItem}
-        waiting={busy}
+        waiting={busy || settling}
+        asking={pinAsking}
         line={line}
         said={said}
         takeFocus={open.key === focusKey}

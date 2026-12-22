@@ -856,12 +856,16 @@ export class FakeDaemon {
   /** The state that an unload leaves the instance in: "stopping" while the engine ends, "stopped" when it has ended. */
   unloadTo: "stopping" | "stopped" = "stopping";
   /** The state that a cancel of a queued load leaves the instance in: the real route answers "stopping" while the engine ends. */
-  cancelTo: "stopping" | "stopped" | "starting" | "queued-started" = "stopped";
+  cancelTo: "stopping" | "stopped" | "starting" | "queued-started" = "stopping";
+  /** True ends a canceled load right after the answer "stopping", as a daemon does. False keeps it stopping. */
+  cancelEnds = true;
   /**
    * While set, a request to end an instance waits for this promise before it answers. A test holds a cancel
    * with it, to see the page while the cancel is out.
    */
   cancelHold: Promise<void> | null = null;
+  /** While set, a read of the conversions waits for this promise before it answers. */
+  prepHold: Promise<void> | null = null;
   /**
    * When set, a queued replacement answers "not started", and the unload starts at once after the answer: the
    * list then says "started", as a daemon does when the unload has begun before the page reads the list.
@@ -1333,6 +1337,9 @@ export class FakeDaemon {
           ? error(404, "not_found", "The admin API has no such route.")
           : json(200, this.gatewayKeys);
       case "GET /api/v1/prep":
+        if (this.prepHold !== null) {
+          await this.prepHold;
+        }
         return this.prep === null
           ? error(404, "not_found", "The admin API has no such route.")
           : json(200, this.prep);
@@ -2361,6 +2368,13 @@ export class FakeDaemon {
         if (this.cancelTo === "queued-started") {
           const replaces = instance.replaces;
           return json(200, replaces === undefined ? instance : { ...instance, replaces: { ...replaces, unload: "started" } });
+        }
+        if (this.cancelTo === "stopping") {
+          const answer = json(202, this.updateInstance(id, { state: "stopping" }));
+          if (this.cancelEnds) {
+            setTimeout(() => this.updateInstance(id, { state: "stopped", stopped_at: "2026-01-01T00:10:00Z", stop_reason: "user" }), 0);
+          }
+          return answer;
         }
         return json(202, this.updateInstance(id, { state: this.cancelTo, stopped_at: "2026-01-01T00:10:00Z" }));
       }
