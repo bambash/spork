@@ -214,6 +214,13 @@ and only after the user applies a previewed change on the Integrations page.
 State files are JSON written atomically. Histories are append-only JSON lines with
 retention. There is no database (decision D7).
 
+The daemon tries a read of the state file of the fleet again for about one second while
+another program holds the file. If it still cannot read the file, it does not treat the
+fleet as empty, and it does not start (`state_unreadable`). Other stores do not follow this
+rule yet. A state file of the fleet that was read and is damaged is moved aside
+as `state\fleet.unreadable-<UTC time>.json`, and the instance folders stay until a start
+reads a good state file. See decision D110.
+
 ### 2.4 The control plane
 
 - REST under `/api/v1`, JSON only, plus one server-sent event stream at
@@ -1204,3 +1211,4 @@ edit old rows; supersede them.
 | D107 | 2026-12-21 | Adds to D88 and D102. On Linux, Doctor leaves out the checks of Windows facts. It warns about the commit limit only when the overcommit mode was read and is 2. | A check that can only say that the system is not Windows helps no one. With the default mode, a charge above the limit is normal. |
 | D108 | 2026-12-22 | Adds to D98. The record of the rights on Linux holds the group. A file whose group or access list cannot be kept stays owner only, unless the group makes no difference. Spork sets the rights only on the file that it wrote: a link, or a file with other content, is not changed. | The rename gives the file the group of the writer. A change by path can reach another file. |
 | D109 | 2026-12-22 | Adds to D98. Undo gives only the rights that the file had before the setup and still has. A file that is owner only as Spork left it gets the first rights back. Undo gives owner-only rights to a file whose restored content has a value in the key field of the tool, or a gateway key anywhere, whatever the record says. A value that the person had in that field before the setup also keeps the file owner only. | A user or a tool can change the rights after the setup. Too closed is safe, too open is not. |
+| D110 | 2026-12-22 | The daemon refuses to start with `state_unreadable` when the state file of the fleet exists and cannot be read. It moves, removes and saves nothing. A damaged file is moved aside, and that start removes no instance folder. | A held file can name an engine that runs. An empty fleet would forget that engine, start a second one beside it, and overwrite the record. A closed fleet would need an unknown state in every service that asks what is loaded. |

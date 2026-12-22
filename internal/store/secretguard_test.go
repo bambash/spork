@@ -461,7 +461,10 @@ var plainStoreWrites = map[string]bool{"WriteFileAtomic": true, "WriteJSON": tru
 var secretStoreWrites = map[string]bool{"WriteSecretFile": true, "WriteSecretJSON": true}
 
 // storeNoWrites are the functions of store that write no file.
-var storeNoWrites = map[string]bool{"ReadJSON": true, "RemoveStaleTemp": true}
+var storeNoWrites = map[string]bool{
+	"ReadFile": true, "ReadJSON": true, "DecodeError.Error": true, "DecodeError.Unwrap": true,
+	"RemoveStaleTemp": true,
+}
 
 // storeSelector returns the selector of a write function of store, with the
 // name of the function, when expr is one. names holds the names of the store

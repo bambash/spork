@@ -799,6 +799,50 @@ func TestAFailedServiceLeavesNoRunFileAndFreesTheLock(t *testing.T) {
 	}
 }
 
+// A state file of the fleet that cannot be read stops the start with its
+// code. The folder in the place of the file makes the read fail on every
+// system, and no test waits for it. Nothing is removed, and the next start
+// after the folder is gone works.
+func TestAnUnreadableFleetStateStopsTheStart(t *testing.T) {
+	opts := testOptions(t)
+	if err := opts.Layout.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	stateFile := filepath.Join(opts.Layout.StateDir(), "fleet.json")
+	if err := os.Mkdir(stateFile, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	instance := filepath.Join(opts.Layout.InstancesDir(), "i-kept0000")
+	if err := os.MkdirAll(instance, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	keyFile := filepath.Join(instance, "fleet.key")
+	if err := os.WriteFile(keyFile, []byte("a-pretend-key\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	err := Run(callContext(t), opts)
+	de := wantCode(t, err, CodeStateUnreadable)
+	if de.Detail["file"] != filepath.Join("state", "fleet.json") {
+		t.Errorf("detail = %v, want the file in the home folder", de.Detail)
+	}
+	if strings.Contains(de.Message, opts.Layout.Home) {
+		t.Errorf("message %q names the home folder", de.Message)
+	}
+	if _, err := os.Stat(keyFile); err != nil {
+		t.Errorf("the key file of the instance is gone: %v", err)
+	}
+	wantNoRunFile(t, opts.Layout)
+
+	if err := os.Remove(stateFile); err != nil {
+		t.Fatal(err)
+	}
+	d := start(t, opts)
+	if err := d.stop(t); err != nil {
+		t.Errorf("Run after the state file was removed: %v", err)
+	}
+}
+
 func TestTheLogRotatesAndHoldsNoSecret(t *testing.T) {
 	opts := testOptions(t)
 	opts.Config.Logs.MaxSizeMB = 1

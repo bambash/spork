@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -50,7 +49,7 @@ func (m *Manager) readFleetKey(id, dir string) (engine.Secret, error) {
 	if dir == "" || filepath.Clean(dir) != filepath.Join(m.layout.InstancesDir(), id) {
 		return engine.Secret{}, errors.New("the instance folder is not the folder of the instance")
 	}
-	data, err := os.ReadFile(filepath.Join(dir, fleetKeyFileName))
+	data, err := store.ReadFile(filepath.Join(dir, fleetKeyFileName))
 	if err != nil {
 		return engine.Secret{}, fmt.Errorf("read the key file of the fleet: %w", err)
 	}
