@@ -5,15 +5,18 @@ import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 
 import { App } from "../App";
+import { SESSION_KEY } from "../api/session";
 import {
   EngineChecksumSigned,
   type Engine,
   type EngineInstall,
   type EngineRelease,
   type EngineReleases,
+  type EngineRepository,
   type NotificationEntry,
 } from "../api/types.gen";
-import { signedInApi, type TestApi } from "../test/api";
+import { signedInApi, testApi, type TestApi } from "../test/api";
+import { settleUntil } from "../test/sessionEnv";
 import { FakeDaemon, fakeEngine, fakeMeta, fakeNotification } from "../test/fakeDaemon";
 
 let current: TestApi;
@@ -60,6 +63,29 @@ function withNotifications(): FakeDaemon {
 async function renderApp(daemon: FakeDaemon): Promise<void> {
   vi.stubGlobal("scrollTo", vi.fn());
   current = await signedInApi(daemon);
+  const { hook } = memoryLocation({ path: "/" });
+  render(
+    <Router hook={hook}>
+      <App api={current.api} />
+    </Router>,
+  );
+  await waitFor(() => expect(current.api.stream.status()).toBe("open"), {
+    timeout: 15_000,
+  });
+}
+
+/** Renders the App through a fetch that records the path of each request. Invented values. */
+async function renderAppRecording(daemon: FakeDaemon, paths: string[]): Promise<void> {
+  vi.stubGlobal("scrollTo", vi.fn());
+  window.localStorage.setItem(SESSION_KEY, daemon.newSession());
+  current = testApi(daemon, {
+    fetch: (input: string, init: RequestInit) => {
+      paths.push(new URL(input, "http://localhost").pathname);
+      return daemon.fetch(input, init);
+    },
+  });
+  current.api.start();
+  await settleUntil(() => current.api.session.getState().kind === "signedIn" && current.api.stream.status() === "open");
   const { hook } = memoryLocation({ path: "/" });
   render(
     <Router hook={hook}>
@@ -174,6 +200,8 @@ describe("the engine update notice", () => {
     daemon.notifications = [updateNote()];
     await renderApp(daemon);
     const region = await popupRegion();
+    // The button shows once the repository and the jobs are read: the job then starts in another page.
+    const button = await within(region).findByRole("button", { name: "Update Basalt to 0.10.0" });
     // The job starts in another page while this card still shows the button.
     daemon.engineInstalls = { basalt: [runningJob()] };
     daemon.refuseInstall = {
@@ -182,7 +210,7 @@ describe("the engine update notice", () => {
       message: "An install of this engine runs.",
     };
     const user = userEvent.setup();
-    await user.click(await within(region).findByRole("button", { name: "Update Basalt to 0.10.0" }));
+    await user.click(button);
     await waitFor(() => expect(within(region).getByText(/^Updating Basalt to 0\.10\.0: /)).toBeInTheDocument());
     expect(within(region).queryByRole("alert")).not.toBeInTheDocument();
   });
@@ -494,6 +522,20 @@ describe("the one-click update needs a release that is known to be verified", ()
       await within(region).findByText(/^Spork cannot tell here whether this release is verified\./),
     ).toBeInTheDocument();
     expect(within(region).queryByRole("button", { name: "Update Basalt to 0.10.0" })).not.toBeInTheDocument();
+    expect(daemon.installRequests).toEqual([]);
+  });
+
+  test("a repository with no channel shows the note, no button, and no release or install request", async () => {
+    const daemon = withNotifications();
+    daemon.notifications = [updateNote()];
+    daemon.engineRepositories.basalt = { ...(daemon.engineRepositories.basalt as EngineRepository), has_channel: false };
+    const paths: string[] = [];
+    await renderAppRecording(daemon, paths);
+    const region = await popupRegion();
+    expect(await within(region).findByText(/^Spork cannot tell here whether this release is verified\./)).toBeInTheDocument();
+    expect(within(region).queryByRole("button", { name: "Update Basalt to 0.10.0" })).not.toBeInTheDocument();
+    expect(paths).toContain("/api/v1/engines/basalt/repository");
+    expect(paths.filter((path) => /^\/api\/v1\/engines\/basalt\/(releases|installs)$/.test(path))).toEqual([]);
     expect(daemon.installRequests).toEqual([]);
   });
 
