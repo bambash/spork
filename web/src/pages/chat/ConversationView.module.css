@@ -14,27 +14,6 @@
   justify-content: center;
 }
 
-.header {
-  position: sticky;
-  top: calc(var(--pass-height) + var(--line-strong) + var(--line));
-  z-index: 1;
-  display: flex;
-  gap: var(--space-3);
-  align-items: center;
-  justify-content: space-between;
-  padding-block: var(--space-2);
-  border-bottom: var(--line) solid var(--rule);
-  background: var(--paper);
-}
-
-.model {
-  font: var(--type-subheading);
-}
-
-.fresh {
-  flex: none;
-}
-
 .log {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -65,12 +44,6 @@
   overflow-wrap: anywhere;
 }
 
-.heroName {
-  margin: 0;
-  color: var(--ink);
-  font: var(--type-heading);
-}
-
 .dock {
   position: sticky;
   bottom: 0;
@@ -99,24 +72,3 @@
   pointer-events: auto;
 }
 
-.hint {
-  padding-top: var(--space-2);
-  color: var(--ink-2);
-  font: var(--type-small);
-  text-align: center;
-}
-
-/* No room for the line about the keys, or no keys. It still describes the box
-   for a screen reader. */
-@media (max-width: 40rem), (hover: none) {
-  .hint {
-    display: none;
-  }
-}
-
-/* A short window: the masthead scrolls away, and so does this line. */
-@media (max-height: 30rem) {
-  .header {
-    position: static;
-  }
-}

@@ -129,6 +129,12 @@ export const IconSliders = createIcon("sliders", <path d="M4.5 6h11M4.5 14h11M7.
 /** A square: stop what is running. */
 export const IconStop = createIcon("stop", <rect x="5" y="5" width="10" height="10" rx="1.5" />);
 
+/** A box with a lid: a model. */
+export const IconModel = createIcon(
+  "model",
+  <path d="M10 3.25 16 6.5v7l-6 3.25L4 13.5v-7ZM4 6.5l6 3.25 6-3.25M10 9.75v7" />,
+);
+
 /** An arrow that points up: send a message. */
 export const IconSend = createIcon("send", <path d="M10 15.5V4.5M5.25 9.25 10 4.5l4.75 4.75" />);
 

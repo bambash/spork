@@ -63,6 +63,11 @@ func recordedRows() []recordedRow {
 	fp8In := func(s Settings, m Machine) Input {
 		return Input{Engine: EngineBasalt, Model: fp8Pack(), Settings: s, Machine: m}
 	}
+	fp8In59005 := func(s Settings, m Machine) Input {
+		pk := fp8Pack()
+		pk.SizeBytes = 59005 * mib
+		return Input{Engine: EngineBasalt, Model: pk, Settings: s, Machine: m}
+	}
 	bigIn := func(s Settings, m Machine) Input {
 		return Input{Engine: EngineBasalt, Model: bigPack(), Settings: s, Machine: m}
 	}
@@ -100,7 +105,19 @@ func recordedRows() []recordedRow {
 			reasons:  []Reason{ReasonRAMTierEngineDecides},
 		},
 		{
-			name:     "03 fp8 pack, no cap, split80 (loaded)",
+			// The pack of FN-46 is 61.9 GB, which is 59,005 MiB, not the 63,386 MiB
+			// of fp8Pack. At the 80 GB split it loaded with no cap, so uncappedTier
+			// gives it a known tier and the label fits.
+			name:     "03 fp8 pack at 61.9 GB, no cap, split80 (loaded)",
+			note:     "FN-46",
+			in:       fp8In59005(basaltCap(0), split80()),
+			label:    LabelFits,
+			statuses: allPass,
+			streamed: 0,
+		},
+		{
+			// A pack above the recorded size has no measured tier, so the label stays tight.
+			name:     "03b fp8 pack above the recorded size, no cap, split80",
 			note:     "FN-46",
 			in:       fp8In(basaltCap(0), split80()),
 			label:    LabelTight,

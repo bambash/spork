@@ -618,6 +618,7 @@ export const table = {
   "chat.filter.clear": "Clear the filter",
   "chat.list.noMatch": "No title matches.",
   "chat.model.label": "Model",
+  "chat.model.button": "Model: {name}",
 
   // The Settings page: the gateway.
   "settings.gateway.title": "Gateway",

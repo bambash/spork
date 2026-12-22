@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type Re
 import { useLocation, useRoute } from "wouter";
 
 import { useApiClient } from "../../api/provider";
-import { InstanceReady, type ConversationSummary } from "../../api/types.gen";
+import type { ConversationSummary } from "../../api/types.gen";
 import { useHoldGenerating } from "../../app/generating";
 import { useT } from "../../strings";
 import { Button } from "../../ui/Button";
@@ -24,7 +24,7 @@ import { useChatHistory, useRenameConversation, type ChatHistory } from "./conve
 import { DeleteConversation } from "./DeleteConversation";
 import type { Exchange } from "./exchange";
 import { pageScroller, type LogScroller } from "./followEnd";
-import { ModelChoice, chooseTarget } from "./ModelChoice";
+import { chooseTarget, modelRows } from "./ModelChoice";
 import { NoModel, NoModelLine } from "./NoModel";
 import { RenameConversation } from "./RenameConversation";
 import { animationFrame, type FrameScheduler } from "./replyReader";
@@ -198,19 +198,10 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
 
   // A failed read keeps the last data, so the page must not keep the old model.
   const instances = fleet.isError ? [] : (fleet.data?.instances ?? []);
-  const choices = instances.filter((instance) => instance.state === InstanceReady);
   const ready = chooseTarget(instances, open.chosen, modelOf(state.exchanges));
   const target: ChatTarget | null = ready;
-  // The choice is drawn only when a choice exists. With one ready model the name is plain text.
-  const modelChoice =
-    ready !== null && choices.length >= 2 ? (
-      <ModelChoice
-        choices={choices}
-        value={ready.served_name}
-        disabled={state.streaming}
-        onChoose={(servedName) => setOpen({ ...open, chosen: servedName })}
-      />
-    ) : null;
+  // The rows of the model list. The button of the box names the chosen one.
+  const models = modelRows(instances, ready);
 
   // The notice above the box: a refused save, or the setting turned off while this conversation is open.
   // A new conversation with the setting off shows nothing, as before.
@@ -345,8 +336,6 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
     body = (
       <ConversationView
         key={open.key}
-        modelName={ready?.model_name ?? null}
-        modelChoice={modelChoice}
         canSend={ready !== null && !state.reloading}
         exchanges={state.exchanges}
         streaming={state.streaming}
@@ -356,7 +345,8 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
         onStop={() => session.stop()}
         onSendAgain={sendAgain}
         onTryAgain={tryAgain}
-        onNewConversation={listed && wide ? null : startNew}
+        models={models}
+        onChooseModel={(servedName) => setOpen({ ...open, chosen: servedName })}
         note={note}
         takeFocus={open.key === focusKey}
         focusIfFree={open.stored}
@@ -374,6 +364,8 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
     return done.then(() => setRenamedRow((previous) => ({ id: chat.id, count: previous.count + 1 })));
   };
 
+  // New conversation sits in the page actions when the list is not beside the page, once the conversation has a message.
+  const showNew = conversationShown && state.exchanges.length > 0 && !(listed && wide);
   const panel = (
     <ConversationPanel
       history={history}
@@ -399,9 +391,9 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
         {conversationShown ? null : readFailed}
         {body}
       </div>
-      {listed && !wide ? (
-        <>
-          <PageActions>
+      {(listed && !wide) || showNew ? (
+        <PageActions>
+          {listed && !wide ? (
             <Button
               size="small"
               icon={<IconNavigation size={16} />}
@@ -411,12 +403,19 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
             >
               {t("chat.list.label")}
             </Button>
-          </PageActions>
-          <Dialog open={drawerOpen} onClose={() => setDrawerOpen(false)} title={t("chat.list.label")} variant="drawer">
-            {/* The drawer body has no side inset, so the list takes the inset of the drawer's title. */}
-            <div className={styles.drawerList}>{panel}</div>
-          </Dialog>
-        </>
+          ) : null}
+          {showNew ? (
+            <Button size="small" variant="quiet" disabled={state.streaming} onClick={startNew}>
+              {t("action.newConversation")}
+            </Button>
+          ) : null}
+        </PageActions>
+      ) : null}
+      {listed && !wide ? (
+        <Dialog open={drawerOpen} onClose={() => setDrawerOpen(false)} title={t("chat.list.label")} variant="drawer">
+          {/* The drawer body has no side inset, so the list takes the inset of the drawer's title. */}
+          <div className={styles.drawerList}>{panel}</div>
+        </Dialog>
       ) : null}
       <RenameConversation asking={renaming} onClose={() => setRenaming(null)} onRename={renameChat} />
       <DeleteConversation asking={asking} onClose={() => setAsking(null)} onDeleted={onDeleted} />
