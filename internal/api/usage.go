@@ -1,6 +1,8 @@
 package api
 
 import (
+	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -75,10 +77,36 @@ func (s *Server) handleUsageClear(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := service.Clear(); err != nil {
+		var kept interface {
+			error
+			KeptFiles() []string
+		}
+		if errors.As(err, &kept) {
+			noteError(w, err)
+			files := kept.KeptFiles()
+			WriteErrorDetail(w, http.StatusServiceUnavailable, apitypes.CodeUsageNotCleared,
+				notClearedMessage(files), map[string]any{"files": files})
+			return
+		}
 		writeFailure(w, err, "Spork could not clear the usage history.")
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// notClearedMessage is the message of a clear that left files of the usage
+// history. It names the first file, and the number of files when there are
+// more than one.
+func notClearedMessage(files []string) string {
+	const start = "Spork emptied the request log and deleted each day of the usage history that it could."
+	if len(files) == 1 {
+		return start + " It could not delete the file " + files[0] + " in its home folder." +
+			" Another program may hold the file, or your account may not have the right to delete it." +
+			" Close that program, or check the access rights, and clear the usage again."
+	}
+	return fmt.Sprintf("%s It could not delete %d files in its home folder, such as %s.", start, len(files), files[0]) +
+		" Another program may hold the files, or your account may not have the right to delete them." +
+		" Close that program, or check the access rights, and clear the usage again."
 }
 
 // timeParameter reads a query parameter that holds a time in RFC 3339. It

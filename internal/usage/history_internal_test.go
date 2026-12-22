@@ -1,11 +1,70 @@
 package usage
 
 import (
+	"errors"
+	"io"
+	"io/fs"
+	"log/slog"
+	"os"
+	"path/filepath"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/bambash/spork/internal/api/apitypes"
 )
+
+// TestClearNamesEveryFileThatStays proves that a clear removes the days that it
+// can, and names each day that stays in order. The first two days are held, so
+// the error holds two names and the third day is gone. The error holds no path
+// of the folder.
+func TestClearNamesEveryFileThatStays(t *testing.T) {
+	dir := t.TempDir()
+	days := []string{"2031-03-02", "2031-03-03", "2031-03-04"}
+	for _, day := range days {
+		if err := os.WriteFile(filepath.Join(dir, filePrefix+day+fileSuffix), []byte("{}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r, err := New(Options{Dir: dir, Enabled: true, Now: time.Now, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := map[string]bool{
+		filepath.Join(dir, filePrefix+days[0]+fileSuffix): true,
+		filepath.Join(dir, filePrefix+days[1]+fileSuffix): true,
+	}
+	r.remove = func(path string) error {
+		if held[path] {
+			return &fs.PathError{Op: "remove", Path: path, Err: fs.ErrPermission}
+		}
+		return os.Remove(path)
+	}
+
+	err = r.Clear()
+	var kept *NotClearedError
+	if !errors.As(err, &kept) {
+		t.Fatalf("Clear = %v, want a *NotClearedError", err)
+	}
+	want := []string{
+		filepath.Join(filepath.Base(dir), filePrefix+days[0]+fileSuffix),
+		filepath.Join(filepath.Base(dir), filePrefix+days[1]+fileSuffix),
+	}
+	if !slices.Equal(kept.KeptFiles(), want) {
+		t.Errorf("KeptFiles = %q, want %q", kept.KeptFiles(), want)
+	}
+	if strings.Contains(err.Error(), dir) {
+		t.Errorf("the error holds the folder: %v", err)
+	}
+	if !errors.Is(err, fs.ErrPermission) {
+		t.Errorf("errors.Is does not find the cause: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, filePrefix+days[2]+fileSuffix)); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the third day stat = %v, want it gone", err)
+	}
+}
 
 // TestAddRowAddsEveryField proves that addRow adds each count of a row. A count
 // that addRow leaves out keeps its old value, and the test fails. It fills each

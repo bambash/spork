@@ -44,6 +44,9 @@ const (
 	// unreadRetry is the time between two tries to read a download list that
 	// cannot be read. A request that comes in between tries it as well.
 	unreadRetry = 2 * time.Second
+	// saveRetry is the time between two tries to save the list after a save
+	// failed. The list in memory stays right while the file cannot be written.
+	saveRetry = 2 * time.Second
 	// defaultDownloadMargin is the free space that must stay on the volume
 	// of the models folder when the caller names no other margin.
 	defaultDownloadMargin = 2 << 30
@@ -143,6 +146,9 @@ type Downloads struct {
 	// mu guards the fields below.
 	mu   sync.Mutex
 	jobs []*apitypes.HubDownload
+	// unsaved says that the last save of the list failed. While no download
+	// runs, Run tries the save again every saveRetry until one succeeds.
+	unsaved bool
 	// runID is the ID of the download that runs, stopRun ends its run, and
 	// runDone is closed when Run has finished with it. They are empty while
 	// no download runs.
@@ -674,10 +680,19 @@ func (d *Downloads) Run(ctx context.Context) {
 		}
 		job, runCtx, ok := d.next(ctx)
 		if !ok {
+			d.mu.Lock()
+			unsaved := d.unsaved
+			d.mu.Unlock()
+			var retry <-chan time.Time
+			if unsaved {
+				retry = d.after(saveRetry)
+			}
 			select {
 			case <-ctx.Done():
 				return
 			case <-d.wake:
+			case <-retry:
+				d.save()
 			}
 			continue
 		}
@@ -964,8 +979,28 @@ func (d *Downloads) save() {
 		state.Jobs = append(state.Jobs, cloneJob(job))
 	}
 	d.mu.Unlock()
-	if err := d.file.Save(func(path string) error { return store.WriteJSON(path, state, 0o600) }); err != nil {
+	err := d.file.Save(func(path string) error { return store.WriteJSON(path, state, 0o600) })
+	var unread *store.NotReadError
+	switch {
+	case err == nil:
+		d.mu.Lock()
+		was := d.unsaved
+		d.unsaved = false
+		d.mu.Unlock()
+		if was {
+			d.log.Info("hub: the download list is saved again")
+		}
+	case errors.As(err, &unread):
 		d.log.Warn("hub: the download list could not be saved", "error", err)
+	default:
+		d.mu.Lock()
+		first := !d.unsaved
+		d.unsaved = true
+		d.mu.Unlock()
+		if first {
+			d.log.Warn("hub: the download list could not be saved; Spork tries again", "error", err)
+			d.signal()
+		}
 	}
 }
 

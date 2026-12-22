@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -1242,6 +1243,133 @@ func TestRunReturnsWhenItsContextEndsWhileTheListIsUnread(t *testing.T) {
 	case <-done:
 	case <-time.After(10 * time.Second):
 		t.Fatal("Run did not return after its context ended")
+	}
+}
+
+// lockedLog is a log sink that the test reads while Run writes to it.
+type lockedLog struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (l *lockedLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.Write(p)
+}
+
+func (l *lockedLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.String()
+}
+
+// awaitCall waits for a call of the timer of Run. The bound is a failure limit
+// only: the call comes when Run waits for a try of the list.
+func awaitCall(t *testing.T, calls <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-calls:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not wait for a try of the list")
+	}
+}
+
+// sendTick gives Run a tick of its timer. The bound is a failure limit only.
+func sendTick(t *testing.T, tick chan<- time.Time) {
+	t.Helper()
+	select {
+	case tick <- time.Time{}:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not take the tick of the timer")
+	}
+}
+
+// TestAFailedSaveOfTheListIsTriedAgain proves that a save of the list that fails
+// is tried again by Run. One warning comes for the first failure, and no more
+// while the save keeps failing. Once the folder can be written, the list reaches
+// the file. Each call of after marks one pass of the wait of Run, and the tick
+// channel is the timer.
+func TestAFailedSaveOfTheListIsTriedAgain(t *testing.T) {
+	srv := newDownloadServer(t, []repoFile{lfsFile("heron-7b-Q4_K_M.gguf", []byte("heron"))})
+	root := t.TempDir()
+	stateFile := stateFileIn(t)
+	stateDir := filepath.Dir(stateFile)
+	var logs lockedLog
+	calls := make(chan struct{}, 100)
+	tick := make(chan time.Time)
+	d := newTestDownloadsWith(t, srv, fixedDir(root), stateFile, nil, func(o *DownloadOptions) {
+		o.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+	})
+	d.after = func(time.Duration) <-chan time.Time {
+		calls <- struct{}{}
+		return tick
+	}
+	startRun(t, d)
+
+	// A folder that is a file cannot hold the list, so the save of Add fails.
+	if err := os.RemoveAll(stateDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stateDir, []byte("not a folder"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	job := mustAdd(t, d, "gguf:heron-7b-Q4_K_M.gguf")
+	awaitCall(t, calls) // The download ran and failed to save, and Run waits for a try.
+	const warning = "could not be saved; Spork tries again"
+	if got := strings.Count(logs.String(), warning); got != 1 {
+		t.Fatalf("after the first failure: %d warnings, want 1; log: %s", got, logs.String())
+	}
+
+	for range 2 {
+		sendTick(t, tick)
+		awaitCall(t, calls)
+	}
+	if got := strings.Count(logs.String(), warning); got != 1 {
+		t.Errorf("after two failed tries: %d warnings, want 1 in all", got)
+	}
+
+	if err := os.Remove(stateDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(stateDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// A tick goes to Run only while Run waits for a try, so the tick is sent
+	// again until the log shows the save. The bound is a failure limit only.
+	deadline := time.Now().Add(10 * time.Second)
+	for !strings.Contains(logs.String(), "the download list is saved again") {
+		if time.Now().After(deadline) {
+			t.Fatalf("the list was not saved again; log: %s", logs.String())
+		}
+		select {
+		case tick <- time.Time{}:
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	data, err := os.ReadFile(stateFile)
+	if err != nil {
+		t.Fatalf("read the saved list: %v", err)
+	}
+	var state downloadState
+	if err := json.Unmarshal(data, &state); err != nil {
+		t.Fatal(err)
+	}
+	if len(state.Jobs) != 1 || state.Jobs[0].ID != job.ID || state.Jobs[0].State != apitypes.HubDownloadDone {
+		t.Errorf("the saved list = %+v, want the download %s done", state.Jobs, job.ID)
+	}
+}
+
+// A list that cannot be read is not a failed save: the save does not raise the
+// flag that Run uses to try again.
+func TestAHeldListIsNotAFailedSave(t *testing.T) {
+	f := newQueuedFixture(t)
+	f.d.save()
+	f.d.mu.Lock()
+	unsaved := f.d.unsaved
+	f.d.mu.Unlock()
+	if unsaved {
+		t.Error("a save of an unread list set the flag of a failed save")
 	}
 }
 

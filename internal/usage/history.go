@@ -259,7 +259,7 @@ func (r *Recorder) dayNames() ([]string, error) {
 	}
 	entries, err := os.ReadDir(r.dir)
 	if err != nil {
-		return nil, fmt.Errorf("list the usage history: %w", err)
+		return nil, fmt.Errorf("list the usage history: %w", store.Cause(err))
 	}
 	var names []string
 	for _, entry := range entries {
@@ -329,7 +329,7 @@ func writeDay(file *store.File, d *day) error {
 	}
 	err := file.Save(func(path string) error { return store.WriteFileAtomic(path, buf.Bytes(), 0o600) })
 	if err != nil {
-		return fmt.Errorf("write the usage history %s: %w", file.Name(), err)
+		return fmt.Errorf("write the usage history: %w", err)
 	}
 	return nil
 }
@@ -380,9 +380,29 @@ func (r *Recorder) History(from, to time.Time) (apitypes.UsageHistoryResponse, e
 	return out, nil
 }
 
+// NotClearedError says that a clear left files of the history. The request
+// log is empty, and every other day is gone. Files are names in the home
+// folder, such as history\usage-2031-03-04.jsonl. Err holds no path.
+type NotClearedError struct {
+	Files []string
+	Err   error
+}
+
+// Error names the number of files that stay and the cause.
+func (e *NotClearedError) Error() string {
+	return fmt.Sprintf("clear the usage history: %d files stay: %v", len(e.Files), e.Err)
+}
+
+// Unwrap returns the cause of the files that stay.
+func (e *NotClearedError) Unwrap() error { return e.Err }
+
+// KeptFiles returns the names of the files that stay, in the order of the days.
+func (e *NotClearedError) KeptFiles() []string { return e.Files }
+
 // Clear empties the request log and removes every history file, also a day that
 // was not read: the person asked to delete the history. A file that the system
-// does not let go stays, and Clear returns an error. It works with the history
+// does not let go stays. Clear still removes the other files, and then it returns
+// a *NotClearedError that names each file that stays. It works with the history
 // off too, for files that an earlier start left.
 func (r *Recorder) Clear() error {
 	r.mu.Lock()
@@ -397,13 +417,20 @@ func (r *Recorder) Clear() error {
 		}
 		return err
 	}
-	var errs []error
+	var kept []string
+	var causes []error
 	for _, name := range names {
-		if err := os.Remove(r.path(name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			errs = append(errs, fmt.Errorf("clear the usage history: %w", err))
+		err := r.remove(r.path(name))
+		if err == nil || errors.Is(err, fs.ErrNotExist) {
+			continue
 		}
+		kept = append(kept, filepath.Join(filepath.Base(r.dir), filePrefix+name+fileSuffix))
+		causes = append(causes, store.Cause(err))
 	}
-	return errors.Join(errs...)
+	if len(kept) > 0 {
+		return &NotClearedError{Files: kept, Err: errors.Join(causes...)}
+	}
+	return nil
 }
 
 // logRead writes the line of a read of a history file: a warning when the file

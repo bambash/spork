@@ -272,6 +272,8 @@ While the prep state cannot be read, `GET /api/v1/prep`, `GET /api/v1/prep/jobs`
 
 `GET /api/v1/usage/history` answers the same way while Spork cannot read a day of the span.
 
+`POST /api/v1/usage/clear` answers 503 with the code `usage_not_cleared` when a file of the history stays. `detail.files` names each file that stays. The request log is empty, and Spork deletes each day that it can.
+
 While the download list cannot be read, `GET` and `POST /api/v1/hub/downloads`, the actions on a download, and the preview and the delete of a model (`POST /api/v1/library/{id}/delete/preview` and `POST /api/v1/library/{id}/delete`) answer the same way.
 
 A request with a session of another device, a sign-in with the password, and a sign-in with a login code of another device (`POST /api/v1/auth/session`) answer the same way while Spork cannot read the password file. No session ends.

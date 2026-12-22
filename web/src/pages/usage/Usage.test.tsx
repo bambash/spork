@@ -4,10 +4,13 @@ import { afterEach, describe, expect, test } from "vitest";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 
+import type { Fetch } from "../../api/client";
 import { ApiProvider } from "../../api/provider";
+import { SESSION_KEY } from "../../api/session";
 import { PrefsProvider } from "../../app/prefs";
-import { signedInApi, type TestApi } from "../../test/api";
+import { signedInApi, testApi, type TestApi } from "../../test/api";
 import { FakeDaemon, fakeUsageHour, fakeUsageRequest } from "../../test/fakeDaemon";
+import { settleUntil } from "../../test/sessionEnv";
 import { Usage } from "./Usage";
 
 let current: TestApi | null = null;
@@ -17,9 +20,41 @@ afterEach(() => {
   current = null;
 });
 
-/** Renders the Usage page signed in to a fake daemon. */
-async function renderUsage(daemon = new FakeDaemon()) {
-  current = await signedInApi(daemon);
+/**
+ * A fetch that answers a clear with the error of a clear that left a file of
+ * the history. The other routes go to the fake daemon.
+ */
+function clearLeavesFiles(daemon: FakeDaemon, files: string[]): Fetch {
+  return (input, init) => {
+    if (init.method?.toUpperCase() === "POST" && new URL(input, "http://spork.test").pathname === "/api/v1/usage/clear") {
+      const body = {
+        error: {
+          code: "usage_not_cleared",
+          message:
+            "Spork emptied the request log and deleted each day of the usage history that it could. " +
+            `It could not delete the file ${files[0]} in its home folder. ` +
+            "Another program may hold the file. Close that program, and clear the usage again.",
+          detail: { files },
+        },
+      };
+      return Promise.resolve(
+        new Response(JSON.stringify(body), { status: 503, headers: { "Content-Type": "application/json" } }),
+      );
+    }
+    return daemon.fetch(input, init);
+  };
+}
+
+/** Renders the Usage page signed in to a fake daemon, with fetch when it is given. */
+async function renderUsage(daemon = new FakeDaemon(), fetch?: Fetch) {
+  if (fetch === undefined) {
+    current = await signedInApi(daemon);
+  } else {
+    window.localStorage.setItem(SESSION_KEY, daemon.newSession());
+    current = testApi(daemon, { fetch });
+    current.api.start();
+    await settleUntil(() => current?.api.session.getState().kind === "signedIn" && current.api.stream.status() === "open");
+  }
   const { hook } = memoryLocation({ path: "/usage" });
   return render(
     <Router hook={hook}>
@@ -132,6 +167,21 @@ describe("Usage page", () => {
     expect(await screen.findByText("No requests yet")).toBeInTheDocument();
     expect(daemon.usageClears).toBe(1);
     expect(screen.getByText("Cleared. The request log and the usage history are empty.")).toBeInTheDocument();
+  });
+
+  test("says that a clear left a file, and names it", async () => {
+    const daemon = new FakeDaemon();
+    daemon.usageRequests = [fakeUsageRequest()];
+    const file = String.raw`history\usage-2031-03-04.jsonl`;
+    await renderUsage(daemon, clearLeavesFiles(daemon, [file]));
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Clear usage" }));
+    const dialog = screen.getByRole("alertdialog", { name: "Clear the usage history?" });
+    await user.click(within(dialog).getByRole("button", { name: "Clear" }));
+
+    expect(await screen.findByText("Spork did not clear all of the usage history.")).toBeInTheDocument();
+    expect(screen.getByText(new RegExp(`could not delete the file ${file.replace(/\\/g, "\\\\")}`))).toBeInTheDocument();
+    expect(screen.queryByText("Cleared. The request log and the usage history are empty.")).not.toBeInTheDocument();
   });
 
   test("keeps everything after Cancel", async () => {

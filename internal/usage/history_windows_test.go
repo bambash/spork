@@ -4,21 +4,29 @@ package usage_test
 
 import (
 	"bytes"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/bambash/spork/internal/usage"
 )
 
 // TestClearKeepsADayThatAProgramHolds proves on Windows that a clear does not
 // remove a day file that another program holds without delete sharing. The clear
-// answers an error, and the file is the same after the holder lets go.
+// deletes the other day, answers a *usage.NotClearedError that names the held
+// file alone, and the held file is the same after the holder lets go.
 func TestClearKeepsADayThatAProgramHolds(t *testing.T) {
 	dir := t.TempDir()
 	c := &clock{now: base}
 	first := newRecorder(t, dir, true, 0, c)
+	first.Add(oneRequest(base.Add(-24*time.Hour), "tern-9b"))
 	first.Add(oneRequest(base, "tern-9b"))
 	if err := first.Close(t.Context()); err != nil {
 		t.Fatal(err)
@@ -48,8 +56,19 @@ func TestClearKeepsADayThatAProgramHolds(t *testing.T) {
 	t.Cleanup(release)
 
 	rec := newRecorder(t, dir, true, 0, c)
-	if err := rec.Clear(); err == nil {
-		t.Error("Clear of a day that a program holds returned nil, want an error")
+	err = rec.Clear()
+	var kept *usage.NotClearedError
+	if !errors.As(err, &kept) {
+		t.Fatalf("Clear of a day that a program holds = %v, want a *usage.NotClearedError", err)
+	}
+	if want := []string{filepath.Join(filepath.Base(dir), "usage-2031-03-04.jsonl")}; !slices.Equal(kept.Files, want) {
+		t.Errorf("Files = %q, want %q", kept.Files, want)
+	}
+	if strings.Contains(err.Error(), dir) {
+		t.Errorf("the error holds the folder of the history: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "usage-2031-03-03.jsonl")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the other day stat = %v, want it gone", err)
 	}
 	release()
 	if got, _ := os.ReadFile(file); !bytes.Equal(got, before) {
