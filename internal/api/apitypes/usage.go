@@ -95,8 +95,10 @@ type UsageHour struct {
 	// Seconds is the sum of the total times of the requests.
 	Seconds float64 `json:"seconds"`
 	// UncountedRequests counts the requests whose status was below 400 and
-	// whose reply had no usage object. Their tokens are in no total. It is 0
-	// in an hour that an earlier version of Spork wrote.
+	// whose reply had no usage object. A token count request is not one of
+	// them: its answer is the count itself. The tokens of a counted request
+	// are in the totals. It is 0 in an hour that an earlier version of Spork
+	// wrote.
 	UncountedRequests int64 `json:"uncounted_requests"`
 	// DecodeRequests counts the streamed replies that DecodeTokens and
 	// DecodeSeconds cover.

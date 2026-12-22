@@ -67,6 +67,10 @@ type Record struct {
 	KeyName string
 }
 
+// CountTokensRoute is the gateway route that counts the tokens of a prompt
+// without a reply. Its answer has no usage object by design.
+const CountTokensRoute = "/v1/messages/count_tokens"
+
 // APIOf returns the API of a gateway route.
 func APIOf(route string) apitypes.UsageAPI {
 	switch route {

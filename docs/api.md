@@ -206,11 +206,11 @@ A route of a service that this daemon does not have answers 503 with the code `n
 
 ### Fields of the usage history
 
-`GET /api/v1/usage/history` returns the totals of each model in each hour. The fields below count the streamed replies and their times. An hour that an older build wrote has `0` in each of them.
+`GET /api/v1/usage/history` returns the totals of each model in each hour. The first field counts the replies without token counts. The other three count the streamed replies that have a speed, and their times. An hour that an older build wrote has `0` in each of them.
 
 | Field | Meaning |
 |---|---|
-| `uncounted_requests` | The requests with a status below 400 and no usage object. Their tokens are in no total. |
+| `uncounted_requests` | The requests with a status below 400 and no usage object, except a token count request (`/v1/messages/count_tokens`). Their tokens are in no total. |
 | `decode_requests` | The streamed replies that `decode_tokens` and `decode_seconds` cover. |
 | `decode_tokens` | The output tokens after the first token of each of those replies. |
 | `decode_seconds` | The time from the first byte to the end of each of those replies. |

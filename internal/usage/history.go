@@ -91,7 +91,9 @@ func (r *Recorder) addHourLocked(rec Record) {
 		row.PromptTokens = addSat(row.PromptTokens, rec.PromptTokens)
 		row.CachedTokens = addSat(row.CachedTokens, rec.CachedTokens)
 		row.OutputTokens = addSat(row.OutputTokens, rec.OutputTokens)
-	} else if rec.Status < 400 {
+	} else if rec.Status < 400 && rec.Route != CountTokensRoute {
+		// A count of tokens answers with its count and no usage object. It is
+		// not a reply that lacks counts.
 		row.UncountedRequests = addSat(row.UncountedRequests, 1)
 	}
 	if tokens, seconds, ok := rec.decode(); ok {

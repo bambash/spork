@@ -1212,7 +1212,7 @@ export const table = {
   "usage.requests.partsHint":
     "Load wait, first token and total are times from the start of the request: the wait for the model to load, the first token of the reply, and its end.",
   "usage.requests.speedHint":
-    "Decode speed is the output tokens after the first, over the time from the first token to the last, as the gateway measured them on this machine. A reply that was not streamed has no first-token time and no decode speed.",
+    "Reply speed is the output tokens after the first, over the time from the first token to the last, as the gateway measured them on this machine. A reply that was not streamed has no first-token time and no decode speed.",
   "usage.col.model": "Model",
   "usage.col.requests": "Requests",
   "usage.col.prompt": "Prompt tokens",
@@ -1226,7 +1226,7 @@ export const table = {
   "usage.col.loadWait": "Load wait",
   "usage.col.firstToken": "First token",
   "usage.col.total": "Total",
-  "usage.col.speed": "Decode speed",
+  "usage.col.speed": "Reply speed",
   "usage.col.replySpeed": "Reply speed",
   "usage.col.key": "Key",
   "usage.cell.none": "None",

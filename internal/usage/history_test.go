@@ -299,6 +299,9 @@ func TestUncountedRequests(t *testing.T) {
 	rec.Add(usage.Record{Time: base, Model: "m1", Route: "/v1/chat/completions", Status: 200})
 	rec.Add(usage.Record{Time: base, Model: "m1", Route: "/v1/chat/completions", Status: 500})
 	rec.Add(usage.Record{Time: base, Model: "m1", Route: "/v1/chat/completions", Status: 200, TokensKnown: true, OutputTokens: 3})
+	// A count of tokens answers 200 with no usage object, by design: it is no reply without counts.
+	rec.Add(usage.Record{Time: base, Model: "m1", Route: usage.CountTokensRoute, Status: 200})
+	rec.Add(usage.Record{Time: base, Model: "m1", Route: usage.CountTokensRoute, Status: 200})
 	h, err := rec.History(base.Add(-time.Hour), base.Add(time.Hour))
 	if err != nil {
 		t.Fatalf("History: %v", err)
@@ -307,10 +310,10 @@ func TestUncountedRequests(t *testing.T) {
 		t.Fatalf("hours = %+v, want one row", h.Hours)
 	}
 	if got := h.Hours[0].UncountedRequests; got != 1 {
-		t.Errorf("uncounted = %d, want 1: the 200 without counts, not the 500", got)
+		t.Errorf("uncounted = %d, want 1: the 200 without counts, not the 500 and not the two counts of tokens", got)
 	}
-	if got := h.Hours[0].Requests; got != 3 {
-		t.Errorf("requests = %d, want 3", got)
+	if got := h.Hours[0].Requests; got != 5 {
+		t.Errorf("requests = %d, want 5", got)
 	}
 }
 
