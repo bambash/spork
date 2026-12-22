@@ -6570,7 +6570,7 @@ export const PingChallengeParameter = "challenge";
 /**
  * PingSessionParameter is the name of the query parameter of the ping route
  * that names a session by its public ID. The workbench computes the ID from
- * its session token.
+ * the session token that it gets at a sign-in, and keeps only the ID.
  */
 export const PingSessionParameter = "session";
 /**
@@ -6601,7 +6601,7 @@ export interface Ping {
    * named. It is there only when the caller sent a challenge and the
    * public ID of a session that has not ended. It is the same HMAC under
    * a key that is derived from the session. The workbench checks it
-   * before it sends its session token.
+   * before it sends its credential.
    */
   session_proof?: string;
   /**
