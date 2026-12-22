@@ -68,9 +68,11 @@ export class FakeChats {
   readonly conversations = new Map<string, Conversation>();
   /** Every request to these routes, in order. */
   readonly requests: ChatRequestRecord[] = [];
-  /** The next writes get this refusal. Null for none. */
+  /** The writes get this refusal, until the test sets it back to null. Null for none. */
   refuseWrite: WriteRefusal | null = null;
-  /** The next write waits for this. */
+  /** How many writes the refusal takes. The rest of the writes go through. */
+  refuseWriteTimes = Number.POSITIVE_INFINITY;
+  /** The next write waits for this promise, and the hold is cleared after that write. */
   writeHold: Promise<void> | null = null;
   /** The fetch function: these routes here, every other route in the fake daemon. */
   readonly fetch: Fetch;
@@ -185,13 +187,16 @@ export class FakeChats {
     return { keep_history: this.keep, stored: this.conversations.size };
   }
 
+  // The next write waits for the hold. The hold is used once.
   async #refusal(): Promise<Response | null> {
-    if (this.writeHold !== null) {
-      await this.writeHold;
+    const hold = this.writeHold;
+    this.writeHold = null;
+    if (hold !== null) {
+      await hold;
     }
-    if (this.refuseWrite !== null) {
-      const { status, code, message } = this.refuseWrite;
-      return error(status, code, message);
+    if (this.refuseWrite !== null && this.refuseWriteTimes > 0) {
+      this.refuseWriteTimes -= 1;
+      return error(this.refuseWrite.status, this.refuseWrite.code, this.refuseWrite.message);
     }
     return this.keep ? null : error(409, "chat_history_off", "Keep conversations is off in Settings.");
   }
