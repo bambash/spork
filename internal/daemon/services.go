@@ -830,6 +830,12 @@ func (d demandFleet) CheckLoad(ctx context.Context, modelID string) error {
 	return loadFailureOf(d.fleet.CheckLoad(ctx, modelID))
 }
 
+// PrepareLoad has the fleet find the engine copy of a load on demand and check
+// that it can load the model.
+func (d demandFleet) PrepareLoad(ctx context.Context, modelID string) error {
+	return loadFailureOf(d.fleet.PrepareLoad(ctx, modelID))
+}
+
 // loadFailureOf turns the error of the fleet for a failed load into the
 // error that the gateway shows, and passes any other error on as it is.
 func loadFailureOf(err error) error {

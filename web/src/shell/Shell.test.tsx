@@ -43,11 +43,8 @@ const pages = [
   ["Home", "/"],
   ["Chat", "/chat"],
   ["Models", "/models"],
-  ["Discover", "/discover"],
-  ["Engines", "/engines"],
   ["Doctor", "/doctor"],
   ["Bench", "/bench"],
-  ["Usage", "/usage"],
   ["Integrations", "/integrations"],
   ["Settings", "/settings"],
 ] as const;
@@ -109,8 +106,8 @@ describe("Shell", () => {
       ]);
     expect(groups).toEqual([
       ["Service", 2],
-      ["Provisions", 3],
-      ["Measures", 3],
+      ["Provisions", 1],
+      ["Measures", 2],
       ["House", 2],
     ]);
   });
@@ -124,12 +121,30 @@ describe("Shell", () => {
     expect(current.map((link) => link.textContent)).toEqual([label]);
   });
 
+  test.each(["/models/discover", "/models/engines"])("marks Models as the current page at %s", (path) => {
+    renderShell(path);
+    const nav = screen.getByRole("navigation", { name: "Main" });
+    const current = within(nav)
+      .getAllByRole("link")
+      .filter((link) => link.getAttribute("aria-current") === "page");
+    expect(current.map((link) => link.textContent)).toEqual(["Models"]);
+  });
+
+  test("marks no entry of the rail at /usage, which is not in the rail", () => {
+    renderShell("/usage");
+    const nav = screen.getByRole("navigation", { name: "Main" });
+    const current = within(nav)
+      .getAllByRole("link")
+      .filter((link) => link.getAttribute("aria-current") === "page");
+    expect(current).toEqual([]);
+  });
+
   test("goes to a page without a reload", async () => {
     const user = userEvent.setup();
     const { history } = renderShell();
-    await user.click(screen.getByRole("link", { name: "Engines" }));
-    expect(history).toEqual(["/", "/engines"]);
-    expect(screen.getByRole("link", { name: "Engines" })).toHaveAttribute("aria-current", "page");
+    await user.click(screen.getByRole("link", { name: "Doctor" }));
+    expect(history).toEqual(["/", "/doctor"]);
+    expect(screen.getByRole("link", { name: "Doctor" })).toHaveAttribute("aria-current", "page");
   });
 
   test("shows the empty pass", () => {
@@ -277,6 +292,8 @@ describe("isCurrent", () => {
     ["/models", "/", false],
     ["/models", "/models", true],
     ["/models/sample-chat-12b", "/models", true],
+    ["/models/discover", "/models", true],
+    ["/discover", "/models", false],
     ["/models-old", "/models", false],
     ["/serve", "/models", false],
   ])("at %s the route %s is current: %s", (location, path, expected) => {

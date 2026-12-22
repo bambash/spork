@@ -199,7 +199,7 @@ describe("the engine update notice", () => {
     ).toBeInTheDocument();
     expect(within(region).getByRole("link", { name: "View" })).toHaveAttribute(
       "href",
-      "/engines?engine=basalt&version=0.10.0",
+      "/models/engines?engine=basalt&version=0.10.0",
     );
   });
 

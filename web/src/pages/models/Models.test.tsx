@@ -1741,7 +1741,7 @@ describe("the cancel question, the empty library with a download, the count and 
     expect(screen.getByText("No model is on this machine yet.")).toBeInTheDocument();
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "Add a model" }));
-    expect(history.at(-1)).toBe("/discover");
+    expect(history.at(-1)).toBe("/models/discover");
   });
 
   test("a search that matches only a download counts that row on screen", async () => {
@@ -1963,7 +1963,7 @@ describe("the running model, the unload rules and the notices of an instance", (
     await renderModels(daemon);
     expect(await screen.findByText("No model is on this machine yet.")).toBeInTheDocument();
     expect(screen.getByText("Spork needs an engine first. Basalt is the recommended engine.")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Open Engines" })).toHaveAttribute("href", "/engines");
+    expect(screen.getByRole("link", { name: "Open Engines" })).toHaveAttribute("href", "/models/engines");
   });
 
   test("with an engine and no model, the empty library points to Discover", async () => {
@@ -1972,7 +1972,7 @@ describe("the running model, the unload rules and the notices of an instance", (
     await renderModels(daemon);
     expect(await screen.findByText("No model is on this machine yet.")).toBeInTheDocument();
     expect(screen.getByText("Download a model from the catalog, or add a folder that already holds models.")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Find a model" })).toHaveAttribute("href", "/discover");
+    expect(screen.getByRole("link", { name: "Find a model" })).toHaveAttribute("href", "/models/discover");
   });
 
   test("a failed load whose model is not listed shows the cause and no action, above the table", async () => {

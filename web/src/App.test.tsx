@@ -252,7 +252,7 @@ describe("App", () => {
 
   test("uses the address of the browser when no router wraps it", async () => {
     const user = userEvent.setup();
-    window.history.replaceState(null, "", "/engines");
+    window.history.replaceState(null, "", "/models/engines");
     render(<App api={current.api} />);
     expect(pageTitle()).toHaveTextContent("Engines");
 

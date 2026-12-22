@@ -16,8 +16,8 @@ export const CHAT_PAGE = "/chat/c-0000000000000001";
 
 // The pages that the fake run opens.
 export const PAGES = [
-  "/", "/chat", "/models", "/discover", "/doctor", "/bench", "/usage",
-  "/engines", "/integrations", "/settings", "/setup", "/about", "/_gallery", "/no-such-page",
+  "/", "/chat", "/models", "/models/discover", "/doctor", "/bench", "/usage",
+  "/models/engines", "/integrations", "/settings", "/setup", "/about", "/_gallery", "/no-such-page",
   CHAT_PAGE,
 ];
 
@@ -25,7 +25,11 @@ export const PAGES = [
 export const EXTRA = new Set(["/no-such-page"]);
 
 // A route that the check does not open, and the reason.
-export const SKIPPED = new Map([["/serve", "redirects to /models, which the list holds"]]);
+export const SKIPPED = new Map([
+  ["/serve", "redirects to /models, which the list holds"],
+  ["/discover", "redirects to /models/discover, which the list holds"],
+  ["/engines", "redirects to /models/engines, which the list holds"],
+]);
 
 // A JavaScript check that a page has drawn its content, for the pages that
 // need more than the heading. The chat page draws its table after the heading.

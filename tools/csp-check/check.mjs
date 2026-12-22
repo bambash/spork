@@ -366,7 +366,7 @@ async function checkProbes(browser, origin, failures, tally, mode) {
 
   // A search form submits to the API. Its page must not navigate. A demo
   // daemon has no Hub client, so its Discover page shows a notice and no form.
-  await browser.open(`${origin}/discover?theme=linen`, { width: 1280, height: 800 });
+  await browser.open(`${origin}/models/discover?theme=linen`, { width: 1280, height: 800 });
   await browser.waitFor(READY);
   await browser.waitFor(HEADING);
   let settled = true;
@@ -379,12 +379,12 @@ async function checkProbes(browser, origin, failures, tally, mode) {
   const verdict = formVerdict(mode, hasForm);
   if (verdict === "fail") {
     bad++;
-    console.log("FAIL probe the search form of /discover is there");
+    console.log("FAIL probe the search form of /models/discover is there");
   } else if (verdict === "note") {
-    console.log("note: /discover has no search form: the demo daemon has no Hub client");
+    console.log("note: /models/discover has no search form: the demo daemon has no Hub client");
   } else if (verdict === "skip") {
     // A search goes to an outside service, so the form of a daemon that is not a demo is not sent.
-    console.log("note: the search form of /discover is there and is not submitted");
+    console.log("note: the search form of /models/discover is there and is not submitted");
   } else {
     await browser.evaluate(`(() => {
       const form = document.querySelector('form[role="search"]');
@@ -395,7 +395,7 @@ async function checkProbes(browser, origin, failures, tally, mode) {
       return true;
     })()`);
   }
-  await settle("/discover form");
+  await settle("/models/discover form");
 
   // The probe that the policy must block. It proves that the listener works:
   // the page answers "refused", and the log names the connect-src directive.
