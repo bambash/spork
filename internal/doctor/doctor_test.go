@@ -35,10 +35,25 @@ func TestRegistryOnLinux(t *testing.T) {
 	for _, c := range Registry(deps) {
 		ids = append(ids, c.ID)
 	}
-	want := []string{"machine.identity", "driver.version", "memory.share", "memory.headroom",
+	want := []string{"machine.identity", "driver.version", "memory.share", "memory.headroom", "runtime.basalt",
 		"storage.space", "env.hf", "home-writable", "home-access", "fleet-state", "stores-readable", "ports-free"}
 	if !slices.Equal(ids, want) {
 		t.Errorf("the checks on Linux are %v, want %v", ids, want)
+	}
+}
+
+// TestRegistryOnWindowsHasNoBasaltCheck checks that runtime.basalt is a check
+// of Linux only, and that Windows keeps its two runtime checks.
+func TestRegistryOnWindowsHasNoBasaltCheck(t *testing.T) {
+	var ids []string
+	for _, c := range Registry(testDeps(t)) {
+		ids = append(ids, c.ID)
+	}
+	if slices.Contains(ids, "runtime.basalt") {
+		t.Errorf("Windows has the check runtime.basalt: %v", ids)
+	}
+	if !slices.Contains(ids, "runtime.vcredist") || !slices.Contains(ids, "runtime.webview2") {
+		t.Errorf("Windows lacks its runtime checks: %v", ids)
 	}
 }
 

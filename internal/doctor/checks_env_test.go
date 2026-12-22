@@ -31,6 +31,41 @@ type fakeEnv struct {
 	vars      map[string]string
 	home      string
 	token     bool
+	// cache is the loader cache. Nil means that the file does not exist.
+	cache    []byte
+	cacheErr error
+	// files holds the paths that are regular files.
+	files map[string]bool
+	// versions holds the version names of each library path. A path that is
+	// not in the map does not exist.
+	versions    map[string][]string
+	versionsErr error
+}
+
+// LoaderCache returns the fake loader cache.
+func (f fakeEnv) LoaderCache() ([]byte, error) {
+	if f.cacheErr != nil {
+		return nil, f.cacheErr
+	}
+	if f.cache == nil {
+		return nil, fs.ErrNotExist
+	}
+	return f.cache, nil
+}
+
+// FileExists reports whether the fake holds the path as a file.
+func (f fakeEnv) FileExists(path string) bool { return f.files[path] }
+
+// LibraryVersions returns the fake version names of a path.
+func (f fakeEnv) LibraryVersions(path string) ([]string, error) {
+	if f.versionsErr != nil {
+		return nil, f.versionsErr
+	}
+	names, ok := f.versions[path]
+	if !ok {
+		return nil, fs.ErrNotExist
+	}
+	return names, nil
 }
 
 func (f fakeEnv) WSLConfig() ([]byte, error) {

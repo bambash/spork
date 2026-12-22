@@ -6,6 +6,9 @@ import "github.com/bambash/spork/internal/machine"
 // pinned to the release that the rules of Linux were read from.
 const basaltPlatformGuide = "https://github.com/jesdga95/basalt/blob/v0.10.0/docs/platforms.md"
 
+// linuxInstallGuide lists what Basalt needs on Linux.
+const linuxInstallGuide = "https://github.com/bambash/spork/blob/main/docs/guide/install.md#linux-and-wsl2"
+
 // onRTXLinux reports whether the profile shows Linux on x86-64 with an NVIDIA
 // RTX GPU. The checks of Linux read the driver only then.
 func onRTXLinux(p machine.Profile) bool {
