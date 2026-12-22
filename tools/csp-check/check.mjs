@@ -3,9 +3,11 @@
 // a console error fails the check. The decisions are in classify.mjs.
 //
 //   node tools/csp-check/check.mjs --self-test   proves that the check can fail:
-//                                                an inline script must be blocked
+//                                                an inline script and style must be
+//                                                blocked on the sign-in page
 //   node tools/csp-check/check.mjs               the built workbench, with the fake
-//                                                daemon of the tests
+//                                                daemon of the tests: the sign-in
+//                                                states, then every page
 //   node tools/csp-check/check.mjs --daemon      a running daemon. The login address
 //                                                is read from stdin, and it is never
 //                                                printed
@@ -36,6 +38,8 @@ import {
   reportOrder,
   splitNotes,
 } from "./classify.mjs";
+import { EXTRA, PAGE_READY, pagesFor } from "./pages.mjs";
+import { PASSWORD_FORM, signInStates, stateAddress, stateFailures } from "./states.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, "..", "..");
@@ -47,10 +51,6 @@ const MIDDLEWARE = join(REPO, "internal", "api", "middleware.go");
 // never uses them.
 const RESERVED = new Set([7775, 8000, 8001, 8765]);
 
-const PAGES = [
-  "/", "/chat", "/models", "/discover", "/doctor", "/bench", "/usage",
-  "/engines", "/integrations", "/settings", "/setup", "/about", "/_gallery", "/no-such-page",
-];
 const THEMES = ["linen", "cast-iron"];
 const READY = `document.readyState === "complete" && document.fonts.status === "loaded"`;
 const HEADING = `document.querySelector("h1") !== null`;
@@ -134,9 +134,10 @@ async function readBody(request) {
  * Answers the requests of the browser. The API goes to the fake daemon, and
  * its answer is piped, because the event stream has no end. Every other answer
  * is a file of the build, with the policy and the headers of the API server.
- * With selfTest, the page gets an inline script that the policy must block.
+ * With inject, the page gets an inline script and an inline style that the
+ * policy must block. Only the self-test injects.
  */
-function makeAnswer({ policy, daemon, selfTest }) {
+function makeAnswer({ policy, daemon, inject }) {
   return async (request, response) => {
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
     if (url.pathname === "/api/v1" || url.pathname.startsWith("/api/v1/")) {
@@ -149,11 +150,18 @@ function makeAnswer({ policy, daemon, selfTest }) {
       for (const [name, value] of Object.entries(request.headers)) {
         if (typeof value === "string") headers[name] = value;
       }
-      const answer = await daemon.fetch(url.pathname + url.search, {
-        method: request.method,
-        headers,
-        body: body.length > 0 ? body : undefined,
-      });
+      // A daemon that does not answer ends the request with no answer, as a closed port does.
+      let answer;
+      try {
+        answer = await daemon.fetch(url.pathname + url.search, {
+          method: request.method,
+          headers,
+          body: body.length > 0 ? body : undefined,
+        });
+      } catch {
+        response.destroy();
+        return;
+      }
       const out = {};
       answer.headers.forEach((value, name) => {
         out[name] = value;
@@ -193,8 +201,9 @@ function makeAnswer({ policy, daemon, selfTest }) {
       body = Buffer.from("not found\n");
     } else {
       body = await readFile(target);
-      if (selfTest && target === join(DIST, "index.html")) {
-        body = Buffer.from(body.toString("utf8").replace("</head>", "<script>window.sporkInline = 1</script></head>"));
+      if (inject && target === join(DIST, "index.html")) {
+        const probe = "<script>window.sporkInline = 1</script><style>:root{--spork-inline:1}</style>";
+        body = Buffer.from(body.toString("utf8").replace("</head>", `${probe}</head>`));
       }
     }
     response.writeHead(status, {
@@ -262,19 +271,21 @@ function report(page, theme, failures) {
 }
 
 /**
- * Opens each page in both themes. A page that never gets ready is a failure
- * too, and its report still prints. Returns the number of pages that failed.
+ * Opens each page of the list in both themes. A page that never gets ready is
+ * a failure too, and its report still prints. Returns the number of pages that failed.
  */
-async function checkPages(browser, origin, failures, tally, mode) {
+async function checkPages(browser, origin, failures, tally, mode, pages) {
   let bad = 0;
   for (const theme of THEMES) {
-    for (const path of PAGES) {
-      const firstPage = theme === THEMES[0] && path === PAGES[0];
+    for (const path of pages) {
+      const firstPage = theme === THEMES[0] && path === pages[0];
       let problem = null;
       try {
         await browser.open(`${origin}${path}?theme=${theme}`, { width: 1280, height: 800 });
         await browser.waitFor(READY);
-        if (path !== "/no-such-page") await browser.waitFor(HEADING);
+        if (!EXTRA.has(path)) await browser.waitFor(HEADING);
+        // A page can draw its content after its heading. The check waits for it.
+        if (PAGE_READY.has(path)) await browser.waitFor(PAGE_READY.get(path), 20000);
       } catch (error) {
         problem = `the page did not become ready: ${cut(error.message)}`;
       }
@@ -436,25 +447,19 @@ async function runDefault() {
   let browser = null;
   try {
     const daemon = await bundleDaemon(bundle);
-    server = await startServer(makeAnswer({ policy, daemon, selfTest: false }));
-    const token = daemon.signIn(`127.0.0.1:${server.port}`);
+    server = await startServer(makeAnswer({ policy, daemon, inject: false }));
+    // A login code names this host, so the fake proves its sessions for it.
+    daemon.fake.host = `127.0.0.1:${server.port}`;
     browser = await startBrowser(connectRecording(failures));
-    // The fake daemon answers the session with this token. A page that holds it is signed in.
-    await browser.open(`${server.origin}/`, { width: 1280, height: 800 });
-    await browser.waitFor(READY);
-    await browser.evaluate(`localStorage.setItem("spork.session", ${JSON.stringify(token)})`);
-    await browser.open(`${server.origin}/`, { width: 1280, height: 800 });
-    await browser.waitFor(READY);
-    try {
-      await waitSignedIn(browser);
-    } catch {
-      signInPhaseFailures(failures);
+    // The states run first. The last one signs the browser in for the pages.
+    let bad = await checkStates(browser, server.origin, daemon.fake, signInStates(RAIL), failures);
+    if (!(await browser.evaluate(RAIL))) {
       console.log("FAIL sign-in: the navigation rail did not appear after the sign-in");
       return 1;
     }
-    let bad = signInPhaseFailures(failures) + (await checkPages(browser, server.origin, failures, tally, "fake"));
+    bad += await checkPages(browser, server.origin, failures, tally, "fake", pagesFor("fake"));
     bad += await checkProbes(browser, server.origin, failures, tally, "fake");
-    return finish(bad, PAGES.length * THEMES.length, tally, "fake");
+    return finish(bad, pagesFor("fake").length * THEMES.length, tally, "fake");
   } finally {
     await browser?.close();
     await server?.close();
@@ -462,7 +467,62 @@ async function runDefault() {
   }
 }
 
-/** Runs the self-test: an inline script must be blocked, and the violation must be seen. */
+/**
+ * Opens one sign-in state, and returns what it must show. The problem is the
+ * reason that the state did not reach its page, or null. The counted failures
+ * are the ones that the state does not expect. A password that the state
+ * types is never printed.
+ */
+async function openState(browser, origin, fake, state, failures) {
+  failures.length = 0;
+  let problem = null;
+  try {
+    state.before?.(fake);
+    await browser.open(stateAddress(origin, state, fake), { width: 1280, height: 800 });
+    await browser.waitFor(READY);
+    await browser.waitFor(state.ready, 10000);
+    if (state.act) await state.act(browser);
+  } catch (error) {
+    problem = `the state did not reach its page: ${cut(error.message)}`;
+  }
+  await sleep(500);
+  const counted = reportOrder(stateFailures(failures, state.expects));
+  failures.length = 0;
+  return { problem, counted };
+}
+
+/**
+ * Runs the sign-in states in order. A state that fails does not stop the rest.
+ * Each line names the state, never its address, because a code is in it.
+ * Returns the number of states that failed.
+ */
+async function checkStates(browser, origin, fake, states, failures) {
+  let bad = 0;
+  for (const state of states) {
+    const { problem, counted } = await openState(browser, origin, fake, state, failures);
+    if (problem !== null || counted.length > 0) bad++;
+    if (problem !== null) console.log(`FAIL ${state.name} [sign-in]: ${problem}`);
+    report(state.name, "sign-in", counted);
+  }
+  return bad;
+}
+
+// The daemon of the self-test. It answers every route with a password sign-in
+// and no session, so the sign-in page shows its password form.
+const SELF_TEST_DAEMON = {
+  fetch: async () =>
+    new Response(JSON.stringify({ app: "spork", password_sign_in: true }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    }),
+};
+
+/**
+ * Runs the self-test. The sign-in page is opened with an inline script and an
+ * inline style. The policy must block both, and the check must count both,
+ * so the self-test uses the same openState as the default run. It passes only
+ * when the page shows its password form, and nothing that was injected ran.
+ */
 async function runSelfTest() {
   if (!existsSync(join(DIST, "index.html"))) {
     console.error("the workbench is not built: run npm ci and npm run build in web, then check again");
@@ -472,19 +532,31 @@ async function runSelfTest() {
   let server = null;
   let browser = null;
   try {
-    server = await startServer(makeAnswer({ policy: readPolicy(), daemon: null, selfTest: true }));
+    server = await startServer(makeAnswer({ policy: readPolicy(), daemon: SELF_TEST_DAEMON, inject: true }));
     browser = await startBrowser(connectRecording(failures));
-    await browser.open(`${server.origin}/`, { width: 1280, height: 800 });
-    await browser.waitFor(READY);
-    await sleep(800);
-    const injected = await browser.evaluate("window.sporkInline !== undefined");
-    const seen = failures.some((failure) => /script-src/.test(String(failure.text)));
-    if (injected || !seen) {
-      console.log(`self-test FAILED: injected script ran: ${injected}; script-src violation seen: ${seen}`);
-      for (const failure of failures) console.log(`  ${cut(failure.text)}`);
+    const state = { name: "self-test", path: "/", ready: PASSWORD_FORM, expects: null };
+    const { problem, counted } = await openState(browser, server.origin, null, state, failures);
+    if (problem !== null) {
+      console.log(`self-test FAILED: ${problem}`);
       return 1;
     }
-    console.log("self-test passed: the injected script was blocked, and the violation was seen");
+    const injected = await browser.evaluate("window.sporkInline !== undefined");
+    const styled = await browser.evaluate(
+      `getComputedStyle(document.documentElement).getPropertyValue("--spork-inline")`,
+    );
+    const scriptBlocked = counted.some((failure) => /script-src/.test(String(failure.text)));
+    const styleBlocked = counted.some((failure) => /style-src/.test(String(failure.text)));
+    if (injected || styled !== "" || !scriptBlocked || !styleBlocked) {
+      console.log(
+        `self-test FAILED: injected script ran: ${injected}; injected style applied: ${styled !== ""}; ` +
+          `script-src violation counted: ${scriptBlocked}; style-src violation counted: ${styleBlocked}`,
+      );
+      report("self-test", "sign-in", counted);
+      return 1;
+    }
+    console.log(
+      "self-test passed: the sign-in page showed its password form, and the injected script and style were blocked and counted",
+    );
     return 0;
   } finally {
     await browser?.close();
@@ -532,9 +604,9 @@ async function runDaemon() {
       }
       return 1;
     }
-    let bad = signInPhaseFailures(failures) + (await checkPages(browser, origin, failures, tally, "demo"));
+    let bad = signInPhaseFailures(failures) + (await checkPages(browser, origin, failures, tally, "demo", pagesFor("demo")));
     bad += await checkProbes(browser, origin, failures, tally, "demo");
-    return finish(bad, PAGES.length * THEMES.length, tally, "demo");
+    return finish(bad, pagesFor("demo").length * THEMES.length, tally, "demo");
   } finally {
     await browser?.close();
   }
