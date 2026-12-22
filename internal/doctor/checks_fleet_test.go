@@ -85,16 +85,18 @@ func TestFleetStateFindsTheFileInAFolderWithBrackets(t *testing.T) {
 }
 
 // TestFleetStateWarnsWhenTheStateFolderIsAFile gives a state folder that is a
-// file. The check cannot look for an earlier record, so it warns and says so,
-// and it does not read that as no record.
+// file. The check must not read that as no record. What the read reports
+// depends on the system: Windows gives not-exist, so the check warns; Linux
+// gives an error that is not not-exist, so the check fails, as the fleet does.
+// The test requires that the check is not ok, and that it holds no path.
 func TestFleetStateWarnsWhenTheStateFolderIsAFile(t *testing.T) {
 	layout := config.Layout{Home: t.TempDir()}
 	if err := os.WriteFile(layout.StateDir(), []byte("not a folder"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	r := fleetState(layout).Run(context.Background())
-	if r.Status != apitypes.DoctorWarn || r.Summary != "Spork cannot look for an earlier record of the loaded model." {
-		t.Errorf("status = %s, summary = %q; want the warn for the state folder", r.Status, r.Summary)
+	if r.Status == apitypes.DoctorOK {
+		t.Errorf("status = ok (%q) for a state folder that is a file", r.Summary)
 	}
 	for _, e := range r.Evidence {
 		if strings.Contains(e.Value, layout.Home) {
