@@ -70,10 +70,17 @@ var (
 	_ EnvironmentChannel  = vllmChannel{}
 	_ CheckChannel        = vllmChannel{}
 	_ InstallFactsChannel = vllmChannel{}
+	_ PlatformChannel     = vllmChannel{}
 	_ homeChannel         = vllmChannel{}
 	_ recordChannel       = vllmChannel{}
 	_ uvEnvChannel        = vllmChannel{}
 )
+
+// CoversPlatform reports whether the port has an archive for the platform. The
+// version changes only the name of the archive.
+func (c vllmChannel) CoversPlatform(platform string) bool {
+	return vllm.ArchiveName("0.0.0", platform) != ""
+}
 
 // NewVLLMChannel returns the channel of the vLLM port. The adapter probes the
 // new copy at the end of an install.

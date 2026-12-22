@@ -4,8 +4,8 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="light dark">
-    <title>Spork: the local inference workshoppe for RTX Spark</title>
-    <meta name="description" content="Spork installs the Basalt engine on an RTX Spark laptop, downloads models from Hugging Face, and serves them over the OpenAI and Anthropic APIs. Open source, no telemetry.">
+    <title>Spork: run Basalt on RTX Spark and RTX Blackwell GPUs</title>
+    <meta name="description" content="Spork loads the Basalt model that a request names and serves the OpenAI and Anthropic APIs. RTX Spark on Windows 11 on Arm, RTX Blackwell on Linux x86-64.">
     <link rel="canonical" href="{{site_url}}">
     <link rel="icon" href="{{root}}favicon.svg" type="image/svg+xml">
     <link rel="stylesheet" href="{{root}}assets/site.css">
@@ -13,13 +13,13 @@
     <meta name="theme-color" content="#0e0c09" media="(prefers-color-scheme: dark)">
     <meta property="og:type" content="website">
     <meta property="og:site_name" content="Spork">
-    <meta property="og:title" content="Spork: the local inference workshoppe for RTX Spark">
-    <meta property="og:description" content="Spork installs the Basalt engine on an RTX Spark laptop, downloads models from Hugging Face, and serves them over the OpenAI and Anthropic APIs. Open source, no telemetry.">
+    <meta property="og:title" content="Spork: run Basalt on RTX Spark and RTX Blackwell GPUs">
+    <meta property="og:description" content="Spork loads the Basalt model that a request names and serves the OpenAI and Anthropic APIs. RTX Spark on Windows 11 on Arm, RTX Blackwell on Linux x86-64.">
     <meta property="og:url" content="{{site_url}}">
     <meta property="og:image" content="{{site_url}}share.png">
     <meta property="og:image:width" content="1200">
     <meta property="og:image:height" content="630">
-    <meta property="og:image:alt" content="The Spork mark beside the line: The local inference workshoppe for RTX Spark.">
+    <meta property="og:image:alt" content="The Spork mark beside the line: Run Basalt on RTX Spark and RTX Blackwell.">
     <meta name="twitter:card" content="summary_large_image">
   </head>
   <body id="top">
@@ -29,19 +29,19 @@
       <section class="hero wrap" aria-labelledby="hero-title">
         <div class="hero-grid">
           <div class="hero-text">
-            <h1 class="display" id="hero-title">The local inference workshoppe for RTX&nbsp;Spark.</h1>
-            <p class="lead">Installs Basalt, pulls models from Hugging Face, and serves the OpenAI and Anthropic APIs. One binary.</p>
+            <h1 class="display" id="hero-title">Run Basalt on RTX&nbsp;Spark and RTX&nbsp;Blackwell.</h1>
+            <p class="lead">Installs Basalt. Loads the model a request names. Serves the OpenAI and Anthropic APIs.</p>
             <div class="actions">
               <a class="button button-primary" href="#install">Install</a>
               <a class="button" href="{{link_repo}}">GitHub</a>
             </div>
-            <p class="facts">Windows 11 on Arm · MIT · No telemetry · Alpha</p>
+            <p class="facts">Windows 11 on Arm · Linux x86-64 · MIT · No telemetry · Alpha</p>
           </div>
           <figure class="code hero-code">
             <figcaption>First run</figcaption>
             <pre tabindex="0"><code>spork start                <span class="c"># start the daemon</span>
 spork open                 <span class="c"># open the workbench</span>
-spork doctor               <span class="c"># check the laptop</span>
+spork doctor               <span class="c"># check the machine</span>
 spork launch claude-code   <span class="c"># on a local model</span></code></pre>
           </figure>
         </div>
@@ -116,9 +116,9 @@ spork launch claude-code   <span class="c"># on a local model</span></code></pre
           <div>
             <h3>Gateway</h3>
             <ul class="points">
-              <li>OpenAI and Anthropic APIs on one port</li>
               <li>Load on demand: name a model in the request</li>
-              <li>Hot swap between models</li>
+              <li>Swap: unloads the loaded model, loads the named one</li>
+              <li>OpenAI and Anthropic APIs on one port</li>
               <li>Idle unload and pinning</li>
               <li>Scoped API keys</li>
             </ul>
@@ -132,6 +132,7 @@ GET  /v1/models
 Authorization: Bearer spork_EXAMPLE
 Content-Type: application/json
 
+<span class="c"># Spork loads the model named here</span>
 {
   "model": "example-model-7b",
   "messages": [
@@ -154,7 +155,7 @@ Content-Type: application/json
               <li>Signature and checksum checked on every release</li>
               <li>Own Python environment for Basalt</li>
               <li>Versions side by side</li>
-              <li>Runs your llama.cpp and vLLM builds</li>
+              <li>Runs your llama.cpp and vLLM builds on RTX Spark</li>
             </ul>
           </li>
           <li class="feature">
@@ -169,7 +170,7 @@ Content-Type: application/json
               <li>Hugging Face search by format and task</li>
               <li>Resumable downloads, SHA-256 checked</li>
               <li>Basalt packs, GGUF, and safetensors in one library</li>
-              <li>Launch settings proposed from the laptop's memory</li>
+              <li>Launch settings proposed on RTX Spark</li>
             </ul>
           </li>
           <li class="feature">
@@ -211,9 +212,9 @@ Content-Type: application/json
           <div class="reqs">
             <h3>Requirements</h3>
             <dl class="spec">
-              <div><dt>Device</dt><dd>NVIDIA RTX Spark laptop</dd></div>
-              <div><dt>System</dt><dd>Windows 11 on Arm</dd></div>
-              <div><dt>Driver</dt><dd>NVIDIA R616+</dd></div>
+              <div><dt>RTX Spark</dt><dd>Windows 11 on Arm, NVIDIA driver R616+</dd></div>
+              <div><dt>RTX Blackwell</dt><dd>Linux x86-64, NVIDIA driver R580+, glibc 2.38+, CUDA 13 cuBLAS</dd></div>
+              <div><dt>Engines</dt><dd>Basalt. On RTX Spark also llama.cpp and vLLM</dd></div>
               <div><dt>Disk</dt><dd>32 GB for models, 10 GB for engines</dd></div>
               <div><dt>Browser</dt><dd>Edge 123+, Chrome 123+, Firefox 121+</dd></div>
               <div><dt>Account</dt><dd>None</dd></div>

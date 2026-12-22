@@ -18,6 +18,7 @@ import (
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/config"
 	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/engine/llamacpp"
 	"github.com/bambash/spork/internal/enginemgr"
 	"github.com/bambash/spork/internal/fetch"
 	"github.com/bambash/spork/internal/fleet"
@@ -1048,8 +1049,9 @@ func TestInstallHostBusyAsksTheFleet(t *testing.T) {
 }
 
 // TestEngineInstallsHaveTheLlamaCppChannel checks that the installer of the
-// daemon has a channel for llama.cpp. Without one, the answer is
-// engine_channel_not_found. The read uses the cache only and sends no request.
+// daemon has a channel for llama.cpp on Windows on Arm, and refuses it
+// elsewhere. Without one, the answer is engine_channel_not_found. The read uses
+// the cache only and sends no request.
 func TestEngineInstallsHaveTheLlamaCppChannel(t *testing.T) {
 	buf := &syncBuffer{}
 	log := testLogger(buf)
@@ -1062,6 +1064,13 @@ func TestEngineInstallsHaveTheLlamaCppChannel(t *testing.T) {
 		t.Fatalf("buildInstaller: %v", err)
 	}
 	out, err := in.Releases(t.Context(), "llamacpp", false)
+	if enginemgr.Platform() != llamacpp.Platform {
+		var refusal *enginemgr.Error
+		if !errors.As(err, &refusal) || refusal.Code != apitypes.CodeEngineChannelNotFound {
+			t.Fatalf("Releases(llamacpp) on %s: err = %v, want engine_channel_not_found", enginemgr.Platform(), err)
+		}
+		return
+	}
 	if err != nil {
 		t.Fatalf("Releases(llamacpp): %v", err)
 	}
