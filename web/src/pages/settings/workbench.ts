@@ -15,6 +15,7 @@ import {
   type ControlSettingsRequest,
   type PasswordRequest,
 } from "../../api/types.gen";
+import type { Translate } from "../../strings";
 
 /** The host of "this machine only". */
 export const HOST_THIS_MACHINE = "127.0.0.1";
@@ -61,6 +62,16 @@ export function splitAddresses(text: string): string[] {
 /** Reports whether two lists of addresses hold the same entries in the same order. */
 export function sameAddresses(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((entry, index) => entry === b[index]);
+}
+
+/** Returns the daemon's message about the further addresses with the name of the field in the place of the setting. */
+export function addressesMessage(t: Translate, message: string): string {
+  return message.replaceAll("network.addresses", t("settings.workbench.addresses.name"));
+}
+
+/** Reports whether a save of the typed text takes away the listed address that the page is open through. Null text is an untouched field. */
+export function removesOpenAddress(saved: readonly string[], typed: string | null, hostname: string): boolean {
+  return typed !== null && saved.includes(hostname) && !splitAddresses(typed).includes(hostname);
 }
 
 /** Returns the field that an error of the save names, or null. */

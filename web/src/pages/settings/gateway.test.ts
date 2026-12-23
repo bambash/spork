@@ -1,9 +1,18 @@
 import { describe, expect, test } from "vitest";
 
 import { ApiError } from "../../api/errors";
-import { fieldOf, hostOf, modeOf, parsePort, toggleEngine } from "./gateway";
+import { fieldOf, hostOf, listensBeyond, modeOf, parsePort, toggleEngine } from "./gateway";
 
 describe("gateway settings helpers", () => {
+  test("listensBeyond is false for the loopback hosts and true for the others", () => {
+    for (const host of ["127.0.0.1", "127.0.0.2", "localhost", "::1"]) {
+      expect(listensBeyond(host), host).toBe(false);
+    }
+    for (const host of ["0.0.0.0", "192.168.1.20"]) {
+      expect(listensBeyond(host), host).toBe(true);
+    }
+  });
+
   test("modeOf maps a saved host to its choice", () => {
     expect(modeOf("127.0.0.1")).toBe("local");
     expect(modeOf("::1")).toBe("local");

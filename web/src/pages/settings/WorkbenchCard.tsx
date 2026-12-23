@@ -10,13 +10,15 @@ import { Segmented } from "../../ui/Segmented";
 import { Spinner } from "../../ui/Spinner";
 import { TextField } from "../../ui/TextField";
 import { messageOf } from "../serve/Serve";
-import { parsePort } from "./gateway";
+import { listensBeyond, parsePort, useGatewaySettings } from "./gateway";
 import styles from "./Settings.module.css";
 import {
+  addressesMessage,
   controlFieldOf,
   hostOfMode,
   isLocalRefusal,
   modeOfHost,
+  removesOpenAddress,
   sameAddresses,
   splitAddresses,
   useControlSettings,
@@ -43,17 +45,21 @@ function summaryKey(saved: ControlSettings): StringKey {
 }
 
 /** The form. It mounts when the saved values are there. A session from another device sees the values and why it cannot change them. */
-function WorkbenchForm({ saved }: { readonly saved: ControlSettings }) {
+function WorkbenchForm({ saved, hostname }: { readonly saved: ControlSettings; readonly hostname: string }) {
   const t = useT();
   const save = useSaveControl();
+  const gateway = useGatewaySettings();
   const [mode, setMode] = useState<WorkbenchMode>(() => modeOfHost(saved.host));
   const [portText, setPortText] = useState(() => String(saved.port));
   // The text of the further addresses, once the person edits the field. Null means the person has not
   // edited it, so the field shows the saved list and a save sends no list.
   const [addressText, setAddressText] = useState<string | null>(null);
   const [local, setLocal] = useState<string | null>(null);
-  // The field of further addresses is for a forwarded port. It stays closed for a person who has none.
-  const showAddresses = mode === "all" || saved.addresses.length > 0;
+  // The field of further addresses is for a forwarded port. It stays closed for a person who listens on this
+  // machine only and has no address. A gateway on the network is a forwarded port too, so the field shows then.
+  // A gateway read that is out or has failed counts as not on the network.
+  const gatewayOnNetwork = gateway.data !== undefined && listensBeyond(gateway.data.host);
+  const showAddresses = mode === "all" || saved.addresses.length > 0 || gatewayOnNetwork;
   const addressValue = addressText ?? saved.addresses.join(", ");
 
   if (!saved.can_change) {
@@ -102,8 +108,14 @@ function WorkbenchForm({ saved }: { readonly saved: ControlSettings }) {
   };
 
   const field = save.isError ? controlFieldOf(save.error) : null;
-  const portError = local ?? (field === "port" ? messageOf(t, save.error) : undefined);
-  const addressesError = showAddresses && field === "addresses" ? messageOf(t, save.error) : undefined;
+  // The daemon's words name the setting. The page puts the label of the field in their place, in every place that shows them.
+  const errorText = save.isError
+    ? field === "addresses"
+      ? addressesMessage(t, messageOf(t, save.error))
+      : messageOf(t, save.error)
+    : undefined;
+  const portError = local ?? (field === "port" ? errorText : undefined);
+  const addressesError = showAddresses && field === "addresses" ? errorText : undefined;
 
   return (
     <form className={styles.form} onSubmit={onSubmit} noValidate>
@@ -148,6 +160,12 @@ function WorkbenchForm({ saved }: { readonly saved: ControlSettings }) {
           className={styles.addresses}
         />
       ) : null}
+      {/* Not live: the notice would speak at every key. Save stays on. */}
+      {showAddresses && removesOpenAddress(saved.addresses, addressText, hostname) ? (
+        <Notice kind="caution" title={t("settings.workbench.addresses.removesOpen.title", { address: hostname })}>
+          {t("settings.workbench.addresses.removesOpen.body")}
+        </Notice>
+      ) : null}
       {mode === "all" ? (
         <Notice kind="info" title={t("settings.workbench.https.title")}>
           {t("settings.workbench.https.body")}
@@ -172,7 +190,7 @@ function WorkbenchForm({ saved }: { readonly saved: ControlSettings }) {
       ) : null}
       {save.isError && !refused && field !== "port" && (field !== "addresses" || !showAddresses) ? (
         <Notice kind="failure" live title={t("settings.workbench.saveFailed")}>
-          {messageOf(t, save.error)}
+          {errorText}
         </Notice>
       ) : null}
       {saved.lan_fallback_reason === LANFallbackCertificate ? (
@@ -189,8 +207,11 @@ function WorkbenchForm({ saved }: { readonly saved: ControlSettings }) {
   );
 }
 
-/** The Workbench address card of the Settings page. */
-export function WorkbenchCard() {
+/**
+ * The Workbench address card of the Settings page. The page address is the
+ * one the page is open through; a test may give another.
+ */
+export function WorkbenchCard({ hostname = window.location.hostname }: { readonly hostname?: string }) {
   const t = useT();
   const settings = useControlSettings();
   let body: ReactNode;
@@ -215,7 +236,7 @@ export function WorkbenchCard() {
       </p>
     );
   } else {
-    body = <WorkbenchForm saved={settings.data} />;
+    body = <WorkbenchForm saved={settings.data} hostname={hostname} />;
   }
   return <Card title={t("settings.workbench.title")}>{body}</Card>;
 }

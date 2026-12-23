@@ -1,15 +1,20 @@
 import { describe, expect, test } from "vitest";
 
 import { ApiError } from "../../api/errors";
+import { translate, type Translate } from "../../strings";
 import {
+  addressesMessage,
   hostOfMode,
   controlFieldOf,
   isLocalRefusal,
   modeOfHost,
   passwordProblem,
+  removesOpenAddress,
   sameAddresses,
   splitAddresses,
 } from "./workbench";
+
+const t: Translate = (key, vars) => translate(key, true, vars);
 
 describe("splitAddresses", () => {
   test("splits at commas and white space, trims, and leaves out empty entries", () => {
@@ -86,5 +91,21 @@ describe("controlFieldOf and isLocalRefusal", () => {
     expect(isLocalRefusal(new ApiError(401, "unauthorized", "No sign-in.", {}))).toBe(false);
     expect(isLocalRefusal(new Error("plain"))).toBe(false);
     expect(isLocalRefusal(null)).toBe(false);
+  });
+
+  test("addressesMessage gives the name of the field in the place of network.addresses", () => {
+    expect(addressesMessage(t, "Entry 1 of network.addresses is not an address.")).toBe(
+      'Entry 1 of "Other addresses of this machine" is not an address.',
+    );
+    expect(addressesMessage(t, "The port is not a number.")).toBe("The port is not a number.");
+  });
+
+  test("removesOpenAddress reports a save that takes away the address of the page", () => {
+    const saved = ["192.168.1.20"];
+    expect(removesOpenAddress(saved, null, "192.168.1.20")).toBe(false);
+    expect(removesOpenAddress(saved, "10.0.0.5", "192.168.1.20")).toBe(true);
+    expect(removesOpenAddress(saved, "192.168.1.20", "192.168.1.20")).toBe(false);
+    expect(removesOpenAddress(saved, "", "192.168.1.20")).toBe(true);
+    expect(removesOpenAddress([], "10.0.0.5", "192.168.1.20")).toBe(false);
   });
 });

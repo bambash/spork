@@ -23,6 +23,11 @@ export const HOST_LOCAL = "127.0.0.1";
 /** The host of the choice "every address". */
 export const HOST_ALL = "0.0.0.0";
 
+/** Whether a host listens beyond this machine. The loopback hosts do not. */
+export function listensBeyond(host: string): boolean {
+  return !(host === "localhost" || host === "::1" || host.startsWith("127."));
+}
+
 /** Returns the choice that a saved host belongs to. */
 export function modeOf(host: string): AddressMode {
   if (host === HOST_LOCAL || host === "::1") {

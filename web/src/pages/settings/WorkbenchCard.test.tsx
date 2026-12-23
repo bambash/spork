@@ -6,7 +6,7 @@ import { queryKeys } from "../../api/queries";
 import { ApiProvider } from "../../api/provider";
 import { PrefsProvider } from "../../app/prefs";
 import { signedInApi, type TestApi } from "../../test/api";
-import { FakeDaemon } from "../../test/fakeDaemon";
+import { FakeDaemon, fakeGatewaySettings } from "../../test/fakeDaemon";
 import { WorkbenchCard } from "./WorkbenchCard";
 
 const PASSWORD = "an invented test password";
@@ -19,12 +19,14 @@ afterEach(() => {
 });
 
 /** Renders the card for a signed-in browser and waits until the saved values are there. */
-async function renderCard(daemon: FakeDaemon) {
+async function renderCard(daemon: FakeDaemon, hostname?: string) {
   current = await signedInApi(daemon);
+  // The page address is given only when a test sets it: the card then reads the page it is open through.
+  const card = hostname === undefined ? <WorkbenchCard /> : <WorkbenchCard hostname={hostname} />;
   render(
     <PrefsProvider>
       <ApiProvider api={current.api}>
-        <WorkbenchCard />
+        {card}
       </ApiProvider>
     </PrefsProvider>,
   );
@@ -224,6 +226,8 @@ describe("Settings: further addresses", () => {
   test("shows the daemon's message at the field, and keeps the typed text and the other values", async () => {
     const daemon = new FakeDaemon();
     const message = "Entry 1 of network.addresses is \"192.0.2.10\". Use a private IPv4 address without a port.";
+    // The field has its label in the place of the setting name, and the page shows no setting name.
+    const shown = 'Entry 1 of "Other addresses of this machine" is "192.0.2.10". Use a private IPv4 address without a port.';
     daemon.refuseControl = { status: 400, code: "invalid_address", message, field: "addresses" };
     await renderCard(daemon);
     const user = userEvent.setup();
@@ -232,31 +236,35 @@ describe("Settings: further addresses", () => {
     await user.type(field, "192.0.2.10");
     await user.click(screen.getByRole("button", { name: "Save" }));
 
-    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(await screen.findByText(shown)).toBeInTheDocument();
     // The error is linked to the input for a screen reader.
     expect(field).toHaveAttribute("aria-invalid", "true");
     const described = (field.getAttribute("aria-describedby") ?? "")
       .split(" ")
       .map((id) => document.getElementById(id)?.textContent ?? "")
       .join(" ");
-    expect(described).toContain(message);
+    expect(described).toContain(shown);
     // Nothing else moves: the text, the port and the mode stay, and no page-wide notice appears.
     expect(field).toHaveValue("192.0.2.10");
     expect(screen.getByRole("textbox", { name: "Port" })).toHaveValue("7776");
     expect(screen.getByRole("radio", { name: "Every network address" })).toBeChecked();
     expect(screen.queryByText("The address was not saved")).not.toBeInTheDocument();
+    expect(screen.queryByText(/network\.addresses/)).not.toBeInTheDocument();
   });
 
   test("shows a refusal of the further addresses when the field is hidden", async () => {
     const daemon = new FakeDaemon();
     const message = "Entry 1 of network.addresses is \"192.0.2.10\". Use a private IPv4 address without a port.";
+    // The field has its label in the place of the setting name, and the page shows no setting name.
+    const shown = 'Entry 1 of "Other addresses of this machine" is "192.0.2.10". Use a private IPv4 address without a port.';
     daemon.refuseControl = { status: 400, code: "invalid_address", message, field: "addresses" };
     await renderCard(daemon);
     expect(screen.queryByRole("textbox", { name: ADDRESSES })).not.toBeInTheDocument();
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "Save" }));
-    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(await screen.findByText(shown)).toBeInTheDocument();
     expect(screen.getByText("The address was not saved")).toBeInTheDocument();
+    expect(screen.queryByText(/network\.addresses/)).not.toBeInTheDocument();
   });
 
   test("does not send an untouched list that changed behind the page, with another field's save", async () => {
@@ -310,5 +318,40 @@ describe("Settings: further addresses", () => {
     await user.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(daemon.controlPuts).toHaveLength(1));
     expect(daemon.controlPuts[0]).toEqual({ host: "0.0.0.0", port: 7776, addresses: ["172.16.0.9"] });
+  });
+});
+
+describe("Settings: further addresses for a gateway on the network", () => {
+  test("shows the field when only the gateway listens on the network", async () => {
+    const daemon = new FakeDaemon();
+    daemon.gatewaySettings = fakeGatewaySettings({ host: "0.0.0.0" });
+    await renderCard(daemon);
+    const user = userEvent.setup();
+    const field = await screen.findByRole("textbox", { name: ADDRESSES });
+    // The workbench keeps its mode: the field is for the forwarded port of the gateway.
+    expect(screen.getByRole("radio", { name: "This machine only" })).toBeChecked();
+    await user.type(field, "192.168.1.20");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(daemon.controlPuts).toEqual([{ host: "127.0.0.1", port: 7776, addresses: ["192.168.1.20"] }]),
+    );
+  });
+});
+
+describe("Settings: the address of the page in the further addresses", () => {
+  test("warns when the address of the page leaves the list", async () => {
+    const daemon = new FakeDaemon();
+    daemon.control = { ...daemon.control, addresses: ["192.168.1.20"] };
+    await renderCard(daemon, "192.168.1.20");
+    const user = userEvent.setup();
+    const field = screen.getByRole("textbox", { name: ADDRESSES });
+    const title = "This page is open through 192.168.1.20";
+    expect(screen.queryByText(title)).not.toBeInTheDocument();
+    await user.clear(field);
+    expect(screen.getByText(title)).toBeInTheDocument();
+    // Save stays on: the person may still choose to leave the address out.
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+    await user.type(field, "192.168.1.20");
+    expect(screen.queryByText(title)).not.toBeInTheDocument();
   });
 });
