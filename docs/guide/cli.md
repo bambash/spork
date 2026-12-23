@@ -157,7 +157,7 @@ When Spork cannot confirm an unload, the `STATE` column of `spork ps` says so:
 
 A failure that has no code shows only the note, as in `failed (unload not confirmed)`.
 
-When the engine of a loaded model failed during a request, the `STATE` column shows whether it runs:
+From version 0.7.0, with Basalt, the `STATE` column shows whether the engine of a loaded model runs after it failed during a request. Other engines keep `ready`:
 
 | State | Meaning |
 |---|---|

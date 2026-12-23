@@ -188,9 +188,9 @@ Other answers:
 
 ## The engine fails during a request
 
-A failed request gets an error with the code `engine_error`, and the model stays loaded. The row of the model shows **Engine stopped**.
+From version 0.7.0, an error of the engine during a request has the code `engine_error`, and the model stays loaded. With Basalt, the row of the model then shows **Engine stopped**. With another engine, the row stays **Loaded**.
 
-1. Send the request again. The engine loads the model again first, so the reply takes longer to start.
+1. Send the request again. With Basalt, the engine loads the model again first, so the reply takes longer to start.
 2. If it fails again, send a shorter prompt.
 3. If a short prompt works and a long one fails, update Basalt on the **Engines** tab of the **Models** page, or choose another model.
 
@@ -200,8 +200,8 @@ A failed request gets an error with the code `engine_error`, and the model stays
 | **Engine starts again** | The engine loads the model again. |
 | **Loaded** | The engine answers requests. |
 
-- The **Models** page shows how often the engine failed since the load. It shows what the engine said when the text is plain. Otherwise, it points to the engine log.
-- `spork ps` shows `ready (engine stopped)` or `ready (engine starts again)`.
+- With Basalt, the **Models** page shows how often the engine failed since the load. It shows what the engine said when the text is plain. Otherwise, it points to the engine log.
+- With Basalt, `spork ps` shows `ready (engine stopped)` or `ready (engine starts again)`.
 - With Basalt v0.10.0, Mistral 5 Nano MXFP4 ends a request with a prompt of 500 words in an error, on a WSL2 machine with an RTX 5080 (16 GB of GPU memory) ([FN-86](field-notes.md)).
 
 ## An unload is not confirmed
