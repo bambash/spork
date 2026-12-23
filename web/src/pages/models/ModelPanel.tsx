@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode 
 import type { FitAnswer, Instance, Model } from "../../api/types.gen";
 import { useT } from "../../strings";
 import { Button } from "../../ui/Button";
+import { Notice } from "../../ui/Notice";
 import { FailureAdvice } from "../serve/FailureAdvice";
 import { FitPanel } from "../serve/FitPanel";
 import { ModelFactsPanel } from "../serve/ModelFacts";
@@ -20,8 +21,8 @@ import styles from "./ModelPanel.module.css";
 
 /**
  * The view that a panel of a model shows. The failure view shows only while the model has a failed
- * instance to explain; otherwise the settings show. The page uses the same rule, so the reason of a
- * failed load is shown in one place only.
+ * instance to explain; otherwise the settings show. The settings button of the panel compares with
+ * the view that is shown, so it closes a panel that already shows the settings.
  */
 export function shownView(view: PanelView, failed: Instance | null): PanelView {
   return view === "failure" && failed !== null ? "failure" : "settings";
@@ -88,7 +89,7 @@ export function ModelPanel({
   const settings = useModelSettings(canLoad(model) ? model.id : null);
   const loading = load.pending?.model === model.id;
   const failedHere = load.failed !== null && load.failed.model === model.id;
-  const failure = failedHere && load.failed !== null ? failureText(t, load.failed, instances) : null;
+  const failure = failedHere && load.failed !== null ? failureText(t, load.failed, instances, model.name) : null;
   const loadText = failure?.body ?? null;
   const loadTitle = failure?.title;
 
@@ -151,6 +152,19 @@ export function ModelPanel({
         {files}
         {failed.replaces && replacedNoteOf(t, failed.replaces, instances) !== null ? (
           <p>{replacedNoteOf(t, failed.replaces, instances)}</p>
+        ) : null}
+        {failure !== null ? (
+          <Notice
+            kind="failure"
+            live
+            title={failure.title}
+            onDismiss={() => {
+              load.dismiss();
+              heading.current?.focus({ preventScroll: true });
+            }}
+          >
+            {failure.body}
+          </Notice>
         ) : null}
         <FailureAdvice
           instance={failed}

@@ -20,7 +20,7 @@ import {
 } from "../../api/types.gen";
 import { useMeta } from "../../api/provider";
 import { ApiError } from "../../api/errors";
-import { useT } from "../../strings";
+import { useT, type Translate } from "../../strings";
 import { Button } from "../../ui/Button";
 import { Disclosure } from "../../ui/Disclosure";
 import { EmptyState } from "../../ui/EmptyState";
@@ -28,13 +28,14 @@ import { formatAmount, sizeText } from "../../ui/format";
 import { Link } from "../../ui/Link";
 import { IconUnload } from "../../ui/icons";
 import { Notice } from "../../ui/Notice";
+import { PAGE_TITLE_ID } from "../../shell/Page";
 import { Section } from "../../ui/Section";
 import { Spinner } from "../../ui/Spinner";
 import { Table, TBody, TD, TH, THead, TR } from "../../ui/Table";
 import { TextField } from "../../ui/TextField";
 import { useVitals } from "../../vitals/vitalsData";
 import { CancelDownload } from "../discover/CancelDownload";
-import { DOWNLOADS_FEATURE, useDownloadAction, useHubDownloads } from "../discover/downloadData";
+import { DOWNLOADS_FEATURE, nameOf, useDownloadAction, useHubDownloads } from "../discover/downloadData";
 import { useEngines } from "../engines/engineData";
 import { FIT_DEBOUNCE_MS, labelsOf, optionsKeyOf, useDebounced, useEngineChecks, useFitList, useModelFit } from "../serve/fit";
 import {
@@ -138,6 +139,11 @@ function panelElement(id: string): HTMLElement | null {
   return panels.find((element) => element.dataset["modelPanel"] === id) ?? null;
 }
 
+/** Moves the focus to the title of the page. A notice that leaves would drop it. */
+function focusTitle(): void {
+  document.getElementById(PAGE_TITLE_ID)?.focus({ preventScroll: true });
+}
+
 /** Moves the focus to the heading of the panel of a model. */
 function focusPanel(id: string): void {
   panelElement(id)?.querySelector<HTMLElement>("h2")?.focus();
@@ -155,9 +161,9 @@ function downloadMenuOf(id: string): HTMLButtonElement | null {
   return document.querySelector<HTMLButtonElement>(`tr[data-download="${id}"] button[aria-haspopup="menu"]`);
 }
 
-/** Reports whether a download matches the search: its repo or its choice, without regard to case. */
-function matchesJob(job: HubDownload, search: string): boolean {
-  const text = `${job.repo} ${job.label}`.toLowerCase();
+/** Reports whether a download matches the search: the name that its row shows, or its choice, without regard to case. */
+function matchesJob(t: Translate, job: HubDownload, search: string): boolean {
+  const text = `${nameOf(t, job)} ${job.label}`.toLowerCase();
   return text.includes(search.trim().toLowerCase());
 }
 
@@ -209,10 +215,30 @@ export function Models() {
   const [panel, setPanel] = useState<Panel | null>(null);
   /** The instance whose unload waits for the answer of the question. */
   const [asking, setAsking] = useState<Instance | null>(null);
-  /** The load that this page started: its model and its instance. Its state is announced. */
-  const [started, setStarted] = useState<{ readonly name: string; readonly id: string } | null>(null);
+  /** The load that this page started: its model and its instance. Its state is announced.
+   * seen: the list has held the instance. */
+  const [started, setStarted] = useState<{ readonly name: string; readonly id: string; readonly seen: boolean } | null>(null);
   /** What the form of the open panel holds: the options it would send, and whether a field changed. */
   const [form, setForm] = useState<{ readonly id: string; readonly options: StartOptions | null; readonly changed: boolean } | null>(null);
+  /** The panel whose field with an error takes the focus. Each press makes a new object. */
+  const [toField, setToField] = useState<{ readonly id: string } | null>(null);
+  // The error is drawn after the submit, so the focus moves in an effect, not in the press.
+  useEffect(() => {
+    if (toField === null) {
+      return;
+    }
+    const field = panelElement(toField.id)?.querySelector<HTMLElement>('[aria-invalid="true"]');
+    field?.focus({ preventScroll: true });
+    if (!field || document.activeElement !== field) {
+      // The person closed the section of the field.
+      focusPanel(toField.id);
+      return;
+    }
+    if (typeof field.scrollIntoView === "function") {
+      // The centre of the window leaves room for the words of the error below the field.
+      field.scrollIntoView({ block: "center", behavior: "auto" });
+    }
+  }, [toField]);
   /** The model whose delete dialog is open. */
   const [deleting, setDeleting] = useState<Model | null>(null);
   // The page runs the delete, not the dialog: a dialog that closes while the
@@ -263,8 +289,8 @@ export function Models() {
   const shown = useMemo(() => filterModels(rowModels, search, engineName), [rowModels, search, engineName]);
   const searching = search.trim() !== "";
   const shownJobs = useMemo(
-    () => (searching ? jobs.filter((job) => matchesJob(job, search)) : jobs),
-    [jobs, search, searching],
+    () => (searching ? jobs.filter((job) => matchesJob(t, job, search)) : jobs),
+    [jobs, search, searching, t],
   );
   const [, navigate] = useLocation();
   // The disk line: the size of the models, and the free space of the disk of the models folder from the newest sample.
@@ -407,7 +433,7 @@ export function Models() {
     // edits, this model's or another's.
     const wasOpen = openId === model.id;
     load.start(model, options, instances, (instance) => {
-      setStarted({ name: model.name, id: instance.id });
+      setStarted({ name: model.name, id: instance.id, seen: false });
       if (!wasOpen) {
         return;
       }
@@ -432,9 +458,9 @@ export function Models() {
     }
     if (changes.options === null) {
       // A field holds text that is no number: the panel submits its own form, so the field shows its error,
-      // and nothing is sent. The focus goes to the panel, which may be out of view of the row.
+      // and nothing is sent. The focus goes to that field.
       panelElement(model.id)?.querySelector("form")?.requestSubmit();
-      focusPanel(model.id);
+      setToField({ id: model.id });
       return;
     }
     startLoad(model, changes.options);
@@ -459,7 +485,9 @@ export function Models() {
 
   const onPanel = (model: Model, view: PanelView): void => {
     setForm(null);
-    if (openId === model.id && shownPanel?.view === view) {
+    // The panel can show the settings for another view: the failure of an instance that is gone.
+    const same = shownPanel !== null && (shownPanel.view === view || shownView(shownPanel.view, failedOf(model)) === view);
+    if (openId === model.id && same) {
       setPanel(null);
       return;
     }
@@ -560,26 +588,35 @@ export function Models() {
   // The failure of the last load, when the panel of its model does not show it.
   // One line, from the state of the load: it changes only when the state changes, so it is read once.
   const startedInstance = started === null ? undefined : instances.find((instance) => instance.id === started.id);
+  // An instance that was listed and is gone has ended, so its load is not announced again.
+  if (started !== null && startedInstance !== undefined && !started.seen) {
+    setStarted({ ...started, seen: true });
+  }
   let announcement = "";
   if (started !== null) {
-    if (startedInstance === undefined || startedInstance.state === InstanceStarting || startedInstance.state === InstanceQueued || startedInstance.state === InstanceLoading) {
+    if (
+      (startedInstance === undefined && !started.seen) ||
+      startedInstance?.state === InstanceStarting ||
+      startedInstance?.state === InstanceQueued ||
+      startedInstance?.state === InstanceLoading
+    ) {
       announcement = t("models.loadStarted", { model: started.name });
-    } else if (startedInstance.state === InstanceReady) {
+    } else if (startedInstance?.state === InstanceReady) {
       announcement = t("models.load.done", { model: started.name });
-    } else if (startedInstance.state === InstanceFailed && startedInstance.ready_at === null) {
+    } else if (startedInstance?.state === InstanceFailed && startedInstance.ready_at === null) {
       // Only a load that never became ready failed. An unload after a load says nothing here.
-      announcement = t("serve.failed.load");
+      announcement = t("notify.loadFailed.title", { model_name: started.name });
     }
   }
   // The note of the last cancel is read from the list as it is now: it goes when the list no longer supports it.
   const cancelNote = load.cancelled === null ? null : cancelNoteOf(t, load.cancelled, instances);
-  // One place shows the reason of a failed load: the settings of its model in the panel, else this notice.
+  // One place shows the reason of a failed load: the panel of its model, else this notice.
   const failureInPanel =
     load.failed !== null &&
     shownPanel !== null &&
     shownPanel.id === load.failed.model &&
     openModel !== undefined &&
-    shownView(shownPanel.view, failedOf(openModel)) === "settings";
+    canLoad(openModel);
 
   // A refusal that names an instance goes when that instance ends. The page dismisses it only when it saw the
   // instance hold the engine for this refusal: a refusal whose instance had ended before the answer stays.
@@ -829,7 +866,10 @@ export function Models() {
         <Notice
           kind="failure"
           live
-          onDismiss={() => load.dismiss()}
+          onDismiss={() => {
+            load.dismiss();
+            focusTitle();
+          }}
           title={failureText(t, load.failed, instances, failedTarget).title}
         >
           {failureText(t, load.failed, instances, failedTarget).body}
@@ -865,21 +905,53 @@ export function Models() {
           {announcement}
         </p>
         {cancelNote !== null ? (
-          <Notice kind="caution" live title={cancelNote} onDismiss={() => load.dismissCancel()} />
+          <Notice
+            kind="caution"
+            live
+            title={cancelNote}
+            onDismiss={() => {
+              load.dismissCancel();
+              focusTitle();
+            }}
+          />
         ) : null}
         {load.cancelFailed !== null && !isGone(load.cancelFailed) ? (
-          <Notice kind="failure" live title={t("models.load.cancelFailed")} onDismiss={() => load.dismissCancel()}>
+          <Notice
+            kind="failure"
+            live
+            title={t("models.load.cancelFailed")}
+            onDismiss={() => {
+              load.dismissCancel();
+              focusTitle();
+            }}
+          >
             {messageOf(t, load.cancelFailed)}
           </Notice>
         ) : null}
         {failedNotice}
         {cancelAction.isError ? (
-          <Notice kind="failure" live title={t("downloads.actionFailed")} onDismiss={() => cancelAction.reset()}>
+          <Notice
+            kind="failure"
+            live
+            title={t("downloads.actionFailed")}
+            onDismiss={() => {
+              cancelAction.reset();
+              focusTitle();
+            }}
+          >
             {messageOf(t, cancelAction.error)}
           </Notice>
         ) : null}
         {unload.isError && !isGone(unload.error) ? (
-          <Notice kind="failure" live title={t("serve.unloadFailed.title")} onDismiss={() => unload.reset()}>
+          <Notice
+            kind="failure"
+            live
+            title={t("serve.unloadFailed.title")}
+            onDismiss={() => {
+              unload.reset();
+              focusTitle();
+            }}
+          >
             {messageOf(t, unload.error)}
           </Notice>
         ) : null}
@@ -969,13 +1041,24 @@ export function Models() {
               kind="success"
               live
               title={t("models.delete.done", { model: resultModel.name })}
-              onDismiss={() => remove.reset()}
+              onDismiss={() => {
+                remove.reset();
+                focusTitle();
+              }}
             >
               {t("models.delete.done.body", { size: sizeText(t, remove.data.freed_bytes) ?? t("reading.none") })}
             </Notice>
           ) : null}
           {resultModel !== null && remove.isError ? (
-            <Notice kind="failure" live title={t(deleteRefusalKey(remove.error))} onDismiss={() => remove.reset()}>
+            <Notice
+              kind="failure"
+              live
+              title={t(deleteRefusalKey(remove.error))}
+              onDismiss={() => {
+                remove.reset();
+                focusTitle();
+              }}
+            >
               <p>
                 {t(isIncompleteDelete(remove.error) ? "models.delete.partlyDeleted" : "models.delete.notDeleted", {
                   model: resultModel.name,

@@ -508,7 +508,7 @@ describe("Models", () => {
     );
   });
 
-  test("the Load of a row sends nothing for a field that is no number: the field shows its error and the focus is in the panel", async () => {
+  test("the Load of a row sends nothing for a field that is no number: the field shows its error and takes the focus", async () => {
     const daemon = libraryDaemon();
     const user = userEvent.setup();
     await renderModels(daemon);
@@ -519,7 +519,7 @@ describe("Models", () => {
     await user.click(within(await rowOf("Tern 9B")).getByRole("button", { name: "Load Tern 9B" }));
     expect(await within(panel).findByText("Enter a number, or leave the field empty for the default.")).toBeInTheDocument();
     expect(field).toHaveAttribute("aria-invalid", "true");
-    expect(within(panel).getByRole("heading", { name: "Tern 9B" })).toHaveFocus();
+    expect(field).toHaveFocus();
     expect(daemon.starts).toEqual([]);
     expect(screen.getByRole("region", { name: "Tern 9B" })).toBeInTheDocument();
   });
@@ -832,6 +832,56 @@ describe("Models", () => {
     daemon.models = [fakeModel, plover];
     await current?.api.queries.invalidateQueries();
     await waitFor(() => expect(screen.queryByRole("region", { name: "Tern 9B" })).not.toBeInTheDocument());
+  });
+
+  test("a loaded model that leaves the list is not announced as loading", async () => {
+    const daemon = libraryDaemon();
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    await user.click(within(await rowOf("Tern 9B")).getByRole("button", { name: "Load Tern 9B" }));
+    await waitFor(() => expect(daemon.starts).toHaveLength(1));
+    const id = daemon.instances[0]?.id ?? "";
+    act(() => {
+      daemon.updateInstance(id, { state: "ready" });
+    });
+    await screen.findByText("Tern 9B is loaded.");
+    act(() => {
+      daemon.instances = [];
+    });
+    await refetchModels();
+    await waitFor(() => expect(screen.queryByText("Tern 9B is loaded.")).not.toBeInTheDocument());
+    expect(screen.queryByText("Tern 9B is loading.")).not.toBeInTheDocument();
+  });
+
+  test("Dismiss on a refused load gives the focus to the page title", async () => {
+    const daemon = libraryDaemon();
+    daemon.refuseStart = { status: 422, code: "launch_refused", message: "The engine refused a launch setting." };
+    const user = userEvent.setup();
+    await renderModels(daemon, undefined, true);
+    await user.click(within(await rowOf("Tern 9B")).getByRole("button", { name: "Load Tern 9B" }));
+    const alert = await screen.findByRole("alert");
+    await user.click(within(alert).getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Models" })).toHaveFocus();
+  });
+
+  test("the settings button closes a panel whose failure is gone", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [
+      fakeInstance({
+        id: "i-bad", model: tern.id, model_name: tern.name, state: "failed",
+        failure: { class: "port_in_use", code: "load_failed", message: "The port was in use.", log_tail: [], advice: null },
+      }),
+    ];
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    await user.click(within(await rowOf("Tern 9B")).getByRole("button", { name: "See why Tern 9B did not load" }));
+    expect(await screen.findByRole("region", { name: "Why Tern 9B did not load" })).toBeInTheDocument();
+    daemon.instances = [];
+    await refetchModels();
+    const panel = await screen.findByRole("region", { name: "Tern 9B" });
+    await user.click(within(await rowOf("Tern 9B")).getByRole("button", { name: "Load settings of Tern 9B" }));
+    await waitFor(() => expect(panel).not.toBeInTheDocument());
   });
 
   test("a reload during the wait shows the same wait and Cancel, and sends no request", async () => {
@@ -1638,7 +1688,7 @@ describe("one place says why a load failed", () => {
     expect(daemon.stops).toEqual([]);
   });
 
-  test("a refused Load again shows the reason once, on the page, and unloads nothing", async () => {
+  test("a refused Load again shows the reason once, in the panel, and unloads nothing", async () => {
     const daemon = libraryDaemon();
     daemon.endStops = true;
     daemon.instances = [
@@ -1652,7 +1702,7 @@ describe("one place says why a load failed", () => {
     await user.click(within(await rowOf("Tern 9B")).getByRole("button", { name: "See why Tern 9B did not load" }));
     const panel = await screen.findByRole("region", { name: "Why Tern 9B did not load" });
     await user.click(within(panel).getByRole("button", { name: "Load again" }));
-    const alert = await screen.findByRole("alert");
+    const alert = await within(panel).findByRole("alert");
     expect(alert).toHaveTextContent("The engine refused a launch setting.");
     expect(screen.getAllByText(/The engine refused a launch setting\./)).toHaveLength(1);
     expect(daemon.stops).toEqual([]);
@@ -1675,7 +1725,7 @@ describe("the one line of a load", () => {
       daemon.updateInstance(id, { state: "stopped", stopped_at: "2026-01-01T00:10:00Z", stop_reason: "idle" });
     });
     await waitFor(() => expect(screen.queryByText("Tern 9B is loaded.")).not.toBeInTheDocument());
-    expect(screen.queryByText("The model did not load.")).not.toBeInTheDocument();
+    expect(screen.queryByText("Tern 9B did not load")).not.toBeInTheDocument();
   });
 
   test("a load that fails says the failure once", async () => {
@@ -1688,8 +1738,8 @@ describe("the one line of a load", () => {
     act(() => {
       daemon.updateInstance(id, { state: "failed" });
     });
-    expect(await screen.findByText("The model did not load.")).toBeInTheDocument();
-    expect(screen.getAllByText("The model did not load.")).toHaveLength(1);
+    expect(await screen.findByText("Tern 9B did not load")).toBeInTheDocument();
+    expect(screen.getAllByText("Tern 9B did not load")).toHaveLength(1);
   });
 });
 
@@ -1995,6 +2045,16 @@ describe("the cancel question, the empty library with a download, the count and 
     await user.type(await screen.findByRole("searchbox", { name: "Search models" }), "heron");
     expect(await screen.findByText("Showing 1 of 4")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "More actions for " + HERON })).toBeInTheDocument();
+  });
+
+  test("the search of downloads matches the name that the row shows, the word for a checkpoint", async () => {
+    const daemon = withDownloads(libraryDaemon(), [
+      fakeDownload({ id: "d-00000004", state: "running", kind: "checkpoint", label: "heron-7b", folder: "/models/main/mapleworks--heron-7b-gguf--checkpoint" }),
+    ]);
+    await renderModels(daemon);
+    const user = userEvent.setup();
+    await user.type(await screen.findByRole("searchbox", { name: "Search models" }), "whole checkpoint");
+    expect(await screen.findByRole("button", { name: "More actions for mapleworks/heron-7b-gguf, Whole checkpoint" })).toBeInTheDocument();
   });
 
   test("a press that removes the first favorite moves its row down, and the focus stays on its star", async () => {
