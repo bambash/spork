@@ -306,7 +306,13 @@ function CurrentStep({
 }) {
   switch (id) {
     case "engine":
-      return <EngineStep basalt={facts.engines.find((engine) => engine.id === SETUP_ENGINE)} installs={installs} />;
+      return (
+        <EngineStep
+          basalt={facts.engines.find((engine) => engine.id === SETUP_ENGINE)}
+          installs={installs}
+          others={facts.engines.filter((engine) => engine.id !== SETUP_ENGINE)}
+        />
+      );
     case "folder":
       return <FolderStep saved={facts.folders} />;
     case "model":
