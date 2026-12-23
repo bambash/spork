@@ -12,6 +12,7 @@ settings of the GitHub repository `bambash/spork` are set by hand.
 | GitHub Actions `security.yaml` (`Security`) | pull requests, pushes to `main`, every Monday, by hand | CodeQL for Go and for JavaScript and TypeScript (public repository only), the private-terms scan, and govulncheck and npm audit on `main` and on the schedule |
 | GitHub Actions `site.yaml` (`Site`) | a change of the site on a pull request or on `main`, by hand | build the site; deploy it to GitHub Pages and check the live site, when the variables below are set |
 | Your RTX Spark | before a merge that changes Windows-only code | `tools/preflight.ps1`: the tests that read the real machine |
+| Your Linux x86-64 machine with an RTX GPU | before a release that changes a Linux reading, and before the merge of a pull request that changes a Linux reading for an issue marked for hardware | `tools/preflight.sh`: the tests that read the real machine. See [Linux preflight](#linux-preflight). |
 
 Varroa never builds a pull request from a fork. A hosted GitHub runner builds it, with no secret
 and a read-only token. A merge waits for GitHub Actions only: the `Required checks` job of `PR`
@@ -26,8 +27,9 @@ ready for review to run CI.
 The `changes` job of `pr.yaml` reads which files changed and starts only the jobs that read them.
 A change to `pr.yaml` or `tools/ci.sh` starts every job.
 
-The Windows on Arm64 job runs every test that needs no RTX Spark. The tests that read the real
-machine skip themselves unless `SPORK_TEST_HARDWARE` is `1`, and only `tools/preflight.ps1` sets it.
+The jobs for Linux and for Windows on Arm64 run every test that needs no GPU. The tests that read
+the real machine skip themselves unless `SPORK_TEST_HARDWARE` is `1`. Only `tools/preflight.ps1`
+and `tools/preflight.sh` set it.
 
 Releases are cut by release-please. See [Releases](#releases).
 
@@ -51,6 +53,7 @@ bash tools/ci.sh web-audit
 bash tools/ci.sh site           # needs Edge or Chrome
 bash tools/ci.sh docs           # the links and the prose rules of the Markdown files
 powershell -ExecutionPolicy Bypass -File tools/preflight.ps1   # on an RTX Spark
+bash tools/preflight.sh         # on Linux x86-64 with an RTX GPU
 ```
 
 Check the workflows:
@@ -66,6 +69,36 @@ a command line:
 ```
 PRIVATE_TERMS="$(cat <file outside the repository>)" python3 tools/scan_terms.py --require-terms
 ```
+
+### Linux preflight
+
+`tools/preflight.sh` reads a real Linux x86-64 machine with an NVIDIA RTX GPU, with or without
+WSL2. Run it in these cases:
+
+- Before a release that changes a Linux reading. This command lists the changed files since the
+  last release:
+
+  ```
+  git diff --stat v<last version> origin/main -- internal/machine internal/telemetry internal/doctor internal/winsys
+  ```
+
+- Before the merge of a pull request that changes a Linux reading for an issue marked for
+  hardware.
+
+```
+bash tools/preflight.sh
+```
+
+| Question | Answer |
+|---|---|
+| What it needs | Go and the NVIDIA driver. It needs no root and no C compiler. `nvidia-smi` can be on the `PATH` or in the WSL2 folder. |
+| What it reads | The GPU, the driver, the RAM, the disk, the kernel, WSL2, and the libraries that Basalt needs. |
+| What it changes | No system setting. It starts no engine, loads no model, and sends no request. Go can fetch modules and a toolchain into its cache. |
+| What a pass looks like | Four lines that end with `passed`, then `preflight: passed`, and the exit code 0. |
+| What a pass does not prove | That an engine runs. A machine without cuBLAS passes. |
+
+Paste the output of a pass into the pull request. It holds no host name, no user name, and no
+personal path. Read the output of a failed run before you share it.
 
 ## Rules for the workflows
 
@@ -148,7 +181,8 @@ Do these steps once, before the first release.
    holds the new version in `.release-please-manifest.json` and the new part of
    `CHANGELOG.md`.
 2. Read the release pull request. Check the version and the changelog. To choose another
-   version, see [Version numbers](#version-numbers).
+   version, see [Version numbers](#version-numbers). If the release changes a Linux reading,
+   run the [Linux preflight](#linux-preflight) on `main`.
 3. The token of the workflow opened the pull request, so no check has run on it. Close the
    pull request and reopen it: the `PR` workflow then runs its checks. Do this again after
    each update by release-please.
