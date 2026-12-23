@@ -307,7 +307,8 @@ export function fakeInstance(overrides: Partial<Instance> = {}): Instance {
     stopped_at: null, load_seconds: null, ready_timeout_seconds: 300, context_length: 8192,
     thinking_switch: false, reports_prompt_progress: false,
     failure: null, settings: {}, setting_sources: {}, left_out: [], command_line: "", last_used_at: null,
-    stop_reason: "", start_reason: "", in_flight: 0, ...overrides,
+    stop_reason: "", start_reason: "", in_flight: 0, gpu_memory_bytes: null, ram_bytes: null,
+    ...overrides,
   };
 }
 

@@ -187,6 +187,42 @@ func TestTwoAdaptersGiveTheLargerAndNotTheSum(t *testing.T) {
 	}
 }
 
+// A partial sum is never given: an unreadable entry of a kept process makes
+// the GPU number nil, even when the readable entries add up to zero.
+func TestAnUnreadableEntryOfAKeptProcessGivesNilAndNotAPartialSum(t *testing.T) {
+	entries := []winsys.GPUProcessMemory{
+		{PID: 100, Adapter: "luid_a", DedicatedBytes: 0},
+		{PID: 100, Adapter: "luid_a", Unreadable: true},
+	}
+	table := &fakeTable{processes: map[uint32]*fakeProcess{100: {created: 1, working: 1}}}
+	got, err := readProcessMemory([]proc.Identity{{PID: 100, Created: 1}}, table.open, gpuReturning(entries))
+	if err != nil {
+		t.Fatalf("readProcessMemory: %v", err)
+	}
+	if got.GPUBytes != nil {
+		t.Errorf("GPUBytes = %d, want nil for an unreadable entry", *got.GPUBytes)
+	}
+	if got.RAMBytes == nil {
+		t.Error("RAMBytes is nil, but the working set read worked")
+	}
+}
+
+// An unreadable entry of another process does not spoil the sum of the kept ones.
+func TestAnUnreadableEntryOfAnotherProcessIsNotCounted(t *testing.T) {
+	entries := []winsys.GPUProcessMemory{
+		{PID: 100, Adapter: "luid_a", DedicatedBytes: 4 << 30},
+		{PID: 900, Adapter: "luid_a", Unreadable: true},
+	}
+	table := &fakeTable{processes: map[uint32]*fakeProcess{100: {created: 1, working: 1}}}
+	got, err := readProcessMemory([]proc.Identity{{PID: 100, Created: 1}}, table.open, gpuReturning(entries))
+	if err != nil {
+		t.Fatalf("readProcessMemory: %v", err)
+	}
+	if got.GPUBytes == nil || *got.GPUBytes != 4<<30 {
+		t.Errorf("GPUBytes = %v, want %d", got.GPUBytes, int64(4<<30))
+	}
+}
+
 func TestNoEntryGivesNilAndNotZero(t *testing.T) {
 	table := &fakeTable{processes: map[uint32]*fakeProcess{100: {created: 1, working: 1 << 30}}}
 	got, err := readProcessMemory([]proc.Identity{{PID: 100, Created: 1}}, table.open, gpuReturning(nil))

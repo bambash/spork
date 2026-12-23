@@ -104,6 +104,7 @@ internal/api/apitypes.Instance.Engine string
 internal/api/apitypes.Instance.EngineName string
 internal/api/apitypes.Instance.EngineVersion string
 internal/api/apitypes.Instance.Failure *InstanceFailure
+internal/api/apitypes.Instance.GPUMemoryBytes *int64
 internal/api/apitypes.Instance.ID string
 internal/api/apitypes.Instance.InFlight int
 internal/api/apitypes.Instance.LastUsedAt *time.Time
@@ -114,6 +115,7 @@ internal/api/apitypes.Instance.ModelName string
 internal/api/apitypes.Instance.PID int
 internal/api/apitypes.Instance.Port int
 internal/api/apitypes.Instance.Progress *float64
+internal/api/apitypes.Instance.RAMBytes *int64
 internal/api/apitypes.Instance.ReadyAt *time.Time
 internal/api/apitypes.Instance.ReadyTimeoutSeconds float64
 internal/api/apitypes.Instance.Replaces *InstanceReplaces

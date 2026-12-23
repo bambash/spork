@@ -691,6 +691,7 @@ func buildFleet(w *wiring) (*fleet.Manager, error) {
 		Samples:         w.vitalsHistory,
 		MachineKept:     w.keptMachine.Kept,
 		GPUOnlyBytes:    gpuOnly,
+		HeldMemory:      heldMemory(w.demo, w.log),
 	})
 	if err != nil {
 		if errors.Is(err, fleet.ErrStateNotRead) {
@@ -701,6 +702,31 @@ func buildFleet(w *wiring) (*fleet.Manager, error) {
 		return nil, fmt.Errorf("build the fleet: %w", err)
 	}
 	return mgr, nil
+}
+
+// heldMemory reads the memory that the processes of an engine hold. It is nil
+// in demo mode, where the engine is a pretend one that holds no model memory.
+func heldMemory(demo bool, log *slog.Logger) func(ids []proc.Identity) (gpu, ram *int64, err error) {
+	if demo {
+		return nil
+	}
+	return heldMemoryWith(telemetry.ReadProcessMemory, log)
+}
+
+// heldMemoryWith turns a read of the process memory into the numbers of the
+// fleet. It keeps the GPU number and drops the RAM number: the working set
+// fell to almost nothing on an RTX Spark while the engine still held RAM, so
+// Spork shows no RAM number for now (D1312). Where the counters do not exist,
+// the numbers are absent and there is no error.
+func heldMemoryWith(read func(ids []proc.Identity) (telemetry.ProcessMemory, error), log *slog.Logger) func(ids []proc.Identity) (gpu, ram *int64, err error) {
+	return func(ids []proc.Identity) (*int64, *int64, error) {
+		memory, err := read(ids)
+		if errors.Is(err, winsys.ErrUnsupported) {
+			log.Debug("the memory of an engine has no reading on this system")
+			return nil, nil, nil
+		}
+		return memory.GPUBytes, nil, err
+	}
 }
 
 // buildGateway binds the gateway, serves it and registers its shutdown. The
