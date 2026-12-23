@@ -236,6 +236,7 @@ func (m *Manager) fitCheck(entry ModelEntry, fe fit.Engine, resolved engine.Opti
 		if m.fitMachineKept != nil {
 			profile, ok := m.fitMachineKept()
 			in.Machine.DedicatedGPU = ok && profile.MemoryKind == apitypes.MachineMemoryDiscrete
+			in.Machine.SharedGPU = ok && profile.MemoryKind == apitypes.MachineMemoryUnified
 		}
 		coef := *m.fitCoef
 		m.fitStageAt(model, "evaluate")

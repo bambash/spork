@@ -144,6 +144,9 @@ type Machine struct {
 	// DedicatedGPU says that the GPU has memory of its own. False also means
 	// not known.
 	DedicatedGPU bool
+	// SharedGPU says that the GPU shares its memory with the CPU. False also
+	// means not known.
+	SharedGPU bool
 }
 
 // EnginePlan is the memory plan that an engine gives for a load. It is used
@@ -369,7 +372,14 @@ type ContextFit struct {
 // a value that is missing, negative or huge makes a term unknown or saturates
 // a sum, and the verdict says so.
 func Evaluate(in Input, c Coefficients) Verdict {
+	return evaluate(in, c, false)
+}
+
+// evaluate is Evaluate. With wholeCache, a cache that grows with the
+// conversations counts at its full size on every machine.
+func evaluate(in Input, c Coefficients, wholeCache bool) Verdict {
 	st := newState(in, c)
+	st.wholeCache = wholeCache
 	if !st.engineOK {
 		return st.missingEngine()
 	}

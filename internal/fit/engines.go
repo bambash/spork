@@ -37,6 +37,10 @@ func (st *evalState) place() placement {
 // When the pool grows with the conversations (Settings.KVGrows), the load holds
 // less than the cache term, which is the cache of one conversation of the whole
 // context (FN-47). That term is soft, and the weights take the GPU without it.
+// On a Windows machine whose GPU shares its memory, the term is the pool that a
+// load takes at its start, at most basaltStartPoolMiB (D1294). The weights then
+// leave room for that pool, so a pack larger than the share ends at the tight
+// threshold. The term stays soft.
 // The terms of the Windows RAM limit are soft: Windows pages other memory out to
 // give the tier its RAM, and an engine at its RAM floor runs slower and does not
 // fail (FN-09). The commit charge is soft: a pack larger than the GPU share loaded
@@ -54,10 +58,19 @@ func (st *evalState) placeBasalt() placement {
 	}
 
 	kv := st.cacheTerm(TermKVCache, gpuTok, st.tokensOK)
+	atStart := false
 	if pl != nil && pl.KVCacheBytes != nil {
 		kv = known(TermKVCache, *pl.KVCacheBytes, SourceEngine, "")
 	} else if s.KVGrows {
 		kv.Soft = true
+		// An unknown cache shape keeps the soft path, as before.
+		if st.startPoolRule() && kv.Known {
+			atStart = true
+			if kv.Bytes > mibBytes(basaltStartPoolMiB) {
+				kv = known(TermKVCache, mibBytes(basaltStartPoolMiB), SourceMeasured, "FN-47")
+				kv.Soft = true
+			}
+		}
 	}
 
 	var oh Term
@@ -74,7 +87,7 @@ func (st *evalState) placeBasalt() placement {
 	switch {
 	case pl != nil && pl.WeightsGPUBytes != nil:
 		w = known(TermWeightsGPU, *pl.WeightsGPUBytes, SourceEngine, "")
-	case kv.Soft:
+	case kv.Soft && !atStart:
 		w = st.fitIn(TermWeightsGPU, st.size, st.sizeKnown, st.gpuCap, st.gpuCapOK, []Term{oh})
 	default:
 		w = st.fitIn(TermWeightsGPU, st.size, st.sizeKnown, st.gpuCap, st.gpuCapOK, []Term{kv, oh})
@@ -149,6 +162,17 @@ func (st *evalState) weightsExceedMemory() bool {
 	}
 	ram := *st.m.AvailableRAMBytes
 	return ram >= 0 && st.size > satAdd(st.gpuCap, ram)
+}
+
+// basaltStartPoolMiB is the most that the cache pool held right after a load,
+// with kv-pool on (FN-47).
+const basaltStartPoolMiB = 3072
+
+// startPoolRule reports whether a growing cache counts as the pool that a load
+// takes at its start (D1294). FN-47 records it on a machine that shares its
+// memory, with no resident cache.
+func (st *evalState) startPoolRule() bool {
+	return !st.wholeCache && st.sharedWindows() && st.plan == nil && st.s.KVResidentTokens == 0
 }
 
 // basaltHostWeightsMiB is the part of the weights that Basalt placed in RAM

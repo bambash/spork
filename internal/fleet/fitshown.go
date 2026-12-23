@@ -120,6 +120,13 @@ func shownOf(v fit.Verdict, ctxs []fit.ContextFit, eng fit.Engine, launch fitLau
 			out.Tokens = &tokens
 			return out
 		}
+		if l.Code == fit.LimitCommit && eng == fit.EngineBasalt && v.StreamedBytes > 0 && sys != fit.SystemLinux {
+			// The weights fill the GPU share, so a smaller model helps and a larger
+			// page file does not change that.
+			step := apitypes.FitNextStepSmallerModel
+			out.NextStep = &step
+			return out
+		}
 		if step, ok := limitSteps[l.Code]; ok {
 			if sys == fit.SystemLinux && l.Code == fit.LimitCommit {
 				// The page file is a Windows setting, so Linux gets the general step.

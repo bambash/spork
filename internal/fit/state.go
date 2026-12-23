@@ -20,6 +20,9 @@ type evalState struct {
 	planUse  PlanUse
 	// plan is set only when the plan is used.
 	plan *EnginePlan
+	// wholeCache counts the cache of one full conversation, also where the start
+	// pool is measured.
+	wholeCache bool
 
 	size      int64
 	sizeKnown bool
@@ -140,11 +143,17 @@ func (st *evalState) cleanGeometry(g Geometry) Geometry {
 	}
 }
 
+// sharedWindows reports whether the machine is a Windows machine whose GPU
+// shares its memory. The loads of FN-46 to FN-48 were measured on one.
+func (st *evalState) sharedWindows() bool {
+	return st.m.SharedGPU && !st.m.DedicatedGPU && st.m.System == SystemWindows
+}
+
 // cleanMachine keeps the readings that are positive. A reading that is not
 // positive is not read.
 func (st *evalState) cleanMachine() {
 	m := st.in.Machine
-	out := Machine{System: m.System, DedicatedGPU: m.DedicatedGPU}
+	out := Machine{System: m.System, DedicatedGPU: m.DedicatedGPU, SharedGPU: m.SharedGPU}
 	if m.GPUShareBytes > 0 {
 		out.GPUShareBytes = m.GPUShareBytes
 	}

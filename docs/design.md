@@ -826,6 +826,8 @@ On Linux the GPU memory, RAM, and disk limits apply. The commit limit applies on
 
 Basalt sizes its RAM tier itself when no cap is set. The fit model then leaves the tier unknown, and the label is at most tight. One case is measured: one pack of 61.9 GB loaded at the 80 GB split with no cap, and its weights fit on the GPU (FN-46). The rule extends this to smaller packs with the same conditions. The fit model counts the tier as the most RAM that a recorded load locked, as a soft term, so it can make a label tight but never will not fit. A resident cache keeps the tier unknown.
 
+The label rates the load, not the longest conversation. On Windows with a GPU that shares its memory, a Basalt cache that grows with the conversations counts as the pool that a load takes, at most 3 GiB (FN-47, D1294). On every other machine the fit counts the cache of the whole context.
+
 Basalt keeps a part of some packs in RAM, and it keeps all text weights of other packs in the GPU memory. The catalog gives the least size of those weights for a pack where it is known. On a GPU with its own memory, a pack whose number is larger than the GPU memory will not fit. For any other pack, and on a machine that shares its memory, the rule does not run (D1459).
 
 On a GPU with memory of its own, a Basalt pack can be larger than the GPU memory and the available RAM together. Basalt then reads a part of it from the disk while it replies. The verdict says so with the reason `weights_exceed_memory`, and the label stays as it is, because the load can still fail (D1517-3).

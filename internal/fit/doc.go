@@ -57,6 +57,10 @@
 //     packs with the same conditions (FN-46). The tier is a soft term, so it can
 //     make a label tight but never will not fit. Outside that case the tier is
 //     unknown, so the label is at most tight.
+//   - Pool at the start. On Windows with a GPU that shares its memory, a Basalt
+//     cache that grows with the conversations counts as the pool that a load
+//     takes, at most 3 GiB (FN-47, D1294). The whole cache stays in the search
+//     for the context that fits (SoftCacheContext).
 //   - Soft terms. A soft term cannot prove a failure by itself. A limit whose
 //     sum passes its capacity, while the sum of its other known terms does not,
 //     is tight and not over. Only Basalt has soft terms: the cache when the pool
