@@ -11,7 +11,8 @@ import {
   type HubDownloadRequest,
 } from "../../../api/types.gen";
 import { useMeta } from "../../../api/provider";
-import { useT, type Translate } from "../../../strings";
+import { useT, type StringKey, type Translate } from "../../../strings";
+import { Status } from "../../../ui/Badge";
 import { Button } from "../../../ui/Button";
 import { Disclosure } from "../../../ui/Disclosure";
 import { formatAmount, sizeText } from "../../../ui/format";
@@ -41,12 +42,15 @@ import {
   isActiveJob,
   jobOf,
   largerThanGpu,
+  markOf,
   measuredSpeed,
+  orderPicks,
   pickView,
   soldGpuGb,
   soldGpuText,
   type CatalogPick,
   type MeasuredSpeed,
+  type PickMark,
 } from "../setupData";
 import { MACHINE_FEATURE, useMachineProfile } from "../setupReads";
 import styles from "../Setup.module.css";
@@ -133,13 +137,16 @@ export function ModelStep({
   const picks = catalogPicks(catalog.data, engines, freeBytes);
   const jobs = new Map(picks.map((pick) => [pick.variant.id, jobOf(list.data, catalogRequest(pick.download))] as const));
   const started = new Set([...jobs].filter(([, job]) => job !== null).map(([id]) => id));
-  const view = pickView(picks, labelsOf(fit.data), started, held);
+  const fitOf = (p: CatalogPick) => fit.data?.models.find((entry) => entry.model === p.variant.id);
+  // On a GPU with memory of its own the picks run well first, and a mark says what runs slower or fails. See D1517-4.
+  const dedicatedGpu = gpuBytes !== null;
+  const markFor = (p: CatalogPick): PickMark | null => markOf(p, fitOf(p), dedicatedGpu);
+  const view = pickView(orderPicks(picks, fitOf, dedicatedGpu), labelsOf(fit.data), started, held);
   // A press on any Download keeps the current primary pick in its place.
   const download = (request: HubDownloadRequest): void => {
     setHeld(view.primary?.variant.id ?? null);
     add.mutate(request);
   };
-  const fitOf = (p: CatalogPick) => fit.data?.models.find((entry) => entry.model === p.variant.id);
   const busy = [...jobs.values()].some((job) => job !== null && isActiveJob(job));
   const addError = add.isError ? (
     <Notice kind="failure" live title={t("downloads.addFailed")}>
@@ -173,6 +180,7 @@ export function ModelStep({
   const otherJobs = view.others.some((other) => jobs.get(other.variant.id) !== null);
 
   // A pick that will not fit keeps its download, and Open Discover comes first.
+  const primaryMark = markFor(pick);
   const willNotFit = fitOf(pick)?.label === FitLabelWillNotFit;
   // A tight pick names the GPU memory as the card is sold, only when the pick is larger than that sold size.
   // A pick that reads the same as the card, such as 32.02 GB on a 32 GB card, or that lies between the reported
@@ -196,6 +204,11 @@ export function ModelStep({
         {free === null ? t("setup.model.size", { size }) : t("setup.model.sizeFree", { size, free })}
       </p>
       <PickFit entry={fitOf(pick)} checking={fit.isLoading} largerThan={tightGpuText} />
+      {primaryMark === null ? null : (
+        <p className={styles.text}>
+          <Mark mark={primaryMark} />
+        </p>
+      )}
       {speed === null ? null : <p className={styles.quiet}>{measuredText(t, speed)}</p>}
 
       {primaryJob === null ? (
@@ -225,6 +238,7 @@ export function ModelStep({
             picks={view.others}
             free={free}
             fitOf={fitOf}
+            markFor={markFor}
             jobs={jobs}
             enabled={downloadsOn}
             busy={busy}
@@ -237,6 +251,18 @@ export function ModelStep({
       )}
     </>
   );
+}
+
+/** The words of each mark. */
+const markWords: Readonly<Record<PickMark, StringKey>> = {
+  longPrompt: "setup.model.mark.longPrompt",
+  readsDisk: "setup.model.mark.readsDisk",
+};
+
+/** The short mark of a pick that runs slower or fails on a GPU with memory of its own. */
+function Mark({ mark }: { readonly mark: PickMark | null }) {
+  const t = useT();
+  return mark === null ? null : <Status tone="caution">{t(markWords[mark])}</Status>;
 }
 
 /** The name of a pick: its family, and its variant as the catalog titles it. */
@@ -315,6 +341,7 @@ function OtherPicks({
   picks,
   free,
   fitOf,
+  markFor,
   jobs,
   enabled,
   busy,
@@ -328,6 +355,8 @@ function OtherPicks({
   readonly free: string | null;
   /** The fit entry of a pick, or undefined when the page has none. */
   readonly fitOf: (pick: CatalogPick) => FitListEntry | undefined;
+  /** The mark of a pick, or null. */
+  readonly markFor: (pick: CatalogPick) => PickMark | null;
   readonly jobs: ReadonlyMap<string, HubDownload | null>;
   readonly enabled: boolean;
   readonly busy: boolean;
@@ -366,6 +395,7 @@ function OtherPicks({
                 {pick.fits || free === null ? size : t("setup.model.needs", { size, free })}
               </span>
               {label !== null && Object.prototype.hasOwnProperty.call(labelWords, label) ? <FitWord label={label} /> : null}
+              <Mark mark={markFor(pick)} />
             </div>
             <div className={styles.pickAct}>{row}</div>
           </li>

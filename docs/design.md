@@ -832,7 +832,7 @@ On a GPU with memory of its own, a Basalt pack can be larger than the GPU memory
 
 The disk limit reads the disk of the models folder and the disk of the home folder, and counts the one with less free space. A disk with no reading is left out. The place of an engine's cache is not recorded, so either disk can hold it.
 
-`GET /api/v1/catalog/fit` rates the catalog variants before a download. It uses the machine reading, the proposed settings, and the rules of the library labels, and it treats the files as on the disk. The setup page compares the download size with the free space of the models disk by itself. The setup page shows the label, and a pick that will not fit is not the first pick while another one can be downloaded.
+`GET /api/v1/catalog/fit` rates the catalog variants before a download. It uses the machine reading, the proposed settings, and the rules of the library labels, and it treats the files as on the disk. The setup page compares the download size with the free space of the models disk by itself. The setup page shows the label, and a pick that will not fit is not the first pick while another one can be downloaded. On a GPU with memory of its own, Setup shows the picks that run from the GPU memory and RAM first, then the picks with a mark, then the picks that will not fit. A mark says that a pick reads from the disk or has a known failure. No pick is left out (D1517-4).
 
 The Discover tab shows the label on each card and reads the numbers of a card when a person opens them. A label that the daemon cannot give reads as not known, with the reason. The label covers memory only, and it changes neither the order of the cards nor their download.
 

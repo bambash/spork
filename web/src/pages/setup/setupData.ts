@@ -9,9 +9,11 @@
 // fails gives its own step the failure.
 
 import {
+  CatalogFailureLongPrompt,
   CatalogWorkloadConversation,
   EngineStateWorking,
   FitLabelWillNotFit,
+  FitReasonWeightsExceedMemory,
   HubDownloadFailed,
   HubDownloadPaused,
   HubDownloadQueued,
@@ -29,6 +31,7 @@ import {
   type CatalogVariant,
   type Engine,
   type EnginesResponse,
+  type FitListEntry,
   type FleetResponse,
   type HubDownload,
   type HubDownloadList,
@@ -234,6 +237,51 @@ export interface CatalogPick {
   readonly fits: boolean;
 }
 
+/** What a mark beside a pick says. The page writes the words. */
+export type PickMark = "longPrompt" | "readsDisk";
+
+/**
+ * The mark of a pick on a GPU with memory of its own, or null. A known failure
+ * on such a GPU comes before a pack that is read from the disk. A pick that will
+ * not fit has its label and no mark. On shared or unknown memory no pick has a
+ * mark.
+ */
+export function markOf(pick: CatalogPick, entry: FitListEntry | undefined, dedicatedGpu: boolean): PickMark | null {
+  if (!dedicatedGpu || entry?.label === FitLabelWillNotFit) {
+    return null;
+  }
+  const failures = pick.variant.known_failures ?? [];
+  if (failures.some((item) => item.code === CatalogFailureLongPrompt && item.memory_kind === MachineMemoryDiscrete)) {
+    return "longPrompt";
+  }
+  return entry?.reason === FitReasonWeightsExceedMemory ? "readsDisk" : null;
+}
+
+/**
+ * The picks in the order that setup shows them. On a GPU with memory of its
+ * own, the picks with no mark come first, then the picks with a mark, then the
+ * picks that will not fit. The order of the catalog stays inside each group, and
+ * no pick is left out. On shared or unknown memory the picks come back as they
+ * are (D1517-4).
+ */
+export function orderPicks(
+  picks: readonly CatalogPick[],
+  entryOf: (pick: CatalogPick) => FitListEntry | undefined,
+  dedicatedGpu: boolean,
+): readonly CatalogPick[] {
+  if (!dedicatedGpu) {
+    return picks;
+  }
+  const groupOf = (pick: CatalogPick): number => {
+    const entry = entryOf(pick);
+    if (entry?.label === FitLabelWillNotFit) {
+      return 2;
+    }
+    return markOf(pick, entry, dedicatedGpu) === null ? 0 : 1;
+  };
+  return [0, 1, 2].flatMap((group) => picks.filter((pick) => groupOf(pick) === group));
+}
+
 /**
  * The picks of the first model: one for each family. A family's pick is its
  * first variant with a download source, whose engine works or is Basalt. The
@@ -307,8 +355,8 @@ export interface PickView {
  * 3. The first pick with disk room whose label is not will_not_fit.
  * 4. The first pick with disk room, or none when no pick has room.
  *
- * A pick with no label counts as possible. Tight keeps its place: the order
- * is the owner's order. The labels map holds the label of each pick by
+ * A pick with no label counts as possible. Tight keeps its place: the picks come
+ * in the order of orderPicks. The labels map holds the label of each pick by
  * variant ID. The started set holds the variant IDs with a download listed.
  */
 export function pickView(

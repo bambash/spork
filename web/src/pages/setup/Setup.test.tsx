@@ -10,13 +10,18 @@ import {
   EngineChecksumSigned,
   EngineReleaseBlockedNotAccepted,
   EngineStateWorking,
+  CatalogFailureLongPrompt,
   FitBasisCurrent,
   FitLabelFits,
   FitLabelTight,
   FitLabelWillNotFit,
+  FitReasonWeightsExceedMemory,
   FitUnavailableMachineSettling,
+  MachineMemoryDiscrete,
   TopicFleetInstance,
   type Catalog,
+  type CatalogFamily,
+  type CatalogVariant,
   type Engine,
   type EngineInstall,
   type EngineRelease,
@@ -1594,5 +1599,135 @@ describe("the setup page: the held primary pick", () => {
     release();
     hold = null;
     expect(await within(model).findByText(/^Heron 7B Q4_K_M/, { selector: "p" })).toBeInTheDocument();
+  });
+});
+
+/**
+ * Four picks in the catalog order, on a 16 GB GPU of the given kind of memory:
+ * a pick that fits, a pick that will not fit, a pick that reads from the disk,
+ * and a pick with a known failure that also reads from the disk. The fit list
+ * is the same on every kind. The older daemon sends no reason and no known
+ * failure. Invented names and sizes.
+ */
+function picksDaemon(kind: string, older = false): FakeDaemon {
+  const daemon = largerThanGpuDaemon(kind);
+  const base = daemon.catalog.families[0];
+  const first = base?.variants[0];
+  const download = first?.download ?? null;
+  if (base === undefined || first === undefined || download === null) {
+    throw new Error("the catalog has no variant with a download");
+  }
+  const pick = (id: string, name: string, failure: boolean): CatalogFamily => {
+    const variant: CatalogVariant = {
+      ...first,
+      id,
+      quant: "",
+      download: { ...download, repo: `example/${id}`, choice: `gguf:${id}.gguf`, size_bytes: 2_000_000_000 },
+      ...(failure && !older
+        ? {
+            known_failures: [
+              {
+                code: CatalogFailureLongPrompt,
+                engine_version: "0.10.0",
+                memory_kind: MachineMemoryDiscrete,
+                provenance: { field_note: "", source: "Test bench notes" },
+              },
+            ],
+          }
+        : {}),
+    };
+    return { ...base, id, name, variants: [variant] };
+  };
+  const reason = older ? {} : { reason: FitReasonWeightsExceedMemory };
+  daemon.catalog = { ...daemon.catalog, families: [pick("alder", "Alder 3B", false), pick("birch", "Birch 14B", false), pick("cedar", "Cedar 8B", false), pick("dune", "Dune 30B", true)] };
+  daemon.catalogFit = catalogFitOf(
+    { model: "alder", label: FitLabelFits, unavailable: null },
+    { model: "birch", label: FitLabelWillNotFit, unavailable: null },
+    { model: "cedar", label: FitLabelTight, unavailable: null, ...reason },
+    { model: "dune", label: FitLabelTight, unavailable: null, ...reason },
+  );
+  return daemon;
+}
+
+/** The names of the rows of Other models, in the order they show: the family and the size, without the format. */
+function rowNames(model: HTMLElement): string[] {
+  return within(model)
+    .getAllByRole("listitem")
+    .map((row) => /^\S+ \S+/.exec(row.querySelector("span")?.textContent ?? "")?.[0] ?? "");
+}
+
+describe("the setup page: the order and the marks of the picks", () => {
+  const slow = "Slow: reads from the disk";
+  const longPrompt = "Fails on long prompts";
+
+  test("on a GPU with memory of its own the picks that run well come first, then the marks, then will not fit", async () => {
+    const user = userEvent.setup();
+    await renderSetup(picksDaemon("discrete"));
+    const model = stepOf("3. Download a model");
+    expect(await within(model).findByRole("button", { name: /^Download Alder 3B/ })).toBeEnabled();
+    await user.click(within(model).getByRole("button", { name: "Other models (3)" }));
+    expect(rowNames(model)).toEqual(["Cedar 8B", "Dune 30B", "Birch 14B"]);
+  });
+
+  test("each mark shows once, the failure wins over the disk, and the words are the owner's", async () => {
+    const user = userEvent.setup();
+    await renderSetup(picksDaemon("discrete"));
+    const model = stepOf("3. Download a model");
+    expect(await within(model).findByRole("button", { name: /^Download Alder 3B/ })).toBeEnabled();
+    await user.click(within(model).getByRole("button", { name: "Other models (3)" }));
+    expect(within(model).getAllByText(slow)).toHaveLength(1);
+    expect(within(model).getAllByText(longPrompt)).toHaveLength(1);
+    const rows = within(model).getAllByRole("listitem");
+    expect(rows[0]).toHaveTextContent(slow);
+    expect(rows[0]).not.toHaveTextContent(longPrompt);
+    expect(rows[1]).toHaveTextContent(longPrompt);
+    expect(rows[1]).not.toHaveTextContent(slow);
+  });
+
+  test("a pick that will not fit shows its label and no mark, and every download stays enabled", async () => {
+    const user = userEvent.setup();
+    await renderSetup(picksDaemon("discrete"));
+    const model = stepOf("3. Download a model");
+    expect(await within(model).findByRole("button", { name: /^Download Alder 3B/ })).toBeEnabled();
+    await user.click(within(model).getByRole("button", { name: "Other models (3)" }));
+    const refused = within(model).getAllByRole("listitem")[2];
+    expect(refused).toHaveTextContent("Will not fit");
+    expect(refused).not.toHaveTextContent(slow);
+    expect(refused).not.toHaveTextContent(longPrompt);
+    for (const name of [/^Download Alder 3B/, /^Download Birch 14B/, /^Download Cedar 8B/, /^Download Dune 30B/]) {
+      expect(within(model).getByRole("button", { name })).toBeEnabled();
+    }
+  });
+
+  test("a pick that reads from the disk is the primary pick when it is the only one", async () => {
+    const daemon = picksDaemon("discrete");
+    daemon.catalog = { ...daemon.catalog, families: daemon.catalog.families.slice(2, 3) };
+    await renderSetup(daemon);
+    const model = stepOf("3. Download a model");
+    expect(await within(model).findByText("Tight")).toBeInTheDocument();
+    expect(within(model).getAllByText(slow)).toHaveLength(1);
+    expect(within(model).getByRole("button", { name: /^Download Cedar 8B/ })).toBeEnabled();
+  });
+
+  test.each(["unified", "unknown"])("a machine with %s memory keeps the catalog order and shows no mark", async (kind) => {
+    const user = userEvent.setup();
+    await renderSetup(picksDaemon(kind));
+    const model = stepOf("3. Download a model");
+    expect(await within(model).findByRole("button", { name: /^Download Alder 3B/ })).toBeEnabled();
+    await user.click(within(model).getByRole("button", { name: "Other models (3)" }));
+    expect(rowNames(model)).toEqual(["Birch 14B", "Cedar 8B", "Dune 30B"]);
+    expect(within(model).queryByText(slow)).not.toBeInTheDocument();
+    expect(within(model).queryByText(longPrompt)).not.toBeInTheDocument();
+  });
+
+  test("an older daemon with no reason and no known failure shows no mark, and will not fit still comes last", async () => {
+    const user = userEvent.setup();
+    await renderSetup(picksDaemon("discrete", true));
+    const model = stepOf("3. Download a model");
+    expect(await within(model).findByRole("button", { name: /^Download Alder 3B/ })).toBeEnabled();
+    await user.click(within(model).getByRole("button", { name: "Other models (3)" }));
+    expect(rowNames(model)).toEqual(["Cedar 8B", "Dune 30B", "Birch 14B"]);
+    expect(within(model).queryByText(slow)).not.toBeInTheDocument();
+    expect(within(model).queryByText(longPrompt)).not.toBeInTheDocument();
   });
 });
