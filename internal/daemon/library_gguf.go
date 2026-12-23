@@ -41,7 +41,7 @@ func (l *modelLibrary) ggufRecord(ctx context.Context, path string, setBudget *i
 	case ctx.Err() != nil:
 		return record{}
 	case err != nil:
-		return record{problem: "a GGUF file cannot be read, so it is left out", detail: err.Error()}
+		return record{problem: "a GGUF file cannot be read, so it is left out", detail: err.Error(), reason: reasonUnreadable}
 	case info.SplitNo > 0:
 		// A later file holds only the split keys, so this test comes before
 		// the test of the kind.
@@ -114,20 +114,20 @@ func ggufExtra(path string, info *gguf.Info) []engine.ModelFile {
 func ggufIncomplete(info *gguf.Info) record {
 	want := max(1, info.SplitCount)
 	if len(info.Files) != want {
-		return record{problem: ggufMissingProblem, attrs: []any{"files", want, "found", len(info.Files)}}
+		return record{problem: ggufMissingProblem, attrs: []any{"files", want, "found", len(info.Files)}, reason: reasonIncomplete}
 	}
 	for n, f := range info.Files {
 		at := []any{"file", n + 1, "files", want, "name", filepath.Base(f.Path)}
 		switch {
 		case !f.Present:
-			return record{problem: ggufMissingProblem, attrs: at}
+			return record{problem: ggufMissingProblem, attrs: at, reason: reasonIncomplete}
 		case f.Problem != "":
-			return record{problem: ggufUnreadableProblem, detail: f.Problem, attrs: at}
+			return record{problem: ggufUnreadableProblem, detail: f.Problem, attrs: at, reason: reasonUnreadable}
 		case f.DiskBytes < f.StatedBytes:
-			return record{problem: ggufCutProblem, attrs: append(at, "disk_bytes", f.DiskBytes, "stated_bytes", f.StatedBytes)}
+			return record{problem: ggufCutProblem, attrs: append(at, "disk_bytes", f.DiskBytes, "stated_bytes", f.StatedBytes), reason: reasonIncomplete}
 		}
 	}
-	return record{problem: ggufMissingProblem, attrs: []any{"files", want}}
+	return record{problem: ggufMissingProblem, attrs: []any{"files", want}, reason: reasonIncomplete}
 }
 
 // laterFiles returns the files of the split set of path other than path.
