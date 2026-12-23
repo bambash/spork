@@ -43,9 +43,11 @@ type FaultReader interface {
 // maxFaultReason is the longest text of an engine that is kept.
 const maxFaultReason = 160
 
-// PlainReason returns text when it is safe to show, and "" when it may hold a
-// path, a name of a file, or a part of a request. A part of such a text can
-// mislead, so nothing of it is kept.
+// PlainReason returns text when it is plain and at most 160 characters long,
+// and "" otherwise. Plain means ASCII without a control character, a slash, a
+// backslash, a quote or a backquote. Such a text can hold a path, so it is
+// dropped whole. A bare name such as model.gguf has none of these characters
+// and is kept. A part of a dropped text can mislead, so nothing of it is kept.
 func PlainReason(text string) string {
 	text = strings.TrimSpace(text)
 	if len(text) > maxFaultReason {

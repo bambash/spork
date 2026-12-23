@@ -22,6 +22,8 @@ const (
 	// faultServe starts the error line of the serve process, which has no
 	// [server] mark. It may come after a time stamp.
 	faultServe = "basalt serve: error: "
+	// faultEngineWarning starts a warning that the engine itself writes.
+	faultEngineWarning = "the engine "
 )
 
 // stampPrefix is the time stamp that the serve process puts before its lines.
@@ -51,7 +53,11 @@ func (a *Adapter) ReadFault(line string) engine.FaultSign {
 		return suspected(text)
 	}
 	text, ok := strings.CutPrefix(line, faultWarning)
-	if !ok {
+	// Basalt writes some warnings with text of the request in them, such as
+	// the names of the tools that a request asks for. Only a warning of the
+	// engine itself starts with "the engine", so a request cannot choose
+	// what the reader sees.
+	if !ok || !strings.HasPrefix(text, faultEngineWarning) {
 		return engine.FaultSign{}
 	}
 	// The mark comes after the text of the engine, so the last one counts.

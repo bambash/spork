@@ -17,6 +17,7 @@ func TestPlainReason(t *testing.T) {
 		{"the second real text", "mistral5: mistral5 prompt bf16: cuBLAS status 14",
 			"mistral5: mistral5 prompt bf16: cuBLAS status 14"},
 		{"surrounding space is cut", "  an illegal memory access  ", "an illegal memory access"},
+		{"a bare file name is kept", "model.gguf", "model.gguf"},
 		{"a windows path", `model C:\models\x.gguf failed`, ""},
 		{"a unix path", "model /srv/models/x failed", ""},
 		{"a quote", `the engine said "no"`, ""},

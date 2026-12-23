@@ -833,3 +833,76 @@ func TestRunReportsThePromptToAStreamThatAsks(t *testing.T) {
 		t.Errorf("the log holds part of the prompt:\n%s", text)
 	}
 }
+
+// TestRunPrintsTheFaultLinesOnlyWithTheFailure sends one chat request to the
+// engine process. With the failure request the log holds the two lines of the
+// failed request, each as a whole line. Without it the log holds no line of
+// the failure, and every line is one that the process wrote as before.
+func TestRunPrintsTheFaultLinesOnlyWithTheFailure(t *testing.T) {
+	cases := []struct {
+		name   string
+		fail   string
+		status int
+	}{
+		{"with the failure request", string(FailRequest), http.StatusInternalServerError},
+		{"without it", string(FailNone), http.StatusOK},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := processConfig(t)
+			cfg.Fail = tc.fail
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var log logSink
+			exit := make(chan int, 1)
+			go func() { exit <- Run(ctx, cfg, &log) }()
+
+			addr := listeningAddr(t, &log, exit)
+			ep := engine.Endpoint{BaseURL: "http://" + addr, Key: engine.NewSecret(testKey)}
+			adapter := New(AdapterOptions{Executable: t.TempDir()})
+			eventually(t, "the engine to become ready", func() bool {
+				r, err := adapter.Ready(ctx, ep)
+				if err != nil {
+					t.Fatalf("Ready: %v", err)
+				}
+				return r.State == engine.StateReady
+			})
+
+			client := engine.NewClient(30 * time.Second)
+			defer client.CloseIdleConnections()
+			body := `{"max_tokens":4,"messages":[{"role":"user","content":"hello"}]}`
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, ep.URL("/v1/chat/completions"), strings.NewReader(body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Authorization", "Bearer "+testKey)
+			resp, err := client.Do(req)
+			if err != nil {
+				t.Fatalf("chat: %v", err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != tc.status {
+				t.Fatalf("chat: status %d, want %d", resp.StatusCode, tc.status)
+			}
+
+			out := log.String()
+			lines := strings.Split(out, "\n")
+			if tc.fail == string(FailRequest) {
+				for _, want := range []string{faultLine, endedLine} {
+					if !slices.Contains(lines, want) {
+						t.Errorf("the log has no whole line %q:\n%s", want, out)
+					}
+				}
+				return
+			}
+			for _, line := range lines {
+				if strings.Contains(line, "fake engine: ") {
+					t.Errorf("the log holds a line of the failure without the failure: %q", line)
+				}
+				if line != "" && !strings.HasPrefix(line, "time=") {
+					t.Errorf("the log holds a line that the process does not write as before: %q", line)
+				}
+			}
+		})
+	}
+}
