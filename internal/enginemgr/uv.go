@@ -71,6 +71,15 @@ func DefaultUVPins() map[string]UVPin {
 			Dir:     "uv-x86_64-unknown-linux-gnu",
 			Format:  "tar.gz",
 		},
+		"linux-arm64": {
+			Version: "0.14.0",
+			URL:     "https://github.com/astral-sh/uv/releases/download/0.14.0/uv-aarch64-unknown-linux-gnu.tar.gz",
+			Size:    16_372_297,
+			SHA256:  "8c02faed8eca1fba99194a9ee56c4795ff78d894bb28559cc2898257d7a88fef",
+			Exe:     "uv",
+			Dir:     "uv-aarch64-unknown-linux-gnu",
+			Format:  "tar.gz",
+		},
 	}
 }
 

@@ -74,14 +74,20 @@ func readBasaltTestdata(t *testing.T, name string) string {
 
 func newLinuxFixture(t *testing.T) *fixture {
 	t.Helper()
+	return newLinuxFixtureOn(t, "linux-x64", "uv-x86_64-unknown-linux-gnu")
+}
+
+// newLinuxFixtureOn is newLinuxFixture for the platform. uvDir is the top
+// folder of the uv archive of that platform.
+func newLinuxFixtureOn(t *testing.T, platform, uvDir string) *fixture {
+	t.Helper()
 	fx := newFixture(t)
-	const platform = "linux-x64"
 	fx.opts.Platform = platform
 	fx.runner.python = ".venv/bin/python"
 	channel := fx.opts.Channels[0].(basaltChannel)
 	channel.adapter = basalt.New(basalt.Options{GOOS: "linux", Runner: versionRunner{version: testVersion}, Environ: func() []string { return nil }})
 	fx.opts.Channels[0] = channel
-	const top = "basalt-v" + testVersion + "-linux-x64/"
+	top := "basalt-v" + testVersion + "-" + platform + "/"
 	archive := tarOf(t, map[string]string{
 		top + "bin/basalt":        "invented launcher",
 		top + "bin/basalt-vision": "invented vision",
@@ -89,8 +95,8 @@ func newLinuxFixture(t *testing.T) *fixture {
 		top + "uv.lock":           "version = 1\n",
 	})
 	uv := tarOf(t, map[string]string{
-		"uv-x86_64-unknown-linux-gnu/uv":  "invented uv",
-		"uv-x86_64-unknown-linux-gnu/uvx": "invented uvx",
+		uvDir + "/uv":  "invented uv",
+		uvDir + "/uvx": "invented uvx",
 	})
 	fx.files[assetPath(testVersion, basalt.ArchiveName(testVersion, platform))] = archive
 	fx.files["/uv/uv-test.tar.gz"] = uv
@@ -105,7 +111,7 @@ func newLinuxFixture(t *testing.T) *fixture {
 	fx.opts.UVPins = map[string]UVPin{
 		platform: {
 			Version: "0.0.1", URL: fx.srv.URL + "/uv/uv-test.tar.gz",
-			Size: int64(len(uv)), SHA256: sumHex(uv), Exe: "uv", Dir: "uv-x86_64-unknown-linux-gnu", Format: "tar.gz",
+			Size: int64(len(uv)), SHA256: sumHex(uv), Exe: "uv", Dir: uvDir, Format: "tar.gz",
 		},
 	}
 	return fx
@@ -115,7 +121,16 @@ func TestInstallLinuxBasalt(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Linux executable bits are not available on Windows")
 	}
-	fx := newLinuxFixture(t)
+	for _, tt := range []struct{ platform, uvDir string }{
+		{"linux-x64", "uv-x86_64-unknown-linux-gnu"},
+		{"linux-arm64", "uv-aarch64-unknown-linux-gnu"},
+	} {
+		t.Run(tt.platform, func(t *testing.T) { testInstallLinuxBasalt(t, tt.platform, tt.uvDir) })
+	}
+}
+
+func testInstallLinuxBasalt(t *testing.T, platform, uvDir string) {
+	fx := newLinuxFixtureOn(t, platform, uvDir)
 	in := fx.installer()
 	_, err := in.Install(t.Context(), "basalt", apitypes.EngineInstallRequest{Version: testVersion})
 	if err != nil {
@@ -144,7 +159,7 @@ func TestInstallLinuxBasalt(t *testing.T) {
 	if len(commands) != 2 {
 		t.Fatalf("runs = %d, want uv sync and doctor", len(commands))
 	}
-	if want := filepath.Join(fx.layout.ToolsDir(), "uv", "0.0.1", "uv-x86_64-unknown-linux-gnu", "uv"); commands[0].Program != want {
+	if want := filepath.Join(fx.layout.ToolsDir(), "uv", "0.0.1", uvDir, "uv"); commands[0].Program != want {
 		t.Errorf("uv program = %q, want %q", commands[0].Program, want)
 	}
 	if want := filepath.Join(final, "bin", "basalt"); commands[1].Program != want {
@@ -156,7 +171,7 @@ func TestInstallLinuxBasalt(t *testing.T) {
 	if len(registered) != 1 || registered[0].Managed == nil {
 		t.Fatalf("registered = %+v, want one managed copy", registered)
 	}
-	if got := registered[0].Managed.Archive; got != basalt.ArchiveName(testVersion, "linux-x64") {
+	if got := registered[0].Managed.Archive; got != basalt.ArchiveName(testVersion, platform) {
 		t.Errorf("managed archive = %q, want the Linux tar.gz asset", got)
 	}
 	if len(registered[0].Managed.Libraries) != 0 {
@@ -189,7 +204,16 @@ func TestInstallLinuxReportsMissingCublas(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Linux executable bits are not available on Windows")
 	}
-	fx := newLinuxFixture(t)
+	for _, tt := range []struct{ platform, uvDir string }{
+		{"linux-x64", "uv-x86_64-unknown-linux-gnu"},
+		{"linux-arm64", "uv-aarch64-unknown-linux-gnu"},
+	} {
+		t.Run(tt.platform, func(t *testing.T) { testInstallLinuxReportsMissingCublas(t, tt.platform, tt.uvDir) })
+	}
+}
+
+func testInstallLinuxReportsMissingCublas(t *testing.T, platform, uvDir string) {
+	fx := newLinuxFixtureOn(t, platform, uvDir)
 	fx.runner.doctorExit = 1
 	// The answer is the real output of the doctor with cuBLAS missing.
 	fx.runner.doctorStdout = []byte(readBasaltTestdata(t, "doctor-cublas-fail.json"))
