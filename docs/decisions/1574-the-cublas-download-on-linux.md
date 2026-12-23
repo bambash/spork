@@ -26,7 +26,10 @@ the doctor of the engine checks the system.
 
 The system package and its loader cache need root. The machine downloads the files from NVIDIA's own
 publication, so Spork does not redistribute them. The pinned version is newer than the CUDA release
-that the Linux archives name, because it is the version that loaded two models on an RTX Spark.
+that the Linux archives name, 13.0.2. It is the version of one trial on an RTX Spark, with Ubuntu on Arm64
+under WSL2. In that trial, Basalt v0.10.0 found these libraries through `LD_LIBRARY_PATH`, its doctor reported
+cuBLAS 13.11.0 with the status `ok`, and a trial build of Spork loaded two models (FN-91, issue 570). No release
+of Spork was tried, and nothing was tried on x86-64 with this package.
 
 ## Rejected
 
@@ -36,4 +39,4 @@ that the Linux archives name, because it is the version that loaded two models o
   second package that Basalt does not need.
 - One shared folder for every copy: it needs its own record and its own removal. Hard links save the
   same space.
-- Always download, also with a system package: 0.5 GB for a file that is there.
+- Always download, also with a system package: up to 520 MB for a file that is there.

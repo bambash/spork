@@ -2227,7 +2227,7 @@ export const table = {
   "engines.release.confirm.signed": "The release carries a signed manifest. Spork checks the signature during the install.",
   "engines.release.confirm.back": "Do not install",
   "engines.release.librariesNotice":
-    "If this machine has no cuBLAS libraries that {engine} can use, the install downloads NVIDIA's package of them, about 0.5 GB. The NVIDIA CUDA licence applies to them.",
+    "If this machine has no cuBLAS libraries that {engine} can use, the install downloads NVIDIA's package of them, up to 520 MB. The NVIDIA CUDA licence applies to them.",
   "engines.release.librariesIncluded":
     "The release of {engine} includes NVIDIA CUDA runtime libraries. The NVIDIA CUDA licence applies to them.",
   "engines.release.librariesLicence": "Read the licence",

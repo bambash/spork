@@ -206,7 +206,7 @@ daily check for a new release of Spork. Every other request follows something th
 On Linux, Spork downloads the wheel `nvidia-cublas` 13.11.0.59 of NVIDIA from PyPI, only in an install
 of Basalt that you start. Spork checks it this way:
 
-- Spork uses the one address that it pins for your platform, and only over `https`.
+- Spork downloads from the one address that it pins for your platform, over `https`. The download client follows an `https` redirect to another host, and the SHA-256 of the file decides whether Spork keeps it.
 - Spork refuses the download when its size or its SHA-256 differs from the pin, before it unpacks anything.
 - Spork unpacks only the two libraries and the licence file, each under a name that Spork gives. It refuses an
   entry that is a link or that leaves the folder.
