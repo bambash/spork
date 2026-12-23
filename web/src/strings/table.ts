@@ -1959,7 +1959,7 @@ export const table = {
   "notify.loadFailed.title": "{model_name} did not load",
   "notify.loadFailed.body": "The Models page has the cause and the next step.",
   "notify.engineFault.title": "The engine of {model_name} failed during a request",
-  "notify.engineFault.body": "The Models page shows whether it runs again, and what to do.",
+  "notify.engineFault.body": "The Models page shows the state of the model. The engine log has the details.",
   "notify.downloadFinished.title": "Download finished: {repo}",
   "notify.downloadFinished.body": "The model is in the library now.",
   "notify.downloadFailed.title": "Download failed: {repo}",

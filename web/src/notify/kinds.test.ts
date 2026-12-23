@@ -21,7 +21,7 @@ describe("textOf", () => {
       kind: "engine_fault",
       params: { model_name: "Mirepoix 9B" },
       title: "The engine of Mirepoix 9B failed during a request",
-      body: "The Models page shows whether it runs again, and what to do.",
+      body: "The Models page shows the state of the model. The engine log has the details.",
     },
     {
       name: "a download that finished",
