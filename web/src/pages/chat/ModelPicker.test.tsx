@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { Router } from "wouter";
@@ -8,7 +8,8 @@ import { ApiProvider } from "../../api/provider";
 import { PrefsProvider } from "../../app/prefs";
 import { signedInApi, type TestApi } from "../../test/api";
 import { FakeDaemon, fakeInstance, fakeModel } from "../../test/fakeDaemon";
-import { FailureStopFailed } from "../../api/types.gen";
+import { FailureStopFailed, type Instance } from "../../api/types.gen";
+import { useFleet } from "../serve/fleet";
 import { translate, type Translate } from "../../strings";
 import { ModelPicker, pickerRows, type PickerInput } from "./ModelPicker";
 
@@ -118,6 +119,7 @@ describe("pickerRows", () => {
       served_name: "bravo",
       model_name: "Bravo 3B",
       failure: { class: "stop", code: FailureStopFailed, message: "Invented.", log_tail: [], advice: null },
+      stop_unconfirmed: { retrying: false, message: "The engine did not stop." },
     });
     const view = pickerRows(t, input({ instances: [stuck] }));
     expect(view.rows.find((row) => row.id === "bravo")).toMatchObject({ load: null, blocked: "Unload not confirmed" });
@@ -139,6 +141,28 @@ afterEach(() => {
 });
 
 /** Renders the picker signed in to the daemon, in a menu as the box has it. */
+/** The picker reading the instances of the fleet, so a change of the daemon reaches it. */
+function FleetPicker() {
+  const fleet = useFleet();
+  return <ModelPicker instances={fleet.data?.instances ?? []} pending={null} chosenId={null} onChoose={vi.fn()} />;
+}
+
+async function renderFleetPicker(daemon: FakeDaemon) {
+  current = await signedInApi(daemon);
+  const { hook } = memoryLocation({ path: "/chat" });
+  return render(
+    <Router hook={hook}>
+      <PrefsProvider>
+        <ApiProvider api={current.api}>
+          <div role="menu" aria-label="Model" tabIndex={-1}>
+            <FleetPicker />
+          </div>
+        </ApiProvider>
+      </PrefsProvider>
+    </Router>,
+  );
+}
+
 async function renderPicker(daemon: FakeDaemon, onChoose = vi.fn()) {
   current = await signedInApi(daemon);
   const { hook } = memoryLocation({ path: "/chat" });
@@ -208,5 +232,111 @@ describe("ModelPicker", () => {
     expect(big).toHaveAccessibleDescription(/It does not fit in the free memory or disk space/);
     await user.click(big);
     expect(onChoose).not.toHaveBeenCalled();
+  });
+
+  describe("a stuck unload", () => {
+    const stuck = fakeInstance({
+      id: "i-stuck",
+      state: "stopped",
+      model: "ghost",
+      served_name: "ghost",
+      model_name: "Ghost 1B",
+      failure: { class: "", code: FailureStopFailed, message: "The engine did not stop.", log_tail: [], advice: null },
+      stop_unconfirmed: { retrying: false, message: "The engine did not stop." },
+    });
+
+    test("shows its line and Unload again, also when the list lacks the model", async () => {
+      const daemon = new FakeDaemon();
+      daemon.instances = [stuck];
+      daemon.models = [modelA, modelB];
+      await renderPicker(daemon);
+      expect(
+        await screen.findByText("Spork could not confirm that the engine of Ghost 1B has ended, so it loads no model."),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("menuitem", { name: "Unload Ghost 1B again" })).toBeInTheDocument();
+    });
+
+    test("a press on Unload again sends one DELETE for the instance", async () => {
+      const daemon = new FakeDaemon();
+      daemon.instances = [stuck];
+      daemon.models = [modelA, modelB];
+      await renderPicker(daemon);
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole("menuitem", { name: "Unload Ghost 1B again" }));
+      await waitFor(() => expect(daemon.stops).toEqual(["i-stuck"]));
+    });
+
+    test("comes first in the list, above every row", async () => {
+      const daemon = new FakeDaemon();
+      daemon.instances = [stuck];
+      daemon.models = [modelA, modelB];
+      await renderPicker(daemon);
+      const button = await screen.findByRole("menuitem", { name: "Unload Ghost 1B again" });
+      const line = screen.getByText("Spork could not confirm that the engine of Ghost 1B has ended, so it loads no model.");
+      const alpha = await screen.findByRole("menuitemradio", { name: "Alpha 1B" });
+      // The line precedes the button, the button precedes every row: the reason and the way out stand first.
+      expect(line.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(button.compareDocumentPosition(alpha) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(alpha).toHaveAttribute("aria-describedby", expect.stringContaining(line.id));
+    });
+
+    test("no row repeats the sentence that sends the person to the Models page", async () => {
+      const daemon = new FakeDaemon();
+      daemon.instances = [stuck];
+      daemon.models = [modelA, modelB];
+      await renderPicker(daemon);
+      await screen.findByRole("menuitem", { name: "Unload Ghost 1B again" });
+      await screen.findByRole("menuitemradio", { name: "Alpha 1B" });
+      for (const row of screen.getAllByRole("menuitemradio")) {
+        expect(row).toHaveAttribute("aria-disabled", "true");
+        expect(row.textContent).not.toContain("Models page");
+        expect(row.textContent).toContain(t("chat.model.unloadFirstRow"));
+      }
+    });
+
+    test("the list opens on the button, and the first Down reaches the first row", async () => {
+      const daemon = new FakeDaemon();
+      daemon.instances = [stuck];
+      daemon.models = [modelA, modelB];
+      await renderPicker(daemon);
+      const user = userEvent.setup();
+      const button = await screen.findByRole("menuitem", { name: "Unload Ghost 1B again" });
+      await waitFor(() => expect(button).toHaveFocus());
+      await user.keyboard("{ArrowDown}");
+      expect(screen.getByRole("menuitemradio", { name: "Alpha 1B" })).toHaveFocus();
+    });
+
+    test("Up from the first row goes back to the button, and Home reaches it", async () => {
+      const daemon = new FakeDaemon();
+      daemon.instances = [stuck];
+      daemon.models = [modelA, modelB];
+      await renderPicker(daemon);
+      const user = userEvent.setup();
+      const button = await screen.findByRole("menuitem", { name: "Unload Ghost 1B again" });
+      await waitFor(() => expect(button).toHaveFocus());
+      await user.keyboard("{ArrowDown}{ArrowUp}");
+      expect(button).toHaveFocus();
+      await user.keyboard("{End}{Home}");
+      expect(button).toHaveFocus();
+    });
+
+    test("after the stop is confirmed, the focus stays in the list, on the first row", async () => {
+      const daemon = new FakeDaemon();
+      daemon.instances = [stuck];
+      daemon.models = [modelA, modelB];
+      await renderFleetPicker(daemon);
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole("menuitem", { name: "Unload Ghost 1B again" }));
+      await waitFor(() => expect(daemon.stops).toEqual(["i-stuck"]));
+      // The daemon confirms the stop: the field goes, and the list reads the instance again.
+      act(() => {
+        const cleared: Instance = { ...stuck, failure: null };
+        delete cleared.stop_unconfirmed;
+        daemon.instances[0] = cleared;
+        daemon.updateInstance("i-stuck", {});
+      });
+      await waitFor(() => expect(screen.queryByRole("menuitem", { name: "Unload Ghost 1B again" })).not.toBeInTheDocument());
+      expect(screen.getByRole("menuitemradio", { name: "Alpha 1B" })).toHaveFocus();
+    });
   });
 });

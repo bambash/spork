@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, type ReactNode } from "react";
 
-import type { HubDownload, Instance, Model } from "../../api/types.gen";
+import { FailureStopFailed, type HubDownload, type Instance, type Model } from "../../api/types.gen";
 import { useT, type Translate } from "../../strings";
 import { Badge, Status, type StatusTone } from "../../ui/Badge";
 import { Button, IconButton } from "../../ui/Button";
@@ -66,6 +66,11 @@ export interface ModelTableProps {
 // other rows is plain too: the loaded row and its Unload are the one primary-looking place of the page.
 function loadVariant(fit: string | null, anotherLoaded: boolean): "primary" | "plain" {
   return fit === "will_not_fit" || anotherLoaded ? "plain" : "primary";
+}
+
+// A stuck instance whose load failed keeps the cause: See why reads it. A stop that failed has no cause of the load.
+export function hasLoadFailure(instance: Instance | null): boolean {
+  return instance !== null && instance.failure !== null && instance.failure.code !== FailureStopFailed;
 }
 
 // The tone of the word of a row's state.
@@ -252,7 +257,7 @@ function ModelRow({
       <TD className={styles.state}>
         <span className={styles.stateRow}>
           <Status tone={toneOf(state)}>{stateText(t, state)}</Status>
-          {state.kind === "failed" ? (
+          {state.kind === "failed" || (state.kind === "notConfirmed" && hasLoadFailure(instance)) ? (
             <Button
               size="small"
               variant="quiet"

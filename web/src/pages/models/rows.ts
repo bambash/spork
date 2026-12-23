@@ -1,7 +1,7 @@
 // The rows of the Models page as code: what a row shows and which button it
 // has, the facts of a row, and the order of the rows.
 
-import { FailureStopFailed, HubDownloadFailed, HubDownloadPaused, HubDownloadQueued, HubDownloadRunning, InstanceFailed, InstanceQueued, InstanceReady, InstanceStarting, InstanceLoading, InstanceStopped, InstanceStopping, ReplaceUnloadNotStarted, type HubDownload, type Instance, type Model } from "../../api/types.gen";
+import { HubDownloadFailed, HubDownloadPaused, HubDownloadQueued, HubDownloadRunning, InstanceFailed, InstanceQueued, InstanceReady, InstanceStarting, InstanceLoading, InstanceStopping, ReplaceUnloadNotStarted, type HubDownload, type Instance, type Model } from "../../api/types.gen";
 import type { Translate } from "../../strings";
 import { formatAmount } from "../../ui/format";
 import { stateView } from "../serve/InstanceTicket";
@@ -97,10 +97,12 @@ export function rowStateOf(model: Pick<Model, "id" | "kind">, instances: readonl
     };
   }
 
-  const newest = instances.find((instance) => instance.model === model.id) ?? null;
-  if (newest !== null && newest.state === InstanceStopped && newest.failure?.code === FailureStopFailed) {
-    return { ...base, kind: "notConfirmed", action: "unload", instance: newest };
+  // A stuck instance of this model holds its row, also when a newer failed load comes after it.
+  const stuck = instances.find((instance) => instance.model === model.id && instance.stop_unconfirmed !== undefined) ?? null;
+  if (stuck !== null) {
+    return { ...base, kind: "notConfirmed", action: "unload", instance: stuck, busy: stuck.stop_unconfirmed?.retrying === true };
   }
+  const newest = instances.find((instance) => instance.model === model.id) ?? null;
   if (newest !== null && newest.state === InstanceFailed) {
     return { ...base, kind: "failed", action: "load", instance: newest };
   }

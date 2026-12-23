@@ -5,7 +5,6 @@ import {
   CodeInstanceNotFound,
   EngineStateWorking,
   FailureLeftRunning,
-  FailureStopFailed,
   InstanceFailed,
   InstanceLoading,
   InstanceQueued,
@@ -49,6 +48,7 @@ import {
   readyInstance,
   lastAutoUnload,
   lastComeback,
+  unconfirmedOf,
   useFleet,
   useFleetPolicy,
   useModelSettings,
@@ -59,7 +59,8 @@ import {
 import { adviceOf } from "../serve/advice";
 import { messageOf } from "../serve/messages";
 import { FailureAdvice } from "../serve/FailureAdvice";
-import { failureText } from "../serve/refusal";
+import { UnconfirmedNotice } from "../serve/UnconfirmedNotice";
+import { failureText, holderOf, refusalOver } from "../serve/refusal";
 import type { StartOptions } from "../serve/settings";
 import { UnloadRules } from "../serve/UnloadRules";
 import { cancelNoteOf, useModelLoad } from "../serve/swap";
@@ -67,7 +68,7 @@ import { DeleteDialog, RemainingPaths } from "./DeleteModel";
 import { EngineLog } from "./EngineLog";
 import { Folders } from "./Folders";
 import { ModelPanel, shownView } from "./ModelPanel";
-import { ModelTable, type PanelView } from "./ModelTable";
+import { ModelTable, hasLoadFailure, type PanelView } from "./ModelTable";
 import { RunningSection, comebackText, unloadedText } from "./RunningModel";
 import { PinnedDialog } from "./PinnedDialog";
 import { UnloadDialog } from "./UnloadDialog";
@@ -173,6 +174,12 @@ interface Panel {
 }
 
 /** The Models page: the library first, then the disk space, Prep and the folders, each one step away. */
+/**
+ * The refusals (their error objects) whose holder this app saw hold the engine. A refusal lives in the
+ * mutation cache, so it outlives the page: the set is kept outside the component, and it holds no data.
+ */
+const heldRefusals = new WeakSet<object>();
+
 export function Models() {
   const t = useT();
   const models = useModels();
@@ -464,9 +471,14 @@ export function Models() {
   const lockedAny = all.some(lockedOf);
 
   /** The instance that failed last for the model, or null. */
+  // A stuck instance whose load failed keeps the cause, so See why still reads it.
   const failedOf = (model: Model): Instance | null => {
     const newest = instances.find((instance) => instance.model === model.id) ?? null;
-    return newest !== null && newest.state === InstanceFailed ? newest : null;
+    if (newest !== null && newest.state === InstanceFailed) {
+      return newest;
+    }
+    const stuckHere = instances.find((instance) => instance.model === model.id && instance.stop_unconfirmed !== undefined) ?? null;
+    return stuckHere !== null && hasLoadFailure(stuckHere) ? stuckHere : null;
   };
 
   const onOpenDelete = (model: Model): void => {
@@ -569,6 +581,26 @@ export function Models() {
     openModel !== undefined &&
     shownView(shownPanel.view, failedOf(openModel)) === "settings";
 
+  // A refusal that names an instance goes when that instance ends. The page dismisses it only when it saw the
+  // instance hold the engine for this refusal: a refusal whose instance had ended before the answer stays.
+  const loadFailed = load.failed;
+  const dismissLoad = load.dismiss;
+  const fleetData = fleet.data;
+  useEffect(() => {
+    if (loadFailed === null || typeof loadFailed.error !== "object" || loadFailed.error === null) {
+      return;
+    }
+    const instances = fleetData?.instances ?? [];
+    if (holderOf(loadFailed, instances) !== null) {
+      heldRefusals.add(loadFailed.error);
+      return;
+    }
+    if (heldRefusals.has(loadFailed.error) && refusalOver(loadFailed, instances)) {
+      heldRefusals.delete(loadFailed.error);
+      dismissLoad();
+    }
+  }, [loadFailed, dismissLoad, fleetData]);
+
   // No engine works: the first step is an engine, so the empty library names it.
   const noEngine = engines.data !== undefined && !engines.data.engines.some((entry) => entry.state === EngineStateWorking);
   // The empty library: no model and no download. Its actions are the way to a first model.
@@ -604,10 +636,68 @@ export function Models() {
   const readyHere = current !== null && started !== null && current.id === started.id && current.state === InstanceReady;
   // The unload of the running model when no row of the table shows it: the row is missing, hidden by the search,
   // or the list cannot be read. Such a model still has an Unload here, with the question of a running request.
-  const unloadable = current !== null && (canUnload(current) || (current.state === "stopped" && current.failure?.code === FailureStopFailed));
+  const unloadable = current !== null && canUnload(current);
   const rowShowsCurrent = current !== null && listed.some((model) => model.id === current.model);
+  // An instance whose unload is not confirmed has its own notice, with its own Unload. No other notice repeats it.
+  const stuck = fleet.data ? unconfirmedOf(fleet.data.instances) : null;
+  // The stop of a stuck instance confirmed while the page is open: its notice goes with the button that had the
+  // focus. The focus then goes to the row action of the model, and a status line says that the model is unloaded.
+  // The focus stays where the person put it: only a focus in the notice, or one that fell to the page, moves.
+  // The effect does not run after the page is left, so a page that is closed says nothing.
+  // The line is true only until the model loads again: a new load of the model takes the line away for good.
+  const [unloadedNote, setUnloadedNote] = useState<{ readonly model: string; readonly name: string } | null>(null);
+  const noticeFocus = useRef(false);
+  const lastStuck = useRef<{ readonly model: string; readonly name: string } | null>(null);
+  useEffect(() => {
+    if (stuck !== null) {
+      lastStuck.current = { model: stuck.model, name: stuck.model_name };
+      return;
+    }
+    const was = lastStuck.current;
+    if (was === null) {
+      return;
+    }
+    lastStuck.current = null;
+    const active = document.activeElement;
+    if (noticeFocus.current || active === null || active === document.body) {
+      focusRow(was.model);
+    }
+    setUnloadedNote(was);
+    noticeFocus.current = false;
+  }, [stuck]);
+  const unloadedModel = unloadedNote?.model;
+  const loadsAgain = unloadedModel !== undefined && instances.some((instance) => instance.model === unloadedModel && isActive(instance));
+  if (loadsAgain) {
+    setUnloadedNote(null);
+  }
+  const failedId = load.failed?.model;
+  const failedTarget = failedId === undefined ? undefined : all.find((model) => model.id === failedId)?.name;
   const instanceNotices = (
     <>
+      {stuck === null && unloadedNote !== null && !loadsAgain ? (
+        <p role="status" className={styles.wrapText}>
+          {t("models.unloaded.status", { model: unloadedNote.name })}
+        </p>
+      ) : null}
+      {stuck !== null ? (
+        <div
+          onFocus={() => {
+            noticeFocus.current = true;
+          }}
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+              noticeFocus.current = false;
+            }
+          }}
+        >
+          <UnconfirmedNotice
+            key={stuck.id}
+            instance={stuck}
+            pending={unload.isPending && unload.variables === stuck.id}
+            onRetry={doUnload}
+          />
+        </div>
+      ) : null}
       {fleet.isError && !isNotAvailable(fleet.error) ? (
         <Notice
           kind="failure"
@@ -622,7 +712,7 @@ export function Models() {
           {messageOf(t, fleet.error)}
         </Notice>
       ) : null}
-      {current !== null && unloadable && !rowShowsCurrent ? (
+      {current !== null && unloadable && !rowShowsCurrent && current.stop_unconfirmed === undefined ? (
         <Notice
           kind="info"
           live
@@ -684,12 +774,8 @@ export function Models() {
           </div>
         );
       })}
-      {current !== null && current.state === "stopped" && current.failure !== null && current.failure.code !== FailureLeftRunning ? (
-        <Notice
-          kind="caution"
-          live
-          title={t(current.failure.code === FailureStopFailed ? "serve.stopFailed.title" : "serve.endedAway.title")}
-        >
+      {current !== null && current.state === "stopped" && current.failure !== null && current.failure.code !== FailureLeftRunning && current.stop_unconfirmed === undefined ? (
+        <Notice kind="caution" live title={t("serve.endedAway.title")}>
           {current.failure.message}
         </Notice>
       ) : null}
@@ -740,9 +826,9 @@ export function Models() {
           kind="failure"
           live
           onDismiss={() => load.dismiss()}
-          title={failureText(t, load.failed, instances).title}
+          title={failureText(t, load.failed, instances, failedTarget).title}
         >
-          {failureText(t, load.failed, instances).body}
+          {failureText(t, load.failed, instances, failedTarget).body}
         </Notice>
       ) : null;
     body = (

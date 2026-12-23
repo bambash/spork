@@ -137,6 +137,8 @@ export interface ModelListProps {
   readonly line: string | null;
   /** Gets the row that was chosen. It is not called for a row that cannot be chosen. */
   readonly onChoose: (row: ModelRow) => void;
+  /** What stands between the line and the rows. An item in it takes part in the arrows, as the first item. */
+  readonly before?: ReactNode;
   /** The link and the lines of a read that is pending or failed. */
   readonly children?: ReactNode;
 }
@@ -150,7 +152,7 @@ function itemsOf(list: HTMLElement | null): HTMLElement[] {
  * The rows of the model list. The arrows move between the rows and the links,
  * Home and End go to the ends, as in a menu. Escape is handled by the panel.
  */
-export function ModelList({ rows, line, onChoose, children }: ModelListProps) {
+export function ModelList({ rows, line, onChoose, before, children }: ModelListProps) {
   const list = useRef<HTMLDivElement>(null);
   const lineId = useId();
 
@@ -184,6 +186,7 @@ export function ModelList({ rows, line, onChoose, children }: ModelListProps) {
           {line}
         </p>
       )}
+      {before}
       {rows.map((row) => (
         <ModelOption key={row.id} row={row} groupLine={line === null || line === "" ? undefined : lineId} onChoose={onChoose} />
       ))}

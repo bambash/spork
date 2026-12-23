@@ -9,12 +9,10 @@ import { useApiClient, useMeta, useSessionState } from "../../api/provider";
 import { queryKeys } from "../../api/queries";
 import {
   EngineStateWorking,
-  FailureStopFailed,
   FitLabelWillNotFit,
   InstanceQueued,
   InstanceReady,
   InstanceStarting,
-  InstanceStopped,
   InstanceLoading,
   InstanceStopping,
   PrepJobRunning,
@@ -25,12 +23,14 @@ import {
   type PrepOverview,
 } from "../../api/types.gen";
 import { useT, type Translate } from "../../strings";
+import { Button } from "../../ui/Button";
 import { Link } from "../../ui/Link";
 import { sizeText } from "../../ui/format";
 import { DOWNLOADS_FEATURE, useHubDownloads } from "../discover/downloadData";
 import { useEngines } from "../engines/engineData";
 import { useEngineChecks, useFitList, labelsOf, labelWord } from "../serve/fit";
-import { isActive, useModels, withoutDrafts } from "../serve/fleet";
+import { isActive, unconfirmedOf, useModels, useUnloadInstance, withoutDrafts } from "../serve/fleet";
+import { messageOf } from "../serve/messages";
 import type { LoadInput } from "../serve/swap";
 import { PREP_KEY, usePrep } from "../models/prep/prepData";
 import { activeDownloads, rowStateOf, stateText, withoutDownloading, type RowKind } from "../models/rows";
@@ -82,10 +82,7 @@ export interface OffFacts {
   readonly unloadFirst: string | null;
 }
 
-/** The instance whose unload is not confirmed, or null. */
-export function unconfirmedOf(instances: readonly Instance[]): Instance | null {
-  return instances.find((entry) => entry.state === InstanceStopped && entry.failure?.code === FailureStopFailed) ?? null;
-}
+export { unconfirmedOf } from "../serve/fleet";
 
 /**
  * The reason that a model cannot be chosen, or null when it can. The list and
@@ -97,7 +94,7 @@ export function offReasonOf(t: Translate, facts: OffFacts): string | null {
     return t("models.state.notConfirmed");
   }
   if (facts.unloadFirst !== null) {
-    return t("chat.model.unloadFirst", { model: facts.unloadFirst });
+    return t("chat.model.unloadFirstRow");
   }
   if (facts.unsupported !== undefined) {
     return facts.unsupported.message;
@@ -310,6 +307,19 @@ export function ModelPicker({ instances, pending, chosenId, onChoose }: ModelPic
         : new Map(engines.data.engines.map((entry) => [entry.id, { state: entry.state, name: entry.name }])),
     [engines.data],
   );
+  // A stuck unload is the one thing the list offers: the notice names the model, and its button runs the stop again.
+  const unload = useUnloadInstance();
+  const stuck = unconfirmedOf(instances);
+  const stuckBusy = stuck !== null && (stuck.stop_unconfirmed?.retrying === true || (unload.isPending && unload.variables === stuck.id));
+  const retryStuck = (instance: Instance): void => {
+    if (unload.isPending || instance.stop_unconfirmed?.retrying === true) {
+      return;
+    }
+    unload.reset();
+    unload.mutate(instance.id);
+  };
+  const stuckButton = useRef<HTMLButtonElement>(null);
+  const stuckLine = stuck === null ? "" : t("serve.unconfirmed.body", { model: stuck.model_name });
   const prep = usePrep();
   const converting = useMemo(
     () => new Set((prep.data?.jobs ?? []).filter((job) => job.state === PrepJobRunning).map((job) => job.model_id)),
@@ -328,14 +338,44 @@ export function ModelPicker({ instances, pending, chosenId, onChoose }: ModelPic
     if (menu === null || menu === undefined || (active !== null && active !== document.body && active !== menu)) {
       return;
     }
-    (menu.querySelector<HTMLElement>('[aria-checked="true"]') ?? menu.querySelector<HTMLElement>('[role="menuitemradio"]'))?.focus({
-      preventScroll: true,
-    });
-  }, [view.rows]);
+    // A stuck unload puts its button first: the list opens on it. Otherwise the checked row, else the first one.
+    const first =
+      stuckButton.current ??
+      menu.querySelector<HTMLElement>('[aria-checked="true"]') ??
+      menu.querySelector<HTMLElement>('[role="menuitemradio"]');
+    first?.focus({ preventScroll: true });
+  }, [view.rows, stuck]);
 
+  // The stuck line stands as the line of the list, so every row is tied to it. The button stands under the line and
+  // above the rows: it is the first item of the list, so the arrows reach it from the rows, and it has the focus
+  // when the list opens in this state.
+  const stuckItem =
+    stuck === null ? null : (
+      <>
+        <p className={styles.line}>
+          <Button
+            ref={stuckButton}
+            size="small"
+            role="menuitem"
+            tabIndex={-1}
+            busy={stuckBusy}
+            aria-label={t("serve.unconfirmed.retryModel", { model: stuck.model_name })}
+            onClick={() => retryStuck(stuck)}
+          >
+            {t("serve.unconfirmed.retry")}
+          </Button>
+        </p>
+        {stuck.stop_unconfirmed?.retrying === true ? <p className={styles.line}>{t("serve.unconfirmed.trying")}</p> : null}
+        {unload.isError ? (
+          <p className={styles.line} role="status">
+            {messageOf(t, unload.error)}
+          </p>
+        ) : null}
+      </>
+    );
   return (
     <div ref={wrap}>
-      <ModelList rows={view.rows} line={view.line} onChoose={onChoose}>
+      <ModelList rows={view.rows} line={stuck === null ? view.line : stuckLine} onChoose={onChoose} before={stuckItem}>
         {models.isPending ? <p className={styles.line}>{t("chat.model.reading")}</p> : null}
         {models.isError ? (
           <p className={styles.line} role="status">

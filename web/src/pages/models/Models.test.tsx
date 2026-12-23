@@ -709,6 +709,7 @@ describe("Models", () => {
         id: "i-stuck",
         state: "stopped",
         failure: { class: "", code: FailureStopFailed, message: "The engine did not stop.", log_tail: [], advice: null },
+        stop_unconfirmed: { retrying: false, message: "The engine did not stop." },
       }),
     ];
     daemon.refuseStart = {
@@ -723,7 +724,7 @@ describe("Models", () => {
     // The notice of the unload that is not confirmed is an alert too, so the text is found on its own.
     expect(
       await screen.findByText(
-        "Spork could not confirm that Demo Chat 1B was unloaded. Select Unload for it on the Models page, then load this model again.",
+        "Spork could not confirm that Demo Chat 1B was unloaded. Select Unload again, then load Tern 9B again.",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText(translate("serve.oneAtATime", false))).not.toBeInTheDocument();
@@ -2188,6 +2189,7 @@ describe("the running model, the unload rules and the notices of an instance", (
       fakeInstance({
         state: "stopped",
         failure: { class: "", code: FailureStopFailed, message: "The engine did not stop.", log_tail: [], advice: null },
+        stop_unconfirmed: { retrying: false, message: "The engine did not stop." },
       }),
     ];
     await renderModels(daemon);
@@ -2902,5 +2904,253 @@ describe("the fit list after a failed fleet read", () => {
     await waitFor(() => expect(fleetReads).toBe(2));
     expect(within(await rowOf("Demo Chat 1B")).getByText("Will not fit")).toBeInTheDocument();
     expect(lists).toBe(1);
+  });
+});
+
+/** Confirms the stop of a stuck instance: the field goes, as the daemon does, and the page is told. */
+function confirmStop(daemon: FakeDaemon, id: string): void {
+  const index = daemon.instances.findIndex((instance) => instance.id === id);
+  const old = daemon.instances[index];
+  if (old === undefined) {
+    throw new Error(`The fake daemon has no instance ${id}.`);
+  }
+  const cleared: Instance = { ...old, failure: null };
+  delete cleared.stop_unconfirmed;
+  daemon.instances[index] = cleared;
+  daemon.updateInstance(id, {});
+}
+
+describe("an unload that is not confirmed, on the Models page", () => {
+  const notice = "The unload is not confirmed.";
+  const message = "Spork could not confirm that the engine has ended: the stop timed out.";
+  const retry = "Unload Demo Chat 1B again";
+  const stuckInstance = (state: "stopped" | "failed", retrying = false) =>
+    fakeInstance({
+      id: "i-stuck",
+      state,
+      failure: { class: "", code: FailureStopFailed, message, log_tail: [], advice: null },
+      stop_unconfirmed: { retrying, message },
+    });
+
+  test("a stopped stuck model shows the notice once, and its row offers Unload", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [stuckInstance("stopped")];
+    await renderModels(daemon);
+    expect(await screen.findByText(notice)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: retry })).toBeInTheDocument();
+    expect(within(await rowOf("Demo Chat 1B")).getByRole("button", { name: "Unload Demo Chat 1B" })).toBeInTheDocument();
+  });
+
+  test("a failed stuck model gets Unload too", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [stuckInstance("failed")];
+    await renderModels(daemon);
+    expect(await screen.findByText(notice)).toBeInTheDocument();
+    expect(within(await rowOf("Demo Chat 1B")).getByRole("button", { name: "Unload Demo Chat 1B" })).toBeInTheDocument();
+  });
+
+  test("the message shows once, though the failure of the instance has the same words", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [stuckInstance("stopped")];
+    await renderModels(daemon);
+    await screen.findByText(notice);
+    expect(document.body.textContent?.split(message).length).toBe(2);
+  });
+
+  test("Unload again sends one DELETE for the instance", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [stuckInstance("stopped")];
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    await user.click(await screen.findByRole("button", { name: retry }));
+    await waitFor(() => expect(daemon.stops).toEqual(["i-stuck"]));
+  });
+
+  test("while a try runs, the button is busy and sends no second request", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [stuckInstance("stopped", true)];
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    const button = await screen.findByRole("button", { name: retry });
+    expect(button).toHaveAttribute("aria-busy", "true");
+    await user.click(button);
+    expect(daemon.stops).toEqual([]);
+  });
+
+  test("Load on the other rows stays on", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [stuckInstance("stopped")];
+    await renderModels(daemon);
+    expect(within(await rowOf("Tern 9B")).getByRole("button", { name: "Load Tern 9B" })).toBeEnabled();
+  });
+
+  test("after the stop is confirmed, the notice goes", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [stuckInstance("stopped")];
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    await user.click(await screen.findByRole("button", { name: retry }));
+    await waitFor(() => expect(daemon.stops).toEqual(["i-stuck"]));
+    act(() => confirmStop(daemon, "i-stuck"));
+    await waitFor(() => expect(screen.queryByText(notice)).not.toBeInTheDocument());
+  });
+
+  test("a refusal that names the stuck model goes when that model's stop is confirmed", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [stuckInstance("stopped")];
+    daemon.refuseStart = { status: 409, code: "busy", message: "Invented.", detail: { instance: "i-stuck", reason: "stop_unconfirmed" } };
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    await user.click(within(await rowOf("Tern 9B")).getByRole("button", { name: "Load Tern 9B" }));
+    expect(await screen.findByText(/could not confirm that Demo Chat 1B was unloaded/)).toBeInTheDocument();
+    act(() => {
+      daemon.refuseStart = null;
+      confirmStop(daemon, "i-stuck");
+    });
+    // The row offers Load again: the fleet update has arrived. Then no refusal is left.
+    await waitFor(async () => expect(within(await rowOf("Demo Chat 1B")).getByRole("button", { name: "Load Demo Chat 1B" })).toBeInTheDocument());
+    expect(screen.queryByText("Invented.")).not.toBeInTheDocument();
+    expect(screen.queryByText(translate("serve.failed.load", false))).not.toBeInTheDocument();
+  });
+
+  test("a refusal for a busy instance goes when that instance ends", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [fakeInstance({ id: "i-other", model: plover.id, model_name: plover.name, state: "ready" })];
+    daemon.refuseStart = { status: 409, code: "busy", message: "Invented.", detail: { instance: "i-other" } };
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    await user.click(within(await rowOf("Tern 9B")).getByRole("button", { name: "Load Tern 9B" }));
+    expect(await screen.findByText(translate("serve.oneAtATime", false))).toBeInTheDocument();
+    act(() => {
+      daemon.refuseStart = null;
+      daemon.updateInstance("i-other", { state: "stopped", failure: null, stopped_at: "2026-01-01T00:10:00Z" });
+    });
+    await waitFor(async () => expect(within(await rowOf("Plover 3B")).getByRole("button", { name: "Load Plover 3B" })).toBeInTheDocument());
+    expect(screen.queryByText(translate("serve.oneAtATime", false))).not.toBeInTheDocument();
+    expect(screen.queryByText("Invented.")).not.toBeInTheDocument();
+    expect(screen.queryByText(translate("serve.failed.load", false))).not.toBeInTheDocument();
+  });
+
+  test("a refusal whose instance had ended before the answer stays", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [fakeInstance({ id: "i-gone", model: plover.id, model_name: plover.name, state: "stopped", failure: null })];
+    daemon.refuseStart = { status: 409, code: "busy", message: "Invented.", detail: { instance: "i-gone" } };
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    await user.click(within(await rowOf("Tern 9B")).getByRole("button", { name: "Load Tern 9B" }));
+    expect(await screen.findByText("Invented.")).toBeInTheDocument();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.getByText("Invented.")).toBeInTheDocument();
+  });
+
+  test("a refusal left by a page that was closed goes once its stop is confirmed", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [fakeInstance({ id: "i-other", model: plover.id, model_name: plover.name, state: "ready" })];
+    daemon.refuseStart = { status: 409, code: "busy", message: "Invented.", detail: { instance: "i-other" } };
+    const user = userEvent.setup();
+    const first = await renderModels(daemon);
+    const api = current;
+    if (api === null) {
+      throw new Error("the API is not started");
+    }
+    await user.click(within(await rowOf("Tern 9B")).getByRole("button", { name: "Load Tern 9B" }));
+    expect(await screen.findByText(translate("serve.oneAtATime", false))).toBeInTheDocument();
+    first.unmount();
+    act(() => {
+      daemon.refuseStart = null;
+      daemon.updateInstance("i-other", { state: "stopped", failure: null, stopped_at: "2026-01-01T00:10:00Z" });
+    });
+    // The fleet of the API now holds the stop: the page that mounts again reads it first.
+    await api.api.queries.refetchQueries({ queryKey: queryKeys.fleet, type: "all" });
+    // The same API and its mutation cache: the page mounts again and still has the refusal.
+    const { hook } = memoryLocation({ path: "/models", record: true });
+    render(
+      <Router hook={hook}>
+        <PrefsProvider>
+          <ApiProvider api={api.api}>
+            <Models />
+          </ApiProvider>
+        </PrefsProvider>
+      </Router>,
+    );
+    await waitFor(async () => expect(within(await rowOf("Plover 3B")).getByRole("button", { name: "Load Plover 3B" })).toBeInTheDocument());
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.queryByText(translate("serve.oneAtATime", false))).not.toBeInTheDocument();
+    expect(screen.queryByText("Invented.")).not.toBeInTheDocument();
+  });
+
+  test("Unload on a failed stuck row sends the DELETE of that instance", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [stuckInstance("failed")];
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    await user.click(within(await rowOf("Demo Chat 1B")).getByRole("button", { name: "Unload Demo Chat 1B" }));
+    await waitFor(() => expect(daemon.stops).toEqual(["i-stuck"]));
+  });
+
+  test("a stuck row whose load failed offers See why, and the panel shows the cause of the load", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [
+      fakeInstance({
+        id: "i-stuck",
+        state: "stopped",
+        failure: { class: "out_of_memory", code: "load_failed", message: "The pretend model does not fit.", log_tail: [], advice: null },
+        stop_unconfirmed: { retrying: false, message: message },
+      }),
+    ];
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    const row = await rowOf("Demo Chat 1B");
+    expect(within(row).getByRole("button", { name: "Unload Demo Chat 1B" })).toBeInTheDocument();
+    await user.click(within(row).getByRole("button", { name: /See why/ }));
+    expect(await screen.findByText("The pretend model does not fit.")).toBeInTheDocument();
+  });
+
+  test("a stuck row whose only failure is the stop has no See why", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [stuckInstance("stopped")];
+    await renderModels(daemon);
+    const row = await rowOf("Demo Chat 1B");
+    expect(within(row).getByRole("button", { name: "Unload Demo Chat 1B" })).toBeInTheDocument();
+    expect(within(row).queryByRole("button", { name: /See why/ })).not.toBeInTheDocument();
+  });
+
+  test("after the stop is confirmed the focus goes to the row's Load, and a status line says so", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [stuckInstance("stopped")];
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    await user.click(await screen.findByRole("button", { name: retry }));
+    await waitFor(() => expect(daemon.stops).toEqual(["i-stuck"]));
+    act(() => confirmStop(daemon, "i-stuck"));
+    await waitFor(async () => expect(within(await rowOf("Demo Chat 1B")).getByRole("button", { name: "Load Demo Chat 1B" })).toHaveFocus());
+    expect(screen.getByRole("status")).toHaveTextContent("Demo Chat 1B is unloaded.");
+  });
+
+  test("the focus is not moved when the person has moved it elsewhere", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [stuckInstance("stopped")];
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    await user.click(await screen.findByRole("button", { name: retry }));
+    await waitFor(() => expect(daemon.stops).toEqual(["i-stuck"]));
+    const search = screen.getByRole("searchbox");
+    search.focus();
+    act(() => confirmStop(daemon, "i-stuck"));
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Demo Chat 1B is unloaded."));
+    expect(search).toHaveFocus();
+  });
+
+  test("the status line goes when the model loads again", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [stuckInstance("stopped")];
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    await user.click(await screen.findByRole("button", { name: retry }));
+    await waitFor(() => expect(daemon.stops).toEqual(["i-stuck"]));
+    act(() => confirmStop(daemon, "i-stuck"));
+    expect(await screen.findByText("Demo Chat 1B is unloaded.")).toBeInTheDocument();
+    await user.click(within(await rowOf("Demo Chat 1B")).getByRole("button", { name: "Load Demo Chat 1B" }));
+    await waitFor(() => expect(screen.queryByText("Demo Chat 1B is unloaded.")).not.toBeInTheDocument());
   });
 });

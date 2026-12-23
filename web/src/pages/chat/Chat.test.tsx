@@ -2702,6 +2702,7 @@ describe("the second review of the first pull request", () => {
         served_name: "demo-chat",
         ready_at: "2026-01-01T00:00:03Z",
         failure: { class: "stop", code: FailureStopFailed, message: "Invented.", log_tail: [], advice: null },
+        stop_unconfirmed: { retrying: false, message: "The engine did not stop." },
       }),
     ];
     const user = userEvent.setup({ delay: null });
@@ -2954,6 +2955,7 @@ describe("the smaller points of a message to any model", () => {
         state: "stopped",
         ready_at: "2026-01-01T00:00:03Z",
         failure: { class: "stop", code: FailureStopFailed, message: "Invented.", log_tail: [], advice: null },
+        stop_unconfirmed: { retrying: false, message: "The engine did not stop." },
       }),
     ];
     const user = userEvent.setup({ delay: null });
@@ -2961,7 +2963,7 @@ describe("the smaller points of a message to any model", () => {
     await user.type(await message(), "Hello{Enter}");
     await waitFor(() =>
       expect(
-        lineText("Spork could not confirm that Demo Chat 1B was unloaded. Select Unload for it on the Models page, then choose a model here."),
+        lineText("Spork could not confirm that Demo Chat 1B was unloaded. Unload it again in the model list, then choose a model."),
       ).toBeDefined(),
     );
     expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
@@ -2983,6 +2985,7 @@ describe("the smaller points of a message to any model", () => {
         state: "stopped",
         ready_at: "2026-01-01T00:00:03Z",
         failure: { class: "stop", code: FailureStopFailed, message: "Invented.", log_tail: [], advice: null },
+        stop_unconfirmed: { retrying: false, message: "The engine did not stop." },
       }),
     ];
     const user = userEvent.setup({ delay: null });
@@ -3025,6 +3028,7 @@ describe("the smaller points of a message to any model", () => {
         state: "stopped",
         ready_at: "2026-01-01T00:00:03Z",
         failure: { class: "stop", code: FailureStopFailed, message: "Invented.", log_tail: [], advice: null },
+        stop_unconfirmed: { retrying: false, message: "The engine did not stop." },
       }),
     ];
     const user = userEvent.setup({ delay: null });
@@ -3032,7 +3036,10 @@ describe("the smaller points of a message to any model", () => {
     await user.click(await screen.findByRole("button", { name: "Choose a model" }));
     const row = await screen.findByRole("menuitemradio", { name: "Other Chat 3B" });
     expect(row).toHaveAttribute("aria-disabled", "true");
-    expect(row).toHaveAccessibleDescription(/Spork could not confirm that Demo Chat 1B was unloaded\./);
+    // The row is tied to the line of the stuck model, and says its short reason. It does not send to the Models page.
+    expect(row).toHaveAccessibleDescription(/Spork could not confirm that the engine of Demo Chat 1B has ended/);
+    expect(row).toHaveAccessibleDescription(/Off until the unload works\./);
+    expect(row).not.toHaveAccessibleDescription(/Models page/);
   });
 
   test("with nothing loaded, the default waits for the read of the conversions", async () => {
