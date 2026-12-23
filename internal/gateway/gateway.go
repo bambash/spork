@@ -38,11 +38,25 @@ type Target struct {
 	InstanceID string
 	// ModelID is the ID of the model that the instance serves.
 	ModelID string
+	// Recipe is the recipe that the instance was loaded with, or empty.
+	Recipe string
 	// Names are the texts in the "model" field of a request that route to
 	// this instance: the served name first, then the model ID.
 	Names []string
 	// Endpoint is where the engine of the instance listens, and its key.
 	Endpoint engine.Endpoint
+}
+
+// Want is what a request asks for: a model, and a recipe or an empty text.
+type Want struct {
+	ModelID string
+	Recipe  string
+}
+
+// metBy reports whether a model that is loaded with the recipe is what w
+// asks for. A request without a recipe takes the model as it is loaded.
+func (w Want) metBy(modelID, recipe string) bool {
+	return modelID == w.ModelID && (w.Recipe == "" || recipe == w.Recipe)
 }
 
 // Targets is what the gateway asks of the fleet. The daemon adapts the

@@ -184,3 +184,25 @@ func TestTaken(t *testing.T) {
 		})
 	}
 }
+
+func TestSplit(t *testing.T) {
+	tests := []struct {
+		name, base, recipe string
+		ok                 bool
+	}{
+		{"coder", "", "", false},
+		{"coder:long", "coder", "long", true},
+		{"org/x:7b:long", "org/x:7b", "long", true},
+		{"a:b:c", "a:b", "c", true},
+		{"coder:", "", "", false},
+		{":long", "", "", false},
+		{"provider/coder:long", "provider/coder", "long", true},
+		{"coder:long/x", "coder", "long/x", true},
+	}
+	for _, tt := range tests {
+		base, recipe, ok := Split(tt.name)
+		if base != tt.base || recipe != tt.recipe || ok != tt.ok {
+			t.Errorf("Split(%q) = %q, %q, %v; want %q, %q, %v", tt.name, base, recipe, ok, tt.base, tt.recipe, tt.ok)
+		}
+	}
+}

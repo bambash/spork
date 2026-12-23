@@ -12,6 +12,7 @@ import (
 func gatewayModelOf(a fleet.Advertised) gateway.Model {
 	m := gateway.Model{
 		ID:              a.Entry.Ref.ID,
+		Recipes:         slices.Clone(a.Recipes),
 		Name:            a.Entry.Ref.Name,
 		Engine:          string(a.Entry.Engine),
 		Format:          string(a.Entry.Ref.Format),

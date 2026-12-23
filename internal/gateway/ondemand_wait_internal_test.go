@@ -24,12 +24,13 @@ type waitFleet struct {
 	loading []string
 }
 
-func (f *waitFleet) Targets() []Target                                    { return nil }
-func (f *waitFleet) Models(context.Context) ([]Model, error)              { return nil, nil }
-func (f *waitFleet) Swap(context.Context, string, string) (string, error) { return "", nil }
-func (f *waitFleet) CheckLoad(context.Context, string) error              { return nil }
-func (f *waitFleet) PrepareLoad(context.Context, string) error            { return nil }
-func (f *waitFleet) AliasOwners(string) ([]string, error)                 { return nil, nil }
+func (f *waitFleet) Targets() []Target                                  { return nil }
+func (f *waitFleet) Models(context.Context) ([]Model, error)            { return nil, nil }
+func (f *waitFleet) Swap(context.Context, Want, string) (string, error) { return "", nil }
+func (f *waitFleet) CheckLoad(context.Context, Want) error              { return nil }
+func (f *waitFleet) PrepareLoad(context.Context, Want) error            { return nil }
+func (f *waitFleet) AliasOwners(string) ([]string, error)               { return nil, nil }
+func (f *waitFleet) HasRecipe(string, string) (bool, error)             { return false, nil }
 
 func (f *waitFleet) Ready(id string) (bool, error) {
 	f.mu.Lock()
@@ -45,7 +46,7 @@ func (f *waitFleet) Ready(id string) (bool, error) {
 	return a.ready, a.err
 }
 
-func (f *waitFleet) Loading(string) string {
+func (f *waitFleet) Loading(Want) string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if len(f.loading) == 0 {
@@ -102,7 +103,7 @@ func TestAwaitReadyFollowsALoadThatStartsAgain(t *testing.T) {
 		loading: []string{"inst-2"},
 	}
 	d := waitDemand(t, f, &waitClock{now: time.Unix(0, 0)}, time.Millisecond)
-	if err := d.awaitReady(context.Background(), "model-a", "inst-1"); err != nil {
+	if err := d.awaitReady(context.Background(), Want{ModelID: "model-a"}, "inst-1"); err != nil {
 		t.Fatalf("awaitReady: %v, want nil: the second instance became ready", err)
 	}
 }
@@ -113,7 +114,7 @@ func TestAwaitReadyGivesTheFailureWhenNothingLoadsAgain(t *testing.T) {
 		loading: []string{""},
 	}
 	d := waitDemand(t, f, &waitClock{now: time.Unix(0, 0)}, time.Millisecond)
-	err := d.awaitReady(context.Background(), "model-a", "inst-1")
+	err := d.awaitReady(context.Background(), Want{ModelID: "model-a"}, "inst-1")
 	var failed *LoadFailure
 	if !errors.As(err, &failed) || failed != errFirstFailed {
 		t.Fatalf("awaitReady = %v, want the failure of the load", err)
@@ -135,7 +136,7 @@ func TestAwaitReadyFollowsAtMostThreeInstances(t *testing.T) {
 		loading: []string{"inst-2", "inst-3", "inst-4"},
 	}
 	d := waitDemand(t, f, &waitClock{now: time.Unix(0, 0)}, time.Millisecond)
-	err := d.awaitReady(context.Background(), "model-a", "inst-1")
+	err := d.awaitReady(context.Background(), Want{ModelID: "model-a"}, "inst-1")
 	var failed *LoadFailure
 	if !errors.As(err, &failed) {
 		t.Fatalf("awaitReady = %v, want the failure of the third instance after three instances", err)
@@ -150,7 +151,7 @@ func TestAwaitReadyEndsAtTheLoadLimit(t *testing.T) {
 	// Each Sleep moves the clock by a poll of half the limit, so the wait ends
 	// after the third sleep.
 	d := waitDemand(t, f, &waitClock{now: time.Unix(0, 0)}, loadLimit/2)
-	if err := d.awaitReady(context.Background(), "model-a", "inst-1"); !errors.Is(err, errLoadTooLong) {
+	if err := d.awaitReady(context.Background(), Want{ModelID: "model-a"}, "inst-1"); !errors.Is(err, errLoadTooLong) {
 		t.Fatalf("awaitReady = %v, want errLoadTooLong", err)
 	}
 }

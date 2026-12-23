@@ -105,7 +105,7 @@ func TestAReadyInstanceGetsBothNumbersAndAnEvent(t *testing.T) {
 	r := &hmFake{readings: []hmAnswer{{gpu: hmGiB(55.1), ram: hmGiB(2.5)}}}
 	h := newHarness(t, withHMFake(r))
 	ready := h.readyDemo()
-	h.eventually("the memory of the engine", func() bool { return h.get(ready.ID).GPUMemoryBytes != nil })
+	waitHMReads(h, r, 1)
 	gpu, ram := hmNumbersOf(h.get(ready.ID))
 	if gpu == nil || *gpu != *hmGiB(55.1) {
 		t.Errorf("GPUMemoryBytes = %v, want %d", gpu, *hmGiB(55.1))
@@ -168,10 +168,10 @@ func TestAChangeBelowTheStepSendsNoEvent(t *testing.T) {
 	}}
 	h := newHarness(t, withHMFake(r))
 	ready := h.readyDemo()
-	h.eventually("the first number", func() bool { return h.get(ready.ID).GPUMemoryBytes != nil })
+	// The event of the first number is out once the watcher sleeps.
+	waitHMReads(h, r, 1)
 	before := len(h.events.all(ready.ID))
 
-	waitHMSleep(h)
 	h.elapse(heldInterval)
 	waitHMReads(h, r, 2)
 	if got := *h.get(ready.ID).GPUMemoryBytes; got != *base {
@@ -358,7 +358,7 @@ func TestAnUnloadLeavesNoNumber(t *testing.T) {
 	r := &hmFake{readings: []hmAnswer{{gpu: hmGiB(50), ram: hmGiB(1)}}}
 	h := newHarness(t, withHMFake(r))
 	ready := h.readyDemo()
-	h.eventually("the number", func() bool { return h.get(ready.ID).GPUMemoryBytes != nil })
+	waitHMReads(h, r, 1)
 
 	if err := h.m.Stop(t.Context(), ready.ID); err != nil {
 		t.Fatalf("Stop: %v", err)
@@ -404,11 +404,12 @@ func TestASwapShowsTheNumberOfTheNewInstance(t *testing.T) {
 // instance that has exited. The same read with a live context does change the
 // number, so the test shows that the check is what keeps the number out.
 func TestALateReadOfAnEndedWatcherChangesNothing(t *testing.T) {
-	r := &hmFake{readings: []hmAnswer{{gpu: hmGiB(50), ram: hmGiB(1)}}}
-	// No reader in the fleet: no watcher reads, so the test makes every read.
-	h := newHarness(t)
+	r := &hmFake{readings: []hmAnswer{{gpu: hmGiB(50), ram: hmGiB(1)}, {gpu: hmGiB(60), ram: hmGiB(2)}}}
+	h := newHarness(t, withHMFake(r))
 	ready := h.readyDemo()
-	h.m.heldMemory = r.read
+	// The watcher sleeps after its first read, and the clock stands still. So
+	// every event so far is out, and only the reads below can send one.
+	waitHMReads(h, r, 1)
 	h.m.mu.Lock()
 	in := h.m.findLocked(ready.ID)
 	h.m.mu.Unlock()
@@ -418,21 +419,20 @@ func TestALateReadOfAnEndedWatcherChangesNothing(t *testing.T) {
 	ended, cancel := context.WithCancel(t.Context())
 	cancel()
 	h.m.readHeld(ended, in, &warned)
-	h.m.mu.Lock()
-	gpu, ram := in.snap.GPUMemoryBytes, in.snap.RAMBytes
-	h.m.mu.Unlock()
-	if gpu != nil || ram != nil {
-		t.Errorf("a read with an ended context set GPU %v and RAM %v, want none", gpu, ram)
+	gpu, ram := hmNumbersOf(h.get(ready.ID))
+	if gpu == nil || *gpu != *hmGiB(50) || ram == nil || *ram != *hmGiB(1) {
+		t.Errorf("a read with an ended context: GPU %v and RAM %v, want the numbers of the first read", gpu, ram)
 	}
 	if got := len(h.events.all(ready.ID)); got != before {
 		t.Errorf("a read with an ended context sent %d events, want none", got-before)
 	}
 
 	h.m.readHeld(t.Context(), in, &warned)
-	h.m.mu.Lock()
-	gpu = in.snap.GPUMemoryBytes
-	h.m.mu.Unlock()
-	if gpu == nil || *gpu != *hmGiB(50) {
-		t.Errorf("a read with a live context: GPU %v, want %d", gpu, *hmGiB(50))
+	gpu, ram = hmNumbersOf(h.get(ready.ID))
+	if gpu == nil || *gpu != *hmGiB(60) || ram == nil || *ram != *hmGiB(2) {
+		t.Errorf("a read with a live context: GPU %v and RAM %v, want the new numbers", gpu, ram)
+	}
+	if got := len(h.events.all(ready.ID)); got != before+1 {
+		t.Errorf("a read with a live context sent %d events, want 1", got-before)
 	}
 }

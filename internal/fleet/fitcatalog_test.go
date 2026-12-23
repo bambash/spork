@@ -601,6 +601,69 @@ func TestFitCatalogWaiterGetsTheAnswerOfTheSearch(t *testing.T) {
 	}
 }
 
+// lateKept is a blockingSearch whose next call of Kept, once hold is set,
+// reads the kept copy and then returns only when the test closes resume.
+type lateKept struct {
+	*blockingSearch
+	hold   atomic.Bool
+	read   chan struct{}
+	resume chan struct{}
+}
+
+func (s *lateKept) Kept(id engine.ID) (Install, bool) {
+	in, ok := s.blockingSearch.Kept(id)
+	if s.hold.CompareAndSwap(true, false) {
+		close(s.read)
+		<-s.resume
+	}
+	return in, ok
+}
+
+// TestFitCatalogUsesACopyKeptAfterItsFirstLook checks a request that reads no
+// kept copy, and goes on only after the search of another request has kept one.
+// It takes that copy and calls no second search.
+func TestFitCatalogUsesACopyKeptAfterItsFirstLook(t *testing.T) {
+	variant := testVariant("demo-tarragon-7b-q4", engine.Basalt, "basalt_pack", 4*fitGiBTest)
+	installs := &lateKept{
+		blockingSearch: &blockingSearch{entered: make(chan struct{}, 4), release: make(chan struct{}), found: true},
+		read:           make(chan struct{}),
+		resume:         make(chan struct{}),
+	}
+	h, samples := fitHarness(t, []engine.ID{engine.Basalt}, nil, installs)
+	*samples = append(*samples, fitSample(h.clock.Now(), 16*fitGiBTest))
+	type result struct {
+		list apitypes.FitListResponse
+		err  error
+	}
+	ask := func() chan result {
+		out := make(chan result, 1)
+		go func() {
+			list, err := h.m.FitCatalog(t.Context(), []apitypes.CatalogVariant{variant})
+			out <- result{list, err}
+		}()
+		return out
+	}
+	first := ask()
+	<-installs.entered
+	installs.hold.Store(true)
+	second := ask()
+	<-installs.read
+	close(installs.release)
+	firstResult := <-first
+	close(installs.resume)
+	for i, got := range []result{firstResult, <-second} {
+		if got.err != nil {
+			t.Fatalf("request %d: %v", i+1, got.err)
+		}
+		if label, reason := labelOf(t, got.list, variant.ID); label == "" {
+			t.Errorf("request %d has no label (%q), want one", i+1, reason)
+		}
+	}
+	if n := installs.searches.Load(); n != 1 {
+		t.Errorf("searches = %d, want 1", n)
+	}
+}
+
 // panickingSearch panics in every search and keeps no copy.
 type panickingSearch struct {
 	searches atomic.Int64

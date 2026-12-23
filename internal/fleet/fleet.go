@@ -202,6 +202,8 @@ type Serving struct {
 	ModelID string
 	// ServedName is the name under which the engine serves the model.
 	ServedName string
+	// Recipe is the recipe that the instance was loaded with, or empty.
+	Recipe string
 	// Endpoint is where the engine listens, with the key that it asks of
 	// its callers.
 	Endpoint engine.Endpoint
@@ -687,6 +689,7 @@ func (m *Manager) Serving() []Serving {
 			InstanceID: in.snap.ID,
 			ModelID:    in.snap.Model,
 			ServedName: in.snap.ServedName,
+			Recipe:     in.snap.Recipe,
 			Endpoint:   in.Endpoint,
 		})
 	}

@@ -58,7 +58,7 @@ Spork has these requirements on each system:
 |---|---|---|---|
 | System | Windows 11 on Arm | Linux x86-64, including under WSL2 | Linux on Arm64 under WSL2 |
 | NVIDIA driver | Branch R616 or newer | Branch R580 or newer | On Windows, branch R616 or newer |
-| System libraries | The Visual C++ runtime for Arm64, if Doctor reports that it is missing | glibc 2.38 or newer, `GLIBCXX_3.4.32`, and the CUDA 13 cuBLAS libraries | See [Arm64 under WSL2](docs/guide/install.md#arm64-under-wsl2) |
+| System libraries | The Visual C++ runtime for Arm64, if Doctor reports that it is missing | glibc 2.38 or newer, `GLIBCXX_3.4.32`, and the CUDA 13 cuBLAS libraries. From version 0.7.0, an install of Basalt downloads the cuBLAS libraries when the system has none. | See [Arm64 under WSL2](docs/guide/install.md#arm64-under-wsl2) |
 | Engines | Basalt, llama.cpp, and vLLM | Basalt | Basalt |
 | Program | Release zip file | Release archive | Release archive, from version 0.7.0 |
 | Tested on | ASUS ProArt P16 (H7607BA) | NVIDIA GeForce RTX 5080, under WSL2 | An RTX Spark, Ubuntu 26.04 under WSL2 |
