@@ -3,16 +3,27 @@ import { describe, expect, test } from "vitest";
 import type {
   Catalog,
   CatalogFamily,
+  CatalogKnownFailure,
   CatalogMeasurement,
   CatalogVariant,
   Engine,
+  FitListEntry,
+  FitReason,
   Integration,
   Instance,
   MachineMemoryKind,
   MachineProfile,
   Model,
 } from "../../api/types.gen";
-import { MachineMemoryDiscrete, MachineMemoryUnified, ModelKindDraft } from "../../api/types.gen";
+import {
+  CatalogFailureLongPrompt,
+  FitLabelTight,
+  FitLabelWillNotFit,
+  FitReasonWeightsExceedMemory,
+  MachineMemoryDiscrete,
+  MachineMemoryUnified,
+  ModelKindDraft,
+} from "../../api/types.gen";
 import { translate, type Translate } from "../../strings";
 import { fakeCatalog, fakeEngine, fakeIntegration, fakeInstance, fakeMachine, fakeMeta, fakeModel } from "../../test/fakeDaemon";
 import {
@@ -21,7 +32,10 @@ import {
   freeBytesOf,
   largerThanGpu,
   loadOrder,
+  keepOrder,
+  markOf,
   measuredSpeed,
+  orderPicks,
   pickView,
   setupView,
   soldGpuText,
@@ -535,5 +549,143 @@ describe("soldGpuText", () => {
 
   test("a memory under 1 GB keeps its plain size", () => {
     expect(soldGpuText(literal, 512 * 2 ** 20)?.replace(/\u00a0/g, " ")).toBe("512 MB");
+  });
+});
+
+/** A pick of a variant, in a family of its own. Invented values. */
+function markPick(item: CatalogVariant): CatalogPick {
+  if (item.download === null) {
+    throw new Error("the variant has no download");
+  }
+  return { family: familyOf(item.id, item), variant: item, download: item.download, fits: true };
+}
+
+/** A variant with one known failure of the long prompt, on the given kind of memory. Invented values. */
+function withFailure(item: CatalogVariant, kind: MachineMemoryKind): CatalogVariant {
+  const known: CatalogKnownFailure = {
+    code: CatalogFailureLongPrompt,
+    engine_version: "0.10.0",
+    memory_kind: kind,
+    provenance: { field_note: "", source: "Test bench notes" },
+  };
+  return { ...item, known_failures: [known] };
+}
+
+/** A fit entry of a model, with the reason when one is given. */
+function entryOf(model: string, label: string | null, reason?: FitReason): FitListEntry {
+  return reason === undefined ? { model, label, unavailable: null } : { model, label, unavailable: null, reason };
+}
+
+/** The fit entries of picks, by the ID of the variant. */
+function entriesFor(...entries: FitListEntry[]): (pick: CatalogPick) => FitListEntry | undefined {
+  const byId = new Map(entries.map((entry) => [entry.model, entry] as const));
+  return (pick) => byId.get(pick.variant.id);
+}
+
+describe("markOf", () => {
+  const plain = markPick(variant("plain", "basalt", 100));
+  const failing = markPick(withFailure(variant("failing", "basalt", 100), MachineMemoryDiscrete));
+  const unified = markPick(withFailure(variant("unified", "basalt", 100), MachineMemoryUnified));
+  const reading = entryOf("plain", FitLabelTight, FitReasonWeightsExceedMemory);
+
+  test.each<[string, CatalogPick, FitListEntry | undefined, string | null]>([
+    ["the reason gives the disk mark", plain, reading, "readsDisk"],
+    ["a known failure gives the failure mark", failing, entryOf("failing", FitLabelTight), "longPrompt"],
+    ["the failure wins over the disk", failing, entryOf("failing", FitLabelTight, FitReasonWeightsExceedMemory), "longPrompt"],
+    ["a failure with no label gives the failure mark", failing, undefined, "longPrompt"],
+    ["will not fit gets no mark, also with both facts", failing, entryOf("failing", FitLabelWillNotFit, FitReasonWeightsExceedMemory), null],
+    ["a failure on unified memory gives no mark", unified, entryOf("unified", FitLabelTight), null],
+    [
+      "an unknown code gives no mark",
+      markPick({
+        ...variant("odd", "basalt", 100),
+        known_failures: [{ code: "sings_badly", engine_version: "0.10.0", memory_kind: MachineMemoryDiscrete, provenance: { field_note: "", source: "Test bench notes" } }],
+      }),
+      entryOf("odd", FitLabelTight),
+      null,
+    ],
+    ["no reason gives no mark", plain, entryOf("plain", FitLabelTight), null],
+  ])("%s", (_name, pick, entry, mark) => {
+    expect(markOf(pick, entry, true)).toBe(mark);
+  });
+
+  test("on shared or unknown memory no pick has a mark", () => {
+    expect(markOf(failing, entryOf("failing", FitLabelTight, FitReasonWeightsExceedMemory), false)).toBeNull();
+    expect(markOf(plain, reading, false)).toBeNull();
+  });
+});
+
+describe("orderPicks", () => {
+  const good = markPick(variant("good", "basalt", 100));
+  const refused = markPick(variant("refused", "basalt", 200));
+  const disk = markPick(variant("disk", "basalt", 300));
+  const failure = markPick(withFailure(variant("failure", "basalt", 400), MachineMemoryDiscrete));
+  const good2 = markPick(variant("good2", "basalt", 500));
+  const catalogOrder = [good, refused, disk, failure, good2];
+  const ids = (picks: readonly CatalogPick[]) => picks.map((pick) => pick.variant.id);
+
+  test("on a GPU with memory of its own: the picks with no mark, then the marks, then will not fit", () => {
+    const lookup = entriesFor(
+      entryOf("good", FitLabelTight),
+      entryOf("refused", FitLabelWillNotFit),
+      entryOf("disk", FitLabelTight, FitReasonWeightsExceedMemory),
+      entryOf("failure", FitLabelTight, FitReasonWeightsExceedMemory),
+      entryOf("good2", FitLabelTight),
+    );
+    expect(ids(orderPicks(catalogOrder, lookup, true))).toEqual(["good", "good2", "disk", "failure", "refused"]);
+  });
+
+  test("the picks of every case are kept, and none is lost", () => {
+    const lookup = entriesFor(entryOf("refused", FitLabelWillNotFit), entryOf("disk", FitLabelTight, FitReasonWeightsExceedMemory));
+    expect(ids(orderPicks(catalogOrder, lookup, true)).sort()).toEqual(ids(catalogOrder).sort());
+  });
+
+  test("with no entries, the picks with no mark come first, and a known failure is behind them", () => {
+    expect(ids(orderPicks([good, failure, refused], () => undefined, true))).toEqual(["good", "refused", "failure"]);
+  });
+
+  test("on shared or unknown memory the picks come back as they are", () => {
+    const lookup = entriesFor(entryOf("refused", FitLabelWillNotFit), entryOf("disk", FitLabelTight, FitReasonWeightsExceedMemory));
+    expect(orderPicks(catalogOrder, lookup, false)).toBe(catalogOrder);
+  });
+});
+
+describe("pickView after orderPicks", () => {
+  const good = markPick(variant("good", "basalt", 100));
+  const disk = markPick(variant("disk", "basalt", 300));
+  const refused = markPick(variant("refused", "basalt", 200));
+  const lookup = entriesFor(
+    entryOf("good", FitLabelTight),
+    entryOf("refused", FitLabelWillNotFit),
+    entryOf("disk", FitLabelTight, FitReasonWeightsExceedMemory),
+  );
+  const ordered = orderPicks([refused, disk, good], lookup, true);
+
+  test("the first pick is the one with no mark, and a will not fit pick is not primary", () => {
+    expect(pickView(ordered).primary?.variant.id).toBe("good");
+  });
+
+  test("a held marked pick stays primary when the order changes", () => {
+    expect(pickView(ordered, new Map(), new Set(), "disk").primary?.variant.id).toBe("disk");
+  });
+
+  test("a started marked pick stays primary", () => {
+    expect(pickView(ordered, new Map(), new Set(["disk"])).primary?.variant.id).toBe("disk");
+  });
+});
+
+describe("keepOrder", () => {
+  const a = markPick(variant("a", "basalt", 1));
+  const b = markPick(variant("b", "basalt", 2));
+  const c = markPick(variant("c", "basalt", 3));
+  const ids = (picks: readonly CatalogPick[]) => picks.map((pick) => pick.variant.id);
+
+  test("gives the picks in the order of the kept IDs", () => {
+    expect(ids(keepOrder([a, b, c], ["c", "a", "b"]))).toEqual(["c", "a", "b"]);
+  });
+
+  test("a pick that is not kept goes last, in the order it came", () => {
+    expect(ids(keepOrder([a, b, c], ["b"]))).toEqual(["b", "a", "c"]);
+    expect(ids(keepOrder([a, b, c], []))).toEqual(["a", "b", "c"]);
   });
 });

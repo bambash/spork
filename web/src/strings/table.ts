@@ -327,6 +327,8 @@ export const table = {
   "setup.model.fit.tightLarger": "This download is larger than the {gpu} of GPU memory. If the model loads, a part of it stays outside the GPU memory. Spork cannot tell before the load whether it fits.",
   "setup.model.fit.willNotFit": "Spork expects this model to fail to load. You can still download it.",
   "setup.model.fit.settling": "Spork has no fresh memory reading yet, so it cannot say whether this model fits.",
+  "setup.model.mark.readsDisk": "Slow: reads from the disk",
+  "setup.model.mark.longPrompt": "Fails on long prompts",
   "setup.load.named": "Load {model}",
   "setup.load.choose": "Choose another model on Models",
   "setup.load.noEngine": "Loading needs an engine.",
