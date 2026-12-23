@@ -161,9 +161,9 @@ function downloadMenuOf(id: string): HTMLButtonElement | null {
   return document.querySelector<HTMLButtonElement>(`tr[data-download="${id}"] button[aria-haspopup="menu"]`);
 }
 
-/** Reports whether a download matches the search: the name that its row shows, or its choice, without regard to case. */
+/** Reports whether a download matches the search: its repository, its choice, or the name that its row shows, without regard to case. */
 function matchesJob(t: Translate, job: HubDownload, search: string): boolean {
-  const text = `${nameOf(t, job)} ${job.label}`.toLowerCase();
+  const text = `${job.repo} ${job.label} ${nameOf(t, job)}`.toLowerCase();
   return text.includes(search.trim().toLowerCase());
 }
 

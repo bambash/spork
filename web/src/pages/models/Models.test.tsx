@@ -2047,6 +2047,14 @@ describe("the cancel question, the empty library with a download, the count and 
     expect(screen.getByRole("button", { name: "More actions for " + HERON })).toBeInTheDocument();
   });
 
+  test("the search of downloads matches the repository and the choice with a space between them", async () => {
+    const daemon = withDownloads(libraryDaemon(), [fakeDownload({ id: "d-00000005", state: "running", folder: HERON_FOLDER })]);
+    await renderModels(daemon);
+    const user = userEvent.setup();
+    await user.type(await screen.findByRole("searchbox", { name: "Search models" }), "heron-7b-gguf q4_k_m");
+    expect(await screen.findByRole("button", { name: "More actions for " + HERON })).toBeInTheDocument();
+  });
+
   test("the search of downloads matches the name that the row shows, the word for a checkpoint", async () => {
     const daemon = withDownloads(libraryDaemon(), [
       fakeDownload({ id: "d-00000004", state: "running", kind: "checkpoint", label: "heron-7b", folder: "/models/main/mapleworks--heron-7b-gguf--checkpoint" }),
