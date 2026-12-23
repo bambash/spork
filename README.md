@@ -9,6 +9,9 @@ and serves them over the OpenAI and Anthropic APIs. RTX Spark with Windows 11
 on Arm is the first target. Spork also runs Basalt on Linux x86-64 with an RTX Blackwell GPU,
 including under WSL2.
 
+On an RTX Spark, Spork also runs Basalt on Linux on Arm64 under WSL2. That system has limits: see
+[Arm64 under WSL2](docs/guide/install.md#arm64-under-wsl2).
+
 Spork does the following:
 
 - **Load on demand:** Loads a Basalt model on the first request for it.
@@ -51,20 +54,20 @@ The rows use different quantizations. For every measurement and its conditions, 
 
 Spork has these requirements on each system:
 
-| | RTX Spark | RTX Blackwell GPU, Linux x86-64 |
-|---|---|---|
-| System | Windows 11 on Arm | Linux x86-64, including under WSL2 |
-| NVIDIA driver | Branch R616 or newer | Branch R580 or newer |
-| System libraries | The Visual C++ runtime for Arm64, if Doctor reports that it is missing | glibc 2.38 or newer, `GLIBCXX_3.4.32`, and the CUDA 13 cuBLAS libraries |
-| Engines | Basalt, llama.cpp, and vLLM | Basalt |
-| Program | Release zip file | Release archive |
-| Tested on | ASUS ProArt P16 (H7607BA) | NVIDIA GeForce RTX 5080, under WSL2 |
+| | RTX Spark | RTX Blackwell GPU, Linux x86-64 | RTX Spark, Linux on Arm64 |
+|---|---|---|---|
+| System | Windows 11 on Arm | Linux x86-64, including under WSL2 | Linux on Arm64 under WSL2 |
+| NVIDIA driver | Branch R616 or newer | Branch R580 or newer | On Windows, branch R616 or newer |
+| System libraries | The Visual C++ runtime for Arm64, if Doctor reports that it is missing | glibc 2.38 or newer, `GLIBCXX_3.4.32`, and the CUDA 13 cuBLAS libraries | See [Arm64 under WSL2](docs/guide/install.md#arm64-under-wsl2) |
+| Engines | Basalt, llama.cpp, and vLLM | Basalt | Basalt |
+| Program | Release zip file | Release archive | Release archive, from version 0.7.0 |
+| Tested on | ASUS ProArt P16 (H7607BA) | NVIDIA GeForce RTX 5080, under WSL2 | An RTX Spark laptop, Ubuntu 26.04 under WSL2 |
 
 To add your device to the list of tested devices, see [Devices](docs/devices.md).
 
-Each release also has a program for Linux x86-64, which runs under WSL2 too. For the
-requirements and the install steps, see
-[Linux and WSL2](docs/guide/install.md#linux-and-wsl2).
+Each release also has a program for Linux x86-64, which runs under WSL2 too. From version 0.7.0,
+each release also has a program for Linux on Arm64. For the requirements, the install steps, and the
+limits, see [Linux and WSL2](docs/guide/install.md#linux-and-wsl2).
 
 To install a release on RTX Spark:
 

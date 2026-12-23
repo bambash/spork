@@ -8,6 +8,7 @@ This page lists the devices on which Spork was tried, and tells you how to add y
 |---|---|---|---|---|---|---|---|
 | ASUS ProArt P16 (H7607BA) | NVIDIA RTX Spark N1X | 128 GB, about 30.5 GB visible to Windows, 96 GB given to the GPU | Windows 11 Pro, build 28000, arm64 | NVIDIA 621.12 | The reference machine. Every note marked "Measured" in the field notes, and the reference speeds with Basalt 0.8.0. | [Field notes](field-notes.md) | 2026-12-18 |
 | An x86-64 machine | NVIDIA GeForce RTX 5080 | 16 GB GPU memory | Linux under WSL2, Ubuntu 24.04, x86-64 | NVIDIA 610.88 | A source build. An install of Basalt 0.10.0, a start of the engine, a load of a model, and a restart of Spork that takes a running engine back. | [Field notes, FN-49](field-notes.md) | 2026-12-21 |
+| An RTX Spark laptop | NVIDIA RTX Spark N1X | 96 GB given to the GPU, about 30.5 GiB visible to Windows | Linux on Arm64 under WSL2, Ubuntu 26.04, on Windows 11 on Arm | NVIDIA 621.12 | A trial build of Spork from `main`, with changes that a release does not have. Basalt 0.10.0. An install of Basalt, loads of Qwen4 35B-A3B NVFP4 and Mistral 5 Nano MXFP4 on the GPU, and a swap on demand. In the trial, Doctor did not recognize an RTX Spark, and Spork proposed no launch settings. Spork recognizes an RTX Spark under WSL2 since D1573. See [Arm64 under WSL2](guide/install.md#arm64-under-wsl2). | [Field notes, FN-87 to FN-91](field-notes.md) | 2026-12-23 |
 
 Every other device is untested.
 

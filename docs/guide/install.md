@@ -4,7 +4,7 @@ This page tells you what Spork needs, how to get it, where it keeps its files, a
 
 ## What you need
 
-This table is for RTX Spark. For Linux x86-64 with an RTX Blackwell GPU, see
+This table is for RTX Spark with Windows 11 on Arm. For Linux, see
 [Linux and WSL2](#linux-and-wsl2).
 
 | Need | What |
@@ -19,7 +19,7 @@ This table is for RTX Spark. For Linux x86-64 with an RTX Blackwell GPU, see
 
 [Field notes](../field-notes.md) FN-06, FN-07, and FN-32 explain the memory and driver rules.
 [Devices](../devices.md) lists the devices that Spork was tried on. Spork also starts on machines
-that are neither of these two targets, but makes no promise there.
+that are none of these targets, but makes no promise there.
 
 ## Get Spork
 
@@ -32,6 +32,7 @@ Each release holds these files:
 
 - `spork-windows-arm64.zip`: the program for Windows on Arm.
 - `spork-linux-amd64.tar.gz`: the program for Linux x86-64, also under WSL2.
+- `spork-linux-arm64.tar.gz`: the program for Linux on Arm64. Version 0.6.0 and older do not have it.
 - `SHA256SUMS`: the checksum of each file.
 
 1. Download `spork-windows-arm64.zip` and `SHA256SUMS` from the
@@ -89,8 +90,13 @@ go build -o bin/ ./cmd/...
 
 ## Linux and WSL2
 
-Each release has a program for Linux x86-64, which also runs under WSL2. On both, it can install
-and run Basalt. The rest of Spork still targets RTX Spark.
+Each release has a program for Linux x86-64. From version 0.7.0, each release also has one for
+Linux on Arm64. Both can install and run Basalt.
+
+| System | Archive | Tried on |
+|---|---|---|
+| Linux x86-64, also under WSL2, with an RTX Blackwell GPU | `spork-linux-amd64.tar.gz` | WSL2 with an NVIDIA GeForce RTX 5080 |
+| Linux on Arm64 under WSL2 on an RTX Spark | `spork-linux-arm64.tar.gz`, from version 0.7.0 | Ubuntu 26.04 under WSL2. See [Arm64 under WSL2](#arm64-under-wsl2). |
 
 ### Requirements
 
@@ -99,11 +105,11 @@ only Basalt and proposes no launch settings.
 
 | Need | Requirement |
 |---|---|
-| System | Linux x86-64, also under WSL2. Under WSL2, the NVIDIA driver for WSL. |
-| Driver | NVIDIA driver branch R580 or newer. Use a current driver for WSL2. |
+| System | Linux x86-64, also under WSL2, or Linux on Arm64 under WSL2. Under WSL2, the NVIDIA driver for WSL. |
+| Driver | NVIDIA driver branch R580 or newer. Use a current driver for WSL2. On an RTX Spark, the driver of Windows, branch R616 or newer. |
 | System libraries | glibc 2.38 or newer, and a libstdc++ that provides `GLIBCXX_3.4.32`. |
 | CUDA | The CUDA 13 cuBLAS libraries, `libcublas.so.13` and `libcublasLt.so.13`, in the `ldconfig` cache. Spork does not download them and does not pass `LD_LIBRARY_PATH` to Basalt. |
-| GPU | An NVIDIA Blackwell GPU. The upstream platform guide names `sm_120` for Linux x86-64. |
+| GPU | An NVIDIA Blackwell GPU. The upstream platform guide names `sm_120` for Linux x86-64 and `sm_121` for Arm64. |
 | Python | None to install. Spork downloads `uv`, and `uv` installs a Python from 3.12 through 3.14 for the engine. |
 
 The [upstream platform guide](https://github.com/jesdga95/basalt/blob/v0.10.0/docs/platforms.md#wsl2)
@@ -111,6 +117,9 @@ lists the WSL2 driver-library and pinned-memory limitations. Spork does not chan
 CUDA installation, or WSL configuration.
 
 ### Download the program
+
+These steps are for Linux x86-64. On Linux on Arm64, from version 0.7.0, write
+`spork-linux-arm64.tar.gz` in place of `spork-linux-amd64.tar.gz` in each command.
 
 1. In a Linux shell, download the archive and the checksums of the latest release into one folder:
 
@@ -158,7 +167,7 @@ CUDA installation, or WSL configuration.
    If no browser opens, `spork open` prints an address. Open it within 60 seconds.
 
 The release workflow scans only the Windows program for malware. To check that the workflow of
-Spork built the Linux archive, run this command with the [GitHub CLI](https://cli.github.com):
+Spork built the Linux x86-64 archive, run this command with the [GitHub CLI](https://cli.github.com):
 
 ```
 gh attestation verify spork-linux-amd64.tar.gz --repo bambash/spork \
@@ -166,6 +175,72 @@ gh attestation verify spork-linux-amd64.tar.gz --repo bambash/spork \
 ```
 
 To build the program yourself, use the plain commands in [Build from source](#build-from-source).
+
+### Arm64 under WSL2
+
+This section covers Linux on Arm64 under WSL2 on an RTX Spark. The trial system ran Ubuntu 26.04
+under WSL2 on Windows 11 on Arm. Linux on Arm64 without WSL2 was not tried, so Spork makes no
+promise there.
+
+These parts worked in the trial with Basalt 0.10.0:
+
+- An install of Basalt from the **Engines** tab of the **Models** page. The install gets uv and
+  installs Basalt.
+- Loads of Qwen4 35B-A3B NVFP4 and Mistral 5 Nano MXFP4 on the GPU.
+- A load on the first request for a model, and a swap from one model to the other on demand.
+
+The trial used a build of Spork with changes. That build also passed `LD_LIBRARY_PATH` to Basalt and
+followed links to model files. A release does neither.
+
+These parts do not work, or work with a limit:
+
+| Part | Limit | What you can do |
+|---|---|---|
+| RTX Spark | Doctor skips the check of the system libraries of Basalt. | Read the Doctor result with this limit. Issue [#573](https://github.com/bambash/spork/issues/573) adds the check. |
+| Launch settings | Spork proposes no launch settings. Basalt starts with its own defaults. | Enter the settings that you want. Issue [#573](https://github.com/bambash/spork/issues/573) adds a proposal. |
+| cuBLAS | Spork does not download cuBLAS and does not pass `LD_LIBRARY_PATH` to Basalt. An install of Basalt stops at the check of cuBLAS when the system has none. | Make the CUDA 13 cuBLAS libraries reachable through the `ldconfig` cache. That needs root. This way was not tried on Arm64. Issue [#574](https://github.com/bambash/spork/issues/574) adds a download. |
+| Engines | Spork installs Basalt only. It refuses an install of llama.cpp and vLLM. | Install Basalt. |
+| Models on a Windows drive | A load is slow. See [Loads and speeds](#loads-and-speeds). | Keep the models folder on the Linux disk. |
+| Linked model files | Spork skips a model file that is a symbolic link, and shows no message. | Copy the file into the models folder. Issue [#575](https://github.com/bambash/spork/issues/575) adds a message. |
+| Fit labels | In the trial, Spork labeled all six packs that were tried as **Tight**, also the two that loaded. | Read the label as a limit of this system. Issue [#573](https://github.com/bambash/spork/issues/573) changes the labels. |
+| Ports | With mirrored networking, Windows and Linux share ports. | If Spork also runs on Windows, set other ports in Linux. |
+
+#### Loads and speeds
+
+Keep the models folder on the Linux disk. In the trial, the same model loaded from a Windows drive
+in 200.1 s and 220.7 s, and from the Linux disk in 29.1 s to 31.1 s.
+
+| Model | Load from a Windows drive | Load from the Linux disk |
+|---|---:|---:|
+| Qwen4 35B-A3B, NVFP4 | 200.1 s and 220.7 s | 29.1 s to 31.1 s |
+| Mistral 5 Nano, MXFP4 | 363.9 s | Not measured |
+
+The conversation speed was 96 and 104 tokens per second for Qwen4, and 72 tokens per second for
+Mistral, in two runs each. These speeds had other conditions than the reference speeds of Windows,
+so they show no cost of WSL2. For the sources, see [FN-87](../field-notes.md) and
+[FN-90](../field-notes.md).
+
+#### Memory under WSL2
+
+The memory value of WSL2 is a setting of Windows. Linux takes its RAM from the RAM that Windows has,
+and the page cache of Linux counts too.
+
+Spork changes no setting of Windows. It proposes no value for WSL2 yet. Issue
+[#573](https://github.com/bambash/spork/issues/573) covers the proposal.
+
+| Setting | What was measured | Field note |
+|---|---|---|
+| Memory value of 20 GB, no other limit | A load of Qwen4 35B-A3B NVFP4 planned an 8.77 GiB buffer and was stopped after 20 s, because Windows ran low on RAM. | FN-88 |
+| Memory value of 12 GB, no other limit | The same load planned a 2.84 GiB buffer and ran. Windows kept at least 4,746 MiB free in two loads. | FN-88 |
+| `resident-budget-gib` at 2, at 20 GB and at 12 GB | The buffer was 2.00 GiB at both values. | FN-88 |
+| A buffered copy of 4 GiB inside Linux, at 20 GB | Windows fell to 1,485 MiB free. | FN-89 |
+| `autoMemoryReclaim` at `dropcache` | 5,270 MiB of file cache did not go back to Windows in 7 minutes. | FN-89 |
+
+A value that is too low makes a load fail. The trial did not try a low value with long prompts, so
+this guide names no value.
+
+A memory limit on a systemd user unit also counts the page cache. Its numbers are in
+[FN-89](../field-notes.md). This guide does not recommend it.
 
 ### Reach Spork under WSL2 from another device
 
@@ -244,6 +319,8 @@ These results come from a source build ([FN-49](../field-notes.md)):
 - A start of the engine and a load of a model on the same machine.
 - A restart of Spork that takes a running engine back, on the same machine.
 - Not yet: Linux without WSL2.
+
+For the results on Linux on Arm64, see [Arm64 under WSL2](#arm64-under-wsl2).
 
 ## Where Spork keeps its files
 
