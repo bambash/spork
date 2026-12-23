@@ -34,7 +34,7 @@ Limits:
   A later change names such a model on the Models page.
 - On Windows, a program that opens the file for writing, or opens it for
   reading without sharing reads, during the probe gets a sharing violation.
-  The window is a few microseconds.
+  The window is the length of one open and one close.
 
 ## Why
 

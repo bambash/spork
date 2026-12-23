@@ -14,8 +14,8 @@ import (
 //
 // The open shares reading and deleting, not writing. A program that opens the
 // file for writing, or for reading without sharing reads, is refused while the
-// call runs, so the window is a few microseconds. Handles that are already open
-// are not affected. Spork closes its handle at once.
+// call runs, for the length of one open and one close. Handles that are already
+// open are not affected. Spork closes its handle at once.
 func HeldForWriting(path string) (bool, error) {
 	name, err := windows.UTF16PtrFromString(longFilePath(path))
 	if err != nil {
