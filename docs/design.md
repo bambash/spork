@@ -20,8 +20,8 @@ Spork has three targets, in this order (D1460, D1570):
    part of the shared memory pool to the GPU.
 2. **Linux x86-64 with an RTX Blackwell GPU**, also under WSL2. The GPU has its own memory.
    Spork runs only Basalt there.
-3. **RTX Spark with Linux on Arm64 under WSL2.** Spork runs only Basalt there. D1570 lists
-   what does not work there yet.
+3. **RTX Spark with Linux on Arm64 under WSL2.** Spork is to run only Basalt there. D1570
+   lists what does not work there yet.
 
 The owner runs large language models locally and connects coding agents and chat clients to
 them. A request names a model, and Spork loads it.

@@ -11,9 +11,11 @@ on Arm64 under WSL2 on an RTX Spark.
 
 For this target, Spork does these things:
 
-- Each release holds a program for Linux on Arm64.
-- CI builds that program, starts it, and runs the Go tests on Linux on Arm64.
-- Spork installs and runs Basalt. It refuses an install of llama.cpp and vLLM (D1454).
+- A release is to hold a program for Linux on Arm64, and CI is to build and start it. On
+  2026-12-23, no release held one. CI built the packages and ran the Go tests on Linux on Arm64.
+- Spork is to install and run Basalt, and to refuse an install of llama.cpp and vLLM (D1454).
+  On 2026-12-23, the trial build installed Basalt and loaded models (see Why). No build without
+  its two changes had loaded a model on this system.
 
 On 2026-12-23, these things did not work there:
 
@@ -35,11 +37,12 @@ Linux on Arm64 without WSL2 is not a target, because nobody has tried it.
 In a trial on an RTX Spark with Ubuntu 26.04 under WSL2, a trial build of Spork installed Basalt
 v0.10.0, loaded two official packs on the GPU, answered requests, and swapped the models on demand.
 That build had a pin of uv for the system, which Spork now has. It also passed `LD_LIBRARY_PATH` to
-the engine and followed links to model files. Spork does neither.
+the engine and followed links to model files. Spork does neither. No build without these two changes
+has loaded a model on this system, and cuBLAS from the `ldconfig` cache was not tried there.
 
 ## Rejected
 
-- Wait until every limit is gone: the program works for a person who sets up the libraries, and a
-  test on each pull request keeps it working.
+- Wait until every limit is gone: the parts worked in the trial, and a test on each pull request
+  guards the code.
 - Every Linux machine on Arm64 as a target: the archive of Basalt is for a GPU of the kind
   `sm_121`, and no machine without WSL2 was tried.
