@@ -14,15 +14,16 @@ the cache of the whole context, as before.
 
 The context of the step `shorter_context` still counts the whole cache.
 
-A pack whose weights fill the GPU share and whose commit limit is tight shows the step
-`smaller_model`.
+A Basalt pack that streams from the disk on Windows shows the step `smaller_model` when its commit
+limit binds and no shorter context applies. A page file below the GPU share keeps the step it had
+before this change.
 
 ## Why
 
 The label says whether a load can fail. A pack of 55.1 GiB with a full-context cache of 126 GiB
 loaded three times on a 96 GiB share, and its pool held under 3 GiB after the load (FN-47). Its label
-was "tight", as was the label of every pack with a long context. A label that is the same for most
-packs does not help a person choose.
+was "tight". Before this change the fit counted the whole cache, so a pack with a long context read
+"tight" when its full cache did not fit beside the weights.
 
 The change makes no label worse, so a load on demand refuses nothing new (D1508).
 

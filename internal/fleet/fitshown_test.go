@@ -48,6 +48,10 @@ func TestShownOf(t *testing.T) {
 	// pack larger than the share.
 	commitLimit := fit.Limit{Code: fit.LimitCommit, Status: fit.StatusTight, CapacityKnown: true, CapacityBytes: 40,
 		SumBytes: 30, TightAboveBytes: 20, Terms: []fit.Term{knownTerm(fit.TermCommitCharge)}}
+	// commitCache is a commit sum that the soft cache alone puts above its tight
+	// threshold: without the 6 GiB cache it is 16 GiB, below the 20 GiB threshold.
+	commitCache := fit.Limit{Code: fit.LimitCommit, Status: fit.StatusTight, CapacityKnown: true, CapacityBytes: 40,
+		SumBytes: 22, TightAboveBytes: 20, Terms: []fit.Term{knownTerm(fit.TermCommitCharge), softCache}}
 	tests := []struct {
 		name    string
 		v       fit.Verdict
@@ -144,6 +148,17 @@ func TestShownOf(t *testing.T) {
 		{name: "the same on Linux gives the free RAM step", v: fit.Verdict{Label: fit.LabelTight,
 			Binding: fit.LimitCommit, StreamedBytes: 1 << 30, Limits: []fit.Limit{commitLimit}}, eng: fit.EngineBasalt, launch: launchQ8,
 			sys: fit.SystemLinux, limit: "commit_limit", reason: "<nil>", step: "free_ram", tokens: "<nil>", context: "32768"},
+		{name: "a commit sum tight only by the soft cache of a streamed pack gives the smaller model", v: fit.Verdict{Label: fit.LabelTight,
+			Binding: fit.LimitCommit, StreamedBytes: 1 << 30, Limits: []fit.Limit{commitCache}}, eng: fit.EngineBasalt, launch: launchQ8,
+			limit: "commit_limit", reason: "<nil>", step: "smaller_model", tokens: "<nil>", context: "32768"},
+		{name: "a commit sum tight only by the soft cache of a pack that does not stream keeps the shorter context", v: fit.Verdict{Label: fit.LabelTight,
+			Binding: fit.LimitCommit, Limits: []fit.Limit{commitCache}}, eng: fit.EngineBasalt, launch: launchSoft,
+			limit: "commit_limit", reason: "<nil>", step: "shorter_context", tokens: "20480", context: "32768"},
+		{name: "a streamed pack with a page file below the share keeps the larger page file", v: fit.Verdict{Label: fit.LabelTight,
+			Binding: fit.LimitCommit, StreamedBytes: 1 << 30, Limits: []fit.Limit{{Code: fit.LimitCommit, Status: fit.StatusTight, CapacityKnown: true, CapacityBytes: 40,
+				SumBytes: 30, TightAboveBytes: 20, PageFileBelowShare: true, Terms: []fit.Term{knownTerm(fit.TermCommitCharge)}}}},
+			eng: fit.EngineBasalt, launch: launchQ8,
+			limit: "commit_limit", reason: "<nil>", step: "larger_page_file", tokens: "<nil>", context: "32768"},
 		{name: "a commit limit tight with no streamed weights gives a larger page file", v: fit.Verdict{Label: fit.LabelTight,
 			Binding: fit.LimitCommit, Limits: []fit.Limit{commitLimit}}, eng: fit.EngineBasalt, launch: launchQ8,
 			limit: "commit_limit", reason: "<nil>", step: "larger_page_file", tokens: "<nil>", context: "32768"},

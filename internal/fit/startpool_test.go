@@ -1,6 +1,9 @@
 package fit
 
-import "testing"
+import (
+	"reflect"
+	"testing"
+)
 
 // sharedPack is pack 3 of FN-47 with the reading of FN-21 after 90 s without an
 // engine, on a machine whose GPU shares its memory: 55.1 GiB, a full-context
@@ -124,5 +127,24 @@ func TestStartPoolKeepsTheWholeCacheInTheSearch(t *testing.T) {
 	got, ok := SoftCacheContext(sharedPack(), testCoefficients())
 	if !ok || got != 202752 {
 		t.Errorf("SoftCacheContext = %d, %v, want 202752, true", got, ok)
+	}
+}
+
+// TestStartPoolKeepsTheSoftPathForAnUnknownCache checks the gate of the pool
+// rule. With a cache shape that is unknown, the rule does not run: the verdict
+// on a shared GPU is the one of a machine that does not share its memory, with
+// the same label and reasons, and the weights keep the soft path.
+func TestStartPoolKeepsTheSoftPathForAnUnknownCache(t *testing.T) {
+	c := testCoefficients()
+	in := sharedPack()
+	in.Model.Geometry.KVLayers = 0
+	shared := Evaluate(in, c)
+	if kv := termOf(t, limitOf(t, shared, LimitGPUMemory), TermKVCache); kv.Known {
+		t.Fatalf("kv_cache %+v is known, want an unknown cache shape", kv)
+	}
+	in.Machine.SharedGPU = false
+	plain := Evaluate(in, c)
+	if !reflect.DeepEqual(shared, plain) {
+		t.Errorf("shared verdict %+v, want the verdict of the plain machine %+v", shared, plain)
 	}
 }
