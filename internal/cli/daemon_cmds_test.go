@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,6 +25,7 @@ import (
 	"github.com/bambash/spork/internal/config"
 	"github.com/bambash/spork/internal/proc"
 	"github.com/bambash/spork/internal/version"
+	"github.com/bambash/spork/internal/winsys"
 )
 
 const (
@@ -931,6 +933,62 @@ func TestStartReportsADaemonThatEndsAtOnce(t *testing.T) {
 	}
 }
 
+// heldHomeDeps returns dependencies whose daemon ends at once, because another
+// daemon holds the home. onSleep runs at each sleep of the command after that
+// end, with the number of the sleep.
+func heldHomeDeps(t *testing.T, onSleep func(n int)) *daemonDeps {
+	t.Helper()
+	deps := fakeDeps(t, &fakeClient{})
+	deps.startProcess = func(_ context.Context, s proc.Spec) (proc.Identity, error) {
+		err := os.WriteFile(s.LogFile, []byte("spork: Another Spork daemon holds this home folder. [already_running]\n"), 0o600)
+		return proc.Identity{PID: 1, Created: 1}, err
+	}
+	waited := make(chan struct{})
+	deps.waitProcess = func(context.Context, proc.Identity) { close(waited) }
+	sleep := deps.sleep
+	n := 0
+	deps.sleep = func(ctx context.Context, d time.Duration) error {
+		// The command sees the end of the process on another goroutine, and
+		// the fake clock passes no real time.
+		<-waited
+		time.Sleep(time.Millisecond)
+		n++
+		onSleep(n)
+		return sleep(ctx, d)
+	}
+	return deps
+}
+
+// The daemon that holds the home writes its run file ten seconds after the
+// daemon of this command ended. The command waits for it and reports it.
+func TestStartWaitsForTheDaemonThatHoldsTheHome(t *testing.T) {
+	layout := daemonHome(t)
+	deps := heldHomeDeps(t, func(n int) {
+		if n == 100 {
+			writeStaleRun(t, layout, "127.0.0.1:41234")
+		}
+	})
+	code, out, errOut := runDaemonCmd(t, deps, "start")
+	if code != ExitOK || !strings.Contains(out, "Spork is running at http://127.0.0.1:41234.") {
+		t.Errorf("start: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+}
+
+// A home that is held and never answers gives the error of the daemon that
+// ended, after the wait of a start.
+func TestStartKeepsTheErrorOfAHomeThatStaysHeld(t *testing.T) {
+	daemonHome(t)
+	deps := heldHomeDeps(t, func(int) {})
+	begin := deps.now()
+	code, _, errOut := runDaemonCmd(t, deps, "start")
+	if code != ExitError || !strings.Contains(errOut, "[already_running]") || !strings.Contains(errOut, startLogName) {
+		t.Errorf("start: code %d, stderr %q", code, errOut)
+	}
+	if waited := deps.now().Sub(begin); waited != startWait {
+		t.Errorf("the command waited %s, want %s", waited, startWait)
+	}
+}
+
 // Demo mode runs in the foreground only, so start and restart have no
 // --demo: a background demo would run in the real home folder.
 func TestStartAndRestartHaveNoDemoFlag(t *testing.T) {
@@ -1100,6 +1158,71 @@ func TestTwoStartsAtTheSameMoment(t *testing.T) {
 		if !strings.Contains(r.out, "http://"+info.ControlAddr) {
 			t.Errorf("start said %q, want the address %s", r.out, info.ControlAddr)
 		}
+	}
+	if code, out, errOut := runDaemonCmd(t, deps, "stop"); code != ExitOK {
+		t.Errorf("stop: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+}
+
+// The test holds the lock of the home, as a daemon does before it writes its
+// run file, until the daemon of the first start has ended with
+// already_running. Then a second start takes the home. The first command
+// reports the daemon of the second.
+func TestAStartReportsTheDaemonThatWonTheHomeLate(t *testing.T) {
+	layout := daemonHome(t)
+	if err := layout.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	deps := detachedDeps(t)
+	second := *deps
+	unlock, err := winsys.LockFile(layout.DaemonLock())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = unlock() })
+
+	var ended atomic.Bool
+	waitProcess := deps.waitProcess
+	deps.waitProcess = func(ctx context.Context, id proc.Identity) {
+		waitProcess(ctx, id)
+		ended.Store(true)
+	}
+	// The third sleep after the end shows that the command goes on looking.
+	looksOn := make(chan struct{})
+	sleep := deps.sleep
+	n := 0
+	deps.sleep = func(ctx context.Context, d time.Duration) error {
+		if ended.Load() {
+			if n++; n == 3 {
+				close(looksOn)
+			}
+		}
+		return sleep(ctx, d)
+	}
+
+	type result struct {
+		code     int
+		out, err string
+	}
+	first := make(chan result, 1)
+	go func() {
+		code, out, errOut := runDaemonCmd(t, deps, "start")
+		first <- result{code, out, errOut}
+	}()
+	select {
+	case r := <-first:
+		t.Fatalf("the first start gave up: code %d, stdout %q, stderr %q", r.code, r.out, r.err)
+	case <-looksOn:
+	}
+	if err := unlock(); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errOut := runDaemonCmd(t, &second, "start"); code != ExitOK {
+		t.Fatalf("the second start: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	want := "http://" + readRunFile(t, layout).ControlAddr
+	if r := <-first; r.code != ExitOK || !strings.Contains(r.out, want) {
+		t.Errorf("the first start: code %d, stdout %q, stderr %q, want the address %s", r.code, r.out, r.err, want)
 	}
 	if code, out, errOut := runDaemonCmd(t, deps, "stop"); code != ExitOK {
 		t.Errorf("stop: code %d, stdout %q, stderr %q", code, out, errOut)

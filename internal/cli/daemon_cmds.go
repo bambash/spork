@@ -597,11 +597,20 @@ func (d *daemonDeps) start(ctx context.Context, layout config.Layout) (client.Ru
 		case <-ended:
 			if ctx.Err() == nil {
 				// Another start can have won the lock at the same moment: the
-				// child then ended with already_running, and a daemon answers.
-				if info, err := d.answers(ctx, layout); err == nil {
+				// child then ended with already_running. The daemon that holds
+				// the home can still be on its way to its run file, so it gets
+				// the rest of the wait (D1478).
+				info, err := d.answers(ctx, layout)
+				if err == nil {
 					return info, nil
 				}
-				return client.RunInfo{}, startFailed(logPath, offset)
+				if !homeWasHeld(logPath, offset) || !d.now().Before(deadline) {
+					return client.RunInfo{}, startFailed(logPath, offset)
+				}
+				if err := d.sleep(ctx, pollStep); err != nil {
+					return client.RunInfo{}, err
+				}
+				continue
 			}
 		default:
 		}
@@ -641,17 +650,33 @@ func (d *daemonDeps) answers(ctx context.Context, layout config.Layout) (client.
 	return client.ReadRunInfo(layout)
 }
 
+// homeWasHeld reports whether a daemon of this start wrote that another daemon
+// holds the home. Two starts at the same moment share the start log, so the
+// line can come from the daemon of the other start. The caller then waits
+// longer than it needs to, and still reports the error.
+func homeWasHeld(logPath string, offset int64) bool {
+	return strings.Contains(startOutput(logPath, offset), "["+daemon.CodeAlreadyRunning+"]")
+}
+
+// startOutput returns what was added to the start log after offset, up to
+// maxStartOutput bytes. It is empty when the log cannot be read.
+func startOutput(logPath string, offset int64) string {
+	f, err := os.Open(logPath)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	if _, err := f.Seek(offset, io.SeekStart); err != nil {
+		return ""
+	}
+	data, _ := io.ReadAll(io.LimitReader(f, maxStartOutput))
+	return strings.TrimSpace(string(data))
+}
+
 // startFailed is the error of a daemon that ended before it answered. It
 // holds what the daemon wrote to the start log during this start.
 func startFailed(logPath string, offset int64) error {
-	said := ""
-	if f, err := os.Open(logPath); err == nil {
-		if _, err := f.Seek(offset, io.SeekStart); err == nil {
-			data, _ := io.ReadAll(io.LimitReader(f, maxStartOutput))
-			said = strings.TrimSpace(string(data))
-		}
-		f.Close()
-	}
+	said := startOutput(logPath, offset)
 	if said == "" {
 		return fmt.Errorf("the Spork daemon ended before it answered, and wrote nothing. The start log is %s", logPath)
 	}
