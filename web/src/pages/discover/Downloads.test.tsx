@@ -176,12 +176,26 @@ describe("Download list", () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Pause mapleworks/heron-7b-gguf, Q2_K" }));
 
-    expect(await screen.findByRole("button", { name: "Pause mapleworks/heron-7b-gguf, Q2_K" })).toBeDisabled();
+    // The pressed button stays enabled, so it keeps the focus. A press on it does nothing while it is busy.
+    const pressed = await screen.findByRole("button", { name: "Pause mapleworks/heron-7b-gguf, Q2_K" });
+    expect(pressed).not.toBeDisabled();
+    expect(pressed).toHaveAttribute("aria-disabled", "true");
     expect(screen.getByRole("button", { name: "Resume mapleworks/heron-7b-gguf, Q3_K" })).toBeDisabled();
     release();
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Resume mapleworks/heron-7b-gguf, Q3_K" })).toBeEnabled(),
     );
+  });
+
+  test("a pause keeps the focus on the button, which then says Resume", async () => {
+    const daemon = downloadDaemon();
+    daemon.hubDownloads = [fakeDownload({ state: "running" })];
+    await renderDownloads(daemon);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Pause mapleworks/heron-7b-gguf, Q4_K_M" }));
+
+    const resume = await screen.findByRole("button", { name: "Resume mapleworks/heron-7b-gguf, Q4_K_M" });
+    expect(resume).toHaveFocus();
   });
 
   test("says when the list is empty", async () => {
