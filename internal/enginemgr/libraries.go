@@ -126,11 +126,14 @@ func cublasWheelPin(url string, size int64, sha string, libs ...LibraryFile) Lib
 	}
 }
 
-// cublasWheelLimits bounds the unpack of a cuBLAS wheel. The caps follow the
-// zip directory of the Arm64 wheel of 13.11.0.59, the larger of the two. A
-// wheel that states more is refused before anything is written.
+// cublasWheelLimits bounds the unpack of a cuBLAS wheel. The byte cap is above
+// the total that the zip directory of the Arm64 wheel of 13.11.0.59 states,
+// 680,404,638 bytes. MaxEntries counts the files and the folders of the wheel,
+// the folders that are only implied by a path too: its 13 entries make 19 of
+// them. The pinned SHA-256 fixes the content, so these caps are defence in
+// depth, and a wheel that states more is refused before anything is written.
 func cublasWheelLimits() fetch.Limits {
-	return fetch.Limits{MaxTotalBytes: 681_000_000, MaxFileBytes: 1 << 30, MaxEntries: 13}
+	return fetch.Limits{MaxTotalBytes: 681_000_000, MaxFileBytes: 1 << 30, MaxEntries: 64}
 }
 
 // pinLimits returns the limits of the unpack of the archive of a pin.
@@ -205,6 +208,38 @@ func (in *Installer) librariesLicence(ch Channel, repo Repo) string {
 	return pin.Licence
 }
 
+// wheelRequest returns the request that gets the archive of a pin into dest.
+// The request carries the pinned size and SHA-256, so Download checks the whole
+// file before it gets its name, and it refuses a body that is larger than the
+// pinned size.
+func wheelRequest(pin LibraryPin, dest string) fetch.DownloadRequest {
+	return fetch.DownloadRequest{URL: pin.URL, Dest: dest, Size: pin.Size, SHA256: pin.SHA256}
+}
+
+// zipFilesOf returns the entries that the unpack takes from the archive of a
+// pin, each under the name that Spork gives it.
+func zipFilesOf(pin LibraryPin) []fetch.ZipFile {
+	files := make([]fetch.ZipFile, 0, len(pin.Files))
+	for _, f := range pin.Files {
+		files = append(files, fetch.ZipFile{Entry: f.Entry, Name: f.Name, Size: f.Size})
+	}
+	return files
+}
+
+// unpackedMatches reports whether path is a regular file of the pinned size
+// whose SHA-256 is the pinned one. The hash is read from the disk now.
+func unpackedMatches(ctx context.Context, path string, f LibraryFile) (bool, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return false, err
+	}
+	sum, err := fetch.HashFile(ctx, path)
+	if err != nil {
+		return false, err
+	}
+	return info.Mode().IsRegular() && info.Size() == f.Size && sum == f.SHA256, nil
+}
+
 // downloadLibraries gets the pinned archive and checks its size and SHA-256
 // before the file gets its name. It unpacks only the files of the pin, each
 // under its own name, refuses a file whose stated size is not the pinned size
@@ -223,10 +258,9 @@ func (w *work) downloadLibraries(ctx context.Context, pin LibraryPin, names []st
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return stepOutcome{}, fmt.Errorf("make the folder of the library download: %w", err)
 	}
-	res, err := w.in.fetch.Download(ctx, fetch.DownloadRequest{
-		URL: pin.URL, Dest: filepath.Join(dir, "archive.zip"), Size: pin.Size, SHA256: pin.SHA256,
-		Progress: func(done, total int64) { w.progress(apitypes.EngineInstallStepLibraries, done, total) },
-	})
+	req := wheelRequest(pin, filepath.Join(dir, "archive.zip"))
+	req.Progress = func(done, total int64) { w.progress(apitypes.EngineInstallStepLibraries, done, total) }
+	res, err := w.in.fetch.Download(ctx, req)
 	if err != nil {
 		var hash *fetch.HashMismatchError
 		var size *fetch.SizeMismatchError
@@ -249,11 +283,7 @@ func (w *work) downloadLibraries(ctx context.Context, pin LibraryPin, names []st
 		}
 	}
 	unpacked := filepath.Join(dir, "unpacked")
-	files := make([]fetch.ZipFile, 0, len(pin.Files))
-	for _, f := range pin.Files {
-		files = append(files, fetch.ZipFile{Entry: f.Entry, Name: f.Name, Size: f.Size})
-	}
-	err = w.in.fetch.ExtractZipFiles(ctx, res.Path, unpacked, files, pinLimits(pin))
+	err = w.in.fetch.ExtractZipFiles(ctx, res.Path, unpacked, zipFilesOf(pin), pinLimits(pin))
 	// The archive takes space and is not needed any more.
 	_ = os.Remove(res.Path)
 	if err != nil {
@@ -280,18 +310,14 @@ func (w *work) downloadLibraries(ctx context.Context, pin LibraryPin, names []st
 	placed := make([]LibraryCopy, 0, len(pin.Files))
 	for _, f := range pin.Files {
 		from := filepath.Join(unpacked, f.Name)
-		info, err := os.Lstat(from)
-		if err != nil {
-			return stepOutcome{}, fmt.Errorf("read the unpacked %s: %w", f.Name, err)
-		}
-		sum, err := fetch.HashFile(ctx, from)
+		ok, err := unpackedMatches(ctx, from, f)
 		if err != nil {
 			if ctx.Err() != nil {
 				return stepOutcome{}, ctx.Err()
 			}
-			return stepOutcome{}, fmt.Errorf("hash the unpacked %s: %w", f.Name, err)
+			return stepOutcome{}, fmt.Errorf("check the unpacked %s: %w", f.Name, err)
 		}
-		if !info.Mode().IsRegular() || info.Size() != f.Size || sum != f.SHA256 {
+		if !ok {
 			return stepOutcome{}, fail(apitypes.InstallFailureHashMismatch,
 				"%s in the %s archive does not have the size and the SHA-256 that this Spork pins.", f.Name, pin.Package)
 		}
@@ -303,7 +329,7 @@ func (w *work) downloadLibraries(ctx context.Context, pin LibraryPin, names []st
 		if err := os.Rename(from, dst); err != nil {
 			return stepOutcome{}, fail(apitypes.InstallFailureLibraryCopy, "Spork could not put %s beside the program: %v", f.Name, err)
 		}
-		placed = append(placed, LibraryCopy{Name: f.Name, SHA256: sum})
+		placed = append(placed, LibraryCopy{Name: f.Name, SHA256: f.SHA256})
 	}
 	// The cleanup of the job removes the staging folder in any case.
 	_ = removeAllRetry(dir)

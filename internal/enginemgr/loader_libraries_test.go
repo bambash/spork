@@ -5,7 +5,10 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,6 +19,7 @@ import (
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/engine"
 	"github.com/bambash/spork/internal/engine/basalt"
+	"github.com/bambash/spork/internal/fetch"
 )
 
 // The tests of this file run on Linux only: the folder that an install makes
@@ -708,5 +712,229 @@ func TestMadeCublasFolderPassesTheCheck(t *testing.T) {
 	}
 	if err := basalt.CheckCublasFolder(dir); err == nil {
 		t.Error("a group-writable folder passes the check")
+	}
+}
+
+// The tests below are pure logic. They run on every system, Windows included:
+// they unpack zip archives and read files, and they check no Linux mode.
+
+// realWheelNames are the 13 entries of the Arm64 and x86-64 cuBLAS wheels of
+// 13.11.0.59, as their zip directories state them. The content is invented.
+var realWheelNames = []string{
+	"nvidia/cu13/include/cublas.h",
+	"nvidia/cu13/include/cublasLt.h",
+	"nvidia/cu13/include/cublasXt.h",
+	"nvidia/cu13/include/cublas_api.h",
+	"nvidia/cu13/include/cublas_v2.h",
+	"nvidia/cu13/include/nvblas.h",
+	"nvidia/cu13/lib/libcublas.so.13",
+	"nvidia/cu13/lib/libcublasLt.so.13",
+	"nvidia/cu13/lib/libnvblas.so.13",
+	"nvidia_cublas-13.11.0.59.dist-info/METADATA",
+	"nvidia_cublas-13.11.0.59.dist-info/WHEEL",
+	"nvidia_cublas-13.11.0.59.dist-info/licenses/LICENSE",
+	"nvidia_cublas-13.11.0.59.dist-info/RECORD",
+}
+
+// realLayoutWheel returns a wheel with the entries of the real wheel and
+// invented content. The pin's sizes are set to that content, so only the
+// entry count and the names are the real ones; the limits are the pin's own.
+func realLayoutWheel(t *testing.T, pin LibraryPin) ([]byte, LibraryPin) {
+	t.Helper()
+	files := make(map[string]string, len(realWheelNames))
+	for _, name := range realWheelNames {
+		files[name] = "invented " + name
+	}
+	pin.Files = slices.Clone(pin.Files)
+	for i := range pin.Files {
+		pin.Files[i].Size = int64(len(files[pin.Files[i].Entry]))
+	}
+	return zipOf(t, files), pin
+}
+
+// TestRealWheelLayoutUnpacksUnderItsPinLimits unpacks a wheel with the entries
+// of the real wheel under the limits of the pin of each Linux platform. A limit
+// that is too small refuses it, so this test guards the limits.
+func TestRealWheelLayoutUnpacksUnderItsPinLimits(t *testing.T) {
+	for _, tt := range linuxPlatforms {
+		t.Run(tt.platform, func(t *testing.T) {
+			pin, ok := DefaultLibraryPins()[tt.platform]
+			if !ok {
+				t.Fatalf("no pin for %s", tt.platform)
+			}
+			data, pin := realLayoutWheel(t, pin)
+			zipPath := filepath.Join(t.TempDir(), "wheel.zip")
+			if err := os.WriteFile(zipPath, data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			dest := filepath.Join(t.TempDir(), "unpacked")
+			client := fetch.New(fetch.Options{})
+			if err := client.ExtractZipFiles(t.Context(), zipPath, dest, zipFilesOf(pin), pinLimits(pin)); err != nil {
+				t.Fatalf("the real layout is refused under the pin's limits: %v", err)
+			}
+			for _, f := range pin.Files {
+				if data, err := os.ReadFile(filepath.Join(dest, f.Name)); err != nil || string(data) != "invented "+f.Entry {
+					t.Errorf("%s = %q, %v", f.Name, data, err)
+				}
+			}
+		})
+	}
+}
+
+// TestUnpackLimitsRefuseOversizedContent checks that the unpack refuses a file
+// over the one-file cap and a set of files over the total cap of the pin.
+func TestUnpackLimitsRefuseOversizedContent(t *testing.T) {
+	for _, tt := range linuxPlatforms {
+		t.Run(tt.platform, func(t *testing.T) {
+			pin := DefaultLibraryPins()[tt.platform]
+			data, pin := realLayoutWheel(t, pin)
+			zipPath := filepath.Join(t.TempDir(), "wheel.zip")
+			if err := os.WriteFile(zipPath, data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			client := fetch.New(fetch.Options{})
+			one, total := pinLimits(pin), pinLimits(pin)
+			one.MaxFileBytes = 4
+			total.MaxTotalBytes = 8
+			for name, limits := range map[string]fetch.Limits{"one file over the cap": one, "files over the total": total} {
+				dest := filepath.Join(t.TempDir(), "unpacked")
+				var refused *fetch.ArchiveError
+				if err := client.ExtractZipFiles(t.Context(), zipPath, dest, zipFilesOf(pin), limits); !errors.As(err, &refused) {
+					t.Errorf("%s: err = %v, want an archive refusal", name, err)
+				}
+				if _, err := os.Lstat(dest); err == nil {
+					t.Errorf("%s: the folder %s exists after the refusal", name, dest)
+				}
+			}
+		})
+	}
+}
+
+// TestWheelDownloadChecksTheWholeFile serves the wheel over https and checks
+// the download against the pin: the right bytes pass, and another SHA-256 or
+// another size is refused before the file gets its name.
+func TestWheelDownloadChecksTheWholeFile(t *testing.T) {
+	data := zipOf(t, map[string]string{"nvidia/cu13/lib/libcublas.so.13": "invented"})
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(data)
+	}))
+	t.Cleanup(srv.Close)
+	client := fetch.New(fetch.Options{HTTPClient: srv.Client(), CacheDir: t.TempDir(),
+		FreeSpace: func(string) (uint64, error) { return 1 << 40, nil }})
+	pin := LibraryPin{URL: srv.URL + "/wheel.whl", Size: int64(len(data)), SHA256: sumHex(data)}
+
+	res, err := client.Download(t.Context(), wheelRequest(pin, filepath.Join(t.TempDir(), "wheel.whl")))
+	if err != nil {
+		t.Fatalf("the right wheel is refused: %v", err)
+	}
+	if res.SHA256 != pin.SHA256 {
+		t.Errorf("hash = %s, want the pinned one", res.SHA256)
+	}
+
+	wrongHash := pin
+	wrongHash.SHA256 = strings.Repeat("0", 64)
+	var hash *fetch.HashMismatchError
+	if _, err := client.Download(t.Context(), wheelRequest(wrongHash, filepath.Join(t.TempDir(), "a.whl"))); !errors.As(err, &hash) {
+		t.Errorf("another SHA-256: err = %v, want a hash mismatch", err)
+	}
+
+	wrongSize := pin
+	wrongSize.Size = pin.Size + 1
+	var size *fetch.SizeMismatchError
+	if _, err := client.Download(t.Context(), wheelRequest(wrongSize, filepath.Join(t.TempDir(), "b.whl"))); !errors.As(err, &size) {
+		t.Errorf("another size: err = %v, want a size mismatch", err)
+	}
+}
+
+// TestUnpackedFileMustMatchItsPin checks the hash and the size of each file
+// after the unpack, so a file of another content is never placed.
+func TestUnpackedFileMustMatchItsPin(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "libcublas.so.13")
+	if err := os.WriteFile(path, []byte("invented"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	good := LibraryFile{Name: "libcublas.so.13", Size: 8, SHA256: sumHex([]byte("invented"))}
+	if ok, err := unpackedMatches(t.Context(), path, good); err != nil || !ok {
+		t.Errorf("the pinned file = %v, %v; want a match", ok, err)
+	}
+	wrong := good
+	wrong.SHA256 = strings.Repeat("0", 64)
+	if ok, err := unpackedMatches(t.Context(), path, wrong); err != nil || ok {
+		t.Errorf("another SHA-256 = %v, %v; want no match", ok, err)
+	}
+	wrongSize := good
+	wrongSize.Size = 9
+	if ok, err := unpackedMatches(t.Context(), path, wrongSize); err != nil || ok {
+		t.Errorf("another size = %v, %v; want no match", ok, err)
+	}
+}
+
+// TestWheelWithAnotherNameOfALibraryIsRefused checks that the unpack takes
+// the entry that the pin names, and no entry with a similar name.
+func TestWheelWithAnotherNameOfALibraryIsRefused(t *testing.T) {
+	for _, tt := range linuxPlatforms {
+		t.Run(tt.platform, func(t *testing.T) {
+			pin := DefaultLibraryPins()[tt.platform]
+			_, pin = realLayoutWheel(t, pin)
+			files := make(map[string]string)
+			for _, name := range realWheelNames {
+				files[name] = "invented " + name
+			}
+			delete(files, "nvidia/cu13/lib/libcublas.so.13")
+			files["nvidia/cu13/lib/libcublas.so.13.1"] = "invented"
+			zipPath := filepath.Join(t.TempDir(), "wheel.zip")
+			if err := os.WriteFile(zipPath, zipOf(t, files), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var missing *fetch.MissingEntryError
+			err := fetch.New(fetch.Options{}).ExtractZipFiles(t.Context(), zipPath, filepath.Join(t.TempDir(), "u"), zipFilesOf(pin), pinLimits(pin))
+			if !errors.As(err, &missing) || missing.Entry != "nvidia/cu13/lib/libcublas.so.13" {
+				t.Errorf("err = %v, want the named entry missing", err)
+			}
+		})
+	}
+}
+
+// TestSystemCublasMeansNoDownload checks the order of the libraries step: a
+// system that has the libraries downloads nothing, and one that has not gets
+// the pin of its platform.
+func TestSystemCublasMeansNoDownload(t *testing.T) {
+	for _, tt := range linuxPlatforms {
+		t.Run(tt.platform, func(t *testing.T) {
+			lc := basaltChannel{platform: tt.platform}
+			for _, c := range []struct {
+				system   bool
+				download bool
+			}{{true, false}, {false, true}} {
+				in := &Installer{platform: tt.platform, libraryPins: DefaultLibraryPins(),
+					systemLibraries: func([]string) bool { return c.system }}
+				w := &work{in: in, archive: Archive{CUDAVersion: "13.0.2"}}
+				skip, pin, err := w.loaderPlan(lc, basalt.LoaderLibraries())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := skip == ""; got != c.download {
+					t.Errorf("system has cuBLAS = %v: download = %v, want %v (skip %q)", c.system, got, c.download, skip)
+				}
+				if c.download && pin.URL == "" {
+					t.Error("the plan to download names no pin")
+				}
+			}
+		})
+	}
+}
+
+// TestLinuxPinsUnpackUnderTheLimitsOfTheirWheel checks that the unpack of each
+// Linux pin runs under cublasWheelLimits, and that those limits hold the real
+// wheel: its total of 680,404,638 bytes and its 19 files and folders.
+func TestLinuxPinsUnpackUnderTheLimitsOfTheirWheel(t *testing.T) {
+	want := cublasWheelLimits()
+	if want.MaxTotalBytes < 680_404_638 || want.MaxEntries < 19 {
+		t.Errorf("the limits %+v do not hold the real wheel", want)
+	}
+	for _, tt := range linuxPlatforms {
+		if got := pinLimits(DefaultLibraryPins()[tt.platform]); got != want {
+			t.Errorf("%s: limits = %+v, want %+v", tt.platform, got, want)
+		}
 	}
 }

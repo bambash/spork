@@ -31,9 +31,12 @@ const CublasMajor = 13
 func LoaderLibraries() []string { return []string{"libcublas.so.13", "libcublasLt.so.13"} }
 
 // CheckCublasFolder checks a folder that an install made for the loader, with
-// the rules that a start applies to the folder of the copy. The install calls
-// it on the folder that it has just written, so a folder that a start would
-// refuse is never registered.
+// the rules of the folder check that a start applies to the folder of the copy:
+// the owner, the modes, the entries and the links. It leaves out the access-list
+// check of a start. That check reads the access lists of the folder itself and
+// of the folder that a link leads to. The install sets the modes that the rules
+// above check, and it calls this function on the folder that it has just
+// written, so a folder that these rules refuse is never registered.
 func CheckCublasFolder(folder string) error {
 	_, err := checkLoaderFolder(osFolderSystem{}, folder, "the folder "+CublasFolder, "installation", os.Geteuid())
 	return err

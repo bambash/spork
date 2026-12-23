@@ -22,7 +22,6 @@ func TestLiveLibraryPin(t *testing.T) {
 	if want == "" {
 		t.Skipf("%s is not set", liveLibraryPinEnv)
 	}
-	client := fetch.New(fetch.Options{UserAgent: "spork-test"})
 	for platform, pin := range DefaultLibraryPins() {
 		if want != "1" && want != platform {
 			continue
@@ -31,19 +30,18 @@ func TestLiveLibraryPin(t *testing.T) {
 			if err := checkLibraryPin(pin, pinNames(platform)); err != nil {
 				t.Fatal(err)
 			}
+			// Everything goes into the temporary folder of the test, and the
+			// client keeps its cache there too.
 			dir := t.TempDir()
-			res, err := client.Download(t.Context(), fetch.DownloadRequest{
-				URL: pin.URL, Dest: filepath.Join(dir, "archive.zip"), Size: pin.Size, SHA256: pin.SHA256,
-			})
+			client := fetch.New(fetch.Options{UserAgent: "spork-test", CacheDir: filepath.Join(dir, "cache")})
+			// The whole wheel: its size and SHA-256 before anything is unpacked.
+			res, err := client.Download(t.Context(), wheelRequest(pin, filepath.Join(dir, "archive.zip")))
 			if err != nil {
 				t.Fatal(err)
 			}
-			files := make([]fetch.ZipFile, 0, len(pin.Files))
-			for _, f := range pin.Files {
-				files = append(files, fetch.ZipFile{Entry: f.Entry, Name: f.Name})
-			}
+			// The unpack under the limits of the pin, and each file after it.
 			out := filepath.Join(dir, "unpacked")
-			if err := client.ExtractZipFiles(t.Context(), res.Path, out, files, pinLimits(pin)); err != nil {
+			if err := client.ExtractZipFiles(t.Context(), res.Path, out, zipFilesOf(pin), pinLimits(pin)); err != nil {
 				t.Fatal(err)
 			}
 			for _, f := range pin.Files {
