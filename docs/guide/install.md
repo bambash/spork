@@ -108,7 +108,7 @@ only Basalt and proposes no launch settings.
 | System | Linux x86-64, also under WSL2, or Linux on Arm64 under WSL2. Under WSL2, the NVIDIA driver for WSL. |
 | Driver | NVIDIA driver branch R580 or newer. Use a current driver for WSL2. On an RTX Spark, the driver of Windows, branch R616 or newer. |
 | System libraries | glibc 2.38 or newer, and a libstdc++ that provides `GLIBCXX_3.4.32`. |
-| CUDA | The CUDA 13 cuBLAS libraries, `libcublas.so.13` and `libcublasLt.so.13`. From version 0.7.0, an install of Basalt uses the cuBLAS of the system. When the system has none, the install downloads the libraries from NVIDIA's package `nvidia-cublas` on PyPI, up to 520 MB, after you can read NVIDIA's license notice. No root is needed. The download was not tried on Linux x86-64 yet. To use a folder of your own, set `engines.cublas_dir`. |
+| CUDA | The CUDA 13 cuBLAS libraries, `libcublas.so.13` and `libcublasLt.so.13`. From version 0.7.0, an install of Basalt uses the first of these that has both libraries: the folder that `engines.cublas_dir` names, the cuBLAS of the system, or another copy of Basalt that Spork installed. When none of them has them, the install downloads the libraries from NVIDIA's package `nvidia-cublas` on PyPI, up to 520 MB, after you can read NVIDIA's license notice. No root is needed. An install with the download was not tried on any system yet. |
 | GPU | An NVIDIA Blackwell GPU. The upstream platform guide names `sm_120` for Linux x86-64 and `sm_121` for Arm64. |
 | Python | None to install. Spork downloads `uv`, and `uv` installs a Python from 3.12 through 3.14 for the engine. |
 
@@ -206,7 +206,7 @@ These parts do not work, or work with a limit:
 
 | Part | Limit | What you can do |
 |---|---|---|
-| RTX Spark | Versions 0.6.0 and older do not recognize an RTX Spark under WSL2. From version 0.7.0, Spork does, and Doctor runs its checks of the machine, the driver, the memory, and the system libraries of Basalt there. Doctor reads the same cuBLAS source as a start. | Read the Doctor result with this limit. |
+| RTX Spark | Versions 0.6.0 and older do not recognize an RTX Spark under WSL2. From version 0.7.0, Doctor checks the libraries of Basalt there. It checks that the files exist and that their folder is safe. It does not load them, so a load can still fail. | Update Spork. |
 | Launch settings | Spork proposes no launch settings on this system. Basalt starts with its own defaults. | Enter the settings that you want. Issue [#573](https://github.com/bambash/spork/issues/573) covers a proposal. |
 | cuBLAS | From version 0.7.0, an install of Basalt downloads the cuBLAS libraries when the system has none, up to 520 MB. The pinned package was checked against its sizes and SHA-256 values. An install with the download, and a load with the downloaded libraries, are not measured on Arm64 yet. | Put both libraries into a folder that no other account can change, and name it with `spork config set engines.cublas_dir <folder>`. See [`engines.cublas_dir`](cli.md#settings). To run the install again with the download, remove the copy of Basalt and install it again. Issue [#574](https://github.com/bambash/spork/issues/574) tracks the measurement. |
 | Engines | Spork installs Basalt only. It refuses an install of llama.cpp and vLLM. | Install Basalt. |

@@ -187,7 +187,7 @@ func findCublas(ctx context.Context, env EnvFacts, cb cublasRead, libs map[strin
 		switch {
 		case err != nil:
 			return cublasFind{kind: cublasRefused, value: "refused", summary: settingRefusedSummary,
-				reason: sentence(err.Error()), fix: fixSettingRefused}
+				reason: refusal(err), fix: fixSettingRefused}
 		case folder != "":
 			return cublasFind{kind: cublasSetting, value: "the folder of engines.cublas_dir, " +
 				cublasVersion(env, filepath.Join(folder, cublasLibrary))}
@@ -207,14 +207,20 @@ func findCublas(ctx context.Context, env EnvFacts, cb cublasRead, libs map[strin
 		switch {
 		case err != nil:
 			return cublasFind{kind: cublasRefused, value: "refused", summary: copyRefusedSummary,
-				reason: sentence(err.Error()), fix: fixCopyRefused}
+				reason: refusal(err), fix: fixCopyRefused}
 		case folder != "":
 			return cublasFind{kind: cublasCopy, value: "the install of Basalt" + packageSuffix(chosen)}
 		}
 	}
 	if libsErr == nil && bothLibraries(env, libs) {
 		path, _ := existingPath(env, libs[cublasLibrary])
-		return cublasFind{kind: cublasSystem, value: "the system, " + cublasVersion(env, path)}
+		value := "the system, " + cublasVersion(env, path)
+		if !known {
+			// The copies can hold the libraries that a start would use, so the
+			// row says that they were not read.
+			value += ", copies of Basalt not read"
+		}
+		return cublasFind{kind: cublasSystem, value: value}
 	}
 	switch {
 	case !known, libsErr != nil:
@@ -264,18 +270,15 @@ func cublasVersion(env EnvFacts, path string) string {
 	return v
 }
 
-// sentence returns s as one sentence: its first letter in capitals and a full
-// stop at its end.
-func sentence(s string) string {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return s
-	}
-	s = strings.ToUpper(s[:1]) + s[1:]
+// refusal returns the reason that Spork gives for a refused folder. The text of
+// the folder check starts after a fixed phrase, so its first letter keeps its
+// case, such as a file name, and a character that is not ASCII is not cut.
+func refusal(err error) string {
+	s := strings.TrimSpace(err.Error())
 	if !strings.HasSuffix(s, ".") {
 		s += "."
 	}
-	return s
+	return "Spork refused a cuBLAS folder: " + s
 }
 
 // basaltNeeds checks what the Linux archive of Basalt needs from the system.
@@ -334,11 +337,11 @@ func readBasaltNeeds(ctx context.Context, env EnvFacts, p machine.Profile, cb cu
 			n.state, n.value = needRefused, "not used"
 		case cublasNone:
 			n = libraryNeed(env, libs, name)
-			if n.state == needMet {
-				n.state, n.value = needMissing, "missing"
-			}
 		case cublasNoneYet:
-			n.state, n.value = needLater, "missing"
+			n = libraryNeed(env, libs, name)
+			if n.state == needMissing {
+				n.state, n.value = needLater, "missing"
+			}
 		default:
 			n.state, n.value = needUnread, "not read"
 		}
@@ -567,9 +570,8 @@ func judgeBasaltNeeds(needs []need, find cublasFind, gpuUnknown bool, p machine.
 	wsl2, known := underWSL2(p)
 	r := Result{FieldNote: "FN-49"}
 	r.Evidence = append(r.Evidence, apitypes.DoctorEvidence{Label: cublasSourceLabel, Value: find.value})
-	var missing, fixes []string
+	var missing, fixes, later []string
 	unread := 0
-	later := false
 	for _, n := range needs {
 		r.Evidence = append(r.Evidence, apitypes.DoctorEvidence{Label: n.label, Value: n.value})
 		switch n.state {
@@ -581,7 +583,7 @@ func judgeBasaltNeeds(needs []need, find cublasFind, gpuUnknown bool, p machine.
 		case needUnread:
 			unread++
 		case needLater:
-			later = true
+			later = append(later, n.name)
 		}
 	}
 	r.Evidence = append(r.Evidence, apitypes.DoctorEvidence{Label: "WSL2", Value: wsl2Text(wsl2, known)})
@@ -612,9 +614,12 @@ func judgeBasaltNeeds(needs []need, find cublasFind, gpuUnknown bool, p machine.
 		r.Status = apitypes.DoctorWarn
 		r.Summary = "Spork could not read everything that Basalt needs from this system."
 		r.Explanation = readText + " " + guideText
-	case later:
+	case len(later) > 0:
 		r.Status = apitypes.DoctorInfo
 		r.Summary = needLaterSummary
+		if len(later) == 1 {
+			r.Summary = "This system lacks " + later[0] + " for now. The install of Basalt downloads it."
+		}
 		r.Explanation = guideText
 	case gpuUnknown:
 		g, _ := chosenGPU(gpusOf(p))

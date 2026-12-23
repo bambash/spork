@@ -216,12 +216,12 @@ func TestBasaltNeeds(t *testing.T) {
 		{"all needs met under WSL2", func() EnvFacts { return healthyEnv() }, onWSL2(rtxLinuxProfile()),
 			apitypes.DoctorInfo, "WSL2 limits the RAM that CUDA can pin.", "CUDA can fail to pin memory"},
 		{"libcublas missing from the cache, and no copy of Basalt", func() EnvFacts { return withoutEntry(cublasLibrary) }, rtxLinuxProfile(),
-			apitypes.DoctorInfo, "This system has no cuBLAS libraries yet.", "The install of Basalt downloads them"},
+			apitypes.DoctorInfo, "This system lacks " + cublasLibrary + " for now.", "The install of Basalt downloads it"},
 		{"libcublasLt listed, but its file is gone, and no copy of Basalt", func() EnvFacts {
 			env := healthyEnv()
 			delete(env.files, "/example/cuda/lib/"+cublasLtLibrary)
 			return env
-		}, rtxLinuxProfile(), apitypes.DoctorInfo, "no cuBLAS libraries yet", ""},
+		}, rtxLinuxProfile(), apitypes.DoctorInfo, "lacks " + cublasLtLibrary + " for now", ""},
 		{"glibc without GLIBC_2.38", func() EnvFacts {
 			env := healthyEnv()
 			env.versions["/example/lib/"+glibcLibrary] = []string{"GLIBC_2.2.5", "GLIBC_2.35"}
@@ -268,7 +268,7 @@ func TestBasaltNeeds(t *testing.T) {
 			env := healthyEnvFor(0x0a03)
 			env.cache = loaderCache(healthyEntriesWithoutFor(0x0a03, cublasLtLibrary)...)
 			return env
-		}, sparkBlackwellWSL2(), apitypes.DoctorInfo, "no cuBLAS libraries yet", ""},
+		}, sparkBlackwellWSL2(), apitypes.DoctorInfo, "lacks " + cublasLtLibrary + " for now", ""},
 		{"an RTX Spark under WSL2 with a GPU of unknown generation", func() EnvFacts { return healthyEnvFor(0x0a03) }, func() machine.Profile {
 			p := sparkWSL2Profile()
 			p.GPU.Name = "NVIDIA RTX 6080"
@@ -677,5 +677,94 @@ func TestBasaltNeedsSettingFolderOnDisk(t *testing.T) {
 	}
 	if strings.Contains(resultText(r), folder) {
 		t.Errorf("the finding shows the folder of the setting")
+	}
+}
+
+// TestBasaltNeedsKeepsThePresentLibrary checks that a library that the cache
+// lists is met, and that only the other library is named. It runs with a copy
+// of Basalt that has no folder, and with no copy.
+func TestBasaltNeedsKeepsThePresentLibrary(t *testing.T) {
+	onlyCublas := func(flag uint32) fakeEnv {
+		env := healthyEnvFor(flag)
+		env.cache = loaderCache(
+			loaderEntry{flag, cublasLibrary, "/example/cuda/lib/" + cublasLibrary},
+			loaderEntry{flag, glibcLibrary, "/example/lib/" + glibcLibrary},
+			loaderEntry{flag, stdcxxLibrary, "/example/lib/" + stdcxxLibrary},
+		)
+		return env
+	}
+	for _, p := range []struct {
+		name    string
+		flag    uint32
+		profile machine.Profile
+	}{
+		{"x86-64", 0x0303, rtxLinuxProfile()},
+		{"an RTX Spark under WSL2", 0x0a03, sparkBlackwellWSL2()},
+	} {
+		t.Run(p.name+" with a copy", func(t *testing.T) {
+			r := runBasaltWith(t, onlyCublas(p.flag), p.profile, "", copiesRead(copyRecord()), fakeFolders{})
+			if r.Status != apitypes.DoctorFail {
+				t.Errorf("status = %s, want fail (summary %q)", r.Status, r.Summary)
+			}
+			if !strings.Contains(r.Summary, "lacks what Basalt needs: "+cublasLtLibrary+".") {
+				t.Errorf("summary = %q, want only %s named", r.Summary, cublasLtLibrary)
+			}
+			if got := rowValue(r, cublasLibrary); got != "found" {
+				t.Errorf("%s row = %q, want found", cublasLibrary, got)
+			}
+			if got := rowValue(r, cublasLtLibrary); got != "missing" {
+				t.Errorf("%s row = %q, want missing", cublasLtLibrary, got)
+			}
+		})
+		t.Run(p.name+" without a copy", func(t *testing.T) {
+			r := runBasaltWith(t, onlyCublas(p.flag), p.profile, "", copiesRead(), fakeFolders{})
+			if r.Status != apitypes.DoctorInfo {
+				t.Errorf("status = %s, want info (summary %q)", r.Status, r.Summary)
+			}
+			if !strings.Contains(r.Summary, "This system lacks "+cublasLtLibrary+" for now.") {
+				t.Errorf("summary = %q, want only %s named", r.Summary, cublasLtLibrary)
+			}
+			if got := rowValue(r, cublasLibrary); got != "found" {
+				t.Errorf("%s row = %q, want found", cublasLibrary, got)
+			}
+			if got := rowValue(r, cublasLtLibrary); got != "missing" {
+				t.Errorf("%s row = %q, want missing", cublasLtLibrary, got)
+			}
+		})
+	}
+}
+
+// TestRefusalKeepsTheWordsOfTheFolderCheck checks that a refusal of the folder
+// check keeps the case of its first letter, such as a file name, and a first
+// letter that is not ASCII.
+func TestRefusalKeepsTheWordsOfTheFolderCheck(t *testing.T) {
+	for _, msg := range []string{
+		"libcublas.so.13 in the folder spork-cublas is a link that leads out of the folder.",
+		"élément of the folder check is refused.",
+	} {
+		r := runBasaltWith(t, noCuBLASEnv(0x0303), rtxLinuxProfile(), "", copiesRead(copyRecord()),
+			fakeFolders{copyErr: errors.New(msg)})
+		want := "Spork refused a cuBLAS folder: " + msg
+		if !strings.Contains(r.Explanation, want) {
+			t.Errorf("explanation = %q, want it to hold %q", r.Explanation, want)
+		}
+	}
+}
+
+// TestBasaltNeedsSaysWhenCopiesAreNotRead checks that a system with both
+// libraries and an unreadable record is ok, and that the row says the copies
+// were not read, without a path.
+func TestBasaltNeedsSaysWhenCopiesAreNotRead(t *testing.T) {
+	cb := cublasRead{Copies: copiesUnread, Folder: fakeFolders{}.folder}
+	r := basaltNeeds(fixedProfile(rtxLinuxProfile()), healthyEnv(), cb).Run(context.Background())
+	if r.Status != apitypes.DoctorOK {
+		t.Errorf("status = %s, want ok (summary %q)", r.Status, r.Summary)
+	}
+	const want = "the system, version not known, copies of Basalt not read"
+	if got := rowValue(r, cublasSourceLabel); got != want {
+		t.Errorf("source row = %q, want %q", got, want)
+	}
+	if strings.Contains(resultText(r), "/example") {
+		t.Errorf("the finding shows a folder: %q", resultText(r))
 	}
 }
