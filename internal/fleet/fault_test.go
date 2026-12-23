@@ -50,8 +50,11 @@ func (f *faultEngine) count() int {
 
 // ReadFault reads a line of the log in place of the fake engine.
 func (f *faultEngine) ReadFault(line string) engine.FaultSign {
-	if f.read != nil {
-		return f.read(line)
+	f.mu.Lock()
+	read := f.read
+	f.mu.Unlock()
+	if read != nil {
+		return read(line)
 	}
 	return f.Engine.(engine.FaultReader).ReadFault(line)
 }
@@ -300,6 +303,7 @@ func TestTheFaultHoldsNoPathAndNoKey(t *testing.T) {
 	h := newHarness(t, withFaults(t, f))
 	ready := h.readyDemo()
 	key := h.keyOf(ready.ID)
+	f.mu.Lock()
 	f.read = func(line string) engine.FaultSign {
 		switch {
 		case strings.Contains(line, "/data/"):
@@ -309,6 +313,7 @@ func TestTheFaultHoldsNoPathAndNoKey(t *testing.T) {
 		}
 		return engine.FaultSign{}
 	}
+	f.mu.Unlock()
 	h.logLines("fake engine: the key " + key + " is in this line")
 	h.logLines("fake engine: a path /data/model.gguf is in this line")
 	h.m.InFlightChanged(ready.ID)
