@@ -1,10 +1,13 @@
 package machine
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -193,11 +196,15 @@ func isWSL2(release string) bool {
 // cores are the number of different pairs of "physical id" and "core id".
 // The name is the first "model name" that factText keeps.
 //
+// A file with no "model name" is an Arm64 file, and parseARMCores reads it.
+// A file with both keeps the x86-64 reading: its "model name" wins.
+//
 // Linux gives no efficiency class, so every core is in one class. The reader
 // never reads the key "Serial" that some Arm boards have.
 func parseCPUInfo(data []byte) (Processor, error) {
 	var (
 		name    string
+		sawName bool
 		logical int
 		// physical and core hold the ids of the block that is read now.
 		physical, core string
@@ -225,6 +232,7 @@ func parseCPUInfo(data []byte) (Processor, error) {
 				logical++
 			}
 		case "model name":
+			sawName = true
 			if name == "" {
 				name = factText(value)
 			}
@@ -235,6 +243,9 @@ func parseCPUInfo(data []byte) (Processor, error) {
 		}
 	}
 	flush()
+	if !sawName {
+		return parseARMCores(data)
+	}
 
 	cores := len(pairs)
 	if name == "" || cores < 1 || logical < cores {
@@ -246,6 +257,155 @@ func parseCPUInfo(data []byte) (Processor, error) {
 		LogicalProcessors: logical,
 		CoreClasses:       []CoreClass{{EfficiencyClass: 0, Cores: cores}},
 	}, nil
+}
+
+// armCore is an Arm core that Spork names. fast orders the kinds of cores of
+// one machine: the higher number is the faster kind.
+type armCore struct {
+	name string
+	fast int
+}
+
+// armCores names the Arm cores that Spork knows, by the implementer and the
+// part of the processor. The names are those of the Linux kernel's
+// arch/arm64/include/asm/cputype.h: 0x41 is Arm (ARM_CPU_IMP_ARM), 0xd85 is
+// Cortex-X925 (ARM_CPU_PART_CORTEX_X925) and 0xd87 is Cortex-A725
+// (ARM_CPU_PART_CORTEX_A725). A pair that is not here gets no core name.
+var armCores = map[[2]string]armCore{
+	{"0x41", "0xd85"}: {name: "Cortex-X925", fast: 1},
+	{"0x41", "0xd87"}: {name: "Cortex-A725", fast: 0},
+}
+
+// parseARMCores reads the processors of an Arm64 cpuinfo file. The file names
+// no processor, so the name comes from the pair of "CPU implementer" and "CPU
+// part" in armCores. Each block that starts with "processor" and holds digits
+// is one core with one thread, because the file gives no thread count. A
+// block with no pair, or with a value that is not hex, gives errNoProcessor.
+func parseARMCores(data []byte) (Processor, error) {
+	var (
+		counts  = map[[2]string]int{}
+		total   int
+		bad     bool
+		inBlock bool
+		// implementer and part hold the values of the block that is read now.
+		implementer, part string
+	)
+	// flush adds the core of the block that ends.
+	flush := func() {
+		if !inBlock {
+			return
+		}
+		inBlock = false
+		key, ok := armKey(implementer, part)
+		if !ok {
+			bad = true
+			return
+		}
+		counts[key]++
+		total++
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		key, value, found := strings.Cut(line, ":")
+		if !found {
+			continue
+		}
+		key = strings.TrimSpace(key)
+		value = strings.TrimSpace(value)
+		switch key {
+		case "processor":
+			flush()
+			implementer, part = "", ""
+			inBlock = isDigits(value)
+		case "CPU implementer":
+			implementer = value
+		case "CPU part":
+			part = value
+		}
+	}
+	flush()
+	if bad || total < 1 {
+		return Processor{}, errNoProcessor
+	}
+	return armProcessor(counts, total), nil
+}
+
+// armKey returns the pair of an implementer and a part, in the form of the
+// keys of armCores. It returns false when either value is not hex.
+func armKey(implementer, part string) ([2]string, bool) {
+	a, okA := hexValue(implementer)
+	b, okB := hexValue(part)
+	return [2]string{a, b}, okA && okB
+}
+
+// hexValue returns a value of the form "0x" and hex digits in lower case. Any
+// other text, and a sign, give false.
+func hexValue(text string) (string, bool) {
+	digits, found := strings.CutPrefix(strings.ToLower(text), "0x")
+	if !found {
+		return "", false
+	}
+	n, err := strconv.ParseUint(digits, 16, 64)
+	if err != nil {
+		return "", false
+	}
+	return "0x" + strconv.FormatUint(n, 16), true
+}
+
+// armProcessor builds the processor of the counted pairs. When every pair is in
+// armCores, the name lists the kinds of the faster kind first, such as
+// "10x Cortex-X925 + 10x Cortex-A725". Otherwise the name says the count and
+// the pairs, and no core name. The classes hold the efficiency class of each
+// kind; a machine of one kind has the class 0 only.
+func armProcessor(counts map[[2]string]int, total int) Processor {
+	keys := make([][2]string, 0, len(counts))
+	known := true
+	for key := range counts {
+		keys = append(keys, key)
+		if _, ok := armCores[key]; !ok {
+			known = false
+		}
+	}
+	slices.SortFunc(keys, func(a, b [2]string) int {
+		return cmp.Or(cmp.Compare(armCores[a].fast, armCores[b].fast), strings.Compare(a[0]+a[1], b[0]+b[1]))
+	})
+	if !known {
+		return Processor{
+			Name:              unknownArmName(keys, counts, total),
+			Cores:             total,
+			LogicalProcessors: total,
+			CoreClasses:       []CoreClass{{EfficiencyClass: 0, Cores: total}},
+		}
+	}
+	var (
+		names   []string
+		classes []CoreClass
+	)
+	for _, key := range keys {
+		classes = append(classes, CoreClass{EfficiencyClass: armCores[key].fast, Cores: counts[key]})
+	}
+	for i := len(keys) - 1; i >= 0; i-- {
+		names = append(names, fmt.Sprintf("%dx %s", counts[keys[i]], armCores[keys[i]].name))
+	}
+	return Processor{
+		Name:              strings.Join(names, " + "),
+		Cores:             total,
+		LogicalProcessors: total,
+		CoreClasses:       classes,
+	}
+}
+
+// unknownArmName says the count and the pairs of a processor that Spork does
+// not name. It is the text for a pair that is not in armCores.
+func unknownArmName(keys [][2]string, counts map[[2]string]int, total int) string {
+	entries := make([]string, 0, len(keys))
+	for _, key := range keys {
+		entry := fmt.Sprintf("implementer %s, part %s", key[0], key[1])
+		if len(keys) > 1 {
+			entry += fmt.Sprintf(": %d", counts[key])
+		}
+		entries = append(entries, entry)
+	}
+	return fmt.Sprintf("Arm64, %d cores (%s)", total, strings.Join(entries, "; "))
 }
 
 // factText returns a text of the system if it is safe to show in a report. It
