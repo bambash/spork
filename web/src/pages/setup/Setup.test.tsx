@@ -1194,7 +1194,7 @@ describe("the setup page: the fit of a pick", () => {
       { model: "heron-7b-q4-k-m", label: "streams_from_disk", unavailable: null },
       "Streams from disk. Part of the model is read from the disk, so replies are slower.",
     ],
-    ["tight", { model: "heron-7b-q4-k-m", label: FitLabelTight, unavailable: null }, "Memory is close to the limit for this model on this machine."],
+    ["tight", { model: "heron-7b-q4-k-m", label: FitLabelTight, unavailable: null }, "Memory is close to the limit for this model, or Spork cannot check a value. The load may fail."],
     [
       "will not fit",
       { model: "heron-7b-q4-k-m", label: FitLabelWillNotFit, unavailable: null },
@@ -1211,7 +1211,7 @@ describe("the setup page: the fit of a pick", () => {
     await renderSetup(readyToDownload(catalogFitOf({ model: "heron-7b-q4-k-m", label: FitLabelTight, unavailable: null })));
     const model = stepOf("3. Download a model");
     expect(await within(model).findByText("Tight")).toBeInTheDocument();
-    expect(within(model).getByText("Memory is close to the limit for this model on this machine.")).toBeInTheDocument();
+    expect(within(model).getByText("Memory is close to the limit for this model, or Spork cannot check a value. The load may fail.")).toBeInTheDocument();
   });
 
   test("a tight pick larger than the GPU memory says so, and not that it is close to the limit", async () => {
@@ -1219,14 +1219,14 @@ describe("the setup page: the fit of a pick", () => {
     await renderSetup(daemon);
     const model = stepOf("3. Download a model");
     expect(await within(model).findByText(largerText)).toBeInTheDocument();
-    expect(within(model).queryByText("Memory is close to the limit for this model on this machine.")).not.toBeInTheDocument();
+    expect(within(model).queryByText("Memory is close to the limit for this model, or Spork cannot check a value. The load may fail.")).not.toBeInTheDocument();
     expect(within(model).getByText("Tight")).toBeInTheDocument();
   });
 
   test.each(["unified", "unknown"])("a machine with %s memory keeps the words of a tight pick", async (kind) => {
     await renderSetup(largerThanGpuDaemon(kind));
     const model = stepOf("3. Download a model");
-    expect(await within(model).findByText("Memory is close to the limit for this model on this machine.")).toBeInTheDocument();
+    expect(await within(model).findByText("Memory is close to the limit for this model, or Spork cannot check a value. The load may fail.")).toBeInTheDocument();
     expect(within(model).queryByText(largerText)).not.toBeInTheDocument();
   });
 
@@ -1240,7 +1240,7 @@ describe("the setup page: the fit of a pick", () => {
     download.size_bytes = Math.round(16.04 * 2 ** 30);
     await renderSetup(daemon);
     const model = stepOf("3. Download a model");
-    expect(await within(model).findByText("Memory is close to the limit for this model on this machine.")).toBeInTheDocument();
+    expect(await within(model).findByText("Memory is close to the limit for this model, or Spork cannot check a value. The load may fail.")).toBeInTheDocument();
     expect(within(model).queryByText(/larger than the 16 GB/)).not.toBeInTheDocument();
   });
 
@@ -1254,7 +1254,7 @@ describe("the setup page: the fit of a pick", () => {
     download.size_bytes = Math.round(15.94 * 2 ** 30);
     await renderSetup(daemon);
     const model = stepOf("3. Download a model");
-    expect(await within(model).findByText("Memory is close to the limit for this model on this machine.")).toBeInTheDocument();
+    expect(await within(model).findByText("Memory is close to the limit for this model, or Spork cannot check a value. The load may fail.")).toBeInTheDocument();
     expect(within(model).queryByText(/larger than the/)).not.toBeInTheDocument();
   });
 
@@ -1377,7 +1377,7 @@ describe("the setup page: the fit of a pick", () => {
     ["with the same active instances", false],
     ["after the active instances changed", true],
   ])("shows no fit line while no engine works, %s", async (_name, changed) => {
-    const tight = "Memory is close to the limit for this model on this machine.";
+    const tight = "Memory is close to the limit for this model, or Spork cannot check a value. The load may fail.";
     const daemon = readyToDownload(catalogFitOf({ model: "heron-7b-q4-k-m", label: FitLabelTight, unavailable: null }));
     daemon.setupState = { ...daemon.setupState, skipped: ["engine"] };
     await renderSetup(daemon);
@@ -1402,7 +1402,7 @@ describe("the setup page: the fit of a pick", () => {
   });
 
   test("reads the labels again when an engine works again", async () => {
-    const tight = "Memory is close to the limit for this model on this machine.";
+    const tight = "Memory is close to the limit for this model, or Spork cannot check a value. The load may fail.";
     const daemon = readyToDownload(catalogFitOf({ model: "heron-7b-q4-k-m", label: FitLabelTight, unavailable: null }));
     daemon.setupState = { ...daemon.setupState, skipped: ["engine"] };
     await renderSetup(daemon);
@@ -1442,7 +1442,7 @@ describe("the setup page: the fit of a pick", () => {
 
     // A load starts, then ends, then a second load starts: each change reads the labels again.
     const steps: [string, FitListResponse["models"][number], string][] = [
-      ["tight", { model: "heron-7b-q4-k-m", label: FitLabelTight, unavailable: null }, "Memory is close to the limit for this model on this machine."],
+      ["tight", { model: "heron-7b-q4-k-m", label: FitLabelTight, unavailable: null }, "Memory is close to the limit for this model, or Spork cannot check a value. The load may fail."],
       ["will not fit", { model: "heron-7b-q4-k-m", label: FitLabelWillNotFit, unavailable: null }, "Spork expects this model to fail to load. You can still download it."],
       ["fits", { model: "heron-7b-q4-k-m", label: FitLabelFits, unavailable: null }, "Fits. Spork expects this model to load on this machine."],
     ];

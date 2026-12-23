@@ -8,7 +8,7 @@ settings of the GitHub repository `bambash/spork` are set by hand.
 | Where | When | What |
 |---|---|---|
 | Varroa (`Jenkinsfile`) | `main`, and the branches and pull requests of the repository itself | Web, Go (generated files, licences, vet, lint, race tests), the Windows on Arm64 build of `spork.exe`. The result gates no merge. |
-| GitHub Actions `pr.yaml` (`PR`) | every pull request to `main` that is not a draft, also from a fork | Go on Linux, Go on Windows on Arm64, Web, Linux archive, Site, Docs, Workflow lint, Vulncheck, npm audit, Required checks |
+| GitHub Actions `pr.yaml` (`PR`) | every pull request to `main` that is not a draft, also from a fork | Go on Linux, Go on Linux on Arm64, Go on Windows on Arm64, Web, Linux archive, Site, Docs, Workflow lint, Vulncheck, npm audit, Required checks |
 | GitHub Actions `security.yaml` (`Security`) | pull requests, pushes to `main`, every Monday, by hand | CodeQL for Go and for JavaScript and TypeScript (public repository only), the private-terms scan, and govulncheck and npm audit on `main` and on the schedule |
 | GitHub Actions `site.yaml` (`Site`) | a change of the site on a pull request or on `main`, by hand | build the site; deploy it to GitHub Pages and check the live site, when the variables below are set |
 | Your RTX Spark | before a merge that changes Windows-only code | `tools/preflight.ps1`: the tests that read the real machine |
@@ -26,6 +26,10 @@ ready for review to run CI.
 
 The `changes` job of `pr.yaml` reads which files changed and starts only the jobs that read them.
 A change to `pr.yaml` or `tools/ci.sh` starts every job.
+
+`Go on Linux on Arm64` runs the build, the vet and the tests with the race detector. The checks of
+the format, the generated files, the licences, the lint and the known vulnerabilities do not depend
+on the processor, so only the x86-64 jobs run them.
 
 The jobs for Linux and for Windows on Arm64 run every test that needs no GPU. The tests that read
 the real machine skip themselves unless `SPORK_TEST_HARDWARE` is `1`. Only `tools/preflight.ps1`
