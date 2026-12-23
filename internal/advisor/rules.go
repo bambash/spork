@@ -8,6 +8,10 @@ import (
 	"github.com/bambash/spork/internal/engine"
 )
 
+// FailureEngineFault is the failure that the fleet gives an engine which failed
+// more than once inside a request. It is no code of an InstanceFailure.
+const FailureEngineFault = "engine_fault"
+
 // Rule is one cause. A rule matches an input when each of its conditions
 // holds. A rule with an exit code or a failure code is explicit. A rule with a
 // log pattern is a pattern rule. Any other rule matches on its class alone.
@@ -191,6 +195,14 @@ func Rules() []Rule {
 			Action:    ActionLoadAgain,
 			FieldNote: "FN-65",
 			Source:    "internal/fleet/watch.go:365",
+		},
+		{
+			Code:      "engine_fault",
+			Failures:  []string{FailureEngineFault},
+			Cause:     "The engine probably cannot run this model with prompts like these. It failed more than once since the load.",
+			NextStep:  "Try a shorter prompt. If it fails again, update the engine or choose another model.",
+			Action:    ActionEngines,
+			FieldNote: "FN-86",
 		},
 
 		// Pattern: the last pattern that the log names wins.

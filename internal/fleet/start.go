@@ -299,6 +299,7 @@ func (m *Manager) start(ctx context.Context, req StartRequest, note startNote) (
 		logFile: filepath.Join(m.layout.LogsDir(), proc.LogName(model.Ref.ID, started)),
 		dir:     dir,
 		done:    make(chan struct{}),
+		nudge:   make(chan struct{}, 1),
 	}
 	for _, f := range plan.Files {
 		in.files = append(in.files, f.Path)

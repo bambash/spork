@@ -364,6 +364,20 @@ When no process that Spork recorded for the instance runs, `message` keeps the c
 
 `DELETE /api/v1/fleet/instances/{id}` tries the stop again and answers 200. The field is left out once a stop works. Spork ends only a process that it can prove is its own.
 
+An instance has the field `engine_fault` after its engine failed inside a request. The state stays `ready`, because the next request starts the engine again. That request waits for the whole load.
+
+| Field | Meaning |
+|---|---|
+| `phase` | `stopped`: the engine does not run, and the next request starts it. `starting`: the engine loads the model again. `serving`: the engine answers again. |
+| `count` | The failures that Spork noticed since the load. |
+| `last_at` | When Spork noticed the last failure. |
+| `message` | The text of the engine. It is empty when the text could hold a path or a part of a request. |
+| `advice` | The next step, from the second failure on. Otherwise null. |
+
+After the instance ends, the phase stays `stopped`, and no request starts the engine.
+
+Spork notices this for Basalt.
+
 After a restart of the daemon, an instance can have the state `starting` with a `ready_at`. Spork then cannot read the key file of the running engine, and `detail` says so. The instance becomes `ready` when the file can be read.
 
 ### Fields of the workbench address

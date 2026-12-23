@@ -195,6 +195,13 @@ func (m *Manager) adviceOfFailure(in *instance, code string, class engine.ExitCl
 // program, because a daemon start must not do that. The advice is then stored
 // with the record, so every later read gives the same advice.
 func (m *Manager) restoreAdvice(in *instance) {
+	if fault := in.snap.EngineFault; fault != nil && fault.Advice != nil {
+		if !validAdvice(fault.Advice, 0) {
+			fault.Advice = nil
+		} else {
+			setReportURL(fault.Advice)
+		}
+	}
 	f := in.snap.Failure
 	if f == nil {
 		return

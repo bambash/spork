@@ -444,6 +444,8 @@ type instance struct {
 	// comeback is the model to start again when this load fails before its
 	// model is ready, or nil.
 	comeback *comebackTarget
+	// nudge asks followFaults to look at the engine log. It holds one entry.
+	nudge chan struct{}
 	// seq is the number of the start among the starts that took the place.
 	seq uint64
 	// queued says that the instance waits to load and has no process. It is
@@ -1033,6 +1035,15 @@ func cloneSnapshot(snap apitypes.Instance) apitypes.Instance {
 	snap.LeftOut = slices.Clone(snap.LeftOut)
 	snap.Replaces = clonePtr(snap.Replaces)
 	snap.StopUnconfirmed = clonePtr(snap.StopUnconfirmed)
+	if fault := snap.EngineFault; fault != nil {
+		copied := *fault
+		if fault.Advice != nil {
+			advice := *fault.Advice
+			advice.HarmlessLines = append([]int{}, advice.HarmlessLines...)
+			copied.Advice = &advice
+		}
+		snap.EngineFault = &copied
+	}
 	// The memory is a fact of an engine that serves. Another state shows none.
 	if snap.State != apitypes.InstanceReady {
 		snap.GPUMemoryBytes, snap.RAMBytes = nil, nil

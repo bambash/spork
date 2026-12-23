@@ -1,0 +1,2 @@
+[server] error: engine reported mistral5: mistral5 stream_step: an illegal memory access was encountered
+[server] warning: the engine exited (code 1) after it reported: mistral5: mistral5 stream_step: an illegal memory access was encountered, restarting it, log engine.log

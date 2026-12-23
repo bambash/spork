@@ -101,6 +101,7 @@ internal/api/apitypes.Instance.CommandLine string
 internal/api/apitypes.Instance.ContextLength int
 internal/api/apitypes.Instance.Detail string
 internal/api/apitypes.Instance.Engine string
+internal/api/apitypes.Instance.EngineFault *InstanceEngineFault
 internal/api/apitypes.Instance.EngineName string
 internal/api/apitypes.Instance.EngineVersion string
 internal/api/apitypes.Instance.Failure *InstanceFailure
@@ -130,6 +131,11 @@ internal/api/apitypes.Instance.StopReason string
 internal/api/apitypes.Instance.StopUnconfirmed *InstanceStopUnconfirmed
 internal/api/apitypes.Instance.StoppedAt *time.Time
 internal/api/apitypes.Instance.ThinkingSwitch bool
+internal/api/apitypes.InstanceEngineFault.Advice *FailureAdvice
+internal/api/apitypes.InstanceEngineFault.Count int
+internal/api/apitypes.InstanceEngineFault.LastAt time.Time
+internal/api/apitypes.InstanceEngineFault.Message string
+internal/api/apitypes.InstanceEngineFault.Phase EngineFaultPhase
 internal/api/apitypes.InstanceFailure.Advice *FailureAdvice
 internal/api/apitypes.InstanceFailure.Class string
 internal/api/apitypes.InstanceFailure.Code string
