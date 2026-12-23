@@ -296,12 +296,13 @@ func TestMemoryHeadroomWarnsOnStrictCommit(t *testing.T) {
 }
 
 // wsl2Memory returns the counters of Linux for a total RAM, with the memory
-// limit of the control group that the reader gives.
+// limit of the control group that the reader gives. Nothing else of the group
+// is in use, so the memory that the limit leaves is the limit.
 func wsl2Memory(total uint64, limitRead bool, limit uint64) func() (winsys.MemoryStatus, error) {
 	return func() (winsys.MemoryStatus, error) {
 		return winsys.MemoryStatus{PhysicalTotalBytes: total, PhysicalAvailableBytes: 10 << 30,
 			Linux: &winsys.LinuxMemory{SwapTotalBytes: 8 << 30, SwapFreeBytes: 8 << 30,
-				LimitRead: limitRead, LimitBytes: limit}}, nil
+				LimitRead: limitRead, LimitBytes: limit, LimitAvailableBytes: limit}}, nil
 	}
 }
 
@@ -316,7 +317,7 @@ func rtx5080WSL2Profile() machine.Profile {
 
 // TestMemoryHeadroomUnderWSL2 checks the warning about the buffer of Basalt
 // under WSL2. It warns only on an RTX Spark with no memory limit on Spork and
-// a buffer of at least 8 GiB (D1573-5, FN-93).
+// a buffer of at least 8 GiB (D1573-5, FN-88).
 func TestMemoryHeadroomUnderWSL2(t *testing.T) {
 	const noLimit = 0
 	tests := []struct {
@@ -363,8 +364,14 @@ func TestMemoryHeadroomUnderWSL2(t *testing.T) {
 
 	t.Run("the warning names the three ways in order of ease", func(t *testing.T) {
 		r := memoryHeadroom(fixedProfile(sparkWSL2Profile()), wsl2Memory(20<<30, true, noLimit), true).Run(context.Background())
-		if r.Summary != "Basalt can take more RAM than Windows can spare." || r.FieldNote != "FN-93" {
-			t.Fatalf("summary %q, field note %q; want the warning and FN-93", r.Summary, r.FieldNote)
+		if r.Summary != "Basalt can take more RAM than Windows can spare." || r.FieldNote != "FN-88" {
+			t.Fatalf("summary %q, field note %q; want the warning and FN-88", r.Summary, r.FieldNote)
+		}
+		if !strings.Contains(r.Explanation, "a trial stopped a load with an 8.77 GiB buffer while the free RAM of Windows fell. 4,079 MiB was left.") {
+			t.Errorf("explanation = %q, want the trial fact with its numbers", r.Explanation)
+		}
+		if !strings.Contains(r.Explanation, "Doctor does not read the launch settings, so this warning stays after you set resident-budget-gib.") {
+			t.Errorf("explanation = %q, want the sentence on the launch settings", r.Explanation)
 		}
 		a := strings.Index(r.Explanation, "resident-budget-gib in the launch settings")
 		b := strings.Index(r.Explanation, ".wslconfig")
@@ -374,6 +381,18 @@ func TestMemoryHeadroomUnderWSL2(t *testing.T) {
 		}
 		if !strings.Contains(r.Explanation, "Spork sets none of these.") {
 			t.Errorf("explanation = %q, want the note that Spork sets none of them", r.Explanation)
+		}
+	})
+
+	t.Run("the buffer row never shows more than the limit of the unit", func(t *testing.T) {
+		r := memoryHeadroom(fixedProfile(sparkWSL2Profile()), wsl2Memory(20<<30, true, 4<<30), true).Run(context.Background())
+		v, ok := evidenceOf(r, "most that Basalt locks by itself")
+		if !ok || v != "up to "+sizeText(4<<30) {
+			t.Errorf("buffer row = %q, want at most the limit of 4 GiB, %q", v, "up to "+sizeText(4<<30))
+		}
+		r = memoryHeadroom(fixedProfile(sparkWSL2Profile()), wsl2Memory(20<<30, true, noLimit), true).Run(context.Background())
+		if v, _ := evidenceOf(r, "most that Basalt locks by itself"); v != "up to "+sizeText(9<<30) {
+			t.Errorf("buffer row with no limit = %q, want 45%% of 20 GiB, %q", v, "up to "+sizeText(9<<30))
 		}
 	})
 

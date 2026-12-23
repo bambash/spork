@@ -18,14 +18,16 @@ const bytesPerMB = 1 << 20
 // basaltPinPercent is the part of the RAM that Linux reports that Basalt
 // v0.10.0 locks in one buffer at most, under WSL2 with no resident budget. The
 // engine printed "at most 45% of the 11.65 GiB total RAM" in a trial on an RTX
-// Spark (FN-93). A memory limit does not change this part. It can lower the
+// Spark (FN-88). A memory limit does not change this part. It can lower the
 // buffer through the free RAM.
 const basaltPinPercent = 45
 
-// wsl2PinWarnBytes is the size of that buffer from which the check warns. On
-// an RTX Spark, a load with an 8.77 GiB buffer was stopped early with 4,079 MiB
-// of RAM free on Windows, and a load with a 2.97 GiB buffer ran to the end
-// (FN-93). Nothing between those sizes is measured.
+// wsl2PinWarnBytes is the size of 45% of the RAM that Linux reports, the most
+// that the buffer can be, from which the check warns. At a memory value of 12 GB
+// that is 5.24 GiB (45% of 11.65 GiB), and a load with a 2.97 GiB buffer ran to
+// the end. At 20 GB it is 8.77 GiB, and a trial stopped a load with that buffer
+// while the free RAM of Windows fell (FN-88). Nothing between those two sizes is
+// measured.
 const wsl2PinWarnBytes = 8 << 30
 
 // memoryShare explains the memory share of the GPU: what the GPU gets, what
@@ -212,8 +214,14 @@ func linuxHeadroom(status winsys.MemoryStatus, p *machine.Profile) Result {
 		return r
 	}
 	pin := status.PhysicalTotalBytes * basaltPinPercent / 100
+	most := min(pin, status.PhysicalAvailableBytes)
+	if lin.LimitRead && lin.LimitBytes > 0 {
+		// The limit of the unit bounds the buffer too, through the memory that the
+		// unit can still take.
+		most = min(most, lin.LimitBytes, lin.LimitAvailableBytes)
+	}
 	r.Evidence = append(r.Evidence, apitypes.DoctorEvidence{Label: "most that Basalt locks by itself",
-		Value: "up to " + sizeText(clampBytes(min(pin, status.PhysicalAvailableBytes)))})
+		Value: "up to " + sizeText(clampBytes(most))})
 	// The strict-commit warning comes first and hides this one: its status is
 	// already a warning here.
 	if r.Status == apitypes.DoctorInfo && lin.LimitRead && lin.LimitBytes == 0 && pin >= wsl2PinWarnBytes {
@@ -221,11 +229,11 @@ func linuxHeadroom(status winsys.MemoryStatus, p *machine.Profile) Result {
 		r.Summary = "Basalt can take more RAM than Windows can spare."
 		r.Explanation = fmt.Sprintf("Linux reports %s of RAM, and Spork has no memory limit. "+
 			"Without the setting resident-budget-gib, Basalt locks up to %s of it in one buffer, and a load needs more RAM beside that. "+
-			"On an RTX Spark, a load with a buffer of this size was stopped with 4,079 MiB of RAM free on Windows. "+
+			"On an RTX Spark, a trial stopped a load with an 8.77 GiB buffer while the free RAM of Windows fell. 4,079 MiB was left. "+
 			"To lower the RAM, set resident-budget-gib in the launch settings of the model, "+
 			"or set a lower memory value in .wslconfig on Windows, or set MemoryMax on the systemd unit that runs Spork. "+
-			"Spork sets none of these.", sizeText(clampBytes(status.PhysicalTotalBytes)), sizeText(clampBytes(pin)))
-		r.FieldNote = "FN-93"
+			"Spork sets none of these. Doctor does not read the launch settings, so this warning stays after you set resident-budget-gib.", sizeText(clampBytes(status.PhysicalTotalBytes)), sizeText(clampBytes(pin)))
+		r.FieldNote = "FN-88"
 	}
 	return r
 }
