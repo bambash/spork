@@ -204,6 +204,16 @@ func TestTheInstallFollowerRaisesTheNewDefault(t *testing.T) {
 	if err := os.MkdirAll(w.layout.StateDir(), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	// The followers write the notices to the state folder. They must end
+	// before the temporary folder is removed, also when the test fails. The
+	// folder was made first, so its removal comes after this cleanup.
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), waitLimit)
+		defer cancel()
+		if err := w.shutdownServices(ctx); err != nil {
+			t.Errorf("shut the followers down: %v", err)
+		}
+	})
 	center := startNotifications(t.Context(), w)
 	engines := newEngineList([]engine.Engine{listed(engine.Basalt, "Basalt", engine.FormatBasaltPack, nil)}, fixedCopies{})
 	followInstalls(t.Context(), w, center, engines)
@@ -220,12 +230,21 @@ func TestTheInstallFollowerRaisesTheNewDefault(t *testing.T) {
 				n.Params[apitypes.NotifyParamEngineName] != "Basalt" {
 				t.Fatalf("notification = %+v, want engine_updated for Basalt, running on the previous copy", n)
 			}
-			return
+			break
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("notifications = %+v, want one engine_updated", list)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+	// A notice is in the list before it is in the file. The shutdown waits for
+	// the write.
+	if err := w.shutdownServices(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	saved := notify.Open(notify.Options{Path: filepath.Join(w.layout.StateDir(), notify.FileName)}).List(t.Context()).Notifications
+	if len(saved) != 1 || saved[0].Kind != apitypes.NotifyKindEngineUpdated {
+		t.Errorf("saved notifications = %+v, want the one engine_updated", saved)
 	}
 }
 
