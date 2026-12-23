@@ -1018,6 +1018,7 @@ export const table = {
   "engines.notFound.hint": "Install it here, or use a copy that is already on this machine.",
   "engines.notFound.copyOnly": "Spork uses a copy that is already on this machine.",
   "engines.notHere": "Spork does not install {engine} on this system yet.",
+  "engines.installCheck": "Checking whether Spork can install {engine} on this system.",
   "engines.release.openAccept": "Open Details and sources to accept the repository",
   "engines.models": "Models on this machine for this engine: {count}",
   "engines.openModelsTab": "Open the On this machine tab",
@@ -1779,6 +1780,10 @@ export const table = {
   "settings.workbench.port.notNumber": "Type the port as a whole number, such as 8765.",
   "settings.workbench.addresses": "Other addresses of this machine (optional)",
   "settings.workbench.addresses.hint": "For a forwarded port, such as a port that a router forwards to this machine. Separate addresses with a comma.",
+  "settings.workbench.addresses.name": "\"Other addresses of this machine\"",
+  "settings.workbench.addresses.removesOpen.title": "This page is open through {address}",
+  "settings.workbench.addresses.removesOpen.body":
+    "Without this address in the list, this page can stop working at the next start of Spork. Keep the address, or open the workbench at another address after the restart.",
   "settings.workbench.nextStart": "A change takes effect at the next start of Spork.",
   "settings.workbench.https.title": "Other devices use HTTPS",
   "settings.workbench.https.body":

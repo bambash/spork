@@ -14,6 +14,7 @@ import { Badge, Status } from "../../ui/Badge";
 import { engineLicence } from "../about/notices";
 import { Button } from "../../ui/Button";
 import { Card } from "../../ui/Card";
+import { cx } from "../../ui/cx";
 import { Disclosure } from "../../ui/Disclosure";
 import { formatAmount } from "../../ui/format";
 import { LeaderList, type LeaderItem } from "../../ui/LeaderList";
@@ -143,6 +144,7 @@ function EngineBody({
   primary,
   askedVersion,
   onUseCopy,
+  metaRead,
 }: {
   readonly engine: Engine;
   readonly view: EngineView;
@@ -154,6 +156,8 @@ function EngineBody({
   /** The version that the address names for this engine, or "". */
   readonly askedVersion: string;
   readonly onUseCopy: () => void;
+  /** The features are known, so the page knows whether an engine can be installed here. */
+  readonly metaRead: boolean;
 }) {
   const t = useT();
   const { repo, offered, flow } = view;
@@ -183,6 +187,15 @@ function EngineBody({
   };
 
   const found = engine.state !== EngineStateNotFound;
+  // Until the repository answers, the page does not say what Spork offers. A failed read has its own notice.
+  const checking = !metaRead || (installs && repo.data === undefined && !repo.isError);
+  const notFoundKey = checking
+    ? "engines.installCheck"
+    : installs && repoFailed(repo)
+      ? null
+      : offered
+        ? "engines.notFound.hint"
+        : "engines.notFound.copyOnly";
   const licence = engineLicence(engine.id);
   const repoText = repo.data?.problem ?? "";
   const facts: LeaderItem[] = [
@@ -211,7 +224,7 @@ function EngineBody({
       {engine.problem !== "" && engine.installations.length === 0 ? <p className={styles.text}>{engine.problem}</p> : null}
       {found ? null : (
         <>
-          <p className={styles.quiet}>{t(offered ? "engines.notFound.hint" : "engines.notFound.copyOnly")}</p>
+          {notFoundKey === null ? null : <p className={styles.quiet}>{t(notFoundKey, { engine: engine.name })}</p>}
           <Link
             href="/models/engines#folders"
             onClick={(event) => {
@@ -269,6 +282,7 @@ function RecommendedCard({
   installs,
   askedVersion,
   onUseCopy,
+  metaRead,
 }: {
   readonly engine: Engine;
   readonly models: number | null;
@@ -276,6 +290,7 @@ function RecommendedCard({
   readonly installs: boolean;
   readonly askedVersion: string;
   readonly onUseCopy: () => void;
+  readonly metaRead: boolean;
 }) {
   const t = useT();
   const state = stateLabel(engine.state);
@@ -292,28 +307,14 @@ function RecommendedCard({
         primary
         askedVersion={askedVersion}
         onUseCopy={onUseCopy}
+        metaRead={metaRead}
       />
     </Card>
   );
 }
 
-/**
- * One other engine: a row with its name and state. Its parts open in place,
- * and a problem opens it once. A failed read, and a running or failed
- * install, show above the row, outside its closed part. An engine that Spork
- * does not install on this system, and that has no copy, shows one line
- * instead of a row: a row would open to nothing.
- */
-function EngineRow({
-  engine,
-  models,
-  copyActions,
-  installs,
-  asked,
-  askedVersion,
-  onCloseAsked,
-  onUseCopy,
-}: {
+/** The props of one other engine. The outer part and the open part share them. */
+interface EngineRowProps {
   readonly engine: Engine;
   readonly models: number | null;
   readonly copyActions: boolean;
@@ -325,13 +326,69 @@ function EngineRow({
   /** Closing the row of the address takes the engine out of the address. */
   readonly onCloseAsked: () => void;
   readonly onUseCopy: () => void;
-}) {
+  /** The features are known, so the page knows whether an engine can be installed here. */
+  readonly metaRead: boolean;
+}
+
+/**
+ * One other engine: a row with its name and state. Its parts open in place,
+ * and a problem opens it once. A failed read, and a running or failed
+ * install, show above the row, outside its closed part. An engine that Spork
+ * does not install on this system, and that has no copy, shows one line
+ * instead of a row: a row would open to nothing. Until the repository of an
+ * engine that Spork may not find here answers, the same line says that Spork
+ * checks, so the list keeps its height.
+ */
+function EngineRow(props: EngineRowProps) {
+  const t = useT();
+  const { engine, installs, asked, metaRead } = props;
+  const repo = useEngineRepository(engine.id, installs);
+  const missing = engine.state === EngineStateNotFound;
+  // A failed read counts as answered, and a new read of an answered repository keeps the row.
+  const known = metaRead && (!installs || repo.isFetched);
+  // A row that the address asked for stays a row while its answer is out, also after the person closes it.
+  const [wasAsked, setWasAsked] = useState(asked);
+  if (asked && !wasAsked) {
+    setWasAsked(true);
+  }
+  if (missing && installs && notInstalledHere(repo.data)) {
+    return (
+      <p id={`engine-${engine.id}`} tabIndex={-1} className={cx(styles.quiet, styles.line)}>
+        {t("engines.notHere", { engine: engine.name })}
+      </p>
+    );
+  }
+  if (missing && !known && !wasAsked && !asked) {
+    return (
+      <p id={`engine-${engine.id}`} tabIndex={-1} className={cx(styles.quiet, styles.line)}>
+        {t("engines.installCheck", { engine: engine.name })}
+      </p>
+    );
+  }
+  return <EngineRowOpen {...props} />;
+}
+
+/** The open part of one other engine: its row, its state, its parts and its install. */
+function EngineRowOpen({
+  engine,
+  models,
+  copyActions,
+  installs,
+  asked,
+  askedVersion,
+  onCloseAsked,
+  onUseCopy,
+  metaRead,
+}: EngineRowProps) {
   const t = useT();
   const state = stateLabel(engine.state);
-  // The check, the install and the details read their releases only once a person has opened the row.
-  const [visited, setVisited] = useState(asked);
   // A closed row reads the repository and the releases from the daemon's cache, which asks no publisher. The note and the count need them.
   const readAtMount = useEngineRepository(engine.id, installs);
+  // A row that starts open on a problem of its repository counts as visited, so its install control shows once the problem is gone.
+  // The check, the install and the details read their releases only once a person has opened the row.
+  const [visited, setVisited] = useState(
+    () => asked || repoFailed(readAtMount) || (readAtMount.data !== undefined && readAtMount.data.problem !== ""),
+  );
   const releasesAtMount = useEngineReleases(engine.id, installs && offersReleases(readAtMount.data));
   const [open, setOpen] = useState(
     () =>
@@ -360,15 +417,6 @@ function EngineRow({
     setOpen(next);
   };
 
-  // An engine that Spork cannot install here, and that has no copy, offers nothing to open.
-  if (installs && engine.state === EngineStateNotFound && notInstalledHere(readAtMount.data)) {
-    return (
-      <p id={`engine-${engine.id}`} tabIndex={-1} className={styles.quiet}>
-        {t("engines.notHere", { engine: engine.name })}
-      </p>
-    );
-  }
-
   return (
     <>
       <RepoFailure repo={view.repo} />
@@ -392,6 +440,7 @@ function EngineRow({
           primary={false}
           askedVersion={askedVersion}
           onUseCopy={onUseCopy}
+          metaRead={metaRead}
         />
       </Disclosure>
     </>
@@ -445,6 +494,24 @@ function scrollToFolders(): void {
   section.scrollIntoView({ block: "start", behavior: reduce ? "auto" : "smooth" });
 }
 
+/** Calls act once, at the next input of the person. Returns how to stop waiting. */
+function onFirstInput(act: () => void): () => void {
+  const inputs = ["wheel", "touchmove", "keydown", "pointerdown"] as const;
+  const first = (): void => {
+    remove();
+    act();
+  };
+  const remove = (): void => {
+    for (const name of inputs) {
+      window.removeEventListener(name, first, true);
+    }
+  };
+  for (const name of inputs) {
+    window.addEventListener(name, first, { capture: true, passive: true });
+  }
+  return remove;
+}
+
 /**
  * Moves the view to an engine that an address names, and gives it the focus.
  * A row scrolls to its top; the recommended card scrolls only into view, so
@@ -464,6 +531,15 @@ function goToEngine(id: string, focus = true): void {
     target.scrollIntoView({ block: button === null ? "nearest" : "start", behavior: reduce ? "auto" : "smooth" });
   }
   if (focus) {
+    // The browser shows no ring for a focus that a script moves after a click. The mark asks for it until the focus leaves.
+    target.dataset.arrived = "";
+    target.addEventListener(
+      "blur",
+      () => {
+        delete target.dataset.arrived;
+      },
+      { once: true },
+    );
     target.focus({ preventScroll: true });
   }
 }
@@ -480,6 +556,7 @@ export function Engines() {
   const engines = useEngines();
   const models = useModels();
   const meta = useMeta();
+  const metaRead = meta.isFetched;
   const folders = useEngineFolders();
   const [, navigate] = useLocation();
   const search = useSearch();
@@ -523,6 +600,9 @@ export function Engines() {
   const [foldersOpen, setFoldersOpen] = useState(hashOpens);
   const [pendingFocus, setPendingFocus] = useState(hashOpens);
   const addRef = useRef<HTMLInputElement>(null);
+  // The folders wait for the reads to settle, and stop waiting at the first input of the person.
+  const foldersWaiting = useRef(false);
+  const stopFolders = useRef<() => void>(() => undefined);
   const foldersUnread = folders.isError && !isNotAvailable(folders.error);
   const folderProblems = foldersUnread ? 1 : 0;
   // A failed read drops the pending focus: a retry that works later does not take the focus, as on the Models page.
@@ -545,19 +625,9 @@ export function Engines() {
       return;
     }
     interacted.current = false;
-    const stop = (): void => {
+    const remove = onFirstInput(() => {
       interacted.current = true;
-      remove();
-    };
-    const inputs = ["wheel", "touchmove", "keydown", "pointerdown"] as const;
-    const remove = (): void => {
-      for (const name of inputs) {
-        window.removeEventListener(name, stop, true);
-      }
-    };
-    for (const name of inputs) {
-      window.addEventListener(name, stop, { capture: true, passive: true });
-    }
+    });
     stopWatching.current = remove;
     return remove;
   }, [askedId]);
@@ -626,8 +696,27 @@ export function Engines() {
     }
     scrollToFolders();
     addRef.current.focus({ preventScroll: true });
+    // The cards above can still grow. The folders come into view once more when the reads have settled.
+    stopFolders.current();
+    foldersWaiting.current = !drawnRef.current;
+    if (foldersWaiting.current) {
+      stopFolders.current = onFirstInput(() => {
+        foldersWaiting.current = false;
+      });
+    }
     setPendingFocus(false);
   }, [pendingFocus, foldersOpen, folders.data]);
+
+  // Return no cleanup from the hand-off above: it runs again when the pending focus turns false, and a cleanup would end the wait at once.
+  useEffect(() => {
+    if (!drawn || !foldersWaiting.current) {
+      return;
+    }
+    foldersWaiting.current = false;
+    stopFolders.current();
+    scrollToFolders();
+  }, [drawn]);
+  useEffect(() => () => stopFolders.current(), []);
 
   const openFolders = (): void => {
     setFoldersOpen(true);
@@ -680,6 +769,7 @@ export function Engines() {
                 installs={installs}
                 askedVersion={askedVersionOf(recommended)}
                 onUseCopy={openFolders}
+                metaRead={metaRead}
               />
             </div>
           </Section>
@@ -698,6 +788,7 @@ export function Engines() {
                   askedVersion={askedVersionOf(engine)}
                   onCloseAsked={closeAsked}
                   onUseCopy={openFolders}
+                  metaRead={metaRead}
                 />
               ))}
             </div>

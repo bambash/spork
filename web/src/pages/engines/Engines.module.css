@@ -153,3 +153,14 @@
 .hosts {
   overflow-wrap: anywhere;
 }
+
+/* The line takes the height of a closed row, so the list keeps its height when the answer comes. */
+.line {
+  min-height: 2.25rem;
+}
+
+/* This must win over the rule of base.css that hides the ring of a focus that no key made. */
+.engines [data-arrived]:focus {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}

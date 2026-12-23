@@ -9,18 +9,13 @@ import { isNotAvailable } from "../serve/fleet";
 import { CertificateCard } from "./CertificateCard";
 import { ConversationsCard } from "./ConversationsCard";
 import { GatewaySettings, GatewayStatus } from "./GatewayCard";
-import { useGatewaySettings } from "./gateway";
+import { listensBeyond, useGatewaySettings } from "./gateway";
 import { KeysCard } from "./KeysCard";
 import { PasswordCard } from "./PasswordCard";
 import styles from "./Settings.module.css";
 import { UpdatesCard } from "./UpdatesCard";
 import { useControlSettings } from "./workbench";
 import { WorkbenchCard } from "./WorkbenchCard";
-
-/** Whether a host listens beyond this machine. The loopback hosts do not. */
-export function listensBeyond(host: string): boolean {
-  return !(host === "localhost" || host === "::1" || host.startsWith("127."));
-}
 
 /** The host of a bound address, such as 127.0.0.1:7777 or [::]:7776. */
 export function hostOfBound(address: string): string {
