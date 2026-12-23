@@ -92,6 +92,7 @@ type Adapter struct {
 	goos         string
 	cublasDir    string
 	access       func(path string) config.FolderAccess
+	system       folderSystem
 }
 
 // New returns the adapter of Basalt.
@@ -125,6 +126,7 @@ func New(opts Options) *Adapter {
 	if a.access == nil {
 		a.access = config.CheckFolderAccess
 	}
+	a.system = osFolderSystem{}
 	return a
 }
 
