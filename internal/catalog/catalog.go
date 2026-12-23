@@ -100,7 +100,7 @@ func Embedded(names Names) (*Catalog, error) {
 // MaxFileBytes, a field that the form does not have, more than one JSON
 // value, another schema version, and any value that breaks a rule of the
 // form. A list that the file leaves out or sets to null becomes an empty
-// list.
+// list, except known_failures, which stays left out.
 func Parse(data []byte, names Names) (*Catalog, error) {
 	if names.RepoID == nil || names.FilePath == nil {
 		return nil, errors.New("catalog: the name checks are missing")
@@ -181,7 +181,8 @@ func (k *checker) fail(path, format string, args ...any) {
 	}
 }
 
-// check checks the whole catalog and gives every left-out list a value.
+// check checks the whole catalog and gives each left-out list that the answer
+// always holds a value.
 func check(c *apitypes.Catalog, names Names) error {
 	k := &checker{names: names, ids: map[string]bool{}}
 	if c.SchemaVersion != SchemaVersion {
