@@ -138,19 +138,16 @@ func (st *evalState) gpuOnlyWeights() (int64, bool) {
 }
 
 // weightsExceedMemory reports whether the pack is larger than the whole GPU
-// memory and the available RAM together, on a GPU with memory of its own. A cap
-// on the experts in RAM that is lower takes the place of the available RAM. It
-// returns false with a plan and when a fact is not known. The file size is an
-// upper bound of the weights, so the answer adds a reason and changes no limit
-// and no label (D1517-3).
+// memory and the available RAM together, on a GPU with memory of its own. It
+// compares the file size with those two facts only: a setting that caps the
+// experts in RAM does not change the answer. It returns false with a plan and
+// when a fact is not known. The file size is an upper bound of the weights, so
+// the answer adds a reason and changes no limit and no label (D1517-3).
 func (st *evalState) weightsExceedMemory() bool {
 	if !st.m.DedicatedGPU || st.plan != nil || !st.sizeKnown || !st.gpuCapOK || st.m.AvailableRAMBytes == nil {
 		return false
 	}
 	ram := *st.m.AvailableRAMBytes
-	if budget := st.s.ResidentBudgetBytes; budget != nil && *budget < ram {
-		ram = *budget
-	}
 	return ram >= 0 && st.size > satAdd(st.gpuCap, ram)
 }
 

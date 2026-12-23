@@ -5,8 +5,7 @@ Date: 2026-12-23
 ## Decision
 
 Adds to D9 and D1459. A verdict holds the reason `weights_exceed_memory` when the file of a pack is
-larger than the whole GPU memory and the available RAM together. A cap on the experts in RAM that is
-lower takes the place of the available RAM. The rule runs only when all of these hold:
+larger than the whole GPU memory and the available RAM together. The rule runs only when all of these hold:
 
 - The engine is Basalt.
 - The machine profile says that the GPU has memory of its own (D1450).
@@ -34,3 +33,6 @@ machine whose GPU memory and whole RAM are larger than the pack.
 - **The same rule on a machine that shares its memory.** The labels there are measured, and they do
   not change.
 - **A refused load.** The pack works, slowly.
+- **A cap that a person set as less RAM.** The page would then say that the model is larger than the
+  GPU memory and the free RAM, which is false for a pack that fits in them. A load with a cap can get
+  words of its own in a later issue.

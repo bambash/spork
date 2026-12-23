@@ -2,6 +2,7 @@ package fit
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -103,7 +104,8 @@ func TestTheReasonChangesNothingElse(t *testing.T) {
 				}
 			}
 			if !reflect.DeepEqual(stripped.Limits, without.Limits) || stripped.Label != without.Label ||
-				stripped.Binding != without.Binding || stripped.StreamedBytes != without.StreamedBytes {
+				stripped.Binding != without.Binding || stripped.StreamedBytes != without.StreamedBytes ||
+				!slices.Equal(stripped.Reasons, without.Reasons) || stripped.Plan != without.Plan {
 				t.Errorf("verdict with the reason %+v differs from the verdict without the rule %+v", stripped, without)
 			}
 		})
@@ -124,30 +126,42 @@ func TestTheEdgeOfTheMemory(t *testing.T) {
 	}
 }
 
-func TestACapLowersTheRoom(t *testing.T) {
+// TestACapDoesNotChangeTheReason checks that a setting that caps the experts in
+// RAM does not change the reason. The rule compares the file with the GPU memory
+// and the available RAM only, so the same pack gets the same answer with a cap
+// of 8 GiB, with a cap of 200 GiB and with no cap, on both sides of the line.
+func TestACapDoesNotChangeTheReason(t *testing.T) {
 	mc := exceedMachine()
-
-	low := exceedInput(exceedSmall(), mc)
-	low.Settings.ResidentBudgetBytes = ptr(8 * exceedGiB)
-	if v := evalLinux(t, low); !hasReasonOf(v, ReasonWeightsExceedMemory) {
-		t.Errorf("small with a cap of 8 GiB: reasons %v lack the reason", v.Reasons)
+	sum := mc.GPUShareBytes + *mc.AvailableRAMBytes
+	caps := []struct {
+		name string
+		cap  *int64
+	}{
+		{"no cap", nil},
+		{"cap of 8 GiB", ptr(8 * exceedGiB)},
+		{"cap of 200 GiB", ptr(200 * exceedGiB)},
 	}
-
-	high := 200 * exceedGiB
-	for _, c := range []struct {
+	cases := []struct {
 		name string
 		m    Model
+		want bool
 	}{
-		{"small", exceedSmall()},
-		{"middle", exceedMiddle()},
-		{"large", exceedLarge()},
-	} {
-		in := exceedInput(c.m, mc)
-		want := evalLinux(t, in)
-		in.Settings.ResidentBudgetBytes = &high
-		got := evalLinux(t, in)
-		if hasReasonOf(got, ReasonWeightsExceedMemory) != hasReasonOf(want, ReasonWeightsExceedMemory) {
-			t.Errorf("%s with a cap of 200 GiB: reasons %v, without the cap %v", c.name, got.Reasons, want.Reasons)
+		{"small, 32.0 GiB, below the line", exceedSmall(), false},
+		{"edge, equal to the memory", exceedPack(sum, exceedLarge().Geometry), false},
+		{"edge, one byte over the memory", exceedPack(sum+1, exceedLarge().Geometry), true},
+		{"middle, 55.1 GiB, over the line", exceedMiddle(), true},
+		{"large, 122.6 GiB, over the line", exceedLarge(), true},
+	}
+	for _, c := range cases {
+		for _, k := range caps {
+			t.Run(c.name+", "+k.name, func(t *testing.T) {
+				in := exceedInput(c.m, mc)
+				in.Settings.ResidentBudgetBytes = k.cap
+				v := evalLinux(t, in)
+				if got := hasReasonOf(v, ReasonWeightsExceedMemory); got != c.want {
+					t.Errorf("reasons %v: has the reason %v, want %v", v.Reasons, got, c.want)
+				}
+			})
 		}
 	}
 }
