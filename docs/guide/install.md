@@ -167,7 +167,8 @@ These steps are for Linux x86-64. On Linux on Arm64, from version 0.7.0, write
    If no browser opens, `spork open` prints an address. Open it within 60 seconds.
 
 The release workflow scans only the Windows program for malware. To check that the workflow of
-Spork built the Linux x86-64 archive, run this command with the [GitHub CLI](https://cli.github.com):
+Spork built a Linux archive, run this command with the [GitHub CLI](https://cli.github.com). Replace
+`spork-linux-amd64.tar.gz` with `spork-linux-arm64.tar.gz` for the Arm64 archive, from version 0.7.0.
 
 ```
 gh attestation verify spork-linux-amd64.tar.gz --repo bambash/spork \
@@ -178,66 +179,72 @@ To build the program yourself, use the plain commands in [Build from source](#bu
 
 ### Arm64 under WSL2
 
-This section covers Linux on Arm64 under WSL2 on an RTX Spark. The trial system ran Ubuntu 26.04
+This section covers Linux on Arm64 under WSL2 on an RTX Spark. The two trials ran Ubuntu 26.04
 under WSL2 on Windows 11 on Arm. Linux on Arm64 without WSL2 was not tried, so Spork makes no
 promise there.
 
-These parts worked in the trial with Basalt 0.10.0:
+From version 0.7.0, a release holds the archive for Linux on Arm64. The archive of a release was
+not tried on a machine yet. Issue [#590](https://github.com/bambash/spork/issues/590) covers that check.
 
-- An install of Basalt from the **Engines** tab of the **Models** page. The install gets uv and
-  installs Basalt.
+In the trials, these parts worked with Basalt 0.10.0:
+
+- An install of Basalt from the **Engines** tab of the **Models** page. In the first trial, the
+  install ran all steps and ended with `done`.
 - Loads of Qwen4 35B-A3B NVFP4 and Mistral 5 Nano MXFP4 on the GPU.
-- A load on the first request for a model, and a swap from one model to the other on demand.
+- A load on the first request for a model, and a swap from Qwen4 to Mistral on demand.
 
-The trial used a build of Spork with changes. That build also passed `LD_LIBRARY_PATH` to Basalt and
-followed links to model files. A release does neither.
+A swap from Mistral to Qwen4 failed under a memory limit of 4,741 MiB on the systemd unit.
+
+The first trial used a build of Spork with changes. That build also passed `LD_LIBRARY_PATH` to
+Basalt and followed links to model files. A release does neither.
 
 These parts do not work, or work with a limit:
 
 | Part | Limit | What you can do |
 |---|---|---|
-| RTX Spark | Doctor skips the check of the system libraries of Basalt. | Read the Doctor result with this limit. Issue [#573](https://github.com/bambash/spork/issues/573) adds the check. |
-| Launch settings | Spork proposes no launch settings. Basalt starts with its own defaults. | Enter the settings that you want. Issue [#573](https://github.com/bambash/spork/issues/573) adds a proposal. |
+| RTX Spark | Versions 0.6.0 and older do not recognize an RTX Spark under WSL2. From version 0.7.0, Spork does, and Doctor runs its checks of the machine, the driver, and the memory there. Doctor skips the check of the system libraries of Basalt. | Read the Doctor result with this limit. Issue [#573](https://github.com/bambash/spork/issues/573) adds the check. |
+| Launch settings | Spork proposes no launch settings on this system. Basalt starts with its own defaults. | Enter the settings that you want. Issue [#573](https://github.com/bambash/spork/issues/573) covers a proposal. |
 | cuBLAS | Spork does not download cuBLAS and does not pass `LD_LIBRARY_PATH` to Basalt. An install of Basalt stops at the check of cuBLAS when the system has none. | Make the CUDA 13 cuBLAS libraries reachable through the `ldconfig` cache. That needs root. This way was not tried on Arm64. Issue [#574](https://github.com/bambash/spork/issues/574) adds a download. |
 | Engines | Spork installs Basalt only. It refuses an install of llama.cpp and vLLM. | Install Basalt. |
 | Models on a Windows drive | A load is slow. See [Loads and speeds](#loads-and-speeds). | Keep the models folder on the Linux disk. |
 | Linked model files | Spork skips a model file that is a symbolic link, and shows no message. | Copy the file into the models folder. Issue [#575](https://github.com/bambash/spork/issues/575) adds a message. |
-| Fit labels | In the trial, Spork labeled all six packs that were tried as **Tight**, also the two that loaded. | Read the label as a limit of this system. Issue [#573](https://github.com/bambash/spork/issues/573) changes the labels. |
+| Fit labels | In the first trial, Spork labeled all six packs that were tried as **Tight**, also the two that loaded. | Do not read **Tight** as a sign that a load fails: both packs that loaded read **Tight**. Issue [#573](https://github.com/bambash/spork/issues/573) covers the fit on this system. A Basalt pack still reads **Tight** at best. |
 | Ports | With mirrored networking, Windows and Linux share ports. | If Spork also runs on Windows, set other ports in Linux. |
 
 #### Loads and speeds
 
-Keep the models folder on the Linux disk. In the trial, the same model loaded from a Windows drive
-in 200.1 s and 220.7 s, and from the Linux disk in 29.1 s to 31.1 s.
+Keep the models folder on the Linux disk. Qwen4 35B-A3B loaded from a Windows drive in 200.1 s and
+220.7 s in the first trial. In the second trial, it loaded from the Linux disk in 29.1 s to 31.1 s.
 
 | Model | Load from a Windows drive | Load from the Linux disk |
 |---|---:|---:|
-| Qwen4 35B-A3B, NVFP4 | 200.1 s and 220.7 s | 29.1 s to 31.1 s |
-| Mistral 5 Nano, MXFP4 | 363.9 s | Not measured |
+| Qwen4 35B-A3B, NVFP4 | 200.1 s and 220.7 s (first trial) | 29.1 s to 31.1 s (second trial) |
+| Mistral 5 Nano, MXFP4 | 363.9 s (first trial) | Not measured |
 
-The conversation speed was 96 and 104 tokens per second for Qwen4, and 72 tokens per second for
-Mistral, in two runs each. These speeds had other conditions than the reference speeds of Windows,
-so they show no cost of WSL2. For the sources, see [FN-87](../field-notes.md) and
-[FN-90](../field-notes.md).
+In the first trial, the conversation speed was 96 and 104 tokens per second for Qwen4, and 72
+tokens per second for Mistral, in two runs each. These speeds had other conditions than the
+reference speeds of Windows, so they do not measure the cost of WSL2. For the sources, see
+[FN-87](../field-notes.md) and [FN-90](../field-notes.md).
 
 #### Memory under WSL2
 
 The memory value of WSL2 is a setting of Windows. Linux takes its RAM from the RAM that Windows has,
 and the page cache of Linux counts too.
 
-Spork changes no setting of Windows. It proposes no value for WSL2 yet. Issue
-[#573](https://github.com/bambash/spork/issues/573) covers the proposal.
+Spork changes no setting of Windows. Spork proposes no memory value for WSL2. Issue
+[#573](https://github.com/bambash/spork/issues/573) covers a proposal for the launch setting
+`resident-budget-gib`.
 
 | Setting | What was measured | Field note |
 |---|---|---|
-| Memory value of 20 GB, no other limit | A load of Qwen4 35B-A3B NVFP4 planned an 8.77 GiB buffer and was stopped after 20 s, because Windows ran low on RAM. | FN-88 |
-| Memory value of 12 GB, no other limit | The same load planned a 2.84 GiB buffer and ran. Windows kept at least 4,746 MiB free in two loads. | FN-88 |
-| `resident-budget-gib` at 2, at 20 GB and at 12 GB | The buffer was 2.00 GiB at both values. | FN-88 |
+| Memory value of 20 GB, no other limit | A load of Qwen4 35B-A3B NVFP4 planned an 8.77 GiB buffer. A watcher script of the trial, not Spork, stopped the load after 20 s while the available RAM of Windows fell (4,079 MiB at the stop). | FN-88 |
+| Memory value of 12 GB, no other limit | In two loads, it planned 2.84 GiB and 2.97 GiB and ran. Windows kept at least 4,746 MiB available. | FN-88 |
+| `resident-budget-gib` at 2, at 20 GB and at 12 GB | The buffer was 2.00 GiB at both values. At 20 GB, Windows kept only 3,528 MiB available in one load. | FN-88 |
 | A buffered copy of 4 GiB inside Linux, at 20 GB | Windows fell to 1,485 MiB free. | FN-89 |
+| A buffered copy of 12 GiB inside Linux, at 12 GB | A watcher script of the trial stopped the copy after 9.7 s, with 4.9 GiB written. Windows kept 3,156 MiB available. | FN-89 |
 | `autoMemoryReclaim` at `dropcache` | 5,270 MiB of file cache did not go back to Windows in 7 minutes. | FN-89 |
 
-A value that is too low makes a load fail. The trial did not try a low value with long prompts, so
-this guide names no value.
+No memory value below 12 GB was tried, and long prompts were not tried, so this guide names no value.
 
 A memory limit on a systemd user unit also counts the page cache. Its numbers are in
 [FN-89](../field-notes.md). This guide does not recommend it.
