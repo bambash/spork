@@ -666,6 +666,9 @@ func TestEngineCheckNeverSaysToInstallAnUncoveredEngine(t *testing.T) {
 			"Spork does not install llama.cpp on this system. To clear this finding, open the Engines tab of the Models page. Under Details and sources of llama.cpp, select Remove from Spork."},
 		{"a broken vLLM", engine.VLLM, engine.HealthBroken, vllmTorchMissing,
 			"Spork does not install vLLM on this system. To clear this finding, open the Engines tab of the Models page. Under Details and sources of vLLM, select Remove from Spork."},
+		{"a llama.cpp with a missing library", engine.LlamaCpp, engine.HealthBroken,
+			engine.Problem{Code: "server_library_missing", Message: "llama-server-impl.dll is missing beside llama-server.exe, so the program cannot start. Install the copy again."},
+			"Spork does not install llama.cpp on this system. To clear this finding, open the Engines tab of the Models page. Under Details and sources of llama.cpp, select Remove from Spork."},
 		{"a degraded llama.cpp", engine.LlamaCpp, engine.HealthDegraded, llamaCUDABackend,
 			"Open the Engines tab of the Models page to see the problem."},
 	}
