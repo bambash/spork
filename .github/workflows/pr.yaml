@@ -65,6 +65,8 @@ jobs:
               - 'README.md'
               - 'docs/field-notes.md'
               - 'docs/non-affiliation.txt'
+              # A test of the device report reads the field IDs of the form.
+              - '.github/ISSUE_TEMPLATE/**'
               - 'web/src/api/types.gen.ts'
               - 'web/src/pages/about/notices.*.gen.json'
               - 'internal/**/testdata/**'
@@ -100,6 +102,8 @@ jobs:
               - 'tools/prose-rules.json'
               - 'tools/site-shots/**'
               - 'docs/non-affiliation.txt'
+              # A test compares the line of the home page with the one here.
+              - 'docs/brand.md'
               - '.github/workflows/pr.yaml'
             docs:
               - '*.md'
