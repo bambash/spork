@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -43,6 +44,10 @@ var (
 		Message: "llama-server.exe is missing beside llama-server.exe, so the program cannot start. Install the copy again."}
 	llamaCUDARuntime = engine.Problem{Code: "cuda_runtime_missing",
 		Message: "The CUDA runtime libraries (cudart64_13.dll) are not beside llama-server.exe and not in a folder of PATH, so the GPU backend cannot load and the server runs on the CPU only. Copy them next to llama-server.exe."}
+	vllmTorchMissing = engine.Problem{Code: "torch_missing",
+		Message: "The torch package is missing from the environment. Install the port again."}
+	llamaCUDABackend = engine.Problem{Code: "cuda_backend_missing",
+		Message: "This copy has no CUDA backend (ggml-cuda.dll is not beside llama-server.exe), so it runs on the CPU only. Install a CUDA build of llama.cpp to use the GPU."}
 )
 
 // engSource returns a source with the copies of each engine. An engine
@@ -61,6 +66,19 @@ func engSource(copies map[engine.ID][]enginemgr.Record, saved map[engine.ID]stri
 func engRun(t *testing.T, src *EngineSource, id engine.ID) Result {
 	t.Helper()
 	return engRunProfile(t, src, newProfileSource(nil, nil), id)
+}
+
+// engRunOn runs the check of one engine of the source on the platform. The
+// driver is not checked.
+func engRunOn(t *testing.T, src *EngineSource, id engine.ID, platform string) Result {
+	t.Helper()
+	for _, c := range engineChecksOn(src, newProfileSource(nil, nil), platform) {
+		if c.ID == "engine."+string(id) {
+			return c.Run(context.Background())
+		}
+	}
+	t.Fatalf("the source has no check for %s", id)
+	return Result{}
 }
 
 // engRunProfile runs the check of one engine of the source with the profile.
@@ -563,4 +581,136 @@ func TestEngineCheckDriverOnLinux(t *testing.T) {
 			t.Errorf("driver = %q, want the version alone", v)
 		}
 	})
+}
+
+// TestInstallsEngine checks which engines Spork installs on each system. The
+// channels of llama.cpp and vLLM cover Windows on Arm64 only, and Basalt
+// covers every system.
+func TestInstallsEngine(t *testing.T) {
+	tests := []struct {
+		name     string
+		id       engine.ID
+		platform string
+		want     bool
+	}{
+		{"Basalt on Windows on Arm64", engine.Basalt, "windows-arm64", true},
+		{"llama.cpp on Windows on Arm64", engine.LlamaCpp, "windows-arm64", true},
+		{"vLLM on Windows on Arm64", engine.VLLM, "windows-arm64", true},
+		{"Basalt on Linux x86-64", engine.Basalt, "linux-x64", true},
+		{"llama.cpp on Linux x86-64", engine.LlamaCpp, "linux-x64", false},
+		{"vLLM on Linux x86-64", engine.VLLM, "linux-x64", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := installsEngine(tt.id, tt.platform); got != tt.want {
+				t.Errorf("installsEngine(%s, %s) = %t, want %t", tt.id, tt.platform, got, tt.want)
+			}
+		})
+	}
+}
+
+// TestEngineCheckBrokenCopyAdvice checks the explanation of a copy that cannot
+// run, word for word, on each system. Where Spork does not install the engine,
+// the advice is to remove the copy from Spork.
+func TestEngineCheckBrokenCopyAdvice(t *testing.T) {
+	const basaltAdvice = "Open the Engines tab of the Models page and install Basalt again. The install puts the missing libraries beside the program."
+	tests := []struct {
+		name     string
+		id       engine.ID
+		platform string
+		problem  engine.Problem
+		want     string
+	}{
+		{"llama.cpp on Linux x86-64", engine.LlamaCpp, "linux-x64", llamaServerMissing,
+			"Spork does not install llama.cpp on this system. To clear this finding, open the Engines tab of the Models page. Under Details and sources of llama.cpp, select Remove from Spork."},
+		{"vLLM on Linux x86-64", engine.VLLM, "linux-x64", vllmTorchMissing,
+			"Spork does not install vLLM on this system. To clear this finding, open the Engines tab of the Models page. Under Details and sources of vLLM, select Remove from Spork."},
+		{"Basalt on Linux x86-64", engine.Basalt, "linux-x64", basaltDLLMissing, basaltAdvice},
+		{"llama.cpp on Windows on Arm64", engine.LlamaCpp, "windows-arm64",
+			engine.Problem{Code: "not_runnable", Message: "llama-server.exe did not run."},
+			"Open the Engines tab of the Models page and install llama.cpp again."},
+		{"vLLM on Windows on Arm64", engine.VLLM, "windows-arm64", vllmTorchMissing,
+			"Open the Engines tab of the Models page and install vLLM again."},
+		{"Basalt on Windows on Arm64", engine.Basalt, "windows-arm64", basaltDLLMissing, basaltAdvice},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := engRecord(t, tt.id, "copy", engine.HealthBroken, "b5000", tt.problem)
+			src := engSource(map[engine.ID][]enginemgr.Record{tt.id: {rec}}, nil)
+			r := engRunOn(t, src, tt.id, tt.platform)
+			if r.Status != apitypes.DoctorWarn {
+				t.Errorf("status = %s, want warn", r.Status)
+			}
+			if r.Explanation != tt.want {
+				t.Errorf("explanation = %q\nwant %q", r.Explanation, tt.want)
+			}
+		})
+	}
+}
+
+// TestEngineCheckNeverSaysToInstallAnUncoveredEngine checks that a check on
+// Linux x86-64 never tells the user to install an engine that Spork does not
+// install there. The text of a problem stays out of the evidence, and the
+// Windows half shows that the same problem keeps its text where Spork installs
+// the engine.
+func TestEngineCheckNeverSaysToInstallAnUncoveredEngine(t *testing.T) {
+	installSentence := regexp.MustCompile(`(?i)\binstall\b`)
+	tests := []struct {
+		name        string
+		id          engine.ID
+		health      engine.Health
+		problem     engine.Problem
+		explanation string
+	}{
+		{"a broken llama.cpp", engine.LlamaCpp, engine.HealthBroken, llamaServerMissing,
+			"Spork does not install llama.cpp on this system. To clear this finding, open the Engines tab of the Models page. Under Details and sources of llama.cpp, select Remove from Spork."},
+		{"a broken vLLM", engine.VLLM, engine.HealthBroken, vllmTorchMissing,
+			"Spork does not install vLLM on this system. To clear this finding, open the Engines tab of the Models page. Under Details and sources of vLLM, select Remove from Spork."},
+		{"a llama.cpp with a missing library", engine.LlamaCpp, engine.HealthBroken,
+			engine.Problem{Code: "server_library_missing", Message: "llama-server-impl.dll is missing beside llama-server.exe, so the program cannot start. Install the copy again."},
+			"Spork does not install llama.cpp on this system. To clear this finding, open the Engines tab of the Models page. Under Details and sources of llama.cpp, select Remove from Spork."},
+		{"a degraded llama.cpp", engine.LlamaCpp, engine.HealthDegraded, llamaCUDABackend,
+			"Open the Engines tab of the Models page to see the problem."},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := engRecord(t, tt.id, "copy", tt.health, "b5000", tt.problem)
+			src := engSource(map[engine.ID][]enginemgr.Record{tt.id: {rec}}, nil)
+
+			r := engRunOn(t, src, tt.id, "linux-x64")
+			if r.Explanation != tt.explanation {
+				t.Errorf("explanation = %q, want %q", r.Explanation, tt.explanation)
+			}
+			if v, _ := evidenceOf(r, "problem"); v != tt.problem.Code {
+				t.Errorf("problem = %q, want the code alone", v)
+			}
+			text := strings.Join([]string{r.Summary, r.Explanation}, "\n")
+			for _, e := range r.Evidence {
+				text += "\n" + e.Value
+			}
+			text = strings.ReplaceAll(text, "Spork does not install "+engNameOf(tt.id)+" on this system.", "")
+			if installSentence.MatchString(text) {
+				t.Errorf("text says to install %s: %q", engNameOf(tt.id), text)
+			}
+
+			w := engRunOn(t, src, tt.id, "windows-arm64")
+			want := tt.problem.Code + ": " + tt.problem.Message
+			if v, _ := evidenceOf(w, "problem"); v != want {
+				t.Errorf("windows problem = %q, want %q", v, want)
+			}
+		})
+	}
+}
+
+// TestEngineChecksUseThisSystem checks that the checks of the engines use the
+// system that Spork runs on. CI runs this test on Linux x86-64 and on Windows
+// on Arm64, so a fixed system fails on one of them.
+func TestEngineChecksUseThisSystem(t *testing.T) {
+	rec := engRecord(t, engine.VLLM, "vllm", engine.HealthBroken, "0.10.0", vllmTorchMissing)
+	src := engSource(map[engine.ID][]enginemgr.Record{engine.VLLM: {rec}}, nil)
+	got := engRun(t, src, engine.VLLM)
+	want := engRunOn(t, src, engine.VLLM, enginemgr.Platform())
+	if got.Explanation != want.Explanation {
+		t.Errorf("explanation = %q, want %q on %s", got.Explanation, want.Explanation, enginemgr.Platform())
+	}
 }

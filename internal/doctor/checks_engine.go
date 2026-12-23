@@ -58,22 +58,47 @@ func problemDetail(p engine.Problem) string {
 // first. A nil source gives no checks. profile is the machine profile of the
 // run; the driver is read from it.
 func engineChecks(src *EngineSource, profile *profileSource) []Check {
+	return engineChecksOn(src, profile, enginemgr.Platform())
+}
+
+// engineChecksOn returns the checks of engineChecks for the platform, in the
+// form that enginemgr.Platform returns.
+func engineChecksOn(src *EngineSource, profile *profileSource, platform string) []Check {
 	if src == nil {
 		return nil
 	}
 	checks := make([]Check, 0, len(src.Engines))
 	for i, ref := range src.Engines {
-		checks = append(checks, engineCheck(src, ref, i == 0, profile))
+		checks = append(checks, engineCheck(src, ref, i == 0, installsEngine(ref.ID, platform), profile))
 	}
 	return checks
 }
 
-// engineCheck checks the copies of one engine that Spork recorded.
-func engineCheck(src *EngineSource, ref EngineRef, primary bool, profile *profileSource) Check {
+// installsEngine reports whether Spork installs the engine on the platform.
+// The channel of the engine decides, as it does for the installer. The answer
+// needs no adapter, so the channels get none. Any other engine, such as
+// Basalt, covers every platform.
+func installsEngine(id engine.ID, platform string) bool {
+	var ch enginemgr.Channel
+	switch id {
+	case engine.LlamaCpp:
+		ch = enginemgr.NewLlamaCppChannel(nil)
+	case engine.VLLM:
+		ch = enginemgr.NewVLLMChannel(nil)
+	default:
+		return true
+	}
+	pc, ok := ch.(enginemgr.PlatformChannel)
+	return !ok || pc.CoversPlatform(platform)
+}
+
+// engineCheck checks the copies of one engine that Spork recorded. installs
+// says whether Spork installs the engine on this system.
+func engineCheck(src *EngineSource, ref EngineRef, primary, installs bool, profile *profileSource) Check {
 	return Check{
 		ID: "engine." + string(ref.ID), Title: "The " + ref.Name + " engine", Group: GroupEngines,
 		Run: func(ctx context.Context) Result {
-			return engineResult(ctx, src, ref, primary, profile)
+			return engineResult(ctx, src, ref, primary, installs, profile)
 		},
 	}
 }
@@ -103,7 +128,7 @@ func readEngines(ctx context.Context, src *EngineSource) ([]engineRecords, error
 
 // engineResult gives the state of one engine. The first state that holds
 // wins.
-func engineResult(ctx context.Context, src *EngineSource, ref EngineRef, primary bool, profile *profileSource) Result {
+func engineResult(ctx context.Context, src *EngineSource, ref EngineRef, primary, installs bool, profile *profileSource) Result {
 	all, err := readEngines(ctx, src)
 	if err != nil {
 		return Result{Status: apitypes.DoctorWarn, Summary: "Spork could not read the record of the engine copies.",
@@ -124,7 +149,7 @@ func engineResult(ctx context.Context, src *EngineSource, ref EngineRef, primary
 		return noCopyResult(ref, primary, anyRuns, total)
 	}
 	start, _ := startCopy(mine.records, mine.saved)
-	return copyResult(ctx, src, ref, start, mine.records, profile)
+	return copyResult(ctx, src, ref, start, mine.records, installs, profile)
 }
 
 // noCopyResult gives the state of an engine with no recorded copy.
@@ -145,10 +170,11 @@ func noCopyResult(ref EngineRef, primary, anyRuns bool, total int) Result {
 // copyResult gives the state of an engine whose copy is start, the copy that
 // a start uses. The driver and the update are read for the copy and shown as
 // evidence. An old driver takes the place of the other states of a copy that
-// can run.
-func copyResult(ctx context.Context, src *EngineSource, ref EngineRef, start enginemgr.Record, all []enginemgr.Record, profile *profileSource) Result {
+// can run. Where Spork does not install the engine, the text of a problem is
+// left out, because it can say to install the copy again.
+func copyResult(ctx context.Context, src *EngineSource, ref EngineRef, start enginemgr.Record, all []enginemgr.Record, installs bool, profile *profileSource) Result {
 	name := versioned(ref.Name, start.Version)
-	evidence := engineEvidence(start, all)
+	evidence := engineEvidence(start, all, installs)
 	drv := readDriver(ctx, profile, ref.ID)
 	evidence = append(evidence, apitypes.DoctorEvidence{Label: "driver", Value: drv.value})
 	var latest string
@@ -160,10 +186,10 @@ func copyResult(ctx context.Context, src *EngineSource, ref EngineRef, start eng
 	var r Result
 	switch {
 	case !canRun(start.Health):
-		r = cannotRunResult(ref, start, name, evidence)
+		r = cannotRunResult(ref, start, name, installs, evidence)
 	case start.Health == engine.HealthDegraded:
 		explanation := "Open the Engines tab of the Models page to see the problem."
-		if detail := firstDetail(start.Problems); detail != "" {
+		if detail := firstDetail(start.Problems); installs && detail != "" {
 			explanation = detail
 		}
 		r = Result{Status: apitypes.DoctorInfo, Summary: name + " can run, with a problem.",
@@ -185,13 +211,21 @@ func copyResult(ctx context.Context, src *EngineSource, ref EngineRef, start eng
 	return r
 }
 
-// cannotRunResult gives the state of a copy that cannot run.
-func cannotRunResult(ref EngineRef, start enginemgr.Record, name string, evidence []apitypes.DoctorEvidence) Result {
+// cannotRunResult gives the state of a copy that cannot run. Where Spork does
+// not install the engine, the next step is to remove the copy from Spork: the
+// adapters find no build of the engine that is made for such a system.
+func cannotRunResult(ref EngineRef, start enginemgr.Record, name string, installs bool, evidence []apitypes.DoctorEvidence) Result {
 	explanation := "Open the Engines tab of the Models page and install " + ref.Name + " again."
+	if !installs {
+		explanation = "Spork does not install " + ref.Name + " on this system. To clear this finding, open the Engines tab of the Models page. Under Details and sources of " + ref.Name + ", select Remove from Spork."
+	}
 	r := Result{Status: apitypes.DoctorWarn, Evidence: evidence}
 	if libs := missingLibraries(start.Problems); len(libs) > 0 {
 		r.Summary = name + " cannot run: " + joinNames(libs) + " " + isAre(len(libs)) + " missing."
-		r.Explanation = explanation + " The install puts the missing libraries beside the program."
+		r.Explanation = explanation
+		if installs {
+			r.Explanation += " The install puts the missing libraries beside the program."
+		}
 		if ref.ID == engine.Basalt {
 			r.FieldNote = "FN-32"
 		}
@@ -351,8 +385,10 @@ func updateState(res apitypes.EngineReleases, err error) (note, latest string) {
 }
 
 // engineEvidence lists the values of the copy that a start uses. It holds no
-// folder and no program path.
-func engineEvidence(start enginemgr.Record, all []enginemgr.Record) []apitypes.DoctorEvidence {
+// folder and no program path. Where Spork does not install the engine, a
+// problem shows its code alone, because its text can say to install the copy
+// again.
+func engineEvidence(start enginemgr.Record, all []enginemgr.Record, installs bool) []apitypes.DoctorEvidence {
 	installed := "yes, added by you"
 	if start.Managed != nil {
 		installed = "yes, by Spork"
@@ -374,7 +410,7 @@ func engineEvidence(start enginemgr.Record, all []enginemgr.Record) []apitypes.D
 			break
 		}
 		value := p.Code
-		if detail := problemDetail(p); detail != "" {
+		if detail := problemDetail(p); installs && detail != "" {
 			value += ": " + detail
 		}
 		ev = append(ev, apitypes.DoctorEvidence{Label: "problem", Value: value})

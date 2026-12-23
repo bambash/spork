@@ -276,4 +276,14 @@ describe("the Linux words", () => {
     );
     expect(translate("pass.empty", true, undefined, true)).toBe("Nothing is loaded");
   });
+
+  test("the reason for an unmeasured memory split has its own Linux word", () => {
+    // Its Windows words name no Windows fact, so the rule above does not ask for a Linux word.
+    const key = "serve.fit.reason.split_untested";
+    expect(translate(key, false, undefined, true)).toBe(
+      "Spork has not measured how much RAM the driver locks on this machine, so it cannot check the locked RAM.",
+    );
+    expect(translate(key, false)).toBe(table[key]);
+    expect(translate(key, false, undefined, true)).not.toBe(table[key]);
+  });
 });
