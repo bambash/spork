@@ -467,8 +467,9 @@ reads a good state file. When the file cannot be moved, the daemon does not star
      resolve the first part by items 1 to 5. The second part names a recipe (D1440-3).
   7. Nothing: `model_not_found`, or `no_model_running` when nothing is loaded. While the
      file of the short names cannot be read, 503 `state_unreadable`.
-  A recipe is checked after the rules of load on demand that a model the model list does
-  not show gets. An unknown recipe of such a model gets the same answer as its plain name.
+  A name with a recipe for a model that is neither loaded nor loads on demand gets the answer
+  of its plain name. For a loaded model, or one that loads on demand, an unknown recipe gets
+  404 `recipe_not_found` (D1440-3).
   The short name is a fact of the model that the owner sets, in the facts file (D47). The
   gateway writes the served name into a request that used a short name, because the
   engine knows only the served name (D1064-2). The rule lives in `internal/modelname`.

@@ -435,6 +435,32 @@ func (g *Gateway) serveProxy(w http.ResponseWriter, r *http.Request, c *call, ro
 			p, retiring = &swapping, true
 		}
 	}
+	// The model is reachable when it is loaded, or when load on demand loads it.
+	reachable := g.demand.enabled && g.demand.onDemand(m)
+	if _, ok := g.ready(Want{ModelID: m.ID}); ok {
+		reachable = true
+	}
+
+	// A recipe is answered for a model that the request can reach: a loaded
+	// model, or a model that loads on demand. A model that the request cannot
+	// reach gets the same answer for a name with a recipe as for the plain name:
+	// the checks below give that answer. Nothing loads or stops here.
+	if recipe != "" && reachable {
+		if modelname.CheckRecipe(recipe) != nil {
+			refuse(w, r, c, recipeNotFound)
+			return
+		}
+		known, err := g.demand.fleet.HasRecipe(m.ID, recipe)
+		switch {
+		case err != nil:
+			refuse(w, r, c, unreadLoad)
+			return
+		case !known:
+			refuse(w, r, c, recipeNotFound)
+			return
+		}
+	}
+
 	if !g.demand.enabled {
 		refuse(w, r, c, *p)
 		return
@@ -462,28 +488,6 @@ func (g *Gateway) serveProxy(w http.ResponseWriter, r *http.Request, c *call, ro
 			return
 		}
 	}
-	// An unknown recipe is answered after the checks above, so a key that the
-	// model list does not show learns nothing about the model's recipes.
-	// The list shows the recipes of a model it shows, so the answer here
-	// tells such a key nothing new. Nothing loads or stops.
-	if recipe != "" {
-		if modelname.CheckRecipe(recipe) != nil {
-			refuse(w, r, c, recipeNotFound)
-			return
-		}
-		known, err := g.demand.fleet.HasRecipe(m.ID, recipe)
-		switch {
-		case err != nil:
-			refuse(w, r, c, unreadLoad)
-			return
-		case !known:
-			refuse(w, r, c, recipeNotFound)
-			return
-		}
-	}
-	// A load can stop the model that runs, which a key of the scope
-	// inference may not do. A model that a swap is about to stop is still
-	// loaded, so the answer for it is that it is busy.
 	if c.scope == ScopeInference {
 		if retiring {
 			refuse(w, r, c, swapping)

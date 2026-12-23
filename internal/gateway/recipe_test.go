@@ -1,9 +1,12 @@
 package gateway_test
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -49,12 +52,13 @@ func listedEntry(t *testing.T, r *rig, auth []string, id string) (map[string]any
 	return nil, false, body
 }
 
-// TestARecipeAnswerShowsNoMoreThanTheList checks the rule of D1440-3: an
-// answer about a recipe tells a key nothing that the model list does not show
-// that key. A model that the list hides gets the same answer for the plain
-// name, a known recipe and an unknown one. A model that the list shows gets
-// recipe_not_found for an unknown recipe, and its recipes are in the list.
-func TestARecipeAnswerShowsNoMoreThanTheList(t *testing.T) {
+// TestARecipeAnswerFollowsWhetherTheRequestReachesTheModel checks the rule of
+// D1440-3. A model that a request cannot reach (not loaded, and not loaded on
+// demand) gets, for a name with a recipe, the same answer as the plain name.
+// A model that a request can reach (loaded, or loaded on demand) gets
+// recipe_not_found for an unknown recipe. The model list shows the model in
+// the same cases, and the checks run for each scope of a key.
+func TestARecipeAnswerFollowsWhetherTheRequestReachesTheModel(t *testing.T) {
 	cases := []struct {
 		name     string
 		enabled  bool
@@ -85,9 +89,10 @@ func TestARecipeAnswerShowsNoMoreThanTheList(t *testing.T) {
 					key = inference
 				}
 				auth := []string{"Authorization", "Bearer " + key}
-				// A key of the scope inference cannot list the models. The
-				// model list is the one that a key with the scope inference+models
-				// sees, and it decides what a key of either scope may learn.
+				// A key of the scope inference cannot list the models. Whether the
+				// request reaches the model is the same for both scopes, so the
+				// model list of a key with the scope inference+models decides the
+				// expected answer.
 				_, shown, listBody := listedEntry(t, r, []string{"Authorization", "Bearer " + models}, "alpha-7b")
 				if shown != tc.shown {
 					t.Fatalf("the list shows alpha-7b: %v, want %v: %s", shown, tc.shown, listBody)
@@ -117,15 +122,9 @@ func TestARecipeAnswerShowsNoMoreThanTheList(t *testing.T) {
 						t.Errorf("the entry of alpha-7b has recipes %v, want [known]", entry["recipes"])
 					}
 				}
-				// With load on demand off, a loaded model gives an unknown recipe the
-				// answer that a model which cannot load gets: the plain name's.
-				want := "recipe_not_found"
-				if !tc.enabled {
-					want = "model_not_found"
-				}
 				status, body := answer("alpha-7b:unknown")
-				if _, _, code := openAIError(t, body); status != http.StatusNotFound || code != want {
-					t.Errorf("unknown recipe: %d %s, want 404 %s", status, body, want)
+				if _, _, code := openAIError(t, body); status != http.StatusNotFound || code != "recipe_not_found" {
+					t.Errorf("unknown recipe: %d %s, want 404 recipe_not_found", status, body)
 				}
 				if swaps, stopped := f.counts(); swaps != 0 || len(stopped) != 0 {
 					t.Errorf("an unknown recipe swapped %d times and stopped %v, want nothing", swaps, stopped)
@@ -299,5 +298,227 @@ func TestTheListNamesTheRecipesOfAModelOnly(t *testing.T) {
 		if _, has := beta[key]; has {
 			t.Errorf("beta-3b has the key %q, want none: a model without recipes is listed as before", key)
 		}
+	}
+}
+
+// TestAFailedRecipeIsNoAnswerForThePlainName checks that the failure of a
+// load of one recipe is no answer for a request that waits for the same model
+// with no recipe: that request starts its own load, and gets the model.
+func TestAFailedRecipeIsNoAnswerForThePlainName(t *testing.T) {
+	f := newFakeFleet(t, modelAlpha)
+	f.freeAll()
+	f.recipes = map[string][]string{modelAlpha.ID: {"long"}}
+	f.failGate = make(chan struct{})
+	f.failRecipe = "long"
+	f.readyErr = errors.New("the engine failed")
+	r, d := demandRig(t, f)
+
+	longDone := make(chan int, 1)
+	go func() {
+		status, _, _, _ := postJSON(context.Background(), r.base+"/v1/chat/completions", chatBody("alpha-7b:long", false, 4))
+		longDone <- status
+	}()
+	gatewaytest.Eventually(t, "the recipe load runs", func() bool { return gateway.Waiting(d) == 1 })
+
+	plainDone := make(chan int, 1)
+	go func() {
+		status, _, _, _ := postJSON(context.Background(), r.base+"/v1/chat/completions", chatBody("alpha-7b", false, 4))
+		plainDone <- status
+	}()
+	gatewaytest.Eventually(t, "the plain request waits for the recipe load", func() bool { return gateway.Waiting(d) == 2 })
+
+	close(f.failGate)
+	if status := <-longDone; status != http.StatusServiceUnavailable {
+		t.Errorf("the failed recipe: status %d, want 503", status)
+	}
+	if status := <-plainDone; status != http.StatusOK {
+		t.Errorf("the plain request: status %d, want 200 from its own load", status)
+	}
+	if swaps, _ := f.counts(); swaps != 2 {
+		t.Errorf("%d swaps, want 2: the recipe load and the plain load", swaps)
+	}
+}
+
+// TestTwoRecipesAtTheSameTime checks three requests that wait for one load:
+// a recipe a, a recipe b, and the plain name. The plain request is served by
+// a, which the load made ready, and then b loads. The swap for b waits until
+// the plain request has its answer, so the order does not depend on timing.
+func TestTwoRecipesAtTheSameTime(t *testing.T) {
+	f := newFakeFleet(t, modelAlpha)
+	f.freeAll()
+	f.recipes = map[string][]string{modelAlpha.ID: {"a", "b"}}
+	f.gate = make(chan struct{})
+	release := make(chan struct{})
+	f.onPrepare = func() { <-release }
+	r, d := demandRig(t, f)
+
+	post := func(model string) chan int {
+		done := make(chan int, 1)
+		go func() {
+			status, _, _, _ := postJSON(context.Background(), r.base+"/v1/chat/completions", chatBody(model, false, 4))
+			done <- status
+		}()
+		return done
+	}
+	aDone := post("alpha-7b:a")
+	gatewaytest.Eventually(t, "the load of a runs", func() bool { return gateway.Waiting(d) == 1 })
+	bDone := post("alpha-7b:b")
+	gatewaytest.Eventually(t, "the request for b waits", func() bool { return gateway.Waiting(d) == 2 })
+	plainDone := post("alpha-7b")
+	gatewaytest.Eventually(t, "the plain request waits", func() bool { return gateway.Waiting(d) == 3 })
+
+	close(f.gate)
+	if status := <-aDone; status != http.StatusOK {
+		t.Errorf("recipe a: status %d, want 200", status)
+	}
+	if status := <-plainDone; status != http.StatusOK {
+		t.Errorf("plain request: status %d, want 200 from a", status)
+	}
+	if swaps, stopped := f.counts(); swaps != 1 || len(stopped) != 0 {
+		t.Errorf("before b: %d swaps and stopped %v; want the one load of a and no stop", swaps, stopped)
+	}
+	close(release)
+	if status := <-bDone; status != http.StatusOK {
+		t.Errorf("recipe b: status %d, want 200", status)
+	}
+	swaps, stopped := f.counts()
+	if swaps != 2 || !slices.Equal(stopped, []string{"inst-1"}) {
+		t.Errorf("swaps %d, stopped %v; want 2 swaps and the instance of a stopped", swaps, stopped)
+	}
+}
+
+// ruleRig is one fresh state for a swap that the rules refuse or allow.
+type ruleRig struct {
+	r    *rig
+	f    *fakeFleet
+	d    *gateway.Demand
+	auth []string
+}
+
+// TestARecipeKeepsTheRulesOfASwap checks that a request with a recipe meets the
+// same rules as the plain name in a swap: the pin, the fit, the scope of the
+// key, the engine list, a drain that runs out of time, and a hold. In each
+// state the plain name and the recipe get the same status and code, and the
+// loaded model stays.
+func TestARecipeKeepsTheRulesOfASwap(t *testing.T) {
+	loadedBeta := func(t *testing.T, prepare error, change ...func(*gateway.DemandOptions)) ruleRig {
+		f := newFakeFleet(t, modelAlpha, modelBeta)
+		// Only alpha answers at once: the drain case holds a reply of beta.
+		f.engines[modelAlpha.ID].Clock.Free()
+		f.recipes = map[string][]string{modelAlpha.ID: {"known"}}
+		f.run(modelBeta.ID, "inst-beta")
+		f.prepareErr = prepare
+		r, d := demandRig(t, f, change...)
+		return ruleRig{r: r, f: f, d: d, auth: nil}
+	}
+	cases := []struct {
+		name  string
+		build func(t *testing.T) ruleRig
+	}{
+		{"the pin", func(t *testing.T) ruleRig {
+			return loadedBeta(t, &gateway.LoadFailure{Class: "model_pinned", Code: "model_pinned", Marked: true})
+		}},
+		{"the fit", func(t *testing.T) ruleRig {
+			return loadedBeta(t, &gateway.LoadFailure{Class: "model_wont_fit", Code: "model_wont_fit"})
+		}},
+		{"the scope of the key", func(t *testing.T) ruleRig {
+			rr := loadedBeta(t, nil)
+			r, inference, _ := keyedRig(t, rr.d)
+			return ruleRig{r: r, f: rr.f, d: rr.d, auth: []string{"Authorization", "Bearer " + inference}}
+		}},
+		{"the engine list", func(t *testing.T) ruleRig {
+			return loadedBeta(t, nil, func(o *gateway.DemandOptions) { o.OnDemandEngines = nil })
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var answers [2]string
+			for i, model := range []string{"alpha-7b", "alpha-7b:known"} {
+				rr := tc.build(t)
+				resp, body := rr.r.send(http.MethodPost, "/v1/chat/completions", chatBody(model, false, 4), rr.auth...)
+				_, _, code := openAIError(t, body)
+				answers[i] = resp.Status + " " + code
+				if resp.StatusCode == http.StatusOK {
+					t.Errorf("%s: status 200, want the swap refused", model)
+				}
+				if _, stopped := rr.f.counts(); len(stopped) != 0 {
+					t.Errorf("%s: stopped %v, want the loaded model to stay", model, stopped)
+				}
+			}
+			if answers[0] != answers[1] {
+				t.Errorf("the plain name gets %q, the recipe gets %q; want the same", answers[0], answers[1])
+			}
+		})
+	}
+
+	t.Run("a drain that runs out of time", func(t *testing.T) {
+		rr := loadedBeta(t, nil, func(o *gateway.DemandOptions) { o.DrainWait = 5 * time.Millisecond })
+		// A reply of beta holds its drain until beta's engine is freed.
+		t.Cleanup(func() { rr.f.engines[modelBeta.ID].Clock.Free() })
+		betaDone := make(chan int, 1)
+		go func() {
+			status, _, _, _ := postJSON(context.Background(), rr.r.base+"/v1/chat/completions", chatBody("beta-3b", false, 4))
+			betaDone <- status
+		}()
+		gatewaytest.Eventually(t, "the beta reply is in flight", func() bool { return rr.d.InFlight("inst-beta") == 1 })
+		for _, model := range []string{"alpha-7b", "alpha-7b:known"} {
+			resp, body := rr.r.send(http.MethodPost, "/v1/chat/completions", chatBody(model, false, 4))
+			if _, _, code := openAIError(t, body); resp.StatusCode != http.StatusServiceUnavailable || code != "model_busy" {
+				t.Errorf("%s: %d %s, want 503 model_busy", model, resp.StatusCode, body)
+			}
+		}
+	})
+
+	t.Run("a hold", func(t *testing.T) {
+		rr := loadedBeta(t, nil)
+		release := rr.d.Hold("inst-beta")
+		t.Cleanup(release)
+		for _, model := range []string{"alpha-7b", "alpha-7b:known"} {
+			resp, body := rr.r.send(http.MethodPost, "/v1/chat/completions", chatBody(model, false, 4))
+			if _, _, code := openAIError(t, body); resp.StatusCode != http.StatusServiceUnavailable || code != "model_busy" {
+				t.Errorf("%s: %d %s, want 503 model_busy", model, resp.StatusCode, body)
+			}
+		}
+		if swaps, _ := rr.f.counts(); swaps != 0 {
+			t.Errorf("%d swaps while the hold stands, want none", swaps)
+		}
+	})
+}
+
+// TestAShortNameOfADrainingModelIsBusy checks the answer for a short name of a
+// model that a swap is about to stop, on an engine that does not load on
+// demand: model_busy, which a retry gets past, as the docs say.
+func TestAShortNameOfADrainingModelIsBusy(t *testing.T) {
+	gamma := gateway.Model{ID: "lib/gamma", Name: "gamma-x", Alias: "coder", Engine: "other", Format: "fake"}
+	f := newFakeFleet(t, modelAlpha, gamma)
+	// Only alpha answers at once: the test holds a reply of gamma.
+	f.engines[modelAlpha.ID].Clock.Free()
+	f.run(gamma.ID, "inst-gamma")
+	r, d := demandRig(t, f)
+
+	// A reply of gamma keeps its engine busy, so the swap for alpha drains it.
+	gammaDone := make(chan int, 1)
+	go func() {
+		status, _, _, _ := postJSON(context.Background(), r.base+"/v1/chat/completions", chatBody("gamma-x", false, 4))
+		gammaDone <- status
+	}()
+	gatewaytest.Eventually(t, "the gamma reply is in flight", func() bool { return d.InFlight("inst-gamma") == 1 })
+	alphaDone := make(chan int, 1)
+	go func() {
+		status, _, _, _ := postJSON(context.Background(), r.base+"/v1/chat/completions", chatBody("alpha-7b", false, 4))
+		alphaDone <- status
+	}()
+	gatewaytest.Eventually(t, "the swap drains gamma", func() bool { return gateway.Retiring(d, "inst-gamma") })
+
+	resp, body := r.send(http.MethodPost, "/v1/chat/completions", chatBody("coder", false, 4))
+	if _, _, code := openAIError(t, body); resp.StatusCode != http.StatusServiceUnavailable || code != "model_busy" {
+		t.Errorf("the short name of the draining model: %d %s, want 503 model_busy", resp.StatusCode, body)
+	}
+	f.engines[gamma.ID].Clock.Free()
+	if status := <-gammaDone; status != http.StatusOK {
+		t.Errorf("the reply of gamma: status %d, want 200", status)
+	}
+	if status := <-alphaDone; status != http.StatusOK {
+		t.Errorf("the request for alpha: status %d, want 200", status)
 	}
 }

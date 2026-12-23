@@ -63,6 +63,10 @@ type fakeFleet struct {
 	recipesErr error
 	// hasRecipeCalls counts the calls of HasRecipe.
 	hasRecipeCalls int
+	// failRecipe limits readyErr to the loads of this recipe. failGate, when
+	// set, holds every Ready answer of an instance until it is closed.
+	failRecipe string
+	failGate   chan struct{}
 	// kept holds the short names of the models that the list no longer has,
 	// by model ID: their facts stay in the file.
 	kept map[string]string
@@ -239,7 +243,15 @@ func (f *fakeFleet) Ready(id string) (bool, error) {
 	if f.loading == nil || f.loading.InstanceID != id {
 		return false, errors.New("the instance has ended")
 	}
-	if f.readyErr != nil && (f.failModel == "" || f.loading.ModelID == f.failModel) {
+	if f.failGate != nil {
+		select {
+		case <-f.failGate:
+		default:
+			return false, nil
+		}
+	}
+	if f.readyErr != nil && (f.failModel == "" || f.loading.ModelID == f.failModel) &&
+		(f.failRecipe == "" || f.loading.Recipe == f.failRecipe) {
 		f.loading = nil
 		return false, f.readyErr
 	}

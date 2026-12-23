@@ -208,8 +208,14 @@ On an RTX Spark, that includes the RAM cap `resident-budget-gib`. A recipe witho
 model with no RAM cap ([the API](../api.md) names the cap).
 
 To save a recipe, send `PUT /api/v1/models/{id}/recipes/{name}` with the body below. The name is 1
-to 32 lower case letters, digits, dots or dashes. The value 8 for the cap is the proposal for a
-split of 96 GB to the GPU (see [Proposed settings](#proposed-settings)).
+to 32 lower case letters, digits, dots or dashes.
+
+The values in this example are from an RTX Spark. The cap `8` is the proposal for a split of 96 GB
+to the GPU (see [Proposed settings](#proposed-settings)). The context `1048576` is the value of the
+field note [FN-39](../field-notes.md).
+
+On another machine, use the values that Spork proposes for that machine. Use the context that your
+model needs.
 
 ```
 PUT /api/v1/models/lib/coder-7b/recipes/long

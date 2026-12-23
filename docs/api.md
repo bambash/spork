@@ -74,6 +74,9 @@ dots, with single dashes, at most 64 characters.
   tries the whole text as a model name first, and then splits it at the last colon.
 - A name without a recipe takes the model as it is loaded. When the model is not loaded, Spork loads
   it with its saved settings.
+- A name with a recipe gets 404 `recipe_not_found` when the model is loaded, or loads on demand, and
+  it has no recipe with that name. A model that is neither loaded nor loads on demand gets the same
+  answer for the name with a recipe as for the plain name.
 - The gateway removes no provider prefix. Configure a proxy to send the name without its prefix.
 - While a swap stops the loaded model, a request for it waits, and Spork loads the model again. You get
   503 `model_busy` with `Retry-After` instead in these cases:
@@ -113,8 +116,7 @@ it adds `context_length`, `context_window`, `max_output_tokens`, `max_completion
 - `recipe` is the recipe that the model is loaded with. It is absent for a load without one.
 
 The context keys describe the model as it is loaded, or its saved settings. They do not describe
-each recipe. A model that the list does not show gets no `recipes` and no `recipe` key, so a key
-never learns the recipes of that model from the list or from an answer.
+each recipe. A model that the list does not show gets no `recipes` and no `recipe` key.
 
 ### Load on demand
 
