@@ -344,7 +344,7 @@ func (m *Manager) record(in *instance, readiness engine.Readiness) engine.State 
 		next = apitypes.InstanceReady
 		// A load that became ready clears the mark of a failed load of the
 		// model.
-		delete(m.marks, in.snap.Model)
+		delete(m.marks, Want{Model: in.snap.Model, Recipe: in.snap.Recipe})
 		readyAt := now.UTC()
 		seconds := math.Round(now.Sub(in.started).Seconds()*1000) / 1000
 		in.snap.ReadyAt = &readyAt
@@ -462,7 +462,7 @@ func (m *Manager) finish(in *instance, why cause, ended *exit, stopErr error) {
 	var comeback *comebackTarget
 	if state == apitypes.InstanceFailed && !wasReady {
 		if in.onDemand && marksLoad(failure) {
-			m.markLocked(in.snap.Model, loadMark{basis: in.basis, failure: *loadErrorOf(in.snap)})
+			m.markLocked(Want{Model: in.snap.Model, Recipe: in.snap.Recipe}, loadMark{basis: in.basis, failure: *loadErrorOf(in.snap)})
 		}
 		if in.comeback != nil && in.seq == m.startSeq && !m.closed {
 			comeback = in.comeback

@@ -26,7 +26,7 @@ func TestSwapReservesBeforeItStopsTheOldModel(t *testing.T) {
 		stopsAtCheck = append(stopsAtCheck, len(h.procs.stops()))
 		return false, ""
 	})
-	if _, err := h.m.Swap(t.Context(), otherModel, started.ID); err != nil {
+	if _, err := h.m.Swap(t.Context(), Want{Model: otherModel}, started.ID); err != nil {
 		t.Fatalf("Swap: %v", err)
 	}
 	if len(stopsAtCheck) < 2 {
@@ -57,7 +57,7 @@ func TestSwapRefusedForAConversionLeavesTheOldModelServing(t *testing.T) {
 		}
 		return true, testPrepJob
 	})
-	_, err := h.m.Swap(t.Context(), otherModel, started.ID)
+	_, err := h.m.Swap(t.Context(), Want{Model: otherModel}, started.ID)
 	var failed *LoadError
 	if !errors.As(err, &failed) {
 		t.Fatalf("Swap error = %v, want a *LoadError", err)
@@ -93,7 +93,7 @@ func TestSwapGivesBackItsPlaceWhenTheStopFails(t *testing.T) {
 	h.untilState(started.ID, apitypes.InstanceReady)
 
 	h.procs.set(func(p *fakeProcs) { p.stopErr = errors.New("invented stop failure") })
-	_, err := h.m.Swap(t.Context(), otherModel, started.ID)
+	_, err := h.m.Swap(t.Context(), Want{Model: otherModel}, started.ID)
 	if err == nil {
 		t.Fatal("Swap succeeded, want the stop failure")
 	}
@@ -137,7 +137,7 @@ func TestSwapRefusedWhenARequestIsAdmittedAfterTheFirstCheck(t *testing.T) {
 		}
 		return false, ""
 	})
-	_, err := h.m.Swap(t.Context(), otherModel, started.ID)
+	_, err := h.m.Swap(t.Context(), Want{Model: otherModel}, started.ID)
 	busy := wantCode(t, err, apitypes.CodeBusy)
 	if busy.Detail["instance"] != started.ID {
 		t.Errorf("detail = %v, want the instance %s", busy.Detail, started.ID)
@@ -158,7 +158,7 @@ func TestSwapRefusedWhenARequestIsAdmittedAfterTheFirstCheck(t *testing.T) {
 	// The request ends, and the same swap now goes through: the place was
 	// released.
 	admitted.Store(false)
-	if _, err := h.m.Swap(t.Context(), otherModel, started.ID); err != nil {
+	if _, err := h.m.Swap(t.Context(), Want{Model: otherModel}, started.ID); err != nil {
 		t.Fatalf("Swap after the request ended: %v", err)
 	}
 }
@@ -173,7 +173,7 @@ func stopGatedSwap(t *testing.T, h *harness, oldID, model string) <-chan error {
 	t.Cleanup(func() { releaseStopGate(h) })
 	done := make(chan error, 1)
 	go func() {
-		_, err := h.m.Swap(t.Context(), model, oldID)
+		_, err := h.m.Swap(t.Context(), Want{Model: model}, oldID)
 		done <- err
 	}()
 	h.eventually("the stop of the old model", func() bool { return len(h.procs.stops()) == 1 })
@@ -219,7 +219,7 @@ func TestDuringTheStopOfASwapTheWorkbenchAndASecondSwapGetBusy(t *testing.T) {
 	if _, named := busy.Detail["instance"]; named {
 		t.Errorf("busy detail = %v, want no instance named", busy.Detail)
 	}
-	_, err = h.m.Swap(t.Context(), thirdModel, started.ID)
+	_, err = h.m.Swap(t.Context(), Want{Model: thirdModel}, started.ID)
 	wantCode(t, err, apitypes.CodeBusy)
 
 	releaseStopGate(h)
@@ -264,7 +264,7 @@ func TestSwapComebackUnderTheNewOrder(t *testing.T) {
 	old := h.untilState(h.start(nil).ID, apitypes.InstanceReady)
 	h.refuse(otherModel)
 
-	swapped, err := h.m.Swap(t.Context(), otherModel, old.ID)
+	swapped, err := h.m.Swap(t.Context(), Want{Model: otherModel}, old.ID)
 	if err != nil {
 		t.Fatalf("Swap: %v", err)
 	}

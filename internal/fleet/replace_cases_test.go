@@ -213,14 +213,14 @@ func TestSwapDuringTheWaitReturnsTheQueuedInstance(t *testing.T) {
 		t.Fatalf("replace: %v", err)
 	}
 
-	same, err := h.m.Swap(t.Context(), otherModel, "")
+	same, err := h.m.Swap(t.Context(), Want{Model: otherModel}, "")
 	if err != nil {
 		t.Fatalf("swap of the queued model: %v", err)
 	}
 	if same.ID != queued.ID || same.State != apitypes.InstanceQueued {
 		t.Fatalf("swap of the queued model = %s in %s, want the queued instance %s", same.ID, same.State, queued.ID)
 	}
-	_, err = h.m.Swap(t.Context(), demoModel, old.ID)
+	_, err = h.m.Swap(t.Context(), Want{Model: demoModel}, old.ID)
 	wantCode(t, err, apitypes.CodeBusy)
 	h.wantNoStops()
 	if got := h.get(old.ID); got.State != apitypes.InstanceReady {
@@ -336,7 +336,7 @@ func TestAThirdModelOnDemandDuringTheWaitIsBusy(t *testing.T) {
 		t.Fatalf("replace: %v", err)
 	}
 
-	_, err = h.m.Swap(t.Context(), thirdModel, old.ID)
+	_, err = h.m.Swap(t.Context(), Want{Model: thirdModel}, old.ID)
 	coded := wantCode(t, err, apitypes.CodeBusy)
 	if coded.Detail["instance"] != queued.ID {
 		t.Errorf("detail = %v, want the queued instance %s", coded.Detail, queued.ID)

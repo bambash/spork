@@ -625,10 +625,10 @@ func TestALoadOnDemandIsRefusedWhileAStopIsNotConfirmed(t *testing.T) {
 	// The same model and another one are refused alike, with and without the
 	// instance that a swap would replace.
 	for _, model := range []string{demoModel, thirdModel} {
-		wantStuckLoad(t, h.m.CheckLoad(t.Context(), model), model)
-		_, err := h.m.Swap(t.Context(), model, "")
+		wantStuckLoad(t, h.m.CheckLoad(t.Context(), Want{Model: model}), model)
+		_, err := h.m.Swap(t.Context(), Want{Model: model}, "")
 		wantStuckLoad(t, err, model)
-		_, err = h.m.Swap(t.Context(), model, started.ID)
+		_, err = h.m.Swap(t.Context(), Want{Model: model}, started.ID)
 		wantStuckLoad(t, err, model)
 	}
 	if got := len(h.procs.specs()) - before; got != 0 {
@@ -645,7 +645,7 @@ func TestASwapWhoseStopFailsNamesTheReason(t *testing.T) {
 	h.procs.set(func(p *fakeProcs) { p.stopErr = cause })
 
 	// The swap stops the ready instance, and that stop is not confirmed.
-	_, err := h.m.Swap(t.Context(), thirdModel, started.ID)
+	_, err := h.m.Swap(t.Context(), Want{Model: thirdModel}, started.ID)
 	wantStuckLoad(t, err, thirdModel)
 	if got := h.get(started.ID); got.StopUnconfirmed == nil {
 		t.Errorf("the replaced instance is in the state %s without the field of an unconfirmed stop", got.State)
@@ -662,7 +662,7 @@ func TestALoadOnDemandWorksAfterTheStopIsConfirmed(t *testing.T) {
 	if err := h.m.Stop(t.Context(), started.ID); !errors.Is(err, cause) {
 		t.Fatalf("Stop = %v, want the cause", err)
 	}
-	wantStuckLoad(t, h.m.CheckLoad(t.Context(), thirdModel), thirdModel)
+	wantStuckLoad(t, h.m.CheckLoad(t.Context(), Want{Model: thirdModel}), thirdModel)
 
 	h.procs.set(func(p *fakeProcs) { p.stopErr = nil })
 	if _, err := h.m.RequestStop(started.ID); err != nil {
@@ -672,7 +672,7 @@ func TestALoadOnDemandWorksAfterTheStopIsConfirmed(t *testing.T) {
 		set, _ := tryState(h.get(started.ID))
 		return !set
 	})
-	if err := h.m.CheckLoad(t.Context(), thirdModel); err != nil {
+	if err := h.m.CheckLoad(t.Context(), Want{Model: thirdModel}); err != nil {
 		t.Fatalf("CheckLoad = %v, want nil after the stop worked", err)
 	}
 	wantWireFollows(t, h)
@@ -694,17 +694,17 @@ func TestTheUnconfirmedStopWinsOverAFailedLoadMark(t *testing.T) {
 		t.Fatal("the failed load has no unconfirmed stop, want one")
 	}
 	h.m.mu.Lock()
-	_, marked := h.m.marks[demoModel]
+	_, marked := h.m.marks[Want{Model: demoModel}]
 	h.m.mu.Unlock()
 	if !marked {
 		t.Fatal("the failed load left no mark, so the test proves nothing")
 	}
 
-	wantStuckLoad(t, h.m.CheckLoad(t.Context(), demoModel), demoModel)
-	wantStuckLoad(t, h.m.CheckLoad(t.Context(), thirdModel), thirdModel)
-	_, err := h.m.Swap(t.Context(), demoModel, "")
+	wantStuckLoad(t, h.m.CheckLoad(t.Context(), Want{Model: demoModel}), demoModel)
+	wantStuckLoad(t, h.m.CheckLoad(t.Context(), Want{Model: thirdModel}), thirdModel)
+	_, err := h.m.Swap(t.Context(), Want{Model: demoModel}, "")
 	wantStuckLoad(t, err, demoModel)
-	_, err = h.m.Swap(t.Context(), thirdModel, "")
+	_, err = h.m.Swap(t.Context(), Want{Model: thirdModel}, "")
 	wantStuckLoad(t, err, thirdModel)
 	wantWireFollows(t, h)
 }
