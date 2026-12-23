@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "version": 6,
+  "version": 7,
   "families": [
     {
       "id": "qwen4-35b-a3b",
@@ -147,7 +147,18 @@
             "key_dim": 256, "value_dim": 256, "latent_dim": 0,
             "provenance": { "field_note": "", "source": "Metadata of the pack at the pinned revision" }
           },
-          "measurements": [],
+          "measurements": [
+            {
+              "device": "a WSL2 machine with an RTX 5080",
+              "engine": "basalt",
+              "engine_version": "0.10.0",
+              "memory_kind": "discrete",
+              "provenance": { "field_note": "FN-86", "source": "" },
+              "speeds": [
+                { "workload": "conversation", "tokens_per_second": 9, "tokens_per_second_high": 12 }
+              ]
+            }
+          ],
           "note": "",
           "note_provenance": null
         }
@@ -177,7 +188,18 @@
             "key_dim": 256, "value_dim": 192, "latent_dim": 0,
             "provenance": { "field_note": "", "source": "Metadata of the pack at the pinned revision" }
           },
-          "measurements": [],
+          "measurements": [
+            {
+              "device": "a WSL2 machine with an RTX 5080",
+              "engine": "basalt",
+              "engine_version": "0.10.0",
+              "memory_kind": "discrete",
+              "provenance": { "field_note": "FN-86", "source": "" },
+              "speeds": [
+                { "workload": "conversation", "tokens_per_second": 50, "tokens_per_second_high": 73 }
+              ]
+            }
+          ],
           "note": "",
           "note_provenance": null,
           "known_failures": [

@@ -124,6 +124,49 @@ func TestEmbeddedSpeedsNameTheMachineAndTheEngine(t *testing.T) {
 	}
 }
 
+// The conversation speeds of the packs on a 16 GB GPU with memory of its own
+// (FN-85 and FN-86). Each variant holds exactly one measurement of that kind,
+// and the Qwen4 row of FN-85 keeps its speeds.
+func TestEmbeddedSpeedsOnA16GBGPU(t *testing.T) {
+	type speed struct {
+		variant, device, engineVersion, fieldNote string
+		kind                                      apitypes.MachineMemoryKind
+		low, high                                 float64
+	}
+	want := []speed{
+		{"qwen4-35b-a3b-nvfp4", "a WSL2 machine with an RTX 5080", "0.10.0", "FN-85", apitypes.MachineMemoryDiscrete, 239, 244},
+		{"qwen3.8-flash-next-nvfp4-dq6-k", "a WSL2 machine with an RTX 5080", "0.10.0", "FN-86", apitypes.MachineMemoryDiscrete, 9, 12},
+		{"mistral-5-nano-mxfp4", "a WSL2 machine with an RTX 5080", "0.10.0", "FN-86", apitypes.MachineMemoryDiscrete, 50, 73},
+	}
+	for _, w := range want {
+		var found []apitypes.CatalogMeasurement
+		for _, f := range embedded(t).Families {
+			for _, v := range f.Variants {
+				if v.ID != w.variant {
+					continue
+				}
+				for _, m := range v.Measurements {
+					if m.Provenance.FieldNote == w.fieldNote {
+						found = append(found, m)
+					}
+				}
+			}
+		}
+		if len(found) != 1 {
+			t.Errorf("variant %s: %d measurements of %s, want 1", w.variant, len(found), w.fieldNote)
+			continue
+		}
+		m := found[0]
+		if m.Device != w.device || m.EngineVersion != w.engineVersion || m.MemoryKind != w.kind {
+			t.Errorf("variant %s: measurement %+v, want device %q, engine version %q, kind %q", w.variant, m, w.device, w.engineVersion, w.kind)
+		}
+		if len(m.Speeds) != 1 || m.Speeds[0].Workload != apitypes.CatalogWorkloadConversation ||
+			m.Speeds[0].TokensPerSecond != w.low || m.Speeds[0].TokensPerSecondHigh != w.high {
+			t.Errorf("variant %s: speeds %+v, want the conversation speed %g to %g", w.variant, m.Speeds, w.low, w.high)
+		}
+	}
+}
+
 // The field notes mark one row of the reference speeds as larger than
 // memory. A reader of the speeds needs that caveat.
 func TestEmbeddedCatalogKeepsTheCaveatOfTheNotes(t *testing.T) {
