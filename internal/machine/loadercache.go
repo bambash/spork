@@ -1,4 +1,4 @@
-package doctor
+package machine
 
 import (
 	"bytes"
@@ -14,21 +14,48 @@ const (
 	ldCacheMagic     = "glibc-ld.so.cache1.1"
 	ldCacheHeaderLen = 48
 	ldCacheEntryLen  = 24
+	// ldCacheCountAt is the byte of the header with the entry count.
+	ldCacheCountAt = 20
 	// ldCacheFlagsAt is the byte of the header with the byte order.
 	ldCacheFlagsAt = 28
-	// ldCacheX8664Glibc is the flag of an entry for the glibc loader on
-	// x86-64. An i386 library has 0x0003 and is left out.
-	ldCacheX8664Glibc = 0x0303
 	// ldCacheTextMax is the longest library name or path that Spork reads,
 	// without its zero byte. A real name or path is far shorter.
 	ldCacheTextMax = 4096
+	// ldCacheEntriesMax is the largest entry count that Spork reads. A real
+	// cache holds a few thousand entries. Above the cap the reader refuses the
+	// whole cache, and the caller reports that it could not read it.
+	ldCacheEntriesMax = 1 << 18
 )
 
-// loaderLibraries returns the paths of each x86-64 library in a loader cache,
-// by library name, in the order of the cache. It reads only the bytes that it
-// is given and never panics on damaged bytes: each one that it cannot read is
-// an error.
-func loaderLibraries(cache []byte) (map[string][]string, error) {
+// loaderFlags returns the flags of an entry for the glibc loader of a
+// processor. The values are FLAG_ELF_LIBC6 (0x0003) with FLAG_X8664_LIB64
+// (0x0300) or FLAG_AARCH64_LIB64 (0x0a00), from sysdeps/generic/ldconfig.h of
+// glibc. The flags name the architecture, so a library of another processor
+// has other flags.
+func loaderFlags(goarch string) (uint32, error) {
+	switch goarch {
+	case "amd64":
+		return 0x0303, nil
+	case "arm64":
+		return 0x0a03, nil
+	}
+	return 0, fmt.Errorf("the loader cache has no flags for the processor %q", goarch)
+}
+
+// LoaderLibraries returns the paths of each library of a processor in a
+// glibc loader cache, by library name, in the order of the cache. goarch is
+// the Go name of the processor: "amd64" or "arm64". A library of another
+// processor is left out.
+//
+// The function reads only the bytes that it is given and never panics on
+// damaged bytes. Each one that it cannot read is an error, and so is a cache
+// with more than ldCacheEntriesMax entries. The caller limits the size of the
+// file.
+func LoaderLibraries(cache []byte, goarch string) (map[string][]string, error) {
+	want, err := loaderFlags(goarch)
+	if err != nil {
+		return nil, err
+	}
 	at := bytes.Index(cache, []byte(ldCacheMagic))
 	if at < 0 {
 		return nil, errors.New("the loader cache has no table of this format")
@@ -42,14 +69,17 @@ func loaderLibraries(cache []byte) (map[string][]string, error) {
 	default:
 		return nil, errors.New("the loader cache has another byte order")
 	}
-	count := uint64(binary.LittleEndian.Uint32(data[20:24]))
+	count := uint64(binary.LittleEndian.Uint32(data[ldCacheCountAt : ldCacheCountAt+4]))
+	if count > ldCacheEntriesMax {
+		return nil, fmt.Errorf("the loader cache lists more than %d entries", ldCacheEntriesMax)
+	}
 	if uint64(len(data)) < ldCacheHeaderLen+count*ldCacheEntryLen {
 		return nil, errors.New("the loader cache is shorter than its entry count")
 	}
 	libs := map[string][]string{}
 	for i := range count {
 		e := data[ldCacheHeaderLen+i*ldCacheEntryLen:]
-		if binary.LittleEndian.Uint32(e[0:4]) != ldCacheX8664Glibc {
+		if binary.LittleEndian.Uint32(e[0:4]) != want {
 			continue
 		}
 		key, err := cacheText(data, binary.LittleEndian.Uint32(e[4:8]))

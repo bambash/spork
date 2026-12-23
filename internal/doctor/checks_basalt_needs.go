@@ -131,7 +131,7 @@ func cacheLibraries(env EnvFacts) (map[string][]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read the loader cache: %w", err)
 	}
-	return loaderLibraries(cache)
+	return machine.LoaderLibraries(cache, "amd64")
 }
 
 // existingPath returns the first path whose file exists.
