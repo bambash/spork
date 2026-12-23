@@ -94,7 +94,7 @@ Actions builds the release files.
 | `.release-please-manifest.json` | The version of the last release. `0.0.0` means that there is no release yet. |
 | `CHANGELOG.md` | The changes of each release. release-please writes it. Do not edit it by hand. |
 | `.github/workflows/release-please.yaml` (`Release Please`) | On each push to `main` that changes more than documents: keeps the release pull request up to date. After the merge of that pull request, it makes the tag and the release and starts `Release`. |
-| `.github/workflows/release.yaml` (`Release`) | Checks the tag, builds the release files, scans them with Microsoft Defender, attests them, uploads them to the release, and starts `Site`. |
+| `.github/workflows/release.yaml` (`Release`) | Checks the tag, builds the release files, scans the Windows archive and `spork.exe` with Microsoft Defender, attests the files, uploads them to the release, and starts `Site`. |
 
 ### Version numbers
 
@@ -328,7 +328,7 @@ The dry run does not need `RELEASES_ENABLED`.
    with the tag `v0.1.0-rc.1`. In a private repository, `Attest the build provenance`
    skips, and `gh attestation verify` has nothing to verify.
 4. Start `Release` again for the tag, and check that it passes. The second build gives the
-   same archive, so the upload accepts it.
+   same archives, so the upload accepts both.
 5. Remove the dry run:
 
    ```
