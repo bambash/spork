@@ -2,6 +2,7 @@ package basalt
 
 import (
 	"context"
+	"regexp"
 	"strings"
 
 	"github.com/bambash/spork/internal/engine"
@@ -18,7 +19,13 @@ const (
 	faultEnded    = " (the next request restarts it"
 	faultRestart  = ", restarting it"
 	faultAfter    = "after it reported: "
+	// faultServe starts the error line of the serve process, which has no
+	// [server] mark. It may come after a time stamp.
+	faultServe = "basalt serve: error: "
 )
+
+// stampPrefix is the time stamp that the serve process puts before its lines.
+var stampPrefix = regexp.MustCompile(`^\d{2}-\d{2} \d{2}:\d{2}:\d{2} `)
 
 // requestErrors start the errors that a request caused. They are no fault of
 // the engine, and they can quote the request.
@@ -38,12 +45,10 @@ func (a *Adapter) ReadFault(line string) engine.FaultSign {
 		return engine.FaultSign{Kind: engine.FaultOver}
 	}
 	if text, ok := strings.CutPrefix(line, faultReported); ok {
-		for _, start := range requestErrors() {
-			if strings.HasPrefix(text, start) {
-				return engine.FaultSign{}
-			}
-		}
-		return engine.FaultSign{Kind: engine.FaultSuspected, Reason: engine.PlainReason(text)}
+		return suspected(text)
+	}
+	if text, ok := strings.CutPrefix(stampPrefix.ReplaceAllString(line, ""), faultServe); ok {
+		return suspected(text)
 	}
 	text, ok := strings.CutPrefix(line, faultWarning)
 	if !ok {
@@ -62,6 +67,17 @@ func (a *Adapter) ReadFault(line string) engine.FaultSign {
 		note = said
 	}
 	return engine.FaultSign{Kind: kind, Reason: engine.PlainReason(note)}
+}
+
+// suspected reads the text of an error that the engine reported. The engine
+// may still run after it, so the sign is only a suspicion.
+func suspected(text string) engine.FaultSign {
+	for _, start := range requestErrors() {
+		if strings.HasPrefix(text, start) {
+			return engine.FaultSign{}
+		}
+	}
+	return engine.FaultSign{Kind: engine.FaultSuspected, Reason: engine.PlainReason(text)}
 }
 
 // Health asks Basalt for its state with GET /health and no key. An engine that

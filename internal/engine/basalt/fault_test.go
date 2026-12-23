@@ -11,6 +11,25 @@ import (
 	"github.com/bambash/spork/internal/engine"
 )
 
+// measuredPath is an invented log path. The lines of a real engine hold the
+// full path of its log, and the reader must keep none of it.
+const measuredPath = "/home/pat/spork/logs/engine.log"
+
+// The lines that a failure inside a request wrote on a measured machine.
+const (
+	measuredError   = "[server] error: engine reported mistral5: mistral5 stream_step: an illegal memory access was encountered"
+	measuredStopped = "[server] warning: the engine stopped unexpectedly (exit code 1): the engine exited (code 1) after it reported: mistral5: mistral5 stream_step: an illegal memory access was encountered (the next request restarts it, log " + measuredPath + ")"
+	measuredRestart = "[server] warning: the engine exited (code 1) after it reported: mistral5: mistral5 stream_step: an illegal memory access was encountered, restarting it, log " + measuredPath
+	measuredServe   = "12-23 10:04:59 basalt serve: error: mistral5: mistral5 stream_step: an illegal memory access was encountered"
+	measuredDone    = "[server] s1 done  pp=291342/0c  tg=0  end=error"
+	measuredLoaded  = "[server] loaded   43.3GiB 17.8s  cuda0=4.3GiB ram=39.0GiB"
+	measuredPlaced  = "[server] placed   ram 39.1GiB 13.0s"
+	measuredWeights = "[server] weights  loaded, ctx=1048576 images=off"
+)
+
+// measuredReason is the text that the reader keeps of a measured failure.
+const measuredReason = "mistral5: mistral5 stream_step: an illegal memory access was encountered"
+
 // TestReadFault reads the lines that Basalt writes for a failure inside a
 // request, and the lines that look alike but tell of no failure.
 func TestReadFault(t *testing.T) {
@@ -43,6 +62,18 @@ func TestReadFault(t *testing.T) {
 		{"the marks in a line that is not a warning say nothing",
 			"[server] info: the engine exited (code 1) after it reported: x" + restarts, engine.FaultSign{}},
 		{"an empty line says nothing", "", engine.FaultSign{}},
+		{"a measured error line, alone", measuredError,
+			engine.FaultSign{Kind: engine.FaultSuspected, Reason: measuredReason}},
+		{"a measured stop line", measuredStopped,
+			engine.FaultSign{Kind: engine.FaultEnded, Reason: measuredReason}},
+		{"a measured restart line", measuredRestart,
+			engine.FaultSign{Kind: engine.FaultRestarting, Reason: measuredReason}},
+		{"a measured error line of the serve process", measuredServe,
+			engine.FaultSign{Kind: engine.FaultSuspected, Reason: measuredReason}},
+		{"a measured request end with an error says nothing alone", measuredDone, engine.FaultSign{}},
+		{"a measured load line does not start a fault", measuredLoaded, engine.FaultSign{}},
+		{"a measured placement line does not start a fault", measuredPlaced, engine.FaultSign{}},
+		{"a measured weights line does not start a fault", measuredWeights, engine.FaultSign{}},
 	}
 	// An error that the request caused is no sign of a fault, whatever the
 	// text after it.
@@ -62,8 +93,8 @@ func TestReadFault(t *testing.T) {
 			if got != tc.want {
 				t.Errorf("ReadFault(%q) = %+v, want %+v", tc.line, got, tc.want)
 			}
-			if strings.Contains(got.Reason, "log") {
-				t.Errorf("the reason %q holds the log path", got.Reason)
+			if strings.Contains(got.Reason, "log") || strings.ContainsAny(got.Reason, "/\\") || strings.Contains(got.Reason, "pat") {
+				t.Errorf("the reason %q holds a part of the log path", got.Reason)
 			}
 		})
 	}
@@ -121,4 +152,36 @@ func TestHealth(t *testing.T) {
 			t.Errorf("Health error = %v, want one that wraps engine.ErrNoAnswer", err)
 		}
 	})
+}
+
+// TestAFailureGroupReadsInOrder reads the lines that one failure wrote, in
+// the order of the log. The error line is a suspicion, and the two warnings
+// are the signs that the engine ended. The reader gives one sign per line.
+// The fleet counts the group as one failure, because the second sign comes
+// while the first one holds.
+func TestAFailureGroupReadsInOrder(t *testing.T) {
+	a := New(Options{})
+	group := []string{measuredError, measuredDone, measuredStopped, measuredRestart, measuredLoaded, measuredPlaced, measuredWeights}
+	want := []engine.FaultKind{
+		engine.FaultSuspected, engine.FaultNone, engine.FaultEnded, engine.FaultRestarting,
+		engine.FaultNone, engine.FaultNone, engine.FaultNone,
+	}
+	for i, line := range group {
+		if got := a.ReadFault(line).Kind; got != want[i] {
+			t.Errorf("line %d: kind = %d, want %d", i, got, want[i])
+		}
+	}
+}
+
+// TestTheErrorLineAloneIsOnlyASuspicion reads the error line when no warning
+// follows it. Such an error can be one that the engine survives, so the
+// sign never says that the engine ended.
+func TestTheErrorLineAloneIsOnlyASuspicion(t *testing.T) {
+	got := New(Options{}).ReadFault(measuredError)
+	if got.Kind != engine.FaultSuspected {
+		t.Errorf("kind = %d, want FaultSuspected", got.Kind)
+	}
+	if got.Kind == engine.FaultEnded || got.Kind == engine.FaultRestarting {
+		t.Error("the error line alone reads as an ended engine")
+	}
 }
