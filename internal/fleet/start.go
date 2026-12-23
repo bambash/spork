@@ -85,6 +85,12 @@ func (m *Manager) start(ctx context.Context, req StartRequest, note startNote) (
 	if err := m.saved.known(); err != nil {
 		return apitypes.Instance{}, 0, err
 	}
+	// A recipe that the model does not have is refused here, before the place
+	// is reserved, so nothing stops. The settings are read once for the start.
+	named, err := m.recipeOptions(found.model.Ref.ID, req.Recipe)
+	if err != nil {
+		return apitypes.Instance{}, 0, err
+	}
 	// A copy that does not know the architecture refuses the start before the
 	// place is reserved, so nothing stops. The request may skip the check.
 	if !req.IgnoreUnsupported {
@@ -198,12 +204,12 @@ func (m *Manager) start(ctx context.Context, req StartRequest, note startNote) (
 		saved = nil
 	}
 	// The comeback of a swap repeats what its instance ran with, so it
-	// gets no proposal.
+	// gets no proposal. Neither does a start with options or with a recipe.
 	var proposed []recipe.Proposal
-	if len(requested) == 0 && !note.exact {
+	if len(requested) == 0 && len(named) == 0 && !note.exact {
 		proposed = m.startProposals(ctx, found, schema, saved)
 	}
-	resolved := launchOptions(requested, saved, proposed, schema, model.Ref.ContextLength)
+	resolved := launchChoice(requested, named, saved, proposed, schema, model.Ref.ContextLength)
 	options := resolved.Options
 	if len(resolved.LeftOut) > 0 {
 		m.log.InfoContext(ctx, "the start leaves out saved launch settings that the engine does not take",
@@ -343,6 +349,7 @@ func (m *Manager) start(ctx context.Context, req StartRequest, note startNote) (
 		CommandLine:         shownCommand(plan, key),
 		StartReason:         note.reason,
 		Replaces:            replaces,
+		Recipe:              req.Recipe,
 	}
 	in.snap.ReportsPromptProgress = capabilities.HasFeature(engine.FeaturePromptProgress)
 

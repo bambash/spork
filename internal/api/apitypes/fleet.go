@@ -172,6 +172,10 @@ type Instance struct {
 	// what starts the engine again. It is left out for an engine that did not
 	// fail since its load.
 	EngineFault *InstanceEngineFault `json:"engine_fault,omitempty"`
+	// Recipe is the name of the recipe that the model was loaded with. It is
+	// left out for a start without a recipe, and for an instance of an
+	// earlier version of Spork.
+	Recipe string `json:"recipe,omitempty"`
 }
 
 // InstanceReplaces is the loaded model that a load replaces.
@@ -515,6 +519,12 @@ type StartInstanceRequest struct {
 	// ReplacePinned lets Replace unload a pinned model. Without it such a
 	// request gets the code CodeModelPinned.
 	ReplacePinned bool `json:"replace_pinned,omitempty"`
+	// Recipe is the name of a recipe of the model. The start then uses the
+	// launch settings of that recipe, and nothing of the saved settings or of
+	// the proposal. Do not send it with options: the request gets the code
+	// CodeInvalidRequest. An unknown name gets CodeRecipeNotFound and nothing
+	// starts. The field can be left out.
+	Recipe string `json:"recipe,omitempty"`
 }
 
 // The limits of the launch settings of StartInstanceRequest. A request
@@ -699,6 +709,9 @@ const (
 	// saved settings, and a rule of Spork proposed the value for this
 	// machine and this model (LaunchProposal).
 	SettingSourceProposal = "proposal"
+	// SettingSourceRecipe: the start named a recipe of the model, and the
+	// recipe holds the value.
+	SettingSourceRecipe = "recipe"
 )
 
 // ModelSettingsResponse is the answer of GET, PUT and DELETE

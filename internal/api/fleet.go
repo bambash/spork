@@ -147,6 +147,14 @@ func (s *Server) handleInstanceStart(w http.ResponseWriter, r *http.Request) {
 	if !checkStartOptions(w, in.Options) {
 		return
 	}
+	// A recipe and options name two sets of launch settings. The request
+	// names one of them.
+	if in.Recipe != "" && len(in.Options) > 0 {
+		WriteErrorDetail(w, http.StatusBadRequest, apitypes.CodeInvalidRequest,
+			"The body names a recipe and launch settings. Send one of the two.",
+			map[string]any{"field": "recipe"})
+		return
+	}
 	// A value that does not fit its setting is answered here with 400 and
 	// the key, before the fleet takes its one place for a start.
 	if len(in.Options) > 0 {
@@ -161,6 +169,7 @@ func (s *Server) handleInstanceStart(w http.ResponseWriter, r *http.Request) {
 		IgnoreUnsupported: in.IgnoreUnsupported,
 		Replace:           in.Replace,
 		ReplacePinned:     in.ReplacePinned,
+		Recipe:            in.Recipe,
 	})
 	if err != nil {
 		writeFleetError(w, err, "Spork could not start the engine.")
