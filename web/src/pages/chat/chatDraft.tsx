@@ -44,15 +44,11 @@ export interface ChatDraftProviderProps {
 export function ChatDraftProvider({ ended, children }: ChatDraftProviderProps) {
   const [draft, setDraft] = useState("");
   const [newChat, setNewChat] = useState(NO_NEW_CHAT);
-  // The change is taken during the render, so the page never draws the old draft
-  // after the session has ended.
-  const [seenEnded, setSeenEnded] = useState(ended);
-  if (seenEnded !== ended) {
-    setSeenEnded(ended);
-    if (ended) {
-      setDraft("");
-      setNewChat(NO_NEW_CHAT);
-    }
+  // While the session has ended, both values stay empty. A page that unmounts in the same update may
+  // write them in its cleanup, and this check then empties them again. NO_NEW_CHAT is compared by identity.
+  if (ended && (draft !== "" || newChat !== NO_NEW_CHAT)) {
+    setDraft("");
+    setNewChat(NO_NEW_CHAT);
   }
   const value = useMemo(() => ({ draft, setDraft, newChat, setNewChat }), [draft, newChat]);
   return <DraftContext.Provider value={value}>{children}</DraftContext.Provider>;

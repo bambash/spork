@@ -59,7 +59,7 @@ The **Settings** button shows a mark until you fix the value.
 Spork saves the settings with the conversation. A reply that reaches the longest reply shows the
 note "The reply reached its length limit."
 
-Before the first message, the settings and the chosen model stay in this browser tab. A visit to another page keeps them. A reload or a new conversation clears them.
+Before the first message, the settings and the chosen model stay in this browser tab. A visit to another page keeps them. A reload, a new conversation, or the opening of a saved conversation clears them.
 
 ## Turn thinking off
 

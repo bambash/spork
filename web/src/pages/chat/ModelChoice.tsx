@@ -76,7 +76,7 @@ export function readyTarget(instances: readonly Instance[], chosen: ChosenModel 
 
 /**
  * The model that a message loads when nothing is ready: the one whose name is
- * the name of the last message, else the newest model that answered before and
+ * the name of the model of the last message, else the newest model that answered before and
  * is still in the library, else the only loadable model. Null for none.
  */
 function modelToLoad(instances: readonly Instance[], lastModel: string, models: readonly Model[] | undefined): Model | null {

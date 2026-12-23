@@ -430,3 +430,59 @@ describe("useChatDraft", () => {
     expect(seen.at(-1)).toBe(NO_NEW_CHAT);
   });
 });
+
+/** The app's gate: the chat page is drawn only while the session has not ended. Its provider stays above it. */
+function Gated({ ended }: { readonly ended: boolean }) {
+  return (
+    <ChatDraftProvider ended={ended}>
+      {ended ? <p>Signed out</p> : <Chat now={() => 0} frame={microtaskFrame} />}
+    </ChatDraftProvider>
+  );
+}
+
+describe("the end of the session with the chat page open", () => {
+  /** Renders the gate under one provider, signed in. Returns the view and the tree for each state of the session. */
+  async function renderGated() {
+    const made = await signedInApi(readyDaemon());
+    current = made;
+    const { hook } = memoryLocation({ path: "/chat" });
+    const tree = (ended: boolean) => (
+      <Router hook={hook}>
+        <PrefsProvider>
+          <ApiProvider api={made.api}>
+            <Gated ended={ended} />
+          </ApiProvider>
+        </PrefsProvider>
+      </Router>
+    );
+    return { view: render(tree(false)), tree };
+  }
+
+  test("the instructions and the limits do not come back when the session ends with the panel open", async () => {
+    const user = userEvent.setup();
+    const { view, tree } = await renderGated();
+
+    await user.click(await screen.findByRole("button", { name: "Settings" }));
+    await user.type(screen.getByRole("textbox", { name: "Instructions for this conversation" }), "Private text");
+    await user.type(screen.getByRole("textbox", { name: "Temperature" }), "0.5");
+    view.rerender(tree(true));
+    expect(screen.getByText("Signed out")).toBeInTheDocument();
+
+    view.rerender(tree(false));
+    await user.click(await screen.findByRole("button", { name: "Settings" }));
+    expect(screen.getByRole("textbox", { name: "Instructions for this conversation" })).toHaveValue("");
+    expect(screen.getByRole("textbox", { name: "Temperature" })).toHaveValue("");
+  });
+
+  test("a typed message does not come back when the session ends", async () => {
+    const user = userEvent.setup();
+    const { view, tree } = await renderGated();
+
+    await user.type(await message(), "Unsent words");
+    view.rerender(tree(true));
+    expect(screen.getByText("Signed out")).toBeInTheDocument();
+
+    view.rerender(tree(false));
+    expect(await message()).toHaveValue("");
+  });
+});
