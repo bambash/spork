@@ -41,6 +41,7 @@ const (
 	maxFamilies           = 64
 	maxVariants           = 16
 	maxMeasurements       = 8
+	maxKnownFailures      = 4
 	maxSpeeds             = 8
 	maxIDBytes            = 64
 	maxNameBytes          = 80
@@ -99,7 +100,7 @@ func Embedded(names Names) (*Catalog, error) {
 // MaxFileBytes, a field that the form does not have, more than one JSON
 // value, another schema version, and any value that breaks a rule of the
 // form. A list that the file leaves out or sets to null becomes an empty
-// list.
+// list, except known_failures, which stays left out.
 func Parse(data []byte, names Names) (*Catalog, error) {
 	if names.RepoID == nil || names.FilePath == nil {
 		return nil, errors.New("catalog: the name checks are missing")
@@ -180,7 +181,8 @@ func (k *checker) fail(path, format string, args ...any) {
 	}
 }
 
-// check checks the whole catalog and gives every left-out list a value.
+// check checks the whole catalog and gives each left-out list that the answer
+// always holds a value.
 func check(c *apitypes.Catalog, names Names) error {
 	k := &checker{names: names, ids: map[string]bool{}}
 	if c.SchemaVersion != SchemaVersion {
@@ -250,6 +252,7 @@ func (k *checker) variant(path string, v *apitypes.CatalogVariant) {
 	for i := range v.Measurements {
 		k.measurement(fmt.Sprintf("%s.measurements[%d]", path, i), &v.Measurements[i], v.Format)
 	}
+	k.knownFailures(path+".known_failures", v.KnownFailures)
 	k.text(path+".note", v.Note, maxNoteBytes, false)
 	switch {
 	case v.Note != "" && v.NoteProvenance == nil:
@@ -258,6 +261,37 @@ func (k *checker) variant(path string, v *apitypes.CatalogVariant) {
 		k.fail(path+".note_provenance", "is set, but note makes no claim")
 	case v.NoteProvenance != nil:
 		k.provenance(path+".note_provenance", *v.NoteProvenance)
+	}
+}
+
+// knownFailures checks the faults of a variant: known codes, each once for a
+// kind of memory, with the version of the engine and a source.
+func (k *checker) knownFailures(path string, list []apitypes.CatalogKnownFailure) {
+	if len(list) > maxKnownFailures {
+		k.fail(path, "has %d entries, more than %d", len(list), maxKnownFailures)
+	}
+	type fault struct {
+		code apitypes.CatalogFailure
+		kind apitypes.MachineMemoryKind
+	}
+	seen := map[fault]bool{}
+	for i, f := range list {
+		at := fmt.Sprintf("%s[%d]", path, i)
+		key := fault{f.Code, f.MemoryKind}
+		switch {
+		case f.Code != apitypes.CatalogFailureLongPrompt:
+			k.fail(at+".code", "%q is not a failure that Spork knows", f.Code)
+		case seen[key]:
+			k.fail(at+".code", "%q is there twice for the memory kind %q", f.Code, f.MemoryKind)
+		}
+		seen[key] = true
+		if len(f.EngineVersion) > maxEngineVersionBytes || !versionPattern.MatchString(f.EngineVersion) {
+			k.fail(at+".engine_version", "%q is not the version of an engine", f.EngineVersion)
+		}
+		if f.MemoryKind != apitypes.MachineMemoryUnified && f.MemoryKind != apitypes.MachineMemoryDiscrete {
+			k.fail(at+".memory_kind", "%q is not %q or %q", f.MemoryKind, apitypes.MachineMemoryUnified, apitypes.MachineMemoryDiscrete)
+		}
+		k.provenance(at+".provenance", f.Provenance)
 	}
 }
 

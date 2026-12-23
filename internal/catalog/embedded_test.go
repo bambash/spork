@@ -136,6 +136,34 @@ func TestEmbeddedCatalogKeepsTheCaveatOfTheNotes(t *testing.T) {
 	}
 }
 
+// The only known failure of the catalog is the long-prompt fault of Mistral 5
+// Nano on a GPU with memory of its own (FN-86). A measurement without the fault
+// removes the entry, and then this test changes with it.
+func TestEmbeddedCatalogKnownFailures(t *testing.T) {
+	type entry struct {
+		variant, version string
+		code             apitypes.CatalogFailure
+		kind             apitypes.MachineMemoryKind
+	}
+	var got []entry
+	for _, f := range embedded(t).Families {
+		for _, v := range f.Variants {
+			for _, k := range v.KnownFailures {
+				got = append(got, entry{v.ID, k.EngineVersion, k.Code, k.MemoryKind})
+			}
+		}
+	}
+	want := []entry{{"mistral-5-nano-mxfp4", "0.10.0", apitypes.CatalogFailureLongPrompt, apitypes.MachineMemoryDiscrete}}
+	if len(got) != len(want) {
+		t.Fatalf("the catalog holds %d known failures, want %d: %+v", len(got), len(want), got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("known failure %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}
+
 // Every field note that the catalog cites is in docs/field-notes.md.
 // TestEmbeddedCatalogHoldsTheMemoryFactsOfThePacks checks the facts of the
 // fit check against the metadata of the pinned packs, and that every variant
@@ -209,6 +237,9 @@ func TestEmbeddedCatalogCitesFieldNotesThatExist(t *testing.T) {
 			}
 			if v.NoteProvenance != nil {
 				add(*v.NoteProvenance)
+			}
+			for _, f := range v.KnownFailures {
+				add(f.Provenance)
 			}
 		}
 	}

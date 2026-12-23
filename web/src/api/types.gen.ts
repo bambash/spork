@@ -687,6 +687,11 @@ export interface CatalogVariant {
    * NoteProvenance is the source of Note. It is null when Note is empty.
    */
   note_provenance: CatalogProvenance | null;
+  /**
+   * KnownFailures are the faults that were measured on one kind of GPU memory,
+   * at most 4. The field is left out when the catalog knows none.
+   */
+  known_failures?: CatalogKnownFailure[];
 }
 /**
  * CatalogDownload is the source of a variant: one choice of one repo of the
@@ -833,6 +838,42 @@ export interface CatalogSpeed {
    * TokensPerSecondHigh is the high end of a range, or 0 for one value.
    */
   tokens_per_second_high: number /* float64 */;
+}
+/**
+ * CatalogFailure is the code of a fault of a variant. The page writes the words.
+ */
+export type CatalogFailure = string;
+/**
+ * The codes of CatalogFailure.
+ */
+/**
+ * CatalogFailureLongPrompt: the model loads and answers short prompts, and a
+ * long prompt ends with a fault of the engine.
+ */
+export const CatalogFailureLongPrompt: CatalogFailure = "long_prompt";
+/**
+ * CatalogKnownFailure is one fault of a variant that was measured with one
+ * version of the engine on one kind of GPU memory. The entry is removed when a
+ * later version is measured without the fault (D1517-2).
+ */
+export interface CatalogKnownFailure {
+  /**
+   * Code says what fails.
+   */
+  code: CatalogFailure;
+  /**
+   * EngineVersion is the version of the engine that had the fault.
+   */
+  engine_version: string;
+  /**
+   * MemoryKind is the kind of memory that the fault was measured on:
+   * MachineMemoryUnified or MachineMemoryDiscrete.
+   */
+  memory_kind: MachineMemoryKind;
+  /**
+   * Provenance is the source of the fault.
+   */
+  provenance: CatalogProvenance;
 }
 /**
  * CatalogProvenance is the source of a claim. Exactly one field is set.
