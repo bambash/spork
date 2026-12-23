@@ -31,7 +31,8 @@ func (m *Manager) Servable(ctx context.Context) ([]ModelEntry, error) {
 // the instance whose ID is replace, so a load that somebody started in the
 // workbench is never cut; any other instance makes Swap fail with the code
 // busy. It never evicts an instance of a pinned model (code model_pinned) or
-// one that answers a gateway request (code busy). The fleet holds one
+// one that answers a gateway request (code busy). It evicts nothing for a
+// model that will not fit (see checkDemandFit). The fleet holds one
 // instance at a time, so the instance to evict is the least recently used
 // one there is. It stops the instance it evicts with the stop reason swap,
 // after the start of the new model is reserved.
@@ -98,6 +99,9 @@ func (m *Manager) Swap(ctx context.Context, modelID, replace string) (apitypes.I
 		case m.inFlight(active.ID) > 0:
 			return apitypes.Instance{}, errBusy(active.ID)
 		}
+		if err := m.checkDemandFit(ctx, modelID); err != nil {
+			return apitypes.Instance{}, err
+		}
 		note.evict = active.ID
 		if active.ReadyAt != nil {
 			options, exact := comebackOptions(sent, active.Settings)
@@ -145,6 +149,50 @@ func (m *Manager) checkPin(modelID string) error {
 		return nil
 	}
 	return errPinned(in.snap.ID, in.snap.Model)
+}
+
+// wontFitLoadClass is the failure class of a load on demand that the fit
+// refuses. No load ran.
+const wontFitLoadClass = apitypes.CodeModelWontFit
+
+// checkDemandFit returns a *LoadError when a load on demand of the model would
+// unload the ready instance of another model, and the fit of the model with
+// its launch settings is will_not_fit. The error is marked, because the fit
+// uses the reading from before the load of the ready instance, so the answer
+// stays the same while that instance runs and the settings do not change. It
+// has no time, because no load ran, and the fleet remembers nothing.
+//
+// It returns nil in every other case: no instance to unload, a verdict with
+// another label, no verdict, and a fit check that fails, which goes to the
+// log. It starts and stops nothing. The caller holds no lock.
+func (m *Manager) checkDemandFit(ctx context.Context, modelID string) error {
+	if m.fitCoef == nil {
+		return nil
+	}
+	m.mu.Lock()
+	in := m.activeLocked()
+	unloads := in != nil && in.snap.State == apitypes.InstanceReady && in.snap.Model != modelID && m.queuedLoadLocked() == nil
+	m.mu.Unlock()
+	if !unloads {
+		return nil
+	}
+	answer, err := m.Fit(ctx, modelID, nil)
+	if err != nil {
+		m.log.WarnContext(ctx, "the fleet could not check the fit of a load on demand; the load goes on without the check",
+			"model", modelID, "error", err.Error())
+		return nil
+	}
+	v := answer.Verdict
+	if v == nil || v.Label != apitypes.FitLabelWillNotFit {
+		return nil
+	}
+	return &LoadError{
+		Model:  modelID,
+		Class:  wontFitLoadClass,
+		Code:   apitypes.CodeModelWontFit,
+		Reason: wontFitReason(*v, answer.Shown),
+		Marked: true,
+	}
 }
 
 // stuckLocked reports whether the end of an instance is not confirmed: a stop

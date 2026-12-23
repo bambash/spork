@@ -126,6 +126,15 @@ flight, unloads the loaded model, and loads the requested one. If a reply still 
 then, the request gets the error `model_busy`, and the loaded model stays. A swap never unloads a
 pinned model.
 
+Before a swap, Spork checks the [memory fit](#check-the-memory-fit) of the requested model:
+
+- **Will not fit:** The request gets the error `model_load_failed` with the class `model_wont_fit`,
+  and the loaded model stays. The message gives the reason and the next step.
+- **Any other label, or no label:** The swap goes on.
+
+To load a model with the label **Will not fit** anyway, unload the loaded model on the **Models**
+page, and then load the other one.
+
 While the model loads:
 
 - A streaming request gets keep-alive comments every 5 seconds, and then the reply.

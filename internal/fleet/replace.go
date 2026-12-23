@@ -233,7 +233,7 @@ func (m *Manager) checkReplaceFit(ctx context.Context, req StartRequest) error {
 		return nil
 	}
 	if v := answer.Verdict; v != nil && v.Label == apitypes.FitLabelWillNotFit {
-		return errWontFit(req.Model, v.Binding)
+		return errWontFit(req.Model, *v, answer.Shown)
 	}
 	return nil
 }
