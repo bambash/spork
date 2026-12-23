@@ -1176,8 +1176,8 @@ The load time comes from the fleet while the fleet still lists the instance of a
 
 ## 9. Build, test and release
 
-- Go 1.26, `CGO_ENABLED=0` for release builds, target `windows/arm64`. A source build can also
-  target `linux/amd64` for Basalt. All packages also compile on Linux so CI can test them.
+- Go 1.26, `CGO_ENABLED=0` for release builds, targets `windows/arm64` and `linux/amd64`.
+  All packages also compile on Linux so CI can test them.
   Windows-only code lives in `_windows.go` files with stubs.
 - The workbench builds with Vite into `internal/webui/dist`, which the Go build embeds.
   A placeholder is committed so the Go build works without Node.
@@ -1193,7 +1193,7 @@ The load time comes from the fleet while the fleet still lists the instance of a
 - Tests never touch a real engine, the real home directory, or a real power setting.
   The fake engine and temporary directories stand in.
 - release-please cuts each release from the Conventional Commits on `main`. The `Release`
-  workflow builds the archive, `SHA256SUMS`, the software bill of materials and the
+  workflow builds the two archives, `SHA256SUMS`, the software bill of materials and the
   winget manifest, and attests their build provenance. The signed manifest that the
   self-update reads (`release.json` and its signature) comes with the self-update.
   [releasing.md](releasing.md) has the steps.

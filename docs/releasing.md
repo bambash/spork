@@ -94,7 +94,7 @@ Actions builds the release files.
 | `.release-please-manifest.json` | The version of the last release. `0.0.0` means that there is no release yet. |
 | `CHANGELOG.md` | The changes of each release. release-please writes it. Do not edit it by hand. |
 | `.github/workflows/release-please.yaml` (`Release Please`) | On each push to `main` that changes more than documents: keeps the release pull request up to date. After the merge of that pull request, it makes the tag and the release and starts `Release`. |
-| `.github/workflows/release.yaml` (`Release`) | Checks the tag, builds the release files, scans them with Microsoft Defender, attests them, uploads them to the release, and starts `Site`. |
+| `.github/workflows/release.yaml` (`Release`) | Checks the tag, builds the release files, scans the Windows archive and `spork.exe` with Microsoft Defender, attests the files, uploads them to the release, and starts `Site`. |
 
 ### Version numbers
 
@@ -174,8 +174,9 @@ gh workflow run release.yaml --ref v<version> --repo bambash/spork
 | File | What it holds |
 |---|---|
 | `spork-windows-arm64.zip` | `spork.exe` for Windows on Arm64, `LICENSE`, `NOTICE` and `README.md`. |
-| `SHA256SUMS` | The SHA-256 of every other file, in the form that `sha256sum -c` reads. The site reads the checksum of the archive from it. |
-| `spork.spdx.json` | The software bill of materials, in SPDX JSON: the Go modules in `spork.exe` and the npm packages that the workbench ships. |
+| `spork-linux-amd64.tar.gz` | `spork` for Linux x86-64, `LICENSE`, `NOTICE` and `README.md`. The program needs no C library. |
+| `SHA256SUMS` | The SHA-256 of every other file, in the form that `sha256sum -c` reads. The site reads the checksum of the Windows archive from it. |
+| `spork.spdx.json` | The software bill of materials, in SPDX JSON: the Go modules in `spork.exe` and `spork`, and the npm packages that the workbench ships. |
 | `bambash.Spork.yaml`, `bambash.Spork.installer.yaml`, `bambash.Spork.locale.en-US.yaml` | The winget manifest of the release. |
 
 The jobs of `Release`:
@@ -184,8 +185,8 @@ The jobs of `Release`:
 |---|---|---|
 | Check the tag | every run | Reads the version from the tag. Refuses a tag that is not `v<major>.<minor>.<patch>` with an optional `-<pre-release>`, and a tag on a commit that is not on `main`. Checks the notices, runs `go vet`, and tests the release scripts. The full checks ran on the pull request that brought the commit to `main`. |
 | Repository visibility | every run | Reads whether the repository is public. |
-| Build the release files | every run | Builds the workbench and `spork.exe`, packs the archive, and writes the winget manifest, the bill of materials and `SHA256SUMS`. Keeps them for 14 days as the workflow artifact `release-files`. |
-| Scan with Microsoft Defender | every run | Updates Microsoft Defender on a Windows 11 on Arm runner, checks that it finds a test file, and scans the archive and `spork.exe`. A detection or a scan error stops the attestation and the upload. |
+| Build the release files | every run | Builds the workbench, `spork.exe` and `spork`, packs both archives, and writes the winget manifest, the bill of materials and `SHA256SUMS`. A failure for one system stops the release for both. Keeps the files for 14 days as the workflow artifact `release-files`. |
+| Scan with Microsoft Defender | every run | Updates Microsoft Defender on a Windows 11 on Arm runner, checks that it finds a test file, and scans the Windows archive and `spork.exe`. A detection or a scan error stops the attestation and the upload. |
 | Attest the build provenance | a tag, in a public repository | Attests each release file. |
 | Upload to the release | a tag | Uploads the files to the release of the tag. When a person pushed the tag, it makes the release first, as a pre-release when the version has a pre-release part. |
 | Rebuild the site | a tag without a pre-release part | Starts `Site` on `main`. |
@@ -198,6 +199,9 @@ the build runs can sign a file.
 
 The job `Scan with Microsoft Defender` runs `MpCmdRun.exe` of the runner image with
 definitions that are at most one day old. It needs no secret and no account.
+
+The job does not scan the Linux archive. Its checksum, the bill of materials and the attestation
+cover it (D1446).
 
 | Question | Answer |
 |---|---|
@@ -266,6 +270,8 @@ gh attestation verify spork-windows-arm64.zip --repo bambash/spork \
   --source-ref refs/tags/v0.1.0
 ```
 
+For a release that has the Linux archive, verify `spork-linux-amd64.tar.gz` with the same command.
+
 `sha256sum -c` prints `OK` for each file. `gh attestation verify` proves that the
 `Release` workflow of `bambash/spork` built the archive from the tag `v0.1.0`. Verify the
 other files in the same way. A release made while the repository was private has no
@@ -287,14 +293,15 @@ gh workflow run release.yaml --ref v0.1.0 --repo bambash/spork
 ```
 
 The upload replaces the files of the same name. It stops with an error when the release
-already holds an archive with another SHA-256 than the new build, because the site, winget
-and users may already hold that checksum. That happens when the new run uses a newer Go
-patch release than the first run. To replace published files on purpose, delete them
+already holds one of the two archives with another SHA-256 than the new build, because the
+site, winget and users may already hold that checksum. That happens when the new run uses a
+newer Go patch release than the first run. To replace published files on purpose, delete them
 first, then run `Release` again:
 
 ```
-gh release delete-asset v0.1.0 spork-windows-arm64.zip --repo bambash/spork --yes
-gh release delete-asset v0.1.0 SHA256SUMS --repo bambash/spork --yes
+gh release delete-asset v<version> spork-windows-arm64.zip --repo bambash/spork --yes
+gh release delete-asset v<version> spork-linux-amd64.tar.gz --repo bambash/spork --yes
+gh release delete-asset v<version> SHA256SUMS --repo bambash/spork --yes
 ```
 
 ### Dry run on a pre-release version
@@ -321,7 +328,7 @@ The dry run does not need `RELEASES_ENABLED`.
    with the tag `v0.1.0-rc.1`. In a private repository, `Attest the build provenance`
    skips, and `gh attestation verify` has nothing to verify.
 4. Start `Release` again for the tag, and check that it passes. The second build gives the
-   same archive, so the upload accepts it.
+   same archives, so the upload accepts both.
 5. Remove the dry run:
 
    ```
@@ -345,16 +352,17 @@ The run checks and builds with the version `0.0.0-dev+<commit>` and publishes no
 
 ### Build the same bytes again
 
-`spork.exe` and the archive of a tag can be built again with the same bytes. The workflow
-fixes what would otherwise change from one build to the next:
+`spork.exe`, `spork` and the two archives of a tag can be built again with the same bytes. The
+workflow fixes what would otherwise change from one build to the next:
 
 - `CGO_ENABLED=0`, `-trimpath` and `-buildvcs=false` keep the paths and the state of the
   build machine out of `spork.exe`.
 - The version comes from the tag, the commit from the checkout, and the date from the
   commit time, not from the clock.
 - `npm ci` installs the workbench packages from `web/package-lock.json`.
-- `tools/release_files.py` writes the entries of the archive in a fixed order, with the
-  commit time and fixed attributes.
+- `tools/release_files.py` writes the entries of each archive in a fixed order, with the
+  commit time and fixed attributes. The tar archive has the owner and the group 0 with no
+  names, and its gzip header has no time and no file name.
 
 A second build matches only when these are also the same:
 
@@ -385,6 +393,15 @@ unzip -p spork-windows-arm64.zip spork.exe | sha256sum
 ```
 
 The two checksums are the same.
+
+To build the Linux archive of a release again, check out the tag, build the workbench, set
+`GOTOOLCHAIN` as above, and run:
+
+```
+VERSION=<version> bash tools/ci.sh linux-archive
+```
+
+The step prints the SHA-256 of the archive. It matches the line in `SHA256SUMS`.
 
 ### Code signing
 

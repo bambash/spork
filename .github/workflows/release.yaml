@@ -193,14 +193,21 @@ jobs:
           day="$(TZ=UTC0 git log -1 --format=%cd --date=format-local:%Y-%m-%d HEAD)"
           python3 tools/winget_manifest.py --version "$VERSION" --repository "$REPOSITORY" \
             --zip-sha256 "$sha" --release-date "$day" --out dist/out
+      # The Linux archive job of pr.yaml runs the same step. It comes after the
+      # Windows archive and the winget files, so it cannot change them. A
+      # failure here stops the release for both systems.
+      - name: Build and pack spork for Linux
+        run: bash tools/ci.sh linux-archive
       # The bill of materials reads the Go modules from the build information
-      # in spork.exe and the npm packages from the lock file of the workbench.
-      # tools/syft.yaml leaves out the development packages, which spork.exe
-      # does not hold.
+      # in spork.exe and spork, and the npm packages from the lock file of the
+      # workbench. tools/syft.yaml leaves out the development packages, which
+      # the programs do not hold. A module that both programs hold can appear
+      # twice in the SBOM.
       - name: Collect the inputs of the bill of materials
         run: |
           mkdir -p dist/sbom/web
           cp dist/stage/spork.exe dist/sbom/
+          cp dist/stage/spork dist/sbom/
           cp web/package.json web/package-lock.json dist/sbom/web/
       - uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
@@ -377,7 +384,7 @@ jobs:
       PRERELEASE: ${{ needs.check.outputs.prerelease }}
       # The one list of the release files. site/latest-release.mjs reads the
       # archive and SHA256SUMS by these names.
-      RELEASE_FILES: spork-windows-arm64.zip SHA256SUMS spork.spdx.json bambash.Spork.yaml bambash.Spork.installer.yaml bambash.Spork.locale.en-US.yaml
+      RELEASE_FILES: spork-windows-arm64.zip spork-linux-amd64.tar.gz SHA256SUMS spork.spdx.json bambash.Spork.yaml bambash.Spork.installer.yaml bambash.Spork.locale.en-US.yaml
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -402,19 +409,20 @@ jobs:
         run: |
           set -euo pipefail
           read -r -a files <<<"$RELEASE_FILES"
-          archive=spork-windows-arm64.zip
           if assets="$(gh release view "$TAG" --json assets --jq '.assets[].name' 2>/dev/null)"; then
             # A published archive keeps its checksum: the site, winget and
             # users may hold it already.
-            if grep -qx "$archive" <<<"$assets"; then
-              gh release download "$TAG" --pattern "$archive" --dir published
-              old="$(sha256sum "published/$archive" | cut -d ' ' -f 1)"
-              new="$(sha256sum "dist/out/$archive" | cut -d ' ' -f 1)"
-              if [ "$old" != "$new" ]; then
-                echo "::error title=Release files::Release $TAG holds $archive with SHA-256 $old. This run built $new. docs/releasing.md says how to replace published files."
-                exit 1
+            for archive in spork-windows-arm64.zip spork-linux-amd64.tar.gz; do
+              if grep -Fqx "$archive" <<<"$assets"; then
+                gh release download "$TAG" --pattern "$archive" --dir published
+                old="$(sha256sum "published/$archive" | cut -d ' ' -f 1)"
+                new="$(sha256sum "dist/out/$archive" | cut -d ' ' -f 1)"
+                if [ "$old" != "$new" ]; then
+                  echo "::error title=Release files::Release $TAG holds $archive with SHA-256 $old. This run built $new. docs/releasing.md says how to replace published files."
+                  exit 1
+                fi
               fi
-            fi
+            done
           else
             # A tag that a person pushed has no release yet.
             flags=(--verify-tag --title "$TAG" --notes "The release files of Spork $VERSION. SHA256SUMS holds their checksums.")
