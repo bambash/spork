@@ -157,6 +157,15 @@ export function ConversationView({
     }
   }, [editing]);
 
+  // The button that starts a wait can leave with the focus on it, such as Load again. The box takes the focus then,
+  // and a control that still has it keeps it.
+  useEffect(() => {
+    const active = document.activeElement;
+    if (waiting && (active === null || active === document.body)) {
+      inputRef.current?.focus({ preventScroll: true });
+    }
+  }, [waiting]);
+
   const submit = (): void => {
     if (!canSend || streaming || waiting || draft.trim() === "") {
       return;

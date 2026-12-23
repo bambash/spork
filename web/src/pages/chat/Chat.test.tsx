@@ -1745,6 +1745,23 @@ function progressDaemon(reports: boolean): FakeDaemon {
 /** A second model of the machine, invented. It is loadable and not loaded. */
 const otherModel = { ...fakeModel, id: "other-model", name: "Other Chat 3B", size_bytes: 2_000_000_000 };
 
+/** The advice of a load that failed, with the action that loads the model again. */
+const againAdvice = {
+  code: "port_in_use",
+  certain: true,
+  cause: "Another program took the port.",
+  next_step: "Load the model again.",
+  action: "load_again",
+  field_note: "",
+  setting: "",
+  harmless_lines: [],
+};
+
+/** The failure of a load that the fake daemon reports, without advice. */
+function failedAdvice() {
+  return { class: "crash", code: "crash", message: "Invented engine message.", log_tail: [], advice: null };
+}
+
 /**
  * A daemon with the ready model loaded, and a second model on the machine that is not loaded. The loaded
  * instance takes the extra fields, such as its replies or its thinking switch.
@@ -2077,6 +2094,109 @@ describe("a model that is not loaded", () => {
     expect(screen.getByText("Invented engine message.")).toBeInTheDocument();
     expect(daemon.chats).toHaveLength(0);
     expect(await message()).toHaveValue("Hello");
+  });
+
+  test("Load again after a failed load starts the load, and the message goes out when the model is ready", async () => {
+    const daemon = notLoadedDaemon();
+    const oldId = daemon.instances[0]?.id ?? "";
+    const user = userEvent.setup();
+    await renderChat(daemon);
+    await chooseOther(user);
+    await user.type(await message(), "Hello{Enter}");
+    await waitFor(() => expect(daemon.starts).toHaveLength(1));
+    const queued = queuedOf(daemon);
+    act(() => {
+      daemon.updateInstance(oldId, { state: "stopped", stop_reason: "swap" });
+      daemon.updateInstance(queued.id, { state: "failed", failure: { ...failedAdvice(), advice: againAdvice } });
+    });
+    await user.click(await screen.findByRole("button", { name: "Load again" }));
+
+    await waitFor(() => expect(daemon.starts).toHaveLength(2));
+    expect(daemon.starts[1]).toEqual({ model: "other-model" });
+    expect(await message()).toHaveFocus();
+    act(() => {
+      daemon.updateInstance(daemon.instances[0]?.id ?? "", becomesReady);
+    });
+    await waitFor(() => expect(daemon.chats).toHaveLength(1));
+    expect(daemon.chats[0]).toMatchObject({ model: "other-model", messages: [{ role: "user", content: "Hello" }] });
+  });
+
+  test("Load again sends the text of the box as it is now", async () => {
+    const daemon = notLoadedDaemon();
+    const oldId = daemon.instances[0]?.id ?? "";
+    const user = userEvent.setup();
+    await renderChat(daemon);
+    await chooseOther(user);
+    await user.type(await message(), "Hello{Enter}");
+    await waitFor(() => expect(daemon.starts).toHaveLength(1));
+    const queued = queuedOf(daemon);
+    act(() => {
+      daemon.updateInstance(oldId, { state: "stopped", stop_reason: "swap" });
+      daemon.updateInstance(queued.id, { state: "failed", failure: { ...failedAdvice(), advice: againAdvice } });
+    });
+    await screen.findByRole("button", { name: "Load again" });
+    const box = await message();
+    await user.clear(box);
+    await user.type(box, "Changed");
+    await user.click(await screen.findByRole("button", { name: "Load again" }));
+
+    await waitFor(() => expect(daemon.starts).toHaveLength(2));
+    act(() => {
+      daemon.updateInstance(daemon.instances[0]?.id ?? "", becomesReady);
+    });
+    await waitFor(() => expect(daemon.chats).toHaveLength(1));
+    expect(daemon.chats[0]).toMatchObject({ messages: [{ role: "user", content: "Changed" }] });
+  });
+
+  test("with an empty box, a failed load offers no Load again", async () => {
+    const daemon = notLoadedDaemon();
+    const oldId = daemon.instances[0]?.id ?? "";
+    const user = userEvent.setup();
+    await renderChat(daemon);
+    await chooseOther(user);
+    await user.type(await message(), "Hello{Enter}");
+    await waitFor(() => expect(daemon.starts).toHaveLength(1));
+    const queued = queuedOf(daemon);
+    act(() => {
+      daemon.updateInstance(oldId, { state: "stopped", stop_reason: "swap" });
+      daemon.updateInstance(queued.id, { state: "failed", failure: { ...failedAdvice(), advice: againAdvice } });
+    });
+    expect(await screen.findByRole("button", { name: "Load again" })).toBeInTheDocument();
+    await user.clear(await message());
+    expect(screen.queryByRole("button", { name: "Load again" })).not.toBeInTheDocument();
+  });
+
+  test("Load again for a message of the log sends that message, and keeps the draft and replaces the reply", async () => {
+    const daemon = notLoadedDaemon();
+    const oldId = daemon.instances[0]?.id ?? "";
+    daemon.chatHandler = () => quickReply("Hello there.");
+    const user = userEvent.setup();
+    await renderChat(daemon);
+    await user.type(await message(), "Hello{Enter}");
+    const log = await screen.findByRole("log", { name: "Conversation" });
+    await within(log).findByText("Hello there.");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument());
+    await chooseOther(user);
+    await user.type(await message(), "Draft");
+
+    daemon.chatHandler = () => quickReply("Second try.");
+    await user.click(within(log).getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(daemon.starts).toHaveLength(1));
+    act(() => {
+      daemon.updateInstance(oldId, { state: "stopped", stop_reason: "swap" });
+      daemon.updateInstance(queuedOf(daemon).id, { state: "failed", failure: { ...failedAdvice(), advice: againAdvice } });
+    });
+    await user.click(await screen.findByRole("button", { name: "Load again" }));
+
+    await waitFor(() => expect(daemon.starts).toHaveLength(2));
+    act(() => {
+      daemon.updateInstance(daemon.instances[0]?.id ?? "", becomesReady);
+    });
+    await waitFor(() => expect(daemon.chats).toHaveLength(2));
+    expect(daemon.chats[1]).toMatchObject({ model: "other-model", messages: [{ role: "user", content: "Hello" }] });
+    expect(await within(log).findByText("Second try.")).toBeInTheDocument();
+    expect(within(log).queryByText("Hello there.")).not.toBeInTheDocument();
+    expect(await message()).toHaveValue("Draft");
   });
 
   test("an older daemon says to unload by hand", async () => {
