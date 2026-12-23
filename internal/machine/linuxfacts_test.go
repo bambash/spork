@@ -284,7 +284,7 @@ func TestParseCPUInfo(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := parseCPUInfo([]byte(tt.data))
+			got, err := parseCPUInfo([]byte(tt.data), false)
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("parseCPUInfo error = %v, want an error: %t", err, tt.wantErr)
 			}
@@ -295,5 +295,153 @@ func TestParseCPUInfo(t *testing.T) {
 				t.Errorf("the processor holds the serial line: %+v", got)
 			}
 		})
+	}
+}
+
+// armBlocks returns count processor blocks of an Arm64 cpuinfo file, numbered
+// from first, that all have the part. The lines are those that the kernel
+// prints, with the features cut to two words and no serial line.
+func armBlocks(first, count int, part string) string {
+	var b strings.Builder
+	for i := first; i < first+count; i++ {
+		fmt.Fprintf(&b, "processor\t: %d\nBogoMIPS\t: 2000.00\nFeatures\t: fp asimd\nCPU implementer\t: 0x41\nCPU architecture: 8\nCPU variant\t: 0x0\nCPU part\t: %s\nCPU revision\t: 1\n\n", i, part)
+	}
+	return b.String()
+}
+
+func TestParseARMCores(t *testing.T) {
+	mixed := armBlocks(0, 12, "0xd85") + armBlocks(12, 8, "0xd87")
+	tests := []struct {
+		name    string
+		data    string
+		want    Processor
+		wantErr bool
+	}{
+		{"recorded file of 20 cores of one kind", armBlocks(0, 20, "0xd87"), Processor{
+			Name: "20x Cortex-A725", Cores: 20, LogicalProcessors: 20,
+			CoreClasses: []CoreClass{{EfficiencyClass: 0, Cores: 20}},
+		}, false},
+		{"upper-case hex is the same part", armBlocks(0, 20, "0xD87"), Processor{
+			Name: "20x Cortex-A725", Cores: 20, LogicalProcessors: 20,
+			CoreClasses: []CoreClass{{EfficiencyClass: 0, Cores: 20}},
+		}, false},
+		{"one kind of the faster part is class 0", armBlocks(0, 10, "0xd85"), Processor{
+			Name: "10x Cortex-X925", Cores: 10, LogicalProcessors: 10,
+			CoreClasses: []CoreClass{{EfficiencyClass: 0, Cores: 10}},
+		}, false},
+		{"many unknown parts: the name lists four and the number of the others", armBlocks(0, 1, "0xf01") + armBlocks(1, 1, "0xf02") + armBlocks(2, 1, "0xf03") + armBlocks(3, 1, "0xf04") + armBlocks(4, 1, "0xf05") + armBlocks(5, 1, "0xf06"), Processor{
+			Name:  "Arm64, 6 cores (implementer 0x41, part 0xf01: 1; implementer 0x41, part 0xf02: 1; implementer 0x41, part 0xf03: 1; implementer 0x41, part 0xf04: 1; and 2 more kinds)",
+			Cores: 6, LogicalProcessors: 6,
+			CoreClasses: []CoreClass{{EfficiencyClass: 0, Cores: 6}},
+		}, false},
+		{"two kinds of ten: the faster kind is named first", armBlocks(0, 10, "0xd85") + armBlocks(10, 10, "0xd87"), Processor{
+			Name: "10x Cortex-X925 + 10x Cortex-A725", Cores: 20, LogicalProcessors: 20,
+			CoreClasses: []CoreClass{{EfficiencyClass: 1, Cores: 10}, {EfficiencyClass: 0, Cores: 10}},
+		}, false},
+		{"two kinds: the faster kind is named first", mixed, Processor{
+			Name: "12x Cortex-X925 + 8x Cortex-A725", Cores: 20, LogicalProcessors: 20,
+			CoreClasses: []CoreClass{{EfficiencyClass: 1, Cores: 12}, {EfficiencyClass: 0, Cores: 8}},
+		}, false},
+		{"a part that is not in the table gives no core name", armBlocks(0, 2, "0xfff"), Processor{
+			Name: "Arm64, 2 cores (implementer 0x41, part 0xfff)", Cores: 2, LogicalProcessors: 2,
+			CoreClasses: []CoreClass{{EfficiencyClass: 0, Cores: 2}},
+		}, false},
+		{"a known and an unknown part: no core name at all", armBlocks(0, 2, "0xd87") + armBlocks(2, 1, "0xfff"), Processor{
+			Name: "Arm64, 3 cores (implementer 0x41, part 0xd87: 2; implementer 0x41, part 0xfff: 1)", Cores: 3, LogicalProcessors: 3,
+			CoreClasses: []CoreClass{{EfficiencyClass: 0, Cores: 3}},
+		}, false},
+		{"a block with no part is absent", armBlocks(0, 2, "0xd87") + "processor\t: 2\nCPU implementer\t: 0x41\n\n", Processor{}, true},
+		{"a block with no implementer is absent", "processor\t: 0\nCPU part\t: 0xd87\n", Processor{}, true},
+		{"a part that is not hex is absent", armBlocks(0, 1, "0xzz"), Processor{}, true},
+		{"a part without the prefix is absent", armBlocks(0, 1, "d87"), Processor{}, true},
+		{"a processor number that is not a digit is not a core", "processor\t: x\nCPU implementer\t: 0x41\nCPU part\t: 0xd87\n", Processor{}, true},
+		{"a serial line is not read", "Serial\t\t: 0000example\n" + armBlocks(0, 1, "0xd87"), Processor{
+			Name: "1x Cortex-A725", Cores: 1, LogicalProcessors: 1,
+			CoreClasses: []CoreClass{{EfficiencyClass: 0, Cores: 1}},
+		}, false},
+		{"a model name wins over the Arm64 parts", "processor\t: 0\nmodel name\t: Example Processor\nphysical id\t: 0\ncore id\t: 0\nCPU implementer\t: 0x41\nCPU part\t: 0xd87\n\n", Processor{
+			Name: "Example Processor", Cores: 1, LogicalProcessors: 1,
+			CoreClasses: []CoreClass{{EfficiencyClass: 0, Cores: 1}},
+		}, false},
+		{"empty", "", Processor{}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := parseCPUInfo([]byte(tt.data), false)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("parseCPUInfo error = %v, want an error: %t", err, tt.wantErr)
+			}
+			if !tt.wantErr && !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("parseCPUInfo = %+v, want %+v", got, tt.want)
+			}
+			if strings.Contains(fmt.Sprintf("%+v", got), "0000example") {
+				t.Errorf("the processor holds the serial line: %+v", got)
+			}
+		})
+	}
+}
+
+// TestReadOnARM64NamesTheProcessor reads the recorded file of an RTX Spark
+// under WSL2 through the whole path of the files, and checks the name.
+func TestReadOnARM64NamesTheProcessor(t *testing.T) {
+	files := exampleFiles()
+	files.texts[FileCPUInfo] = armBlocks(0, 20, "0xd87")
+	got := mustRead(t, newLinuxReader(files, &fakeTool{}, ArchARM64))
+	checkProfile(t, got)
+	if got.Processor == nil || got.Processor.Name != "20x Cortex-A725" || got.Processor.Cores != 20 {
+		t.Errorf("Processor = %+v with the reason %+v, want 20 cores named Cortex-A725", got.Processor, got.ProcessorAbsent)
+	}
+}
+
+// TestARMCoresUnderWSL2 checks that under WSL2 no core is named, and that the
+// same file without WSL2 names its cores. A WSL2 file has one part for every
+// processor, so the part does not name the hardware.
+func TestARMCoresUnderWSL2(t *testing.T) {
+	tests := []struct {
+		name string
+		data string
+		wsl2 bool
+		want Processor
+	}{
+		{"the recorded file under WSL2 names no core", armBlocks(0, 20, "0xd87"), true, Processor{
+			Name: "Arm64, 20 processors", Cores: 20, LogicalProcessors: 20,
+			CoreClasses: []CoreClass{{EfficiencyClass: 0, Cores: 20}},
+		}},
+		{"the recorded file without WSL2 names its core", armBlocks(0, 20, "0xd87"), false, Processor{
+			Name: "20x Cortex-A725", Cores: 20, LogicalProcessors: 20,
+			CoreClasses: []CoreClass{{EfficiencyClass: 0, Cores: 20}},
+		}},
+		{"two kinds under WSL2 name no core", armBlocks(0, 10, "0xd85") + armBlocks(10, 10, "0xd87"), true, Processor{
+			Name: "Arm64, 20 processors", Cores: 20, LogicalProcessors: 20,
+			CoreClasses: []CoreClass{{EfficiencyClass: 0, Cores: 20}},
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := parseCPUInfo([]byte(tt.data), tt.wsl2)
+			if err != nil {
+				t.Fatalf("parseCPUInfo error = %v", err)
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("parseCPUInfo = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestReadOnARM64UnderWSL2NamesNoCore reads the recorded file through the whole
+// path of the files, with the WSL2 kernel release, and checks that no core is
+// named.
+func TestReadOnARM64UnderWSL2NamesNoCore(t *testing.T) {
+	files := exampleFiles()
+	files.texts[FileKernelRelease] = "5.15.167.4-microsoft-standard-WSL2\n"
+	files.texts[FileCPUInfo] = armBlocks(0, 20, "0xd87")
+	got := mustRead(t, newLinuxReader(files, &fakeTool{}, ArchARM64))
+	checkProfile(t, got)
+	if got.Linux == nil || !got.Linux.WSL2 {
+		t.Fatalf("Linux = %+v, want the WSL2 mark", got.Linux)
+	}
+	if got.Processor == nil || got.Processor.Name != "Arm64, 20 processors" || got.Processor.Cores != 20 {
+		t.Errorf("Processor = %+v with the reason %+v, want 20 processors and no core name", got.Processor, got.ProcessorAbsent)
 	}
 }

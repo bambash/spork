@@ -6803,8 +6803,10 @@ export interface MachineProcessor {
   /**
    * CoreClasses divides Cores by efficiency class, the fastest class
    * first. It has one entry when Windows puts every core in one class:
-   * Windows then knows no fast and no efficient cores. On Linux it always
-   * has one entry, with every core, because Linux gives no class.
+   * Windows then knows no fast and no efficient cores. On Linux on x86-64
+   * it has one entry, with every core, because Linux gives no class. On
+   * Linux on Arm64 it has one entry for each kind of core that the file
+   * names, and one entry when the file names one kind.
    */
   core_classes: MachineCoreClass[];
 }
