@@ -17,6 +17,7 @@ import (
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/api/client"
 	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/daemon"
 	"github.com/bambash/spork/internal/doctor"
 	"github.com/bambash/spork/internal/engine"
 	"github.com/bambash/spork/internal/engine/basalt"
@@ -71,6 +72,9 @@ func defaultDoctorDeps() *doctorDeps {
 			// no engine and builds no installer, so it has no release lists.
 			Engines: doctor.RecordedEngines(doctorAdapters(),
 				filepath.Join(layout.StateDir(), enginemgr.FileName), cfg.Engines.Dirs),
+			// The notes read the model folders with no list of downloads. The
+			// command prints counts only, so no file name leaves the command.
+			ModelNotes: daemon.ReadModelNotes(cfg.Models),
 		})
 		if err != nil {
 			return nil, err

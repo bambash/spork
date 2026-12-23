@@ -581,6 +581,7 @@ func TestNoAnswerOfAnyRouteSetsACookie(t *testing.T) {
 	s.srv.services.Downloads = &fakeDownloads{}
 	s.srv.services.ModelDelete = &fakeModelDelete{}
 	s.srv.services.ModelStorage = &fakeModelStorage{}
+	s.srv.services.ModelNotes = &fakeModelNotes{}
 	s.srv.services.EngineCopies = &stubEngineCopies{}
 	// The catalog holds one variant with memory facts, so the route of one
 	// variant answers with a success.
@@ -726,6 +727,7 @@ func TestNoAnswerOfAnyRouteSetsACookie(t *testing.T) {
 		request(http.MethodPost, "/api/v1/library/gguf-tern-9b-0a1b2c3d/delete/preview", at, withBearer(s.token)),
 		request(http.MethodPost, "/api/v1/library/gguf-tern-9b-0a1b2c3d/delete", at, withBearer(s.token), withJSON(`{"token":"example-token"}`)),
 		request(http.MethodGet, "/api/v1/library/storage", at, withBearer(s.token)),
+		request(http.MethodGet, "/api/v1/library/notes", at, withBearer(s.token)),
 		request(http.MethodGet, "/api/v1/catalog", at, withBearer(s.token)),
 		request(http.MethodGet, "/api/v1/catalog/fit", at, withBearer(s.token)),
 		request(http.MethodGet, "/api/v1/catalog/fit/heron-7b-q4", at, withBearer(s.token)),

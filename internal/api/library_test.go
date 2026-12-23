@@ -167,3 +167,68 @@ func TestLibraryStorageFailureIsAnInternalError(t *testing.T) {
 	wantError(t, h.serve(request(http.MethodGet, storageRoute, withBearer(h.token))),
 		http.StatusInternalServerError, apitypes.CodeInternalError)
 }
+
+// fakeModelNotes answers the notes route.
+type fakeModelNotes struct {
+	out apitypes.LibraryNotes
+	err error
+}
+
+func (f *fakeModelNotes) Notes(context.Context) (apitypes.LibraryNotes, error) {
+	return f.out, f.err
+}
+
+// notesRoute is the route of the notes of the model folders.
+const notesRoute = "/api/v1/library/notes"
+
+func TestLibraryNotesWithoutTheServiceIsNotAvailable(t *testing.T) {
+	h := newHarness(t)
+	got := wantError(t, h.serve(request(http.MethodGet, notesRoute, withBearer(h.token))),
+		http.StatusServiceUnavailable, apitypes.CodeNotAvailable)
+	if got.Detail["feature"] != "model_notes" {
+		t.Errorf("detail = %v, want the feature model_notes", got.Detail)
+	}
+}
+
+func TestLibraryNotesAnswersWithAListThatIsNeverNull(t *testing.T) {
+	fake := &fakeModelNotes{out: apitypes.LibraryNotes{UnlistedCount: 0}}
+	h := newHarness(t, func(o *Options) { o.Services.ModelNotes = fake })
+	rec := h.serve(request(http.MethodGet, notesRoute, withBearer(h.token)))
+	wantStatus(t, rec, http.StatusOK)
+	body := rec.Body.String()
+	if !strings.Contains(body, `"unlisted":[]`) || !strings.Contains(body, `"unlisted_count":0`) {
+		t.Errorf("answer %s holds no empty list and a zero count", body)
+	}
+}
+
+func TestLibraryNotesAnswersTheItemsWithTheirReason(t *testing.T) {
+	fake := &fakeModelNotes{out: apitypes.LibraryNotes{
+		Unlisted:      []apitypes.UnlistedEntry{{Folder: "/models/main", Name: "linked-repo", Reason: apitypes.UnlistedLink}},
+		UnlistedCount: 1,
+	}}
+	h := newHarness(t, func(o *Options) { o.Services.ModelNotes = fake })
+	rec := h.serve(request(http.MethodGet, notesRoute, withBearer(h.token)))
+	wantStatus(t, rec, http.StatusOK)
+	body := rec.Body.String()
+	for _, want := range []string{`"name":"linked-repo"`, `"reason":"link"`, `"unlisted_count":1`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("answer %s holds no %s", body, want)
+		}
+	}
+}
+
+func TestLibraryNotesFailureIsAnInternalError(t *testing.T) {
+	fake := &fakeModelNotes{err: errors.New("example failure")}
+	h := newHarness(t, func(o *Options) { o.Services.ModelNotes = fake })
+	wantError(t, h.serve(request(http.MethodGet, notesRoute, withBearer(h.token))),
+		http.StatusInternalServerError, apitypes.CodeInternalError)
+}
+
+func TestLibraryNotesNeedsASession(t *testing.T) {
+	fake := &fakeModelNotes{}
+	h := newHarness(t, func(o *Options) { o.Services.ModelNotes = fake })
+	rec := h.serve(request(http.MethodGet, notesRoute))
+	if rec.Code != http.StatusUnauthorized {
+		t.Errorf("status without a session = %d, want %d", rec.Code, http.StatusUnauthorized)
+	}
+}

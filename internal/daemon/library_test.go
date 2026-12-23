@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -18,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/config"
 	"github.com/bambash/spork/internal/engine"
 	"github.com/bambash/spork/internal/fit"
@@ -879,5 +881,267 @@ func TestLibraryWithARealWriter(t *testing.T) {
 	}
 	if len(got) != 1 {
 		t.Errorf("after the writer closed: listed %d models, want 1", len(got))
+	}
+}
+
+// makeLink makes a symbolic link at link to target, or skips the test when the
+// system does not let the test make one.
+func makeLink(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("this system does not let the test make a symbolic link: %v", err)
+	}
+}
+
+// unlistedByName maps the names of the unlisted items of the library to their
+// reasons, with the folder of each item left out.
+func unlistedByName(t *testing.T, l *modelLibrary, root string) map[string]apitypes.UnlistedReason {
+	t.Helper()
+	items, dirs, err := l.Unlisted(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]apitypes.UnlistedReason{}
+	for _, it := range items {
+		i := folderIndex(it.path, dirs)
+		if i < 0 {
+			t.Fatalf("an unlisted item %q is in no model folder", it.path)
+		}
+		rel, err := filepath.Rel(dirs[i], it.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got[filepath.ToSlash(rel)] = it.reason
+	}
+	return got
+}
+
+// TestUnlistedNamesLinks checks that each link of a model folder is named with
+// its reason, and that no model of the links is listed.
+func TestUnlistedNamesLinks(t *testing.T) {
+	buf := &syncBuffer{}
+	root := t.TempDir()
+	outside := t.TempDir()
+	writeTestPack(t, filepath.Join(outside, "outside.basalt"), testMeta("Outside", "tern", 4096))
+	writeFile(t, filepath.Join(outside, "outside.gguf"), []byte("not read"))
+	outsideFolder := t.TempDir()
+	writeTestPack(t, filepath.Join(outsideFolder, "inner.basalt"), nil)
+	makeLink(t, filepath.Join(outside, "outside.basalt"), filepath.Join(root, "link.basalt"))
+	makeLink(t, filepath.Join(outside, "outside.gguf"), filepath.Join(root, "linked.gguf"))
+	makeLink(t, outsideFolder, filepath.Join(root, "linked-repo"))
+	makeLink(t, filepath.Join(outside, "missing.basalt"), filepath.Join(root, "broken.basalt"))
+
+	l := newModelLibrary([]string{root}, testLogger(buf))
+	got, err := l.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 0 {
+		t.Errorf("List with only links = %d models, want none", len(got))
+	}
+	want := map[string]apitypes.UnlistedReason{
+		"link.basalt":   apitypes.UnlistedLink,
+		"linked.gguf":   apitypes.UnlistedLink,
+		"linked-repo":   apitypes.UnlistedLink,
+		"broken.basalt": apitypes.UnlistedLink,
+	}
+	if gotNames := unlistedByName(t, l, root); !maps.Equal(gotNames, want) {
+		t.Errorf("unlisted = %v, want %v", gotNames, want)
+	}
+	if w := warnLines(buf); len(w) != 0 {
+		t.Errorf("WARN lines for links: %q", w)
+	}
+	if strings.Contains(buf.String(), "level=INFO") {
+		t.Errorf("INFO lines for links: %q", buf.String())
+	}
+}
+
+// TestUnlistedReadsNothingBehindALink checks that the readers are never called
+// for a link, and that no name of an item is a path outside the model folder.
+func TestUnlistedReadsNothingBehindALink(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	writeTestPack(t, filepath.Join(outside, "outside.basalt"), testMeta("Outside", "tern", 4096))
+	makeLink(t, filepath.Join(outside, "outside.basalt"), filepath.Join(root, "link.basalt"))
+
+	l := newModelLibrary([]string{root}, testLogger(&syncBuffer{}))
+	calls := 0
+	count := func(string) (bool, error) { calls++; return false, nil }
+	l.held = count
+	l.readPack = func(ctx context.Context, path string) (*basaltpack.Info, error) {
+		calls++
+		return basaltpack.Read(ctx, path)
+	}
+	items, dirs, err := l.Unlisted(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls != 0 {
+		t.Errorf("readers and the writer probe were called %d times for a link, want none", calls)
+	}
+	for _, it := range items {
+		if strings.HasPrefix(it.path, outside) {
+			t.Errorf("an unlisted item %q lies behind the link", it.path)
+		}
+	}
+	if len(items) != 1 || folderIndex(items[0].path, dirs) != 0 {
+		t.Errorf("unlisted items = %v, want the one link in the model folder", items)
+	}
+}
+
+// TestUnlistedLeavesOutCompanionLinks checks that the links that sit beside a
+// model are not named, and that a link with another name is.
+func TestUnlistedLeavesOutCompanionLinks(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	writeFile(t, filepath.Join(outside, "file.txt"), []byte("text"))
+	outsideFolder := t.TempDir()
+	makeLink(t, filepath.Join(outside, "file.txt"), filepath.Join(root, "README.md"))
+	makeLink(t, filepath.Join(outside, "file.txt"), filepath.Join(root, "config.json"))
+	makeLink(t, filepath.Join(outside, "file.txt"), filepath.Join(root, ".hidden"))
+	makeLink(t, outsideFolder, filepath.Join(root, "linked-repo"))
+
+	l := newModelLibrary([]string{root}, testLogger(&syncBuffer{}))
+	want := map[string]apitypes.UnlistedReason{"linked-repo": apitypes.UnlistedLink}
+	if got := unlistedByName(t, l, root); !maps.Equal(got, want) {
+		t.Errorf("unlisted = %v, want %v", got, want)
+	}
+}
+
+// TestUnlistedLinkedLaterPart checks that a pack whose second part is a link is
+// listed, and that the link is not named: the reader follows it.
+func TestUnlistedLinkedLaterPart(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	first := filepath.Join(root, "gull-01.basalt")
+	writeFirstPartOfTwo(t, first)
+	secondOutside := filepath.Join(outside, "gull-02.basalt")
+	writeSecondPart(t, secondOutside)
+	makeLink(t, secondOutside, filepath.Join(root, "gull-02.basalt"))
+
+	l := restedLibrary([]string{root}, testLogger(&syncBuffer{}))
+	got, err := l.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("a pack with a linked later part: listed %d models, want 1", len(got))
+	}
+	if names := unlistedByName(t, l, root); len(names) != 0 {
+		t.Errorf("unlisted = %v, want none: the reader follows the linked part", names)
+	}
+}
+
+// TestUnlistedCheckpointWithLinkedShards checks that a checkpoint that holds a
+// link stays listed, and that the link is not named.
+func TestUnlistedCheckpointWithLinkedShards(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	dir := filepath.Join(root, "tern-chat")
+	writeCheckpoint(t, dir, 4096)
+	shard := filepath.Join(outside, "extra.safetensors")
+	writeFile(t, shard, safetensorsBytes(4))
+	makeLink(t, shard, filepath.Join(dir, "extra-link.safetensors"))
+
+	l := restedLibrary([]string{root}, testLogger(&syncBuffer{}))
+	got, err := l.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("a checkpoint with a linked shard: listed %d models, want 1", len(got))
+	}
+	if names := unlistedByName(t, l, root); len(names) != 0 {
+		t.Errorf("unlisted = %v, want none inside a listed checkpoint", names)
+	}
+}
+
+// TestUnlistedHiddenFolderIsNotNamed checks that nothing below a folder whose
+// name starts with "." is named, even a link to a model.
+func TestUnlistedHiddenFolderIsNotNamed(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	writeTestPack(t, filepath.Join(outside, "outside.basalt"), nil)
+	hidden := filepath.Join(root, ".spork-prep")
+	if err := os.MkdirAll(hidden, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	makeLink(t, filepath.Join(outside, "outside.basalt"), filepath.Join(hidden, "work.basalt"))
+	makeLink(t, filepath.Join(outside, "outside.basalt"), filepath.Join(root, "shown.basalt"))
+
+	l := newModelLibrary([]string{root}, testLogger(&syncBuffer{}))
+	want := map[string]apitypes.UnlistedReason{"shown.basalt": apitypes.UnlistedLink}
+	if got := unlistedByName(t, l, root); !maps.Equal(got, want) {
+		t.Errorf("unlisted = %v, want %v", got, want)
+	}
+}
+
+// TestUnlistedReasons checks the reason of each kind of model that the list
+// leaves out: a file that a program writes, an incomplete pack, and a damaged
+// file.
+func TestUnlistedReasons(t *testing.T) {
+	root := t.TempDir()
+	writing := filepath.Join(root, "writing.basalt")
+	writeTestPack(t, writing, testMeta("Writing", "tern", 4096))
+	writeIncompletePack(t, filepath.Join(root, "short-01.basalt"))
+	writeFile(t, filepath.Join(root, "damaged.basalt"), []byte("not a pack at all, not even a header"))
+
+	l := restedLibrary([]string{root}, testLogger(&syncBuffer{}))
+	l.held = func(p string) (bool, error) { return p == writing, nil }
+	want := map[string]apitypes.UnlistedReason{
+		"writing.basalt":  apitypes.UnlistedChanging,
+		"short-01.basalt": apitypes.UnlistedIncomplete,
+		"damaged.basalt":  apitypes.UnlistedUnreadable,
+	}
+	if got := unlistedByName(t, l, root); !maps.Equal(got, want) {
+		t.Errorf("unlisted = %v, want %v", got, want)
+	}
+}
+
+// TestUnlistedAsksOnlyWhenNoScanRan checks that two calls read the last scan:
+// the second makes no extra scan, and a change of the folders makes the next
+// call scan again.
+func TestUnlistedAsksOnlyWhenNoScanRan(t *testing.T) {
+	root := t.TempDir()
+	writeTestPack(t, filepath.Join(root, "tern.basalt"), testMeta("Tern", "tern", 4096))
+	l := restedLibrary([]string{root}, testLogger(&syncBuffer{}))
+	if _, _, err := l.Unlisted(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if l.scans != 1 {
+		t.Fatalf("the first call ran %d scans, want 1", l.scans)
+	}
+	if _, _, err := l.Unlisted(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if l.scans != 1 {
+		t.Errorf("the second call ran a scan: %d scans in all, want 1", l.scans)
+	}
+	l.setDirs([]string{root})
+	if l.scanned {
+		t.Fatal("setDirs kept the result of the last scan")
+	}
+	if _, _, err := l.Unlisted(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if l.scans != 2 {
+		t.Errorf("a call after the folders were set ran %d scans in all, want 2", l.scans)
+	}
+}
+
+// TestUnlistedNamesALaterPartOnce checks that a later part that a program
+// writes is named once, by the first part that holds it, and not as a second
+// item.
+func TestUnlistedNamesALaterPartOnce(t *testing.T) {
+	root := t.TempDir()
+	first := filepath.Join(root, "gull-01.basalt")
+	second := filepath.Join(root, "gull-02.basalt")
+	writeFirstPartOfTwo(t, first)
+	writeSecondPart(t, second)
+	l := restedLibrary([]string{root}, testLogger(&syncBuffer{}))
+	l.held = func(p string) (bool, error) { return p == second, nil }
+	want := map[string]apitypes.UnlistedReason{"gull-01.basalt": apitypes.UnlistedChanging}
+	if got := unlistedByName(t, l, root); !maps.Equal(got, want) {
+		t.Errorf("unlisted = %v, want %v", got, want)
 	}
 }

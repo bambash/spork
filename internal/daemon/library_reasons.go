@@ -4,20 +4,16 @@ import (
 	"context"
 	"slices"
 	"time"
+
+	"github.com/bambash/spork/internal/api/apitypes"
 )
 
-// skipReason says why the scan leaves out a model file or folder that it
-// found. The API does not send it yet.
-type skipReason string
-
+// The reasons that a record of the scan can hold. Their values are the reasons
+// of the API (D1575), so a record and a wire answer use the same text.
 const (
-	// reasonChanging: a program writes a file of the model, or the file
-	// changed a moment ago and has a problem.
-	reasonChanging skipReason = "changing"
-	// reasonIncomplete: a part of the model is missing or cut short.
-	reasonIncomplete skipReason = "incomplete"
-	// reasonUnreadable: the model cannot be read, or has no known format.
-	reasonUnreadable skipReason = "unreadable"
+	reasonChanging   = apitypes.UnlistedChanging
+	reasonIncomplete = apitypes.UnlistedIncomplete
+	reasonUnreadable = apitypes.UnlistedUnreadable
 )
 
 // quietTime is how long the time of a file with a problem must be past before
@@ -91,5 +87,5 @@ func (l *modelLibrary) settle(ctx context.Context, rec record, st stamp, wait *t
 	if !changing {
 		return rec
 	}
-	return record{reason: reasonChanging, changing: true, others: rec.others, set: rec.set}
+	return record{reason: apitypes.UnlistedChanging, changing: true, others: rec.others, set: rec.set}
 }

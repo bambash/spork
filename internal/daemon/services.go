@@ -287,6 +287,18 @@ func buildServices(ctx context.Context, w *wiring) error {
 	// release lists. Demo mode has no engine copies, so it has no engine
 	// checks.
 	var doctorEngines *doctor.EngineSource
+	var doctorNotes func(context.Context) (apitypes.LibraryNotes, error)
+	if w.library != nil {
+		// The notes are built after the doctor, so the check reads them at
+		// each run. Demo mode has no model library, so it has no notes check.
+		doctorNotes = func(ctx context.Context) (apitypes.LibraryNotes, error) {
+			notes := w.services.ModelNotes
+			if notes == nil {
+				return apitypes.LibraryNotes{}, fmt.Errorf("read the model notes: not built")
+			}
+			return notes.Notes(ctx)
+		}
+	}
 	if w.installs != nil {
 		doctorEngines = newDoctorEngines(w.engines.engines, w.installs.records, w.cfg.Engines.Dirs, func() api.EngineInstalls {
 			return w.services.EngineInstalls
@@ -306,6 +318,7 @@ func buildServices(ctx context.Context, w *wiring) error {
 		Power:       doctor.SystemPower(),
 		Env:         doctor.SystemEnv(),
 		Engines:     doctorEngines,
+		ModelNotes:  doctorNotes,
 		EnginePorts: func(context.Context) []int {
 			var ports []int
 			for _, in := range fleetMgr.List() {
@@ -448,6 +461,9 @@ func buildServices(ctx context.Context, w *wiring) error {
 			return err
 		}
 		w.services.ModelDelete = deleter
+		// The notes of the model folders read the same downloads as the
+		// delete, so a part of a download that has not ended is not named.
+		w.services.ModelNotes = newModelNotes(modelNotesDeps{Library: w.library, Downloading: deps.Downloading})
 	}
 
 	// The storage view of the model folders, and the record of the last use

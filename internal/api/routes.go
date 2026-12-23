@@ -121,6 +121,7 @@ func (s *Server) routes() {
 	s.route("POST /api/v1/library/{id}/delete/preview", session, s.handleModelDeletePreview)
 	s.route("POST /api/v1/library/{id}/delete", session, s.handleModelDelete)
 	s.route("GET /api/v1/library/storage", session, s.handleLibraryStorage)
+	s.route("GET /api/v1/library/notes", session, s.handleLibraryNotes)
 
 	s.route("GET /api/v1/catalog", session, s.handleCatalog)
 	s.route("GET /api/v1/catalog/fit", session, s.handleCatalogFit)
