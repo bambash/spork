@@ -8,14 +8,36 @@ A variable that makes a program load code never comes from the environment of Sp
 settings into an engine. These are the variables that start with `LD_`, `DYLD_`, `PYTHON` or
 `CUDA_INJECTION`. An adapter can set one itself, to a value that Spork made.
 
-Basalt on Linux gets `LD_LIBRARY_PATH` in this way. The value is one folder: the folder of
-`engines.cublas_dir`, or the folder `spork-cublas` of the copy. It holds no part of the value that the
-person has. When neither folder is there, Spork sets no value, and the loader searches the system.
+Basalt on Linux gets `LD_LIBRARY_PATH` in this way. The value is one folder, and it holds no part of
+the value that the person has. The folder is either the folder of `engines.cublas_dir`, or the folder
+`spork-cublas` of the copy. Spork puts the resolved path of the folder into the variable: the path with
+every link followed. With the setting empty, Spork sets no value when the folder of the copy does not
+hold both libraries. The loader then searches the system.
 
-Spork refuses the folder of `engines.cublas_dir` when a library is missing, or when another account
-can change the folder. The folder and both library files must be owned by the user of Spork or by
-root, and have no group or world write bit. A library that is a link must point into the same folder.
-The start, the check of the settings and the doctor of the engine get the same value.
+Spork checks both folders with the same rules, before any engine uses one. The loader takes every
+library that the engine needs from the folder before it searches the system. So the check covers every
+entry of the folder, and not only the two cuBLAS files:
+
+- The folder is a full path without `..`, and its resolved path has no colon, semicolon or dollar sign.
+- The folder is owned by the user of Spork or by root, and has no group or world write bit.
+- Each regular file and each link in the folder is owned by the user of Spork or by root. A file also has
+  no group or world write bit. A link has no mode of its own, so only its owner counts.
+- A link leads to a file in the same folder. Every link of a chain is checked, so a chain that leaves the
+  folder and comes back is refused. An entry that is neither a file, a link nor a subfolder is refused.
+- The folder holds both cuBLAS libraries, and no subfolder named `glibc-hwcaps` or `tls`. The loader
+  searches those first. Other subfolders are not searched, and Spork leaves them alone.
+- The folder holds at most 4096 entries. Spork refuses a folder with more.
+
+A setting that names a folder that fails a rule refuses the start with `cublas_dir_refused`. A folder of
+the copy that fails a rule refuses the start in the same way. Spork never skips such a folder. The
+start, the check of the settings and the doctor of the engine get the same resolved path.
+
+Only `spork config set engines.cublas_dir` and the config file on the machine set the folder. The
+API cannot set it. On Windows the setting has no effect.
+
+The limit that stays: Spork does not check the parent folders. A user who can write to a parent folder,
+without the sticky bit, can replace the whole folder between two starts. The check at each start then
+judges the new folder, and refuses it when it fails.
 
 ## Why
 
@@ -26,10 +48,16 @@ stated this rule before.
 A release of Basalt for Linux names no library folder in its program, so a library beside the program
 is not found. `LD_LIBRARY_PATH` is the way without root that Basalt documents.
 
+The loader takes a library from the folder even when it is not one of the two cuBLAS files. A CUDA
+library folder holds other libraries too, such as the C++ runtime. So the check covers the whole folder.
+
 ## Rejected
 
 - Pass on the `LD_LIBRARY_PATH` of the person: each folder in it could load code into the engine.
+- Check only the two cuBLAS files: the loader would load any other library of the folder that the
+  engine needs, and such a library could belong to another account.
 - Change the library path inside the program: that changes a file whose archive is signed.
 - `LD_PRELOAD`: it loads the libraries into each child process, Python too.
 - Start the program through the loader with `--library-path`: the option does not reach the child
   process that opens the libraries.
+- Set the folder through the API: a route that writes the folder could make an engine load code.
