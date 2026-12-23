@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"slices"
 	"time"
 )
@@ -28,15 +29,34 @@ const quietTime = 30 * time.Second
 // files of its parent for a moment, and that is no writer.
 const writerRecheck = 20 * time.Millisecond
 
+// maxWriterWait is the most time that one scan waits for the rechecks of all
+// its files. A sync tool that holds many files would otherwise delay every
+// list. Past the cap, the first answer stands.
+const maxWriterWait = 200 * time.Millisecond
+
 // stillWritten reports whether a program writes the file (D1575-2). An unknown
 // answer is "no": a model is never hidden because the system cannot say whether
 // a program writes it.
-func (l *modelLibrary) stillWritten(path string) bool {
+//
+// A "yes" is confirmed by a second ask after writerRecheck, while wait has
+// time left. The wait is taken from wait and ends when ctx is done. When wait
+// is used up, the first "yes" stands and no second ask is made.
+func (l *modelLibrary) stillWritten(ctx context.Context, path string, wait *time.Duration) bool {
 	held, err := l.held(path)
 	if err != nil || !held {
 		return false
 	}
-	time.Sleep(writerRecheck)
+	if *wait < writerRecheck {
+		return true
+	}
+	*wait -= writerRecheck
+	timer := time.NewTimer(writerRecheck)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return true
+	case <-timer.C:
+	}
 	held, err = l.held(path)
 	return err == nil && held
 }
@@ -53,7 +73,7 @@ func (l *modelLibrary) fresh(at time.Time) bool {
 // of the files of the model, or when a file with a problem changed a moment
 // ago. A changing record has no problem, so the scan logs nothing for it. The
 // known warning comes once the file is at rest.
-func (l *modelLibrary) settle(rec record, st stamp) record {
+func (l *modelLibrary) settle(ctx context.Context, rec record, st stamp, wait *time.Duration) record {
 	if rec.changing {
 		return rec
 	}
@@ -66,7 +86,7 @@ func (l *modelLibrary) settle(rec record, st stamp) record {
 		if changing || !f.present {
 			continue
 		}
-		changing = l.stillWritten(f.path) || (bad && l.fresh(f.stamp.modTime))
+		changing = l.stillWritten(ctx, f.path, wait) || (bad && l.fresh(f.stamp.modTime))
 	}
 	if !changing {
 		return rec

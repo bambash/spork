@@ -316,11 +316,12 @@ func (l *modelLibrary) scan(ctx context.Context) (*fleet.StaticModels, error) {
 	setLimitHit := false
 	seen := make(map[string]record, len(found))
 	var usable []candidate
+	writerWait := maxWriterWait
 	for _, c := range found {
 		if _, dup := seen[c.path]; dup {
 			continue // a folder that is a root and a subfolder of another root
 		}
-		rec, ok, err := l.readOne(ctx, c, &setBudget)
+		rec, ok, err := l.readOne(ctx, c, &setBudget, &writerWait)
 		if err != nil {
 			return nil, fmt.Errorf("scan the model folders: %w", err)
 		}
@@ -463,7 +464,7 @@ func sortedKeys(m map[string]string) []string {
 // differs from the problem of the read before. setBudget is the scan's
 // allowance of later-file names of GGUF sets. ok is false when the path is no
 // longer what the scan found. The error is only a context error.
-func (l *modelLibrary) readOne(ctx context.Context, c candidate, setBudget *int) (record, bool, error) {
+func (l *modelLibrary) readOne(ctx context.Context, c candidate, setBudget *int, writerWait *time.Duration) (record, bool, error) {
 	st, ok := stampOf(c)
 	if !ok {
 		l.log.DebugContext(ctx, "a model file or folder is gone or has changed its kind, so it is skipped", "path", c.path)
@@ -481,7 +482,7 @@ func (l *modelLibrary) readOne(ctx context.Context, c candidate, setBudget *int)
 		}
 	}
 	var rec record
-	if c.format != engine.FormatSafetensors && l.stillWritten(c.path) {
+	if c.format != engine.FormatSafetensors && l.stillWritten(ctx, c.path, writerWait) {
 		// A program writes the file, so the reader does not run on a part
 		// of it: the scan asks again at the next list.
 		rec = record{reason: reasonChanging, changing: true}
@@ -501,7 +502,7 @@ func (l *modelLibrary) readOne(ctx context.Context, c candidate, setBudget *int)
 		return record{}, false, err
 	}
 	rec.format, rec.stamp = c.format, st
-	rec = l.settle(rec, st)
+	rec = l.settle(ctx, rec, st, writerWait)
 	if rec.changing {
 		l.log.DebugContext(ctx, "a model file is still being written, so it is left out for now", "path", c.path)
 		return rec, true, nil
