@@ -146,6 +146,14 @@ Sourdough 7B: Spork cannot read the key file of this engine, so it sends the eng
 - With `--json`, the entry of such a model holds the reason as `detail`. The key is left out for every other model.
 - `spork load` and `spork run` show the same reason when the wait ends for such a model.
 
+When Spork cannot confirm an unload, the `STATE` column says so, and a line under the table says what to do:
+
+| State | Meaning |
+|---|---|
+| `stopped (unload not confirmed)` | You unloaded the model, and Spork cannot confirm that its engine ended. |
+| `failed (load_failed, unload not confirmed)` | The load failed, and Spork cannot confirm that its engine ended. The first word in the parentheses is the failure code. |
+| `failed (load_failed, unload runs again)` | Spork tries the unload again now. A stopped model shows `stopped (unload runs again)`. |
+
 `spork unload` prints one line for each model that it unloads. A model with replies in flight gets one line on standard error before the stop.
 
 ```

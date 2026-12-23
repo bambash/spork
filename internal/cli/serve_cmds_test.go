@@ -2078,6 +2078,33 @@ func TestPsListsAnUnconfirmedUnload(t *testing.T) {
 	}
 }
 
+// TestPsNamesTheFailureOfAnUnconfirmedUnload: the state of a failed load whose
+// unload is not confirmed holds the code of the failure and the note.
+func TestPsNamesTheFailureOfAnUnconfirmedUnload(t *testing.T) {
+	const model = "demo-mirepoix-9b"
+	stopped := unconfirmedInst("i-1", model, apitypes.InstanceStopped, false)
+	stopped.Failure = &apitypes.InstanceFailure{Code: apitypes.FailureStopFailed}
+	bare := unconfirmedInst("i-1", model, apitypes.InstanceFailed, false)
+	bare.Failure = nil
+	tests := []struct {
+		name string
+		in   apitypes.Instance
+		want string
+	}{
+		{"a failed load", unconfirmedInst("i-1", model, apitypes.InstanceFailed, false), "failed (load_failed, unload not confirmed)"},
+		{"a failed load whose unload runs again", unconfirmedInst("i-1", model, apitypes.InstanceFailed, true), "failed (load_failed, unload runs again)"},
+		{"a stopped model", stopped, "stopped (unload not confirmed)"},
+		{"a failed load without a failure", bare, "failed (unload not confirmed)"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := stateText(tt.in); got != tt.want {
+				t.Errorf("stateText = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 // TestUnloadCompletesAnUnconfirmedUnload: the completion of spork unload offers
 // the model of an instance whose unload is not confirmed, and of no instance
 // that ended cleanly.

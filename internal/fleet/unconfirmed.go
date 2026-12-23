@@ -3,6 +3,7 @@ package fleet
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"runtime"
 	"strings"
 
@@ -73,12 +74,18 @@ func isUnconfirmed(err error) bool {
 // Spork could not confirm. goos is the system of the daemon, cause is the
 // error of the stop, and left holds the processes that may still run.
 func unconfirmedMessage(goos string, cause error, left []leftProcess) string {
-	parts := []string{}
 	reason := ""
 	if cause != nil {
 		reason = strings.TrimSuffix(cause.Error(), ".")
 	}
-	parts = append(parts, fmt.Sprintf("Spork could not confirm that the engine has ended: %s.", reason))
+	if len(left) == 0 {
+		reason = reasonWithoutProcessIDs(reason)
+	}
+	first := unconfirmedStart + "has ended."
+	if reason != "" {
+		first = unconfirmedStart + "has ended: " + reason + "."
+	}
+	parts := []string{first}
 	if len(left) == 0 {
 		parts = append(parts, "No process that Spork recorded for it runs now. Unload the model again.")
 		return strings.Join(parts, " ")
@@ -100,4 +107,50 @@ func unconfirmedMessage(goos string, cause error, left []leftProcess) string {
 			"Unload the model again. If that fails and they belong to the engine, end them yourself"+how+", then unload the model again.")
 	}
 	return strings.Join(parts, " ")
+}
+
+// unconfirmedStart starts each message about a stop that Spork could not
+// confirm. withoutStopNote finds the note in a saved failure by it.
+const unconfirmedStart = "Spork could not confirm that the engine "
+
+var (
+	// stopPrefixPattern matches the start that proc.Stop gives to each error.
+	stopPrefixPattern = regexp.MustCompile(`^stop process [0-9]+: `)
+	// groupCountPattern matches the text of proc for a group that is not empty.
+	// Its number is a count, not a process ID.
+	groupCountPattern = regexp.MustCompile(`^[0-9]+ processes of the group still run`)
+)
+
+// reasonWithoutProcessIDs returns the text of a stop error for a message that
+// must name no process ID. Any number that is not a known count can be an ID,
+// so a text with such a number is left out. The log keeps the whole error.
+func reasonWithoutProcessIDs(reason string) string {
+	reason = stopPrefixPattern.ReplaceAllString(reason, "")
+	count := groupCountPattern.FindString(reason)
+	if strings.ContainsAny(reason[len(count):], "0123456789") {
+		return count
+	}
+	return reason
+}
+
+// joinSentences joins two texts with a space, and ends the first one with a
+// period when it has no end mark. The text of an engine often has none.
+func joinSentences(first, second string) string {
+	first = strings.TrimSpace(first)
+	if first == "" {
+		return second
+	}
+	if !strings.ContainsAny(first[len(first)-1:], ".!?") {
+		first += "."
+	}
+	return first + " " + second
+}
+
+// withoutStopNote returns the message of a failure without the note about a
+// stop that Spork could not confirm. The note is always the last part.
+func withoutStopNote(message string) string {
+	if i := strings.LastIndex(message, unconfirmedStart); i >= 0 {
+		message = message[:i]
+	}
+	return strings.TrimSpace(message)
 }

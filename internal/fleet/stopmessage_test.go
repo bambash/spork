@@ -117,3 +117,53 @@ func TestTheFailureOfAStopInKeepFailedStart(t *testing.T) {
 		wantNoProcessText(t, h.get("i-failed04"), id.PID)
 	})
 }
+
+// TestAMessageWithoutAProcessNamesNoProcessID: the text of a stop error can
+// hold process IDs. When no process runs, the message holds none of them.
+func TestAMessageWithoutAProcessNamesNoProcessID(t *testing.T) {
+	const next = " No process that Spork recorded for it runs now. Unload the model again."
+	tests := []struct {
+		name  string
+		cause error
+		want  string
+	}{
+		{"no number", errors.New("the pretend stop failed"), "Spork could not confirm that the engine has ended: the pretend stop failed."},
+		{"the start of an error of proc", errors.New("stop process 4242: the pretend stop failed"), "Spork could not confirm that the engine has ended: the pretend stop failed."},
+		{"a count of a group", errors.New("stop process 4242: 2 processes of the group still run"), "Spork could not confirm that the engine has ended: 2 processes of the group still run."},
+		{"a count and a process ID", errors.New("stop process 4242: 2 processes of the group still run: open process 4243: access is denied"), "Spork could not confirm that the engine has ended: 2 processes of the group still run."},
+		{"a list of process IDs", errors.New("stop process 4242: these processes still run: 4242, 4243: access is denied"), "Spork could not confirm that the engine has ended."},
+		{"no cause", nil, "Spork could not confirm that the engine has ended."},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := unconfirmedMessage("linux", tc.cause, nil); got != tc.want+next {
+				t.Errorf("message = %q, want %q", got, tc.want+next)
+			}
+		})
+	}
+}
+
+// TestTheMessageOfAFailedLoadFollowsItsStop: a load fails, and its stop is not
+// confirmed. The two texts are separate sentences. After a stop that works, the
+// note about the unload goes, and the reason of the load stays.
+func TestTheMessageOfAFailedLoadFollowsItsStop(t *testing.T) {
+	const load = "The engine reported that the load failed: out of memory: the pretend model does not fit."
+	g := &groupProcs{}
+	h := newHarness(t, withGroups(g))
+	g.setGroupErr(errLeft)
+	started := h.start(map[string]any{"fail": "load"})
+	failed := h.ended(started.ID)
+	want := load + " Spork could not confirm that the engine has ended: 2 processes of the group still run. " +
+		"No process that Spork recorded for it runs now. Unload the model again."
+	if failed.Failure == nil || failed.Failure.Message != want {
+		t.Fatalf("failure = %+v, want the message %q", failed.Failure, want)
+	}
+
+	g.setGroupErr(nil)
+	if err := h.m.Stop(t.Context(), started.ID); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	if got, want := h.get(started.ID).Failure, load+" "+endConfirmedNote; got == nil || got.Message != want {
+		t.Errorf("failure = %+v, want the message %q", got, want)
+	}
+}

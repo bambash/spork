@@ -671,7 +671,7 @@ func (m *Manager) sweep(list []*instance) {
 // stopFailedMessage is the message of a failure with the code stop_failed.
 // The text of a system error names a process and a reason, and no secret.
 func stopFailedMessage(pid int, cause error) string {
-	return fmt.Sprintf("Spork could not confirm that the engine process %d has ended: %s. "+
+	return fmt.Sprintf(unconfirmedStart+"process %d has ended: %s. "+
 		"End the process yourself if it still runs.", pid, cause.Error())
 }
 

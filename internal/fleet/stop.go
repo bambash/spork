@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/bambash/spork/internal/api/apitypes"
@@ -268,7 +267,7 @@ func confirmEndLocked(in *instance, code, message string) {
 		failure.Code = code
 		failure.Message = message
 	default:
-		failure.Message = strings.TrimSpace(failure.Message + " " + endConfirmedNote)
+		failure.Message = joinSentences(withoutStopNote(failure.Message), endConfirmedNote)
 	}
 }
 

@@ -1712,13 +1712,18 @@ func writeLeftRunning(w io.Writer, fleet []apitypes.Instance) error {
 }
 
 // stateText is the state of an instance for people: the progress of a load,
-// and the code of a failure.
+// and the code of a failure. For a failed load whose unload is not confirmed,
+// it holds both the code and the note.
 func stateText(in apitypes.Instance) string {
 	if stopUnconfirmed(in) {
+		note := "unload not confirmed"
 		if in.StopUnconfirmed.Retrying {
-			return string(in.State) + " (unload runs again)"
+			note = "unload runs again"
 		}
-		return string(in.State) + " (unload not confirmed)"
+		if f := in.Failure; in.State == apitypes.InstanceFailed && f != nil && f.Code != "" {
+			note = plain(f.Code) + ", " + note
+		}
+		return string(in.State) + " (" + note + ")"
 	}
 	switch in.State {
 	case apitypes.InstanceStarting, apitypes.InstanceLoading:
