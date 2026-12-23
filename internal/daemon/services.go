@@ -869,7 +869,7 @@ func (d demandFleet) Models(ctx context.Context) ([]gateway.Model, error) {
 
 // Swap has the fleet swap the models, and returns the ID of the instance.
 func (d demandFleet) Swap(ctx context.Context, modelID, replace string) (string, error) {
-	in, err := d.fleet.Swap(ctx, modelID, replace)
+	in, err := d.fleet.Swap(ctx, fleet.Want{Model: modelID}, replace)
 	// Another load has the place: the gateway answers that the model is busy,
 	// not that its load failed.
 	if fleet.CodeOf(err) == apitypes.CodeBusy {
@@ -887,13 +887,13 @@ func (d demandFleet) Ready(id string) (bool, error) {
 // CheckLoad asks the fleet whether a load on demand of the model is tried
 // now.
 func (d demandFleet) CheckLoad(ctx context.Context, modelID string) error {
-	return loadFailureOf(d.fleet.CheckLoad(ctx, modelID))
+	return loadFailureOf(d.fleet.CheckLoad(ctx, fleet.Want{Model: modelID}))
 }
 
 // PrepareLoad has the fleet find the engine copy of a load on demand and check
 // that it can load the model.
 func (d demandFleet) PrepareLoad(ctx context.Context, modelID string) error {
-	return loadFailureOf(d.fleet.PrepareLoad(ctx, modelID))
+	return loadFailureOf(d.fleet.PrepareLoad(ctx, fleet.Want{Model: modelID}))
 }
 
 // loadFailureOf turns the error of the fleet for a failed load into the

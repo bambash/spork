@@ -2,6 +2,7 @@ package fleet
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base32"
 	"encoding/base64"
@@ -224,7 +225,7 @@ func (m *Manager) start(ctx context.Context, req StartRequest, note startNote) (
 		checked, err := resolvePathOptions(schema, options, folders, filepath.EvalSymlinks)
 		if err != nil {
 			if errLaunchRefused(err, key) != nil {
-				m.markRefusedStart(note, found, options)
+				m.markRefusedStart(note, found, options, req.Recipe)
 			}
 			return apitypes.Instance{}, seq, refusedOr(err, key, "check the path settings")
 		}
@@ -245,13 +246,13 @@ func (m *Manager) start(ctx context.Context, req StartRequest, note startNote) (
 	plan, err := adapter.Plan(ctx, launch)
 	if err != nil {
 		if errLaunchRefused(err, key) != nil {
-			m.markRefusedStart(note, found, options)
+			m.markRefusedStart(note, found, options, req.Recipe)
 		}
 		return apitypes.Instance{}, seq, refusedOr(err, key, "plan the start of the engine")
 	}
 	if err := engine.CheckPlan(launch, plan); err != nil {
 		if errLaunchRefused(err, key) != nil {
-			m.markRefusedStart(note, found, options)
+			m.markRefusedStart(note, found, options, req.Recipe)
 		}
 		return apitypes.Instance{}, seq, refusedOr(err, key, "check the plan of the engine")
 	}
@@ -349,7 +350,7 @@ func (m *Manager) start(ctx context.Context, req StartRequest, note startNote) (
 		CommandLine:         shownCommand(plan, key),
 		StartReason:         note.reason,
 		Replaces:            replaces,
-		Recipe:              req.Recipe,
+		Recipe:              cmp.Or(req.Recipe, note.recipe),
 	}
 	in.snap.ReportsPromptProgress = capabilities.HasFeature(engine.FeaturePromptProgress)
 

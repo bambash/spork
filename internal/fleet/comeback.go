@@ -37,12 +37,20 @@ type startNote struct {
 	// start takes its ID, and it stops the instance evict only when every
 	// step before the process is ready.
 	queued *instance
+	// recipe is the recipe that a comeback runs with, so the instance shows
+	// it. It is not a request for the recipe: the options of a comeback are
+	// exact, and they are sent as they are.
+	recipe string
 }
 
 // comebackTarget is a model that a swap stopped, with the launch settings
 // that its instance ran with.
 type comebackTarget struct {
-	model   string
+	model string
+	// recipe is the recipe that the instance was loaded with, or "". The
+	// comeback names it, so the instance shows it again. Its options are
+	// exact, so a recipe that has changed or gone since does not change it.
+	recipe  string
 	options map[string]any
 	// exact says that options are all that the instance ran with, so the
 	// start reads no saved settings, also when options is empty. It is false
@@ -77,7 +85,7 @@ func comebackOptions(sent engine.Options, shown map[string]any) (map[string]any,
 func (m *Manager) bringBack(target *comebackTarget, seq uint64) {
 	// The model ran a moment ago, so its architecture is not checked again.
 	snap, _, err := m.start(m.ctx, StartRequest{Model: target.model, Options: target.options, IgnoreUnsupported: true},
-		startNote{reason: apitypes.StartReasonSwapFailed, expectSeq: seq, exact: target.exact})
+		startNote{reason: apitypes.StartReasonSwapFailed, expectSeq: seq, exact: target.exact, recipe: target.recipe})
 	if err != nil {
 		m.log.Warn("the fleet could not load the model again that a failed load on demand had unloaded",
 			"model", target.model, "error", err.Error())

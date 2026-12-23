@@ -250,9 +250,9 @@ func TestAMarkHoldsWithTheProposedValues(t *testing.T) {
 		t.Fatalf("proposed = %+v, want one value", proposed)
 	}
 	options := launchOptions(nil, nil, proposed, schema, found.model.Ref.ContextLength).Options
-	h.m.markRefusedStart(startNote{onDemand: true}, found, options)
+	h.m.markRefusedStart(startNote{onDemand: true}, found, options, "")
 	var failed *LoadError
-	if err := h.m.CheckLoad(t.Context(), otherModel); !errors.As(err, &failed) || !failed.Marked {
+	if err := h.m.CheckLoad(t.Context(), Want{Model: otherModel}); !errors.As(err, &failed) || !failed.Marked {
 		t.Fatalf("CheckLoad = %v, want a marked LoadError", err)
 	}
 }

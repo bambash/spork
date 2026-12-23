@@ -410,7 +410,7 @@ func TestASecondLoadDuringTheWaitIsBusy(t *testing.T) {
 	}
 	_, err = h.m.Start(t.Context(), StartRequest{Model: demoModel, Replace: old.ID})
 	wantCode(t, err, apitypes.CodeBusy)
-	_, err = h.m.Swap(t.Context(), demoModel, old.ID)
+	_, err = h.m.Swap(t.Context(), Want{Model: demoModel}, old.ID)
 	wantCode(t, err, apitypes.CodeBusy)
 
 	if _, err := h.m.RequestStop(queued.ID); err != nil {

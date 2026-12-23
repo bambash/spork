@@ -5,6 +5,7 @@ import (
 
 	"github.com/bambash/spork/internal/engine"
 	"github.com/bambash/spork/internal/modelname"
+	"github.com/bambash/spork/internal/recipe"
 )
 
 // SavedRecipe is one named set of launch settings of a model.
@@ -87,4 +88,22 @@ func (m *Manager) recipeOptions(modelID, name string) (engine.Options, error) {
 		return nil, errRecipeNotFound(modelID, name)
 	}
 	return options, nil
+}
+
+// launchFor returns the launch settings that a load on demand of the found
+// model sends when it names the recipe name, or no recipe for an empty name.
+// It is the choice of a start with no options: the recipe, else the saved
+// settings, else the proposal (see launchChoice). A check of a mark uses it,
+// so the mark compares what the failed load sent.
+func (m *Manager) launchFor(ctx context.Context, found launchTarget, schema engine.Schema, name string) (LaunchOptions, error) {
+	named, err := m.recipeOptions(found.model.Ref.ID, name)
+	if err != nil {
+		return LaunchOptions{}, err
+	}
+	saved := m.saved.get(found.model.Ref.ID)
+	var proposed []recipe.Proposal
+	if len(named) == 0 {
+		proposed = m.startProposals(ctx, found, schema, saved)
+	}
+	return launchChoice(nil, named, saved, proposed, schema, found.model.Ref.ContextLength), nil
 }

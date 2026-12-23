@@ -180,20 +180,22 @@ type loadMark struct {
 	failure LoadError
 }
 
-// markLocked remembers the failed load of a model. When the fleet holds
-// markLimit marks already, the one that failed first leaves. The caller
+// markLocked remembers the failed load of a model with a recipe. The key
+// holds the recipe, so two recipes of one model have two marks. When the fleet
+// holds markLimit marks already, the one that failed first leaves. The caller
 // holds the mutex.
-func (m *Manager) markLocked(modelID string, mark loadMark) {
-	if _, ok := m.marks[modelID]; !ok && len(m.marks) >= markLimit {
-		oldest := ""
+func (m *Manager) markLocked(key Want, mark loadMark) {
+	if _, ok := m.marks[key]; !ok && len(m.marks) >= markLimit {
+		var oldest Want
+		found := false
 		for id, other := range m.marks {
-			if oldest == "" || other.failure.FailedAt.Before(m.marks[oldest].failure.FailedAt) {
-				oldest = id
+			if !found || other.failure.FailedAt.Before(m.marks[oldest].failure.FailedAt) {
+				oldest, found = id, true
 			}
 		}
 		delete(m.marks, oldest)
 	}
-	m.marks[modelID] = mark
+	m.marks[key] = mark
 }
 
 // CheckLoad reports whether a load on demand of the model is tried now. It
@@ -212,12 +214,12 @@ func (m *Manager) markLocked(modelID string, mark loadMark) {
 // copy does not know the model's architecture. It reads no copy that is not
 // kept, so it never waits for a search. A model with a mark costs a look at
 // the model source and at the engine copy, as a start does.
-func (m *Manager) CheckLoad(ctx context.Context, modelID string) error {
+func (m *Manager) CheckLoad(ctx context.Context, want Want) error {
 	m.mu.Lock()
 	in := m.activeLocked()
-	running := in != nil && in.snap.Model == modelID && in.snap.State != apitypes.InstanceStopping
+	running := in != nil && want.servedBy(in.snap) && in.snap.State != apitypes.InstanceStopping
 	// A queued load for the model counts as running: the model is on its way.
-	if w := m.queuedLoadLocked(); w != nil && w.snap.Model == modelID {
+	if w := m.queuedLoadLocked(); w != nil && want.servedBy(w.snap) {
 		running = true
 	}
 	_, prepBusy := m.prepRunningLocked()
@@ -230,53 +232,58 @@ func (m *Manager) CheckLoad(ctx context.Context, modelID string) error {
 	// before the saved settings or a prep job are read. Nothing has changed
 	// that a person could not see, so the answer needs no look at the files.
 	if stuck {
-		return unconfirmedLoadError(modelID)
+		return unconfirmedLoadError(want.Model)
 	}
 	// A load on demand reads the saved settings of the model. It is refused
 	// before the gateway drains the model that runs.
 	if err := m.saved.known(); err != nil {
 		return err
 	}
-	if prepBusy {
-		return prepLoadError(modelID, m.clock.Now())
-	}
-	if err := m.checkKeptSupport(ctx, modelID); err != nil {
+	if _, err := m.recipeOptions(want.Model, want.Recipe); err != nil {
 		return err
 	}
-	return m.checkMark(ctx, modelID)
+	if prepBusy {
+		return prepLoadError(want.Model, m.clock.Now())
+	}
+	if err := m.checkKeptSupport(ctx, want.Model); err != nil {
+		return err
+	}
+	return m.checkMark(ctx, want)
 }
 
 // checkMark returns the marked LoadError of the model, or nil. A mark that is
 // too old, or whose load depended on something that has changed, goes. An
 // error of resolve passes through: a start of the model would fail with it
 // too.
-func (m *Manager) checkMark(ctx context.Context, modelID string) error {
+func (m *Manager) checkMark(ctx context.Context, want Want) error {
 	m.mu.Lock()
-	_, marked := m.marks[modelID]
+	_, marked := m.marks[want]
 	m.mu.Unlock()
 	if !marked {
 		return nil
 	}
-	found, err := m.resolve(ctx, modelID)
+	found, err := m.resolve(ctx, want.Model)
 	if err != nil {
 		return err
 	}
 	schema := found.adapter.Schema(found.capabilities)
 	// The options are those that a load on demand sends, the proposal
 	// included, so a mark compares what the failed load sent.
-	saved := m.saved.get(found.model.Ref.ID)
-	options := launchOptions(nil, saved, m.startProposals(ctx, found, schema, saved), schema, found.model.Ref.ContextLength).Options
-	current := basisOf(found, options)
+	resolved, err := m.launchFor(ctx, found, schema, want.Recipe)
+	if err != nil {
+		return err
+	}
+	current := basisOf(found, resolved.Options)
 	now := m.clock.Now()
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	mark, ok := m.marks[modelID]
+	mark, ok := m.marks[want]
 	switch {
 	case !ok:
 		return nil
 	case now.Sub(mark.failure.FailedAt) >= markAge, !mark.basis.same(current):
-		delete(m.marks, modelID)
+		delete(m.marks, want)
 		return nil
 	}
 	refused := mark.failure
@@ -288,7 +295,7 @@ func (m *Manager) checkMark(ctx context.Context, modelID string) error {
 // refused before a process started. The same model files, engine copy and
 // launch settings are refused again, so the model gets a mark as for a load
 // that failed. A start that is not a load on demand marks nothing.
-func (m *Manager) markRefusedStart(note startNote, found launchTarget, options engine.Options) {
+func (m *Manager) markRefusedStart(note startNote, found launchTarget, options engine.Options, recipe string) {
 	if !note.onDemand {
 		return
 	}
@@ -302,5 +309,6 @@ func (m *Manager) markRefusedStart(note startNote, found launchTarget, options e
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.markLocked(found.model.Ref.ID, loadMark{basis: basisOf(found, options), failure: failure})
+	key := Want{Model: found.model.Ref.ID, Recipe: recipe}
+	m.markLocked(key, loadMark{basis: basisOf(found, options), failure: failure})
 }
