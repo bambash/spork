@@ -70,8 +70,9 @@ type FitShown struct {
 	// NextStep is the one next step. It is null for fits, and when no step
 	// applies.
 	NextStep *FitNextStep `json:"next_step" tstype:"FitNextStep | null,required"`
-	// Tokens is the context of the shorter_context step. It is null for every
-	// other step.
+	// Tokens is the context of the shorter_context step. For the labels fits and
+	// streams_from_disk it is the longest conversation that fits beside the
+	// model, when that is shorter than the launch context. Otherwise it is null.
 	Tokens *int64 `json:"tokens" tstype:"number | null,required"`
 	// ContextTokens is the launch context that the verdict checked. It is
 	// null when the context is not known.

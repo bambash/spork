@@ -178,6 +178,18 @@ func SoftCacheContext(in Input, c Coefficients) (int64, bool) {
 	return lo * contextStep, true
 }
 
+// ConversationRoom returns the longest conversation whose cache fits beside the
+// weights, when that is shorter than the launch context. The second value is
+// false when a conversation of the whole launch context fits, and when
+// SoftCacheContext has no answer.
+func ConversationRoom(in Input, c Coefficients) (int64, bool) {
+	launch, ok := LaunchContext(in, c)
+	if !ok || wholeCacheFits(in, c, launch) {
+		return 0, false
+	}
+	return SoftCacheContext(in, c)
+}
+
 // wholeCacheFits reports whether, at the context, a limit holds a soft cache
 // term and every such limit has its sum at or below its tight threshold. It
 // counts the cache of one full conversation.

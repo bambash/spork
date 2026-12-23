@@ -5,6 +5,7 @@ import { describe, expect, test } from "vitest";
 import type { FitAnswer, FitLimit, FitVerdict } from "../../api/types.gen";
 import { PrefsProvider } from "../../app/prefs";
 import { translate, type StringKey } from "../../strings";
+import { formatAmount } from "../../ui/format";
 import { unavailableWords } from "./fit";
 import { FitPanel } from "./FitPanel";
 
@@ -64,6 +65,19 @@ function panel(answer: FitAnswer | undefined, busy = false, model = MODEL) {
 }
 
 describe("FitPanel", () => {
+  test("a fits verdict shows the longest conversation that fits, when the whole context does not", () => {
+    panel(answerOf({ shown: { limit: null, reason: null, next_step: null, tokens: 202752, context_tokens: 1048576 } }));
+    expect(screen.getByText(t("serve.fit.line.fits"))).toBeInTheDocument();
+    expect(screen.getByText(t("serve.fit.line.room", { tokens: formatAmount(202752) }))).toBeInTheDocument();
+    expect(screen.queryByText(t("serve.fit.nextStep"), { exact: false })).not.toBeInTheDocument();
+  });
+
+  test("a fits verdict shows no conversation length when the whole context fits", () => {
+    panel(answerOf({ shown: { limit: null, reason: null, next_step: null, tokens: null, context_tokens: 8192 } }));
+    expect(screen.getByText(t("serve.fit.line.fits"))).toBeInTheDocument();
+    expect(screen.queryByText(t("serve.fit.line.room", { tokens: formatAmount(202752) }), { exact: false })).not.toBeInTheDocument();
+  });
+
   test("a fits verdict is one quiet line, with the arithmetic closed", () => {
     panel(answerOf());
     expect(screen.getByText(t("serve.fit.line.fits"))).toBeInTheDocument();

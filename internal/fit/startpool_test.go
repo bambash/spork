@@ -148,3 +148,17 @@ func TestStartPoolKeepsTheSoftPathForAnUnknownCache(t *testing.T) {
 		t.Errorf("shared verdict %+v, want the verdict of the plain machine %+v", shared, plain)
 	}
 }
+
+// TestConversationRoom checks the longest conversation that fits beside the
+// weights. It counts the whole cache, and has no answer when all of it fits.
+func TestConversationRoom(t *testing.T) {
+	c := testCoefficients()
+	if got, ok := ConversationRoom(sharedPack(), c); !ok || got != 202752 {
+		t.Errorf("room %d, %v, want 202752", got, ok)
+	}
+	small := sharedPack()
+	small.Settings.ContextTokens = 8192
+	if got, ok := ConversationRoom(small, c); ok {
+		t.Errorf("room %d for a context that fits, want none", got)
+	}
+}
