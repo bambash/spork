@@ -6,44 +6,43 @@ import (
 	"testing"
 )
 
-func TestDefaultUVPinIncludesLinuxAMD64(t *testing.T) {
-	pin, ok := DefaultUVPins()["linux-x64"]
-	if !ok {
-		t.Fatal("no pinned uv for linux-x64")
-	}
-	if pin.Version != "0.14.0" || pin.Exe != "uv" || pin.Dir != "uv-x86_64-unknown-linux-gnu" || pin.Format != "tar.gz" {
-		t.Errorf("pin = %+v, want the Linux uv archive", pin)
-	}
-	if !strings.HasSuffix(pin.URL, "uv-x86_64-unknown-linux-gnu.tar.gz") {
-		t.Errorf("URL = %q, want the Linux x64 archive", pin.URL)
-	}
-	if pin.Size <= 0 || !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(pin.SHA256) {
-		t.Errorf("size or SHA-256 is not pinned: %+v", pin)
-	}
-}
-
-// TestDefaultUVPinIsComplete checks the pinned uv of Windows on Arm: a
-// version, an https address, a size, a SHA-256 of 64 hex digits and the
-// program name.
-func TestDefaultUVPinIsComplete(t *testing.T) {
-	pin, ok := DefaultUVPins()["windows-arm64"]
-	if !ok {
-		t.Fatal("no pinned uv for windows-arm64")
-	}
+// TestDefaultUVPins checks the pinned uv of each platform that has one: the
+// archive of that platform, one version for all, a size and a SHA-256 of 64
+// hex digits. It does not check that the SHA-256 is the one of the release.
+func TestDefaultUVPins(t *testing.T) {
+	const version = "0.14.0"
 	hexSum := regexp.MustCompile(`^[0-9a-f]{64}$`)
-	if !ValidVersion(pin.Version) {
-		t.Errorf("the uv version %q is not a version", pin.Version)
+	tests := []struct {
+		platform, archive, exe, dir, format string
+	}{
+		{"windows-arm64", "uv-aarch64-pc-windows-msvc.zip", "uv.exe", "", "zip"},
+		{"linux-x64", "uv-x86_64-unknown-linux-gnu.tar.gz", "uv", "uv-x86_64-unknown-linux-gnu", "tar.gz"},
+		{"linux-arm64", "uv-aarch64-unknown-linux-gnu.tar.gz", "uv", "uv-aarch64-unknown-linux-gnu", "tar.gz"},
 	}
-	if !strings.HasPrefix(pin.URL, "https://") {
-		t.Errorf("the uv address %q is not https", pin.URL)
+	pins := DefaultUVPins()
+	if len(pins) != len(tests) {
+		t.Errorf("%d pins, want %d: add a row for each platform", len(pins), len(tests))
 	}
-	if pin.Size <= 0 {
-		t.Errorf("the uv size = %d", pin.Size)
-	}
-	if !hexSum.MatchString(pin.SHA256) {
-		t.Errorf("the uv SHA-256 %q is not 64 hex digits", pin.SHA256)
-	}
-	if pin.Exe != "uv.exe" {
-		t.Errorf("the uv program = %q", pin.Exe)
+	sums := map[string]string{}
+	for _, tt := range tests {
+		t.Run(tt.platform, func(t *testing.T) {
+			pin, ok := pins[tt.platform]
+			if !ok {
+				t.Fatalf("no pinned uv for %s", tt.platform)
+			}
+			if pin.Version != version || pin.Exe != tt.exe || pin.Dir != tt.dir || pin.Format != tt.format {
+				t.Errorf("pin = %+v, want version %s, program %s in %q, format %s", pin, version, tt.exe, tt.dir, tt.format)
+			}
+			if !strings.HasPrefix(pin.URL, "https://") || !strings.HasSuffix(pin.URL, "/"+version+"/"+tt.archive) {
+				t.Errorf("URL = %q, want the https address of %s of %s", pin.URL, tt.archive, version)
+			}
+			if pin.Size <= 0 || !hexSum.MatchString(pin.SHA256) {
+				t.Errorf("size or SHA-256 is not pinned: %+v", pin)
+			}
+			if other, taken := sums[pin.SHA256]; taken {
+				t.Errorf("the SHA-256 is also the one of %s", other)
+			}
+			sums[pin.SHA256] = tt.platform
+		})
 	}
 }

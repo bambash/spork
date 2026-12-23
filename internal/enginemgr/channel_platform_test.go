@@ -70,7 +70,16 @@ func (fx *fixture) routeGitHub() {
 }
 
 func TestAnUncoveredEngineHasNoChannel(t *testing.T) {
-	fx := newLinuxFixture(t)
+	for _, tt := range []struct{ platform, uvDir string }{
+		{"linux-x64", "uv-x86_64-unknown-linux-gnu"},
+		{"linux-arm64", "uv-aarch64-unknown-linux-gnu"},
+	} {
+		t.Run(tt.platform, func(t *testing.T) { testUncoveredEngine(t, tt.platform, tt.uvDir) })
+	}
+}
+
+func testUncoveredEngine(t *testing.T, platform, uvDir string) {
+	fx := newLinuxFixtureOn(t, platform, uvDir)
 	fx.opts.Channels = append(fx.opts.Channels,
 		NewLlamaCppChannel(llamacpp.New(llamacpp.Deps{})), NewVLLMChannel(vllm.New(vllm.Options{})))
 	fx.routeGitHub()
@@ -84,7 +93,7 @@ func TestAnUncoveredEngineHasNoChannel(t *testing.T) {
 			t.Fatalf("Repository(%s): %v", id, err)
 		}
 		if got.HasChannel {
-			t.Errorf("Repository(%s) on linux-x64: has_channel = true, want false", id)
+			t.Errorf("Repository(%s) on %s: has_channel = true, want false", id, platform)
 		}
 		if got.Effective != got.Default {
 			t.Errorf("Repository(%s) effective = %q, want the default %q", id, got.Effective, got.Default)
@@ -92,7 +101,7 @@ func TestAnUncoveredEngineHasNoChannel(t *testing.T) {
 
 		_, err = in.Releases(ctx, id, true)
 		e := channelRefusal(t, err)
-		if !strings.Contains(e.Message, "linux-x64") || strings.Contains(e.Message, "by hand") {
+		if !strings.Contains(e.Message, platform) || strings.Contains(e.Message, "by hand") {
 			t.Errorf("Releases(%s) message = %q, want the platform and no advice to install by hand", id, e.Message)
 		}
 		if _, err := in.Installs(ctx, id); err == nil {
@@ -122,7 +131,7 @@ func TestAnUncoveredEngineHasNoChannel(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !basalt.HasChannel {
-		t.Errorf("Repository(basalt) on linux-x64: has_channel = false, want true")
+		t.Errorf("Repository(basalt) on %s: has_channel = false, want true", platform)
 	}
 }
 

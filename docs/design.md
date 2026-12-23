@@ -14,12 +14,14 @@ or this document is stale.
 
 ### 1.1 Who it is for
 
-Spork has two targets, in this order (D1460):
+Spork has three targets, in this order (D1460, D1570):
 
 1. **RTX Spark.** The laptop runs Windows 11 on Arm with an NVIDIA N1X SoC. Firmware gives
    part of the shared memory pool to the GPU.
 2. **Linux x86-64 with an RTX Blackwell GPU**, also under WSL2. The GPU has its own memory.
    Spork runs only Basalt there.
+3. **RTX Spark with Linux on Arm64 under WSL2.** Spork runs only Basalt there. D1570 lists
+   what does not work there yet.
 
 The owner runs large language models locally and connects coding agents and chat clients to
 them. A request names a model, and Spork loads it.
@@ -73,8 +75,8 @@ tests, demos and screenshots. It needs no GPU.
 
 - Training and fine-tuning.
 - Image, audio and video generation engines.
-- Machines other than the two targets of section 1.1. Linux on Arm64 is one of them. Spork
-  makes no promises there.
+- Machines other than the three targets of section 1.1. Linux on Arm64 without WSL2 is one of
+  them. Spork makes no promises there.
 - llama.cpp, vLLM and proposed launch settings on Linux.
 - A cloud account, a remote relay, or multi-machine clustering.
 - Running as a Windows service.
