@@ -174,6 +174,12 @@ interface Panel {
 }
 
 /** The Models page: the library first, then the disk space, Prep and the folders, each one step away. */
+/**
+ * The refusals (their error objects) whose holder this app saw hold the engine. A refusal lives in the
+ * mutation cache, so it outlives the page: the set is kept outside the component, and it holds no data.
+ */
+const heldRefusals = new WeakSet<object>();
+
 export function Models() {
   const t = useT();
   const models = useModels();
@@ -572,23 +578,20 @@ export function Models() {
 
   // A refusal that names an instance goes when that instance ends. The page dismisses it only when it saw the
   // instance hold the engine for this refusal: a refusal whose instance had ended before the answer stays.
-  const holdSeen = useRef<{ readonly error: unknown; readonly holder: string } | null>(null);
   const loadFailed = load.failed;
   const dismissLoad = load.dismiss;
   const fleetData = fleet.data;
   useEffect(() => {
-    if (loadFailed === null) {
-      holdSeen.current = null;
+    if (loadFailed === null || typeof loadFailed.error !== "object" || loadFailed.error === null) {
       return;
     }
     const instances = fleetData?.instances ?? [];
-    const holder = holderOf(loadFailed, instances);
-    if (holder !== null) {
-      holdSeen.current = { error: loadFailed.error, holder: holder.id };
+    if (holderOf(loadFailed, instances) !== null) {
+      heldRefusals.add(loadFailed.error);
       return;
     }
-    if (holdSeen.current?.error === loadFailed.error && refusalOver(loadFailed, instances)) {
-      holdSeen.current = null;
+    if (heldRefusals.has(loadFailed.error) && refusalOver(loadFailed, instances)) {
+      heldRefusals.delete(loadFailed.error);
       dismissLoad();
     }
   }, [loadFailed, dismissLoad, fleetData]);
