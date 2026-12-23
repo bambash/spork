@@ -721,12 +721,15 @@ describe("Models", () => {
     const user = userEvent.setup();
     await renderModels(daemon);
     await user.click(within(await rowOf("Tern 9B")).getByRole("button", { name: "Load Tern 9B" }));
-    // The notice of the unload that is not confirmed is an alert too, so the text is found on its own.
+    // The notice of the unload that is not confirmed is a group with a status line, so the text is found on its own.
     expect(
       await screen.findByText(
         "Spork could not confirm that Demo Chat 1B was unloaded. Select Unload again, then load Tern 9B again.",
       ),
     ).toBeInTheDocument();
+    // The refusal and the notice have their own titles, one each.
+    expect(screen.getAllByText("The unload is not confirmed.")).toHaveLength(1);
+    expect(screen.getByText("The model did not load.")).toBeInTheDocument();
     expect(screen.queryByText(translate("serve.oneAtATime", false))).not.toBeInTheDocument();
   });
 
@@ -2955,6 +2958,40 @@ describe("an unload that is not confirmed, on the Models page", () => {
     await renderModels(daemon);
     await screen.findByText(notice);
     expect(document.body.textContent?.split(message).length).toBe(2);
+  });
+
+  test("an unlisted model whose only failure is the stop shows the notice once", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [
+      fakeInstance({
+        id: "i-ghost",
+        model: "ghost",
+        model_name: "Ghost 1B",
+        state: "failed",
+        failure: { class: "", code: FailureStopFailed, message, log_tail: [], advice: null },
+        stop_unconfirmed: { retrying: false, message },
+      }),
+    ];
+    await renderModels(daemon);
+    expect(await screen.findByText(notice)).toBeInTheDocument();
+    expect(document.body.textContent?.split(message).length).toBe(2);
+  });
+
+  test("an unlisted model whose load failed keeps its advice beside the notice", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [
+      fakeInstance({
+        id: "i-ghost",
+        model: "ghost",
+        model_name: "Ghost 1B",
+        state: "failed",
+        failure: { class: "out_of_memory", code: "load_failed", message: "The pretend model does not fit.", log_tail: [], advice: null },
+        stop_unconfirmed: { retrying: false, message },
+      }),
+    ];
+    await renderModels(daemon);
+    expect(await screen.findByText(notice)).toBeInTheDocument();
+    expect(screen.getByText("The model did not load.")).toBeInTheDocument();
   });
 
   test("Unload again sends one DELETE for the instance", async () => {

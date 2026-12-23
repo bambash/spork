@@ -72,6 +72,46 @@ describe("UnconfirmedNotice", () => {
     expect(screen.getByRole("button", { name: "If the unload fails again" })).toHaveAttribute("aria-expanded", "true");
   });
 
+  test("is a group with a name and a status line, not an alert", () => {
+    renderNotice(stuck(false), false, vi.fn());
+    expect(screen.getByRole("group", { name: "The unload is not confirmed." })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
+  });
+
+  test("a retry that fails before the page sees it run says so, and opens the steps", () => {
+    const { rerender } = renderNotice(stuck(false), true, vi.fn());
+    rerender(
+      <PrefsProvider>
+        <UnconfirmedNotice instance={stuck(false)} pending={false} onRetry={vi.fn()} />
+      </PrefsProvider>,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("The unload did not work again.");
+    expect(screen.getByRole("button", { name: "If the unload fails again" })).toHaveAttribute("aria-expanded", "true");
+  });
+
+  test("while its own request is out, the status says that Spork tries", () => {
+    renderNotice(stuck(false), true, vi.fn());
+    expect(screen.getByRole("status")).toHaveTextContent("Spork tries the unload again.");
+  });
+
+  test("a new try takes the old result away", () => {
+    const { rerender } = renderNotice(stuck(true), false, vi.fn());
+    rerender(
+      <PrefsProvider>
+        <UnconfirmedNotice instance={stuck(false)} pending={false} onRetry={vi.fn()} />
+      </PrefsProvider>,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("The unload did not work again.");
+    rerender(
+      <PrefsProvider>
+        <UnconfirmedNotice instance={stuck(false)} pending={true} onRetry={vi.fn()} />
+      </PrefsProvider>,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("Spork tries the unload again.");
+    expect(screen.queryByText("The unload did not work again.")).not.toBeInTheDocument();
+  });
+
   test("keeps the steps closed at first, and shows the message as text", async () => {
     renderNotice(stuck(false), false, vi.fn());
     const steps = screen.getByRole("button", { name: "If the unload fails again" });

@@ -23,22 +23,24 @@ export interface UnconfirmedNoticeProps {
 }
 
 /**
- * The notice of a stuck unload. It is one live notice for the state that stays:
- * it is mounted once, and a poll of the fleet does not mount it again.
+ * The notice of a stuck unload. It is a named group with one status line. The
+ * group is not live, so a screen reader does not read the whole notice again
+ * when a line in it changes. The status line speaks at each try.
  */
 export function UnconfirmedNotice({ instance, pending, onRetry }: UnconfirmedNoticeProps) {
   const t = useT();
   const stop = instance.stop_unconfirmed;
   const retrying = stop?.retrying === true;
   const busy = pending || retrying;
+  // A try that fails at once can end before a read of the fleet shows it, so the request of this notice counts as a try too.
   // The change of a try is read during the render, not in an effect: a try that
   // ends without a stop shows its result once and opens the steps.
-  const [seen, setSeen] = useState(retrying);
+  const [seen, setSeen] = useState(busy);
   const [again, setAgain] = useState(false);
   const [steps, setSteps] = useState(false);
-  if (seen !== retrying) {
-    setSeen(retrying);
-    if (retrying) {
+  if (seen !== busy) {
+    setSeen(busy);
+    if (busy) {
       setAgain(false);
     } else {
       setAgain(true);
@@ -47,33 +49,34 @@ export function UnconfirmedNotice({ instance, pending, onRetry }: UnconfirmedNot
   }
 
   return (
-    <Notice
-      kind="caution"
-      live
-      title={t("serve.stopFailed.title")}
-      actions={
-        <Button
-          size="small"
-          icon={<IconUnload />}
-          busy={busy}
-          aria-label={t("serve.unconfirmed.retryModel", { model: instance.model_name })}
-          onClick={() => {
-            if (!busy) {
-              onRetry(instance);
-            }
-          }}
-        >
-          {t("serve.unconfirmed.retry")}
-        </Button>
-      }
-    >
-      <p>{t("serve.unconfirmed.body", { model: instance.model_name })}</p>
-      {retrying ? <p>{t("serve.unconfirmed.trying")}</p> : null}
-      {again ? <p>{t("serve.unconfirmed.again")}</p> : null}
-      <Disclosure label={t("serve.unconfirmed.steps")} open={steps} onOpenChange={setSteps} headingLevel={3}>
-        <p className={styles.wrapText}>{stop?.message ?? ""}</p>
-        <p>{t("serve.unconfirmed.safe")}</p>
-      </Disclosure>
-    </Notice>
+    <div role="group" aria-label={t("serve.stopFailed.title")}>
+      <Notice
+        kind="caution"
+        title={t("serve.stopFailed.title")}
+        actions={
+          <Button
+            size="small"
+            icon={<IconUnload />}
+            busy={busy}
+            aria-label={t("serve.unconfirmed.retryModel", { model: instance.model_name })}
+            onClick={() => {
+              if (!busy) {
+                onRetry(instance);
+              }
+            }}
+          >
+            {t("serve.unconfirmed.retry")}
+          </Button>
+        }
+      >
+        <p>{t("serve.unconfirmed.body", { model: instance.model_name })}</p>
+        {/* The one part that a screen reader reads when it changes. It is always in the page: a status that arrives with its text is often not read. */}
+        <p role="status">{busy ? t("serve.unconfirmed.trying") : again ? t("serve.unconfirmed.again") : ""}</p>
+        <Disclosure label={t("serve.unconfirmed.steps")} open={steps} onOpenChange={setSteps} headingLevel={3}>
+          <p className={styles.wrapText}>{stop?.message ?? ""}</p>
+          <p>{t("serve.unconfirmed.safe")}</p>
+        </Disclosure>
+      </Notice>
+    </div>
   );
 }

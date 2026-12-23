@@ -735,7 +735,11 @@ export function Models() {
           {t("serve.ready.body")}
         </Notice>
       ) : null}
-      {current !== null && current.state === InstanceFailed && !listedCurrent ? (
+      {current !== null &&
+      current.state === InstanceFailed &&
+      !listedCurrent &&
+      // The notice of the unload already says what a failure of the stop says.
+      (current.stop_unconfirmed === undefined || hasLoadFailure(current)) ? (
         <FailureAdvice
           instance={current}
           live={started?.id === current.id}
