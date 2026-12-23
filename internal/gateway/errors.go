@@ -64,6 +64,7 @@ const (
 	codeModelNotFound      = "model_not_found"
 	codeModelAmbiguous     = "model_ambiguous"
 	codeUpstreamUnreach    = "upstream_unreachable"
+	codeEngineError        = "engine_error"
 	codeBodyTooLarge       = "body_too_large"
 	codeRequestTimeout     = "request_timeout"
 	codeGatewayBusy        = "gateway_busy"

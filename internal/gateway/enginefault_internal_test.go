@@ -1,0 +1,268 @@
+package gateway
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// fixedMessage is engineErrorMessage as it appears in a JSON string.
+const fixedMessage = `"` + engineErrorMessage + `"`
+
+func TestWithEngineCode(t *testing.T) {
+	const plain = `"an illegal memory access was encountered"`
+	tests := []struct {
+		name, in, want string
+	}{
+		{
+			name: "a Basalt error, compact",
+			in:   `{"error":{"message":"an illegal memory access was encountered","type":"server_error"}}`,
+			want: `{"error":{"code":"engine_error","message":` + plain + `,"type":"server_error"}}`,
+		},
+		{
+			name: "a Basalt error, with spaces",
+			in:   `{"error": {"message": "an illegal memory access was encountered", "type": "server_error"}}`,
+			want: `{"error":{"code":"engine_error","message":` + plain + `,"type":"server_error"}}`,
+		},
+		{
+			name: "an Anthropic error",
+			in:   `{"type":"error","error":{"type":"api_error","message":"an illegal memory access was encountered"}}`,
+			want: `{"error":{"code":"engine_error","message":` + plain + `,"type":"api_error"},"type":"error"}`,
+		},
+		{
+			name: "an empty error object gets the code and the fixed message",
+			in:   `{"error":{}}`,
+			want: `{"error":{"code":"engine_error","message":` + fixedMessage + `}}`,
+		},
+		{
+			name: "a message with a path gets the fixed message",
+			in:   `{"error":{"message":"failed in models\\x.gguf","type":"server_error"}}`,
+			want: `{"error":{"code":"engine_error","message":` + fixedMessage + `,"type":"server_error"}}`,
+		},
+		{
+			name: "a message with a quote gets the fixed message",
+			in:   `{"error":{"message":"the prompt \"x\" failed","type":"server_error"}}`,
+			want: `{"error":{"code":"engine_error","message":` + fixedMessage + `,"type":"server_error"}}`,
+		},
+		{
+			name: "a message of 161 characters gets the fixed message",
+			in:   `{"error":{"message":"` + strings.Repeat("a", 161) + `","type":"server_error"}}`,
+			want: `{"error":{"code":"engine_error","message":` + fixedMessage + `,"type":"server_error"}}`,
+		},
+		{
+			name: "a message that is not text gets the fixed message",
+			in:   `{"error":{"message":{"x":1},"type":"server_error"}}`,
+			want: `{"error":{"code":"engine_error","message":` + fixedMessage + `,"type":"server_error"}}`,
+		},
+		{
+			name: "the engine's own code stays",
+			in:   `{"error":{"code":"x","message":"m"}}`,
+			want: `{"error":{"code":"x","message":"m"}}`,
+		},
+		{
+			name: "a code as a number stays",
+			in:   `{"error":{"code":7,"message":"m"}}`,
+			want: `{"error":{"code":7,"message":"m"}}`,
+		},
+		{
+			name: "a code as null stays",
+			in:   `{"error":{"code":null,"message":"m"}}`,
+			want: `{"error":{"code":null,"message":"m"}}`,
+		},
+		{name: "an error as a string stays", in: `{"error":"boom"}`, want: `{"error":"boom"}`},
+		{name: "an error that is null stays", in: `{"error":null}`, want: `{"error":null}`},
+		{name: "no JSON stays", in: `not json`, want: `not json`},
+		{name: "an array stays", in: `[{"error":{}}]`, want: `[{"error":{}}]`},
+		{
+			name: "an error nested deeper stays",
+			in:   `{"data":{"error":{"message":"m"}}}`,
+			want: `{"data":{"error":{"message":"m"}}}`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := string(withEngineCode([]byte(tt.in)))
+			if got != tt.want {
+				t.Errorf("withEngineCode(%s)\n got %s\nwant %s", tt.in, got, tt.want)
+			}
+		})
+	}
+}
+
+// flowReply returns a reply of an engine that the proxy copies, with the flow
+// of a request of which the head was sent (started) or not.
+func flowReply(status int, contentType, body string, started bool) *http.Response {
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	ctx := context.WithValue(req.Context(), flowKey{}, &flow{started: started, call: &call{}})
+	header := http.Header{}
+	header.Set("Content-Type", contentType)
+	return &http.Response{
+		StatusCode: status,
+		Header:     header,
+		Body:       io.NopCloser(strings.NewReader(body)),
+		Request:    req.WithContext(ctx),
+	}
+}
+
+const basaltFault = `{"error":{"message":"an illegal memory access was encountered","type":"server_error"}}`
+
+// A failure that comes before the head of the reply gets the code in its body,
+// and keeps its status.
+func TestAFailureBeforeTheHeadGetsTheCode(t *testing.T) {
+	res := flowReply(http.StatusInternalServerError, "application/json", basaltFault, false)
+	if err := watchEnd(res); err != nil {
+		t.Fatalf("watchEnd: %v", err)
+	}
+	data, _ := io.ReadAll(res.Body)
+	if res.StatusCode != http.StatusInternalServerError {
+		t.Errorf("status = %d, want 500", res.StatusCode)
+	}
+	if !strings.Contains(string(data), `"code":"engine_error"`) {
+		t.Errorf("body has no engine_error: %s", data)
+	}
+	if got := res.Header.Get("Content-Length"); got != "" && got != strconv.Itoa(len(data)) {
+		t.Errorf("Content-Length = %s, want %d", got, len(data))
+	}
+	if res.ContentLength != int64(len(data)) && res.ContentLength != -1 {
+		t.Errorf("ContentLength = %d, want %d", res.ContentLength, len(data))
+	}
+}
+
+// A failure after the head went out cannot change the status. The client
+// gets the failure as an event of the stream that it already has, with the
+// code.
+func TestAFailureAfterTheHeadIsAnEventWithTheCode(t *testing.T) {
+	res := flowReply(http.StatusInternalServerError, "application/json", basaltFault, true)
+	if err := watchEnd(res); err != nil {
+		t.Fatalf("watchEnd: %v", err)
+	}
+	data, _ := io.ReadAll(res.Body)
+	if !strings.HasPrefix(string(data), "data: ") || !strings.HasSuffix(string(data), "\n\n") {
+		t.Errorf("body is not one event: %q", data)
+	}
+	if strings.Count(string(data), `"code":"engine_error"`) != 1 {
+		t.Errorf("body has the code %d times, want once: %s", strings.Count(string(data), `"code"`), data)
+	}
+	if res.Header.Get("Content-Type") != "text/event-stream" {
+		t.Errorf("Content-Type = %q, want text/event-stream", res.Header.Get("Content-Type"))
+	}
+}
+
+// A wrong request, with a status below 500, passes unchanged. Before the head
+// it is the body as the engine sent it, and after the head its event.
+func TestA400OfTheEnginePassesUnchanged(t *testing.T) {
+	const bad = `{"error":{"message":"bad prompt","type":"invalid_request_error"}}`
+	t.Run("before the head", func(t *testing.T) {
+		res := flowReply(http.StatusBadRequest, "application/json", bad, false)
+		if err := watchEnd(res); err != nil {
+			t.Fatalf("watchEnd: %v", err)
+		}
+		if data, _ := io.ReadAll(res.Body); string(data) != bad {
+			t.Errorf("body = %s, want %s", data, bad)
+		}
+	})
+	t.Run("after the head", func(t *testing.T) {
+		res := flowReply(http.StatusBadRequest, "application/json", bad, true)
+		if err := watchEnd(res); err != nil {
+			t.Fatalf("watchEnd: %v", err)
+		}
+		data, _ := io.ReadAll(res.Body)
+		if strings.Contains(string(data), "engine_error") {
+			t.Errorf("a 400 got the code: %s", data)
+		}
+	})
+}
+
+// An error event of a stream gets the code, and the rest of the stream stays
+// byte for byte.
+func TestAnErrorEventGetsTheCode(t *testing.T) {
+	const chunk = `data: {"id":"c1","choices":[{"delta":{"content":"hi"}}]}` + "\n\n"
+	const fault = `data: {"error":{"message":"an illegal memory access was encountered","type":"server_error"}}` + "\n\n"
+	const done = "data: [DONE]\n\n"
+	const coded = `data: {"error":{"code":"engine_error","message":"an illegal memory access was encountered","type":"server_error"}}` + "\n\n"
+
+	tests := []struct {
+		name   string
+		status int
+		writes []string
+		want   string
+	}{
+		{name: "one write", status: http.StatusOK, writes: []string{chunk + fault + done}, want: chunk + coded + done},
+		{
+			name: "CRLF", status: http.StatusOK,
+			writes: []string{strings.ReplaceAll(chunk+fault+done, "\n", "\r\n")},
+			want:   strings.ReplaceAll(chunk+coded+done, "\n", "\r\n"),
+		},
+		{
+			name: "split in two writes", status: http.StatusOK,
+			writes: []string{chunk + fault[:30], fault[30:] + done},
+			want:   chunk + coded + done,
+		},
+		{name: "an error of the engine with status 500", status: http.StatusInternalServerError, writes: []string{fault}, want: coded},
+		{name: "an error event with status 400 passes", status: http.StatusBadRequest, writes: []string{fault}, want: fault},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			rec.Header().Set("Content-Type", "text/event-stream")
+			ew := &eventWriter{ResponseWriter: rec, isEnd: endMarkerOf("/v1/chat/completions")}
+			ew.WriteHeader(tt.status)
+			for _, w := range tt.writes {
+				if n, err := ew.Write([]byte(w)); err != nil || n != len(w) {
+					t.Fatalf("Write = %d, %v; want %d and no error", n, err, len(w))
+				}
+			}
+			ew.flushHeld()
+			if got := rec.Body.String(); got != tt.want {
+				t.Errorf("stream\n got %q\nwant %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// A token of a reply that holds the word error stays as it is.
+func TestATokenThatHoldsTheWordErrorPasses(t *testing.T) {
+	const event = `data: {"id":"c1","choices":[{"delta":{"content":"say \"error\" now"}}]}` + "\n\n"
+	rec := httptest.NewRecorder()
+	rec.Header().Set("Content-Type", "text/event-stream")
+	ew := &eventWriter{ResponseWriter: rec, isEnd: endMarkerOf("/v1/chat/completions")}
+	ew.WriteHeader(http.StatusOK)
+	if _, err := ew.Write([]byte(event)); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	if got := rec.Body.String(); got != event {
+		t.Errorf("event changed:\n got %q\nwant %q", got, event)
+	}
+}
+
+// A large error of the engine passes with every byte, and so does a body that
+// breaks off: the reader gives back what it read, then the error.
+func TestALargeErrorPassesUnchanged(t *testing.T) {
+	large := `{"error":{"message":"` + strings.Repeat("a", 65<<10) + `","type":"server_error"}}`
+	res := flowReply(http.StatusInternalServerError, "application/json", large, false)
+	codeEngineReply(res)
+	data, err := io.ReadAll(res.Body)
+	if err != nil || string(data) != large {
+		t.Errorf("large body: %d bytes, err %v; want the %d bytes of the engine", len(data), err, len(large))
+	}
+}
+
+func TestAnEngineBodyThatBreaksOffPassesWhatWasRead(t *testing.T) {
+	part := `{"error":{"message":"half`
+	res := flowReply(http.StatusInternalServerError, "application/json", "", false)
+	res.Body = io.NopCloser(io.MultiReader(strings.NewReader(part), errReader{}))
+	codeEngineReply(res)
+	data, err := io.ReadAll(res.Body)
+	if string(data) != part || err == nil {
+		t.Errorf("read %q, %v; want %q and the read error", data, err, part)
+	}
+}
+
+type errReader struct{}
+
+func (errReader) Read([]byte) (int, error) { return 0, errors.New("the engine went away") }
