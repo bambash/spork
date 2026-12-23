@@ -740,3 +740,96 @@ func TestExistingModesAndTheOrphanModeStayApart(t *testing.T) {
 		t.Errorf("the orphan mode ends the engine as %q, want %q", conf.Fail, FailCrash)
 	}
 }
+
+// TestRunReportsThePromptToAStreamThatAsks starts the engine as the demo runs
+// it. A stream that asks for the reports gets them before the first text, and
+// a stream that does not ask gets none. The log holds no part of the prompt.
+func TestRunReportsThePromptToAStreamThatAsks(t *testing.T) {
+	cfg := processConfig(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var log logSink
+	exit := make(chan int, 1)
+	go func() { exit <- Run(ctx, cfg, &log) }()
+
+	addr := listeningAddr(t, &log, exit)
+	ep := engine.Endpoint{BaseURL: "http://" + addr, Key: engine.NewSecret(testKey)}
+	adapter := New(AdapterOptions{Executable: t.TempDir()})
+	eventually(t, "the engine to become ready", func() bool {
+		r, err := adapter.Ready(ctx, ep)
+		if err != nil {
+			t.Fatalf("Ready: %v", err)
+		}
+		return r.State == engine.StateReady
+	})
+
+	// The prompt spans at least two steps of 512 tokens and fits the context.
+	prompt := strings.Repeat("word ", 1100)
+	client := engine.NewClient(30 * time.Second)
+	defer client.CloseIdleConnections()
+	stream := func(extra string) string {
+		t.Helper()
+		body := `{"stream":true,` + extra + `"max_tokens":4,"messages":[{"role":"user","content":"` + prompt + `"}]}`
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, ep.URL("/v1/chat/completions"), strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+testKey)
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("chat: %v", err)
+		}
+		defer resp.Body.Close()
+		data, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatalf("read the answer to the chat: %v", err)
+		}
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("chat: status %d, want 200: %s", resp.StatusCode, data)
+		}
+		return string(data)
+	}
+
+	// The reports come before the first text, and the last one reads the whole prompt.
+	events := stream(`"return_progress":true,`)
+	reports, lastReport, firstText := 0, -1, -1
+	var last wireProgress
+	for i, line := range strings.Split(events, "\n") {
+		payload, ok := strings.CutPrefix(line, "data: ")
+		if !ok || payload == "[DONE]" {
+			continue
+		}
+		chunk := into[wireOpenAI](t, []byte(payload))
+		if chunk.PromptProgress != nil {
+			reports++
+			lastReport = i
+			last = *chunk.PromptProgress
+		}
+		if firstText < 0 && len(chunk.Choices) == 1 && chunk.Choices[0].Delta != nil &&
+			chunk.Choices[0].Delta.Content != nil && *chunk.Choices[0].Delta.Content != "" {
+			firstText = i
+		}
+	}
+	if reports < 2 {
+		t.Errorf("the stream has %d reports of the prompt, want at least 2:\n%s", reports, events)
+	}
+	if firstText < 0 || lastReport > firstText {
+		t.Errorf("the last report is at line %d and the first text at line %d, want the report first", lastReport, firstText)
+	}
+	if last.Processed != last.Total || last.Total == 0 {
+		t.Errorf("the last report = %+v, want every token of the prompt read", last)
+	}
+
+	// A stream that does not ask gets no report.
+	if plain := stream(""); strings.Contains(plain, `"prompt_progress"`) {
+		t.Errorf("a stream without return_progress holds a report:\n%s", plain)
+	}
+
+	cancel()
+	if code := waitExit(t, exit); code != ExitOK {
+		t.Errorf("exit code after a stop = %d, want %d", code, ExitOK)
+	}
+	if text := log.String(); strings.Contains(text, "word word") {
+		t.Errorf("the log holds part of the prompt:\n%s", text)
+	}
+}
