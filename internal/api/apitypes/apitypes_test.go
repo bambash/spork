@@ -185,7 +185,7 @@ func TestWireForm(t *testing.T) {
 				`"detail":"reading layers","port":40100,"pid":4321,"started_at":"2031-03-04T05:06:07Z",` +
 				`"ready_at":null,"stopped_at":null,"load_seconds":null,"ready_timeout_seconds":14,` +
 				`"context_length":32768,"thinking_switch":false,"reports_prompt_progress":false,"failure":null,"settings":{"load-time":2.5},"setting_sources":{"load-time":"request"},"left_out":[],` +
-				`"command_line":"fake-engine --load-time 2.5","last_used_at":null,"stop_reason":"","start_reason":"","in_flight":0}`,
+				`"command_line":"fake-engine --load-time 2.5","last_used_at":null,"stop_reason":"","start_reason":"","in_flight":0,"gpu_memory_bytes":null,"ram_bytes":null}`,
 		},
 		{
 			"an instance whose load failed",
@@ -201,7 +201,7 @@ func TestWireForm(t *testing.T) {
 				`"detail":"","port":40100,"pid":4321,"started_at":"2031-03-04T05:06:07Z",` +
 				`"ready_at":null,"stopped_at":"2031-03-04T05:06:07Z","load_seconds":null,"ready_timeout_seconds":14,` +
 				`"context_length":32768,"thinking_switch":false,"reports_prompt_progress":false,"failure":{"class":"out_of_memory","code":"engine_exited",` +
-				`"message":"The engine ended.","log_tail":["out of memory"],"advice":null},"settings":{},"setting_sources":{},"left_out":[],"command_line":"","last_used_at":null,"stop_reason":"","start_reason":"","in_flight":0}`,
+				`"message":"The engine ended.","log_tail":["out of memory"],"advice":null},"settings":{},"setting_sources":{},"left_out":[],"command_line":"","last_used_at":null,"stop_reason":"","start_reason":"","in_flight":0,"gpu_memory_bytes":null,"ram_bytes":null}`,
 		},
 		{
 			"the models",
@@ -242,7 +242,7 @@ func TestWireForm(t *testing.T) {
 				`"detail":"","port":0,"pid":0,"started_at":"2031-03-04T05:06:07Z",` +
 				`"ready_at":null,"stopped_at":null,"load_seconds":null,"ready_timeout_seconds":0,` +
 				`"context_length":0,"thinking_switch":false,"reports_prompt_progress":false,"failure":null,"settings":{},"setting_sources":{},"left_out":[],` +
-				`"command_line":"","last_used_at":null,"stop_reason":"","start_reason":"","in_flight":0,` +
+				`"command_line":"","last_used_at":null,"stop_reason":"","start_reason":"","in_flight":0,"gpu_memory_bytes":null,"ram_bytes":null,` +
 				`"replaces":{"instance":"i-k3v9x2ab","model":"demo-mirepoix-9b","model_name":"Mirepoix 9B","unload":"not_started"}}`,
 		},
 		{

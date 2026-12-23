@@ -162,6 +162,9 @@ type Deps struct {
 	// requests in flight. It is called with no lock of the Manager held. Nil
 	// means that there is no gateway.
 	Hold func(instanceID string) (release func())
+	// HeldMemory reads the GPU memory and the RAM that the processes hold
+	// together. A nil number has no reading. Nil means that nothing is read.
+	HeldMemory func(ids []proc.Identity) (gpu, ram *int64, err error)
 }
 
 // StartRequest names the model to start and its launch settings.
@@ -239,6 +242,9 @@ type Manager struct {
 	// hold keeps new gateway requests away from an instance. It returns the
 	// release. It is never nil: New sets a function with no effect.
 	hold func(instanceID string) (release func())
+	// heldMemory reads the memory of the processes of a ready engine. It is
+	// nil when nothing is read: then no watcher reads.
+	heldMemory func(ids []proc.Identity) (gpu, ram *int64, err error)
 	// readMachine reads the machine profile for the proposed launch
 	// settings. It is nil when the fleet proposes nothing.
 	readMachine func(ctx context.Context) (machine.Profile, error)
@@ -538,6 +544,7 @@ func New(deps Deps) (*Manager, error) {
 	if m.inFlight == nil {
 		m.inFlight = func(string) int { return 0 }
 	}
+	m.heldMemory = deps.HeldMemory
 	m.hold = deps.Hold
 	if m.hold == nil {
 		m.hold = func(string) func() { return func() {} }
@@ -1026,6 +1033,11 @@ func cloneSnapshot(snap apitypes.Instance) apitypes.Instance {
 	snap.LeftOut = slices.Clone(snap.LeftOut)
 	snap.Replaces = clonePtr(snap.Replaces)
 	snap.StopUnconfirmed = clonePtr(snap.StopUnconfirmed)
+	// The memory is a fact of an engine that serves. Another state shows none.
+	if snap.State != apitypes.InstanceReady {
+		snap.GPUMemoryBytes, snap.RAMBytes = nil, nil
+	}
+	snap.GPUMemoryBytes, snap.RAMBytes = clonePtr(snap.GPUMemoryBytes), clonePtr(snap.RAMBytes)
 	if snap.Failure != nil {
 		failure := *snap.Failure
 		failure.LogTail = append([]string{}, failure.LogTail...)

@@ -1015,6 +1015,12 @@ classified reason and the log tail.
   clears the mark; a restart of the daemon clears all marks. The fleet keeps 256 marks at
   most, and the oldest leaves first.
 
+- **Memory of the loaded model.** While an instance is ready, the fleet reads once at the start of the
+  ready state and then every 60 seconds what the processes of its engine hold: the dedicated GPU memory
+  as Windows counts it for each process (`gpu_memory_bytes`). The working sets (`ram_bytes`) are read
+  too, but Spork shows no RAM number on Windows for now. Each number is null without a reading. The
+  state file keeps neither, and a daemon that takes an engine over reads again (D1312).
+
 ### 6.3 Gateway
 
 - Keys: named, shown once, stored as a salted SHA-256 hash. A key is `spork_` and 32

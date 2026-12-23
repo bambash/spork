@@ -4029,6 +4029,18 @@ export interface Instance {
    */
   in_flight: number /* int */;
   /**
+   * GPUMemoryBytes is the dedicated GPU memory that the processes of the
+   * engine use now, as Windows counts it for each process. It is null while the
+   * instance is not ready and when there is no reading. It is never estimated.
+   */
+  gpu_memory_bytes: number | null;
+  /**
+   * RAMBytes is the RAM that the processes of the engine have in use now,
+   * mapped model files included. It is null like GPUMemoryBytes. Do not add
+   * the two: neither says that it is complete.
+   */
+  ram_bytes: number | null;
+  /**
    * Replaces names the instance that this load replaces. It is left out
    * for a load that replaces none.
    */

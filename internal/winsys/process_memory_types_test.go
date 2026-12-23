@@ -152,7 +152,9 @@ func TestDecodeCounterItemsRejectsACountThatDoesNotFit(t *testing.T) {
 	}
 }
 
-func TestGPUEntriesOfLeavesOutWhatIsNotAReading(t *testing.T) {
+func TestGPUEntriesOfKeepsAnInvalidReadingAsUnreadable(t *testing.T) {
+	// The names and values are invented. The total of the counter has no
+	// process, so it is left out whatever its value.
 	items := []counterItem{
 		{name: "pid_1111_luid_0x00000000_0x00000001_phys_0", status: 0, value: 100},
 		{name: "pid_1111_luid_0x00000000_0x00000002_phys_0", status: 2, value: 200},
@@ -161,6 +163,8 @@ func TestGPUEntriesOfLeavesOutWhatIsNotAReading(t *testing.T) {
 	}
 	want := []GPUProcessMemory{
 		{PID: 1111, Adapter: "luid_0x00000000_0x00000001_phys_0", DedicatedBytes: 100},
+		{PID: 1111, Adapter: "luid_0x00000000_0x00000002_phys_0", Unreadable: true},
+		{PID: 1111, Adapter: "luid_0x00000000_0x00000003_phys_0", Unreadable: true},
 	}
 	if got := gpuEntriesOf(items); !slices.Equal(got, want) {
 		t.Errorf("gpuEntriesOf = %+v, want %+v", got, want)

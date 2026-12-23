@@ -25,6 +25,7 @@ const (
 //
 // With no idle limit serve waits on no clock, so a test clock moves past it.
 func (m *Manager) serve(in *instance) {
+	defer m.followHeld(in)()
 	for {
 		now := m.clock.Now()
 		busy := m.inFlight(in.id) > 0

@@ -127,14 +127,20 @@ func readProcessMemory(
 
 // largestAdapterSum adds the dedicated memory of the processes in keep for
 // each adapter, and returns the largest sum. It returns nil when no entry
-// belongs to a process in keep. The sum is never taken over two adapters: a
-// second device, such as an NPU, is not added in.
+// belongs to a process in keep, and also when an entry of such a process is
+// unreadable: the sum would then be too low, and a partial sum is never given.
+// The sum is never taken over two adapters: a second device, such as an NPU,
+// is not added in.
 func largestAdapterSum(entries []winsys.GPUProcessMemory, keep map[uint32]bool) *int64 {
 	sums := map[string]uint64{}
 	for _, entry := range entries {
-		if keep[entry.PID] {
-			sums[entry.Adapter] += entry.DedicatedBytes
+		if !keep[entry.PID] {
+			continue
 		}
+		if entry.Unreadable {
+			return nil
+		}
+		sums[entry.Adapter] += entry.DedicatedBytes
 	}
 	if len(sums) == 0 {
 		return nil

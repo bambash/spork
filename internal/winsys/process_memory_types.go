@@ -20,6 +20,10 @@ type GPUProcessMemory struct {
 	// normal RAM that the GPU can use. Memory that two processes share is in
 	// the number of both.
 	DedicatedBytes uint64
+	// Unreadable says that Windows gave no valid value for this process on this
+	// adapter. DedicatedBytes is then zero and is not a reading. A sum that
+	// includes this entry would be too low, so a caller must not use it.
+	Unreadable bool
 }
 
 // pdhStatusNewData is the status of a counter value that is valid and new.
@@ -107,23 +111,23 @@ func utf16NameAt(buf []byte, base, pointer uintptr) (string, error) {
 }
 
 // gpuEntriesOf turns the items of a GPU process counter into entries. It
-// leaves out an item with a status above pdhStatusNewData, a negative value,
-// and a name that is not a GPU process instance.
+// leaves out a name that is not a GPU process instance. An item with a status
+// above pdhStatusNewData or a negative value is kept as an unreadable entry:
+// its process still counts, so a sum that leaves it out would be too low.
 func gpuEntriesOf(items []counterItem) []GPUProcessMemory {
 	var entries []GPUProcessMemory
 	for _, item := range items {
-		if item.status > pdhStatusNewData || item.value < 0 {
-			continue
-		}
 		pid, adapter, ok := parseGPUInstance(item.name)
 		if !ok {
 			continue
 		}
-		entries = append(entries, GPUProcessMemory{
-			PID:            pid,
-			Adapter:        adapter,
-			DedicatedBytes: uint64(item.value),
-		})
+		entry := GPUProcessMemory{PID: pid, Adapter: adapter}
+		if item.status > pdhStatusNewData || item.value < 0 {
+			entry.Unreadable = true
+		} else {
+			entry.DedicatedBytes = uint64(item.value)
+		}
+		entries = append(entries, entry)
 	}
 	return entries
 }

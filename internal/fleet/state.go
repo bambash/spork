@@ -156,6 +156,8 @@ func (in *instance) saved() savedInstance {
 	// The requests in flight belong to the daemon that runs. The next
 	// daemon starts with none.
 	snap.InFlight = 0
+	// The memory is read again by the next daemon, so the file keeps none.
+	snap.GPUMemoryBytes, snap.RAMBytes = nil, nil
 	// An ended instance keeps no tree: its processes are not the fleet's to
 	// end any more. A process that was left running stays named, so that the
 	// next daemon sees its end. It is never named so that a daemon can end it.
