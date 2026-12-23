@@ -614,18 +614,23 @@ func demoServing(t *testing.T, speed float64) (*running, *control, apitypes.Inst
 }
 
 // demoServingPorts is demoServing with a range of ports of the given size. A
-// replacement needs two free ports, because the old and the new model hold a
-// port for a moment. The gateway's connections take ports from the same pool,
-// so a test that replaces needs a range wider than two. The range also needs
-// more than one port in case the system gives a port to another listener.
+// replacement needs two free ports, because the fleet picks the port of the
+// new model while the old model still runs. The test holds the range until the
+// daemon listens, so the listeners of the daemon take none of it.
 func demoServingPorts(t *testing.T, speed float64, ports int) (*running, *control, apitypes.Instance) {
 	t.Helper()
 	opts := testOptions(t)
 	opts.Demo = true
 	opts.Config.Gateway.LoadOnDemand = false
-	port := freePortRange(t, ports)
-	opts.Config.Engines.PortMin, opts.Config.Engines.PortMax = port, port+ports-1
+	engines := holdPortRange(t, ports)
+	opts.Config.Engines.PortMin, opts.Config.Engines.PortMax = engines.first, engines.last
 	r := start(t, opts)
+	for _, addr := range []string{r.info.ControlAddr, r.info.GatewayAddr} {
+		if p := portOf(addr); p >= engines.first && p <= engines.last {
+			t.Fatalf("the daemon listens on %s, inside the engine range %d to %d", addr, engines.first, engines.last)
+		}
+	}
+	engines.release()
 	a := &control{t: t, base: "http://" + r.info.ControlAddr, host: r.info.ControlAddr, http: &http.Client{Transport: &http.Transport{Proxy: nil}}}
 	tokenFile, err := os.ReadFile(opts.Layout.AdminTokenFile())
 	if err != nil {

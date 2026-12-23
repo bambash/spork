@@ -14,32 +14,57 @@ import (
 	"github.com/bambash/spork/internal/gateway/gatewaytest"
 )
 
-// freePortRange returns the first port of n ports in a row that are all free
-// now. It asks the system for a port, and tries again when a port after it is
-// taken.
-func freePortRange(t *testing.T, n int) int {
+// portRange is a range of ports that a test holds. The system gives a held
+// port to nobody.
+type portRange struct {
+	first, last int
+	held        []net.Listener
+}
+
+// release frees the ports of the range for the engines.
+func (p *portRange) release() {
+	for _, ln := range p.held {
+		_ = ln.Close()
+	}
+	p.held = nil
+}
+
+// holdPortRange holds n ports in a row. It asks the system for a port, and
+// tries again when a port after it is taken.
+//
+// Windows gives the ports of port 0 in rising order, so the ports after a free
+// port are the ones that the next listeners get. A test that starts a daemon
+// holds the range until the daemon listens. The system has then gone past the
+// range.
+func holdPortRange(t *testing.T, n int) *portRange {
 	t.Helper()
 	for range 50 {
 		first := freePort(t)
-		var lns []net.Listener
-		ok := true
-		for p := first; p < first+n; p++ {
-			ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(p)))
+		p := &portRange{first: first, last: first + n - 1}
+		for port := p.first; port <= p.last; port++ {
+			ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
 			if err != nil {
-				ok = false
 				break
 			}
-			lns = append(lns, ln)
+			p.held = append(p.held, ln)
 		}
-		for _, ln := range lns {
-			_ = ln.Close()
+		if len(p.held) == n {
+			t.Cleanup(p.release)
+			return p
 		}
-		if ok {
-			return first
-		}
+		p.release()
 	}
 	t.Fatal("no range of free ports was found")
-	return 0
+	return nil
+}
+
+// freePortRange returns the first port of n ports in a row that are all free
+// now. Another listener can take one of them at once.
+func freePortRange(t *testing.T, n int) int {
+	t.Helper()
+	p := holdPortRange(t, n)
+	p.release()
+	return p.first
 }
 
 // TestDemoReplaceCutsNoReply: a reply that runs when a replacement is asked
