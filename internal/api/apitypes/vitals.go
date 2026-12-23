@@ -50,7 +50,8 @@ type VitalsGPU struct {
 }
 
 // VitalsMemory holds the memory counters of Windows. They do not hold the
-// share of the GPU. On Linux they hold the counters of the system.
+// share of the GPU. On Linux they hold the counters of the system, or the
+// memory limit of Spork when it is smaller.
 type VitalsMemory struct {
 	// AvailableBytes is the memory that Windows can give out at once.
 	AvailableBytes *int64 `json:"available_bytes" tstype:"number | null,required"`

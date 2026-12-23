@@ -230,7 +230,7 @@ func TestMemoryFromProcCommitStrict(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
 			writeProc(t, root, meminfoFixture, tt.mode)
-			got, err := memoryFromProc(root)
+			got, err := memoryFromProc(root, t.TempDir(), "self")
 			if err != nil {
 				t.Fatalf("memoryFromProc: %v", err)
 			}
@@ -245,7 +245,7 @@ func TestMemoryFromProc(t *testing.T) {
 	t.Run("the mode says not enforced", func(t *testing.T) {
 		root := t.TempDir()
 		writeProc(t, root, meminfoFixture, "1\n")
-		got, err := memoryFromProc(root)
+		got, err := memoryFromProc(root, t.TempDir(), "self")
 		if err != nil {
 			t.Fatalf("memoryFromProc: %v", err)
 		}
@@ -256,7 +256,7 @@ func TestMemoryFromProc(t *testing.T) {
 	t.Run("the mode says enforced", func(t *testing.T) {
 		root := t.TempDir()
 		writeProc(t, root, meminfoFixture, "2\n")
-		got, err := memoryFromProc(root)
+		got, err := memoryFromProc(root, t.TempDir(), "self")
 		if err != nil {
 			t.Fatalf("memoryFromProc: %v", err)
 		}
@@ -267,7 +267,7 @@ func TestMemoryFromProc(t *testing.T) {
 	t.Run("no mode file counts as enforced", func(t *testing.T) {
 		root := t.TempDir()
 		writeProc(t, root, meminfoFixture, "")
-		got, err := memoryFromProc(root)
+		got, err := memoryFromProc(root, t.TempDir(), "self")
 		if err != nil {
 			t.Fatalf("memoryFromProc: %v", err)
 		}
@@ -277,7 +277,7 @@ func TestMemoryFromProc(t *testing.T) {
 	})
 	t.Run("no meminfo", func(t *testing.T) {
 		root := t.TempDir()
-		_, err := memoryFromProc(root)
+		_, err := memoryFromProc(root, t.TempDir(), "self")
 		if !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("error = %v, want fs.ErrNotExist", err)
 		}
@@ -285,7 +285,7 @@ func TestMemoryFromProc(t *testing.T) {
 	t.Run("meminfo that does not parse", func(t *testing.T) {
 		root := t.TempDir()
 		writeProc(t, root, "MemTotal: 0 kB\n", "")
-		if _, err := memoryFromProc(root); err == nil {
+		if _, err := memoryFromProc(root, t.TempDir(), "self"); err == nil {
 			t.Error("memoryFromProc accepted a meminfo that does not parse")
 		}
 	})
