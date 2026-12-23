@@ -19,9 +19,8 @@ dedicated GPU memory and working sets count different memory. A daemon that take
 read the GPU number again, because the process and its tree are in the state file (D95).
 
 The working set was measured on an RTX Spark, and it is not honest. On one engine that had run for
-21 hours, the working set of its process tree fell to 0.08 GiB, while Shared Usage stayed at 2.31 GiB
-and the available RAM rose by 2.5 GiB after the unload. So the working set can fall to almost nothing
-while the engine still holds RAM. The read of the working set stays in the code for later use.
+21 hours, the working set of its process tree fell to 0.08 GiB, while Shared Usage stayed at 2.31 GiB.
+So the working set can fall to almost nothing while the engine still holds RAM. The read of the working set stays in the code for later use.
 
 ## Rejected
 
