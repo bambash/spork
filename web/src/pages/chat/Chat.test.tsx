@@ -1310,6 +1310,42 @@ describe("a message during a load", () => {
     expect(await message()).toHaveValue("Hello");
   });
 
+  test("a load that fails while a draft is typed keeps the same message box, its focus and its caret", async () => {
+    const daemon = new FakeDaemon();
+    daemon.models = [fakeModel];
+    daemon.instances = [fakeInstance({ id: "i-load", state: "loading" })];
+    const user = userEvent.setup();
+    await renderChat(daemon);
+    const box = (await message()) as HTMLTextAreaElement;
+    await user.type(box, "Keep this");
+    box.setSelectionRange(4, 4);
+    act(() => {
+      daemon.updateInstance("i-load", {
+        state: "failed",
+        failure: { class: "crash", code: "crash", message: "Invented engine message.", log_tail: [], advice: null },
+      });
+    });
+    // The page reads the models after the failure. The box is back when the read has answered.
+    await waitFor(() => expect(daemon.modelReads).toBeGreaterThan(0));
+    expect(await message()).toBe(box);
+    expect(box).toHaveFocus();
+    expect(box.selectionStart).toBe(4);
+  });
+
+  test("a machine with no model shows the empty state after a failed load", async () => {
+    const daemon = new FakeDaemon();
+    daemon.models = [];
+    daemon.instances = [fakeInstance({ id: "i-load", state: "loading" })];
+    await renderChat(daemon);
+    act(() => {
+      daemon.updateInstance("i-load", {
+        state: "failed",
+        failure: { class: "crash", code: "crash", message: "Invented engine message.", log_tail: [], advice: null },
+      });
+    });
+    expect(await screen.findByText("No model is on this machine.")).toBeInTheDocument();
+  });
+
   test("Stop during a reply is a click that does not submit, also with a new draft in the box", async () => {
     const daemon = readyDaemon();
     const stream = new ChatStream();
