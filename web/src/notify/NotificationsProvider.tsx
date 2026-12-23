@@ -8,6 +8,7 @@ import {
   NotifyChangeRaised,
   NotifyChangeReloaded,
   NotifyChangeResolved,
+  NotifyKindLoadFailed,
   NotifyKindSporkUpdate,
   TopicNotification,
   type NotificationEntry,
@@ -18,6 +19,12 @@ import { asChange, useMarkRead, useNotifications } from "./notifyData";
 export const POPUP_MAX = 3;
 /** A notification that is unread and younger than this when the list is read shows as a popup. */
 export const FRESH_MS = 60_000;
+
+/** Reports whether two notifications say that the same model did not load. */
+function sameFailedLoad(a: NotificationEntry, b: NotificationEntry): boolean {
+  const name = a.params["model_name"];
+  return a.kind === NotifyKindLoadFailed && b.kind === NotifyKindLoadFailed && name !== undefined && name === b.params["model_name"];
+}
 
 /** The popups of the page and the panel of the list. */
 export interface NotificationsState {
@@ -71,7 +78,9 @@ export function NotificationsProvider({ children }: { readonly children: ReactNo
       return;
     }
     seen.current.add(entry.id);
-    setPopups((old) => [entry, ...old].slice(0, POPUP_MAX));
+    // A newer failure of a model takes the place of the older one. A popup never leaves under the focus (D1431).
+    const held = document.querySelector("[data-popups]")?.contains(document.activeElement) === true;
+    setPopups((old) => [entry, ...(held ? old : old.filter((other) => !sameFailedLoad(entry, other)))].slice(0, POPUP_MAX));
     setLatest(entry);
   }, []);
 
