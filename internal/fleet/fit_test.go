@@ -536,21 +536,84 @@ func TestFitNoSampleIsSettling(t *testing.T) {
 	}
 }
 
-// TestFitNeverSearchesForACopy checks that a copy that is not kept gives
-// engine_not_checked, and that no search runs. The test copies fail on a search.
-func TestFitNeverSearchesForACopy(t *testing.T) {
+// TestFitListNeverSearchesForACopy checks that a copy that is not kept gives
+// engine_not_checked in the list, and that no search runs. The test copies fail
+// on a search.
+func TestFitListNeverSearchesForACopy(t *testing.T) {
 	entry := fitEntry(engine.Basalt, fitModelName)
 	h, samples := fitHarness(t, []engine.ID{engine.Basalt}, []ModelEntry{entry}, &testInstalls{t: t, kept: map[engine.ID]Install{}})
 	*samples = append(*samples, fitSample(h.clock.Now(), 16*fitGiBTest))
 	if label, reason := labelOf(t, listOf(t, h), fitModelName); label != "" || reason != "engine_not_checked" {
 		t.Errorf("label = %q (%q), want engine_not_checked", label, reason)
 	}
+}
+
+// keepAfterSearch keeps no copy until its first search, and then keeps the copy
+// that the search found.
+type keepAfterSearch struct {
+	found bool
+}
+
+func (s *keepAfterSearch) Installation(context.Context, engine.ID) (engine.Installation, engine.Capabilities, error) {
+	s.found = true
+	return engine.Installation{Engine: engine.Basalt}, engine.NewCapabilities(nil, nil, nil), nil
+}
+
+func (s *keepAfterSearch) Kept(id engine.ID) (Install, bool) {
+	if !s.found {
+		return Install{}, false
+	}
+	return Install{Installation: engine.Installation{Engine: id}, Capabilities: engine.NewCapabilities(nil, nil, nil)}, true
+}
+
+// TestFitFindsACopyThatIsNotKept checks that the single-model route searches for
+// the copy of its engine when none is kept, and gives a verdict with one search.
+func TestFitFindsACopyThatIsNotKept(t *testing.T) {
+	entry := fitEntry(engine.Basalt, fitModelName)
+	installs := &searchInstalls{}
+	h, samples := fitHarness(t, []engine.ID{engine.Basalt}, []ModelEntry{entry}, installs)
+	*samples = append(*samples, fitSample(h.clock.Now(), 16*fitGiBTest))
+	answer, err := h.m.Fit(t.Context(), fitModelName, nil)
+	if err != nil {
+		t.Fatalf("Fit: %v", err)
+	}
+	if installs.searches != 1 {
+		t.Errorf("searches = %d, want 1", installs.searches)
+	}
+	if answer.Verdict == nil {
+		t.Errorf("Fit gives no verdict: %+v", answer)
+	}
+}
+
+// TestFitWithNoUsableCopySaysNotChecked checks that the single-model route gives
+// engine_not_checked, and no error, when the search finds no usable copy.
+func TestFitWithNoUsableCopySaysNotChecked(t *testing.T) {
+	entry := fitEntry(engine.Basalt, fitModelName)
+	h, samples := fitHarness(t, []engine.ID{engine.Basalt}, []ModelEntry{entry}, noCopyInstalls{err: ErrNotInstalled})
+	*samples = append(*samples, fitSample(h.clock.Now(), 16*fitGiBTest))
 	answer, err := h.m.Fit(t.Context(), fitModelName, nil)
 	if err != nil {
 		t.Fatalf("Fit: %v", err)
 	}
 	if answer.Unavailable == nil || *answer.Unavailable != apitypes.FitUnavailableEngineNotChecked {
 		t.Errorf("answer = %+v, want engine_not_checked", answer)
+	}
+}
+
+// TestFitListHasALabelAfterOneSearch checks that the list has no label before a
+// search, and that it has one after the single-model route found the copy.
+func TestFitListHasALabelAfterOneSearch(t *testing.T) {
+	entry := fitEntry(engine.Basalt, fitModelName)
+	h, samples := fitHarness(t, []engine.ID{engine.Basalt}, []ModelEntry{entry}, &keepAfterSearch{})
+	*samples = append(*samples, fitSample(h.clock.Now(), 16*fitGiBTest))
+	if label, reason := labelOf(t, listOf(t, h), fitModelName); label != "" || reason != "engine_not_checked" {
+		t.Fatalf("before any search the list gives %q (%q), want engine_not_checked", label, reason)
+	}
+	if _, err := h.m.Fit(t.Context(), fitModelName, nil); err != nil {
+		t.Fatalf("Fit: %v", err)
+	}
+	if label, reason := labelOf(t, listOf(t, h), fitModelName); label == "" {
+		t.Errorf("after one search the list has no label (%q)", reason)
 	}
 }
 

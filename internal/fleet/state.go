@@ -35,6 +35,10 @@ type stateFile struct {
 	// Policy is the policy of the fleet. It is left out while the policy has
 	// no idle time and no pinned model.
 	Policy *apitypes.FleetPolicy `json:"policy,omitempty"`
+	// FitReading is the machine reading from before the load of the instance
+	// (D1517). It is left out when the fleet keeps none, and a file of an earlier
+	// version has none.
+	FitReading *savedReading `json:"fit_reading,omitempty"`
 }
 
 // savedInstance is one instance in the state file: its snapshot, and what a
@@ -113,6 +117,9 @@ func (m *Manager) save() error {
 	if m.policy.IdleUnloadMinutes != 0 || len(m.policy.Pinned) > 0 {
 		policy := clonePolicy(m.policy)
 		state.Policy = &policy
+	}
+	if m.fitKept != nil {
+		state.FitReading = savedReadingOf(*m.fitKept)
 	}
 	covers := m.queuedSeq
 	m.mu.Unlock()
@@ -282,6 +289,11 @@ func (m *Manager) restore() error {
 	m.list = list
 	m.trimLocked()
 	changed = changed || len(m.list) != len(list)
+	// The reading belongs to an engine that may still run. After the last end,
+	// or a restart of the machine, new samples give the reading.
+	if state.FitReading != nil && slices.ContainsFunc(m.list, mayRun) {
+		m.fitKept = state.FitReading.machine()
+	}
 	for _, in := range m.list {
 		if isLeft(in) {
 			left = append(left, in)

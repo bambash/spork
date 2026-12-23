@@ -19,6 +19,15 @@ import (
 // tests. The models of the test are added to the demo models.
 func mixedHarness(t *testing.T, models []ModelEntry, changes ...func(*Deps)) (*harness, *[]apitypes.Vitals) {
 	t.Helper()
+	change, samples := mixedChange(t, models, changes...)
+	return newHarness(t, change), samples
+}
+
+// mixedChange returns the settings of mixedHarness as one change, and the
+// sample list that the fleet reads. A test that restarts the daemon gives the
+// same change to restart, so the new fleet has the same engines and copies.
+func mixedChange(t *testing.T, models []ModelEntry, changes ...func(*Deps)) (func(*Deps), *[]apitypes.Vitals) {
+	t.Helper()
 	coef, err := catalog.FitCoefficients()
 	if err != nil {
 		t.Fatalf("load the fit coefficients: %v", err)
@@ -34,7 +43,7 @@ func mixedHarness(t *testing.T, models []ModelEntry, changes ...func(*Deps)) (*h
 		t.Fatalf("build the model source: %v", err)
 	}
 	samples := &[]apitypes.Vitals{}
-	h := newHarness(t, func(d *Deps) {
+	change := func(d *Deps) {
 		self, err := os.Executable()
 		if err != nil {
 			t.Fatalf("find the test program: %v", err)
@@ -57,11 +66,11 @@ func mixedHarness(t *testing.T, models []ModelEntry, changes ...func(*Deps)) (*h
 		d.Models = src
 		d.FitCoefficients = &coef
 		d.Samples = func() []apitypes.Vitals { return append([]apitypes.Vitals(nil), (*samples)...) }
-		for _, change := range changes {
-			change(d)
+		for _, extra := range changes {
+			extra(d)
 		}
-	})
-	return h, samples
+	}
+	return change, samples
 }
 
 // keptNow returns the reading that the fleet keeps, under the lock.

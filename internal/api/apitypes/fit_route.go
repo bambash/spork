@@ -95,13 +95,14 @@ const (
 	// FitUnavailablePrepRunning: a prep job is reserved or runs.
 	FitUnavailablePrepRunning FitUnavailable = "prep_running"
 	// FitUnavailableEngineNotChecked: no copy of the engine is kept in this run
-	// of the daemon. The library routes never search for one. The catalog
-	// routes can search for one.
+	// of the daemon. The library list never searches for one. The other fit
+	// routes search, so there it means that Spork found no usable copy.
 	FitUnavailableEngineNotChecked FitUnavailable = "engine_not_checked"
 	// FitUnavailableEngineNotModeled: the engine is not basalt, llamacpp or vllm.
 	FitUnavailableEngineNotModeled FitUnavailable = "engine_not_modeled"
 	// FitUnavailableNoIdleReading: an instance has not ended, and no reading
-	// was kept for it. The daemon may have started with the model loaded.
+	// was kept for it, as after a load that began before the first vitals
+	// sample.
 	FitUnavailableNoIdleReading FitUnavailable = "no_idle_reading"
 	// FitUnavailableMachineSettling: no vitals sample is in the window, or the
 	// newest sample is older than 10 seconds.
