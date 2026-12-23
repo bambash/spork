@@ -38,19 +38,19 @@ describe("chooseTarget", () => {
     expect(chooseTarget([alpha, bravo], { id: "bravo", load: modelB }, "", everything)).toEqual({ kind: "ready", instance: bravo });
   });
 
-  test("a chosen loaded model that is unloaded later gives way to the model of the last reply, with no load", () => {
+  test("a chosen loaded model that is unloaded later gives way to the model of the last message, with no load", () => {
     expect(chooseTarget([alpha, bravo, idle], { id: "idle", load: null }, "Bravo 3B", everything)).toEqual({ kind: "ready", instance: bravo });
   });
 
-  test("with no choice, the model of the last reply is used", () => {
+  test("with no choice, the model of the last message is used", () => {
     expect(chooseTarget([alpha, bravo], null, "Bravo 3B", everything)).toEqual({ kind: "ready", instance: bravo });
   });
 
-  test("with no choice and no reply, the first ready model is used, and a model that is not ready never is", () => {
+  test("with no choice and no message, the first ready model is used, and a model that is not ready never is", () => {
     expect(chooseTarget([idle, alpha, bravo], null, "", everything)).toEqual({ kind: "ready", instance: alpha });
   });
 
-  test("nothing ready and nothing chosen: the model of the last reply is the choice, and only a send loads it", () => {
+  test("nothing ready and nothing chosen: the model of the last message is the choice, and only a send loads it", () => {
     expect(chooseTarget([idle], null, "Bravo 3B", everything)).toEqual({ kind: "load", model: modelB });
   });
 

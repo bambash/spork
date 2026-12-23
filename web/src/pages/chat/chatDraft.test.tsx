@@ -5,13 +5,18 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 
+import { SESSION_KEY } from "../../api/session";
 import { ApiProvider } from "../../api/provider";
 import { PrefsProvider } from "../../app/prefs";
-import { signedInApi, type TestApi } from "../../test/api";
+import { signedInApi, testApi, type TestApi } from "../../test/api";
+import { FakeChats } from "../../test/fakeChats";
 import { fetchCalls } from "../../test/fetchLog";
-import { chatEnd, chatEvent, ChatStream, FakeDaemon, fakeInstance, textChunk } from "../../test/fakeDaemon";
+import { chatEnd, chatEvent, ChatStream, FakeDaemon, fakeInstance, fakeModel, textChunk } from "../../test/fakeDaemon";
+import { settleUntil } from "../../test/sessionEnv";
 import { Chat } from "./Chat";
-import { ChatDraftProvider, useChatDraft } from "./chatDraft";
+import { ChatDraftProvider, NO_NEW_CHAT, useChatDraft, type NewChat } from "./chatDraft";
+import { NO_SETTINGS } from "./chatSettings";
+import { LIST_QUERY } from "./useWide";
 
 let current: TestApi | null = null;
 
@@ -217,6 +222,128 @@ describe("the chat draft across a change of page", () => {
   });
 });
 
+/** The pages of the workbench, signed in to a daemon whose conversations are kept in the store. */
+async function renderPagesOnStore(daemon: FakeDaemon, chats: FakeChats) {
+  window.localStorage.setItem(SESSION_KEY, daemon.newSession());
+  const made = testApi(daemon, { fetch: chats.fetch });
+  current = made;
+  made.api.start();
+  await settleUntil(() => made.api.session.getState().kind === "signedIn" && made.api.stream.status() === "open");
+  const { hook } = memoryLocation({ path: "/chat" });
+  return render(
+    <Router hook={hook}>
+      <PrefsProvider>
+        <ApiProvider api={made.api}>
+          <ChatDraftProvider ended={false}>
+            <Pages />
+          </ChatDraftProvider>
+        </ApiProvider>
+      </PrefsProvider>
+    </Router>,
+  );
+}
+
+describe("a new conversation across a change of page", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  test("keeps the settings from before the first message", async () => {
+    const user = userEvent.setup();
+    await renderPages(readyDaemon());
+
+    await user.click(await screen.findByRole("button", { name: "Settings" }));
+    await user.type(screen.getByRole("textbox", { name: "Temperature" }), "0.5");
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    await leaveAndReturn(user);
+
+    await user.click(await screen.findByRole("button", { name: "Settings" }));
+    expect(screen.getByRole("textbox", { name: "Temperature" })).toHaveValue("0.5");
+  });
+
+  test("keeps the settings of a panel that is open when the page is left", async () => {
+    const user = userEvent.setup();
+    await renderPages(readyDaemon());
+
+    await user.click(await screen.findByRole("button", { name: "Settings" }));
+    await user.type(screen.getByRole("textbox", { name: "Temperature" }), "0.5");
+    await leaveAndReturn(user);
+
+    await user.click(await screen.findByRole("button", { name: "Settings" }));
+    expect(screen.getByRole("textbox", { name: "Temperature" })).toHaveValue("0.5");
+  });
+
+  test("keeps the chosen model, and loads nothing", async () => {
+    const daemon = readyDaemon();
+    daemon.models = [fakeModel, { ...fakeModel, id: "other-model", name: "Other Chat 3B", size_bytes: 2_000_000_000 }];
+    const user = userEvent.setup();
+    await renderPages(daemon);
+
+    await user.click(await screen.findByRole("button", { name: /^Model:/ }));
+    await user.click(await screen.findByRole("menuitemradio", { name: "Other Chat 3B" }));
+    expect(await screen.findByRole("button", { name: "Model: Other Chat 3B" })).toBeInTheDocument();
+    await leaveAndReturn(user);
+
+    expect(await screen.findByRole("button", { name: "Model: Other Chat 3B" })).toBeInTheDocument();
+    expect(daemon.starts).toEqual([]);
+  });
+
+  test("a sent message ends the kept settings", async () => {
+    const daemon = readyDaemon();
+    daemon.chatHandler = () => quickReply("Hi.");
+    const user = userEvent.setup();
+    await renderPages(daemon);
+
+    await user.click(await screen.findByRole("button", { name: "Settings" }));
+    await user.type(screen.getByRole("textbox", { name: "Temperature" }), "0.5");
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    await user.type(await message(), "Hello{Enter}");
+    await screen.findByText("Hi.");
+    await leaveAndReturn(user);
+
+    await user.click(await screen.findByRole("button", { name: "Settings" }));
+    expect(screen.getByRole("textbox", { name: "Temperature" })).toHaveValue("");
+  });
+
+  test("New conversation starts without the kept settings", async () => {
+    // The list is beside the page, so its New conversation button shows.
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === LIST_QUERY,
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }));
+    const daemon = readyDaemon();
+    const chats = new FakeChats(daemon);
+    const user = userEvent.setup();
+    await renderPagesOnStore(daemon, chats);
+
+    await user.click(await screen.findByRole("button", { name: "Settings" }));
+    await user.type(screen.getByRole("textbox", { name: "Temperature" }), "0.5");
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    const list = await screen.findByRole("navigation", { name: "Conversations" });
+    await user.click(within(list).getByRole("button", { name: "New conversation" }));
+    await leaveAndReturn(user);
+
+    await user.click(await screen.findByRole("button", { name: "Settings" }));
+    expect(screen.getByRole("textbox", { name: "Temperature" })).toHaveValue("");
+  });
+});
+
+/** Shows the kept values of a new conversation, and keeps a value when it is pressed. */
+function NewChatProbe({ onValue }: { readonly onValue: (value: NewChat) => void }) {
+  const { newChat, setNewChat } = useChatDraft();
+  onValue(newChat);
+  return (
+    <button
+      type="button"
+      onClick={() => setNewChat({ settings: { ...NO_SETTINGS, instructions: "Kept" }, chosen: null })}
+    >
+      Keep
+    </button>
+  );
+}
+
 /** Shows the draft that the hook gives, and a box that types into it. */
 function DraftProbe() {
   const { draft, setDraft } = useChatDraft();
@@ -282,5 +409,24 @@ describe("useChatDraft", () => {
       </ChatDraftProvider>,
     );
     expect(screen.getByText("draft:")).toBeInTheDocument();
+  });
+
+  test("drops the kept settings of a new conversation when the session ends", async () => {
+    const user = userEvent.setup();
+    const seen: NewChat[] = [];
+    const view = render(
+      <ChatDraftProvider ended={false}>
+        <NewChatProbe onValue={(value) => seen.push(value)} />
+      </ChatDraftProvider>,
+    );
+    await user.click(screen.getByRole("button", { name: "Keep" }));
+    expect(seen.at(-1)?.settings.instructions).toBe("Kept");
+
+    view.rerender(
+      <ChatDraftProvider ended={true}>
+        <NewChatProbe onValue={(value) => seen.push(value)} />
+      </ChatDraftProvider>,
+    );
+    expect(seen.at(-1)).toBe(NO_NEW_CHAT);
   });
 });

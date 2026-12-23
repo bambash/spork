@@ -37,7 +37,7 @@ import { messageOf } from "../serve/Serve";
 import { activeDownloads, rowStateOf, withoutDownloading } from "../models/rows";
 import { PinnedDialog } from "../models/PinnedDialog";
 import { useNotificationsState } from "../../notify/NotificationsProvider";
-import { useChatDraft } from "./chatDraft";
+import { NO_NEW_CHAT, useChatDraft } from "./chatDraft";
 import { ChatSession, type SaveTrouble } from "./chatSession";
 import { ConversationPanel } from "./ConversationPanel";
 import { ConversationView } from "./ConversationView";
@@ -190,7 +190,7 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
   const [, params] = useRoute<{ id?: string }>("/chat/:id?");
   // The draft lives above the page, in memory, so a model swap, a load, a
   // failed fleet read and a visit to another page keep it. It is not stored anywhere else.
-  const { draft, setDraft } = useChatDraft();
+  const { draft, setDraft, newChat, setNewChat } = useChatDraft();
   // The draft as of the last render, for the ends of a wait that run outside a render.
   const draftNow = useRef(draft);
   useLayoutEffect(() => {
@@ -201,13 +201,14 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
 
   const make = (id: string | null): ChatSession =>
     new ChatSession({ client, now, frame, id, untitled: t("chat.untitled") });
-  const [open, setOpen] = useState<OpenChat>(() => ({
-    key: 0,
-    address,
-    session: make(address),
-    chosen: null,
-    stored: address !== null,
-  }));
+  const [open, setOpen] = useState<OpenChat>(() => {
+    const session = make(address);
+    if (address === null) {
+      // The session writes nothing for this: it has no ID and no message.
+      session.setSettings(newChat.settings);
+    }
+    return { key: 0, address, session, chosen: address === null ? newChat.chosen : null, stored: address !== null };
+  });
   if (open.address !== address) {
     // The page changed the address itself when the daemon gave the ID. The session then stays.
     setOpen(
@@ -222,6 +223,14 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
   const [boxKey, setBoxKey] = useState(-1);
   const { session } = open;
   const state = useSyncExternalStore(session.subscribe, session.getState);
+  // A conversation without a message is not in the store. Its settings and its model are kept above the page, so a
+  // visit to another page keeps them. They end with the first message, and when another conversation opens (D1330).
+  const blank = address === null && state.id === null && state.exchanges.length === 0;
+  useEffect(() => {
+    if (!blank) {
+      setNewChat(NO_NEW_CHAT);
+    }
+  }, [blank, setNewChat]);
   // The edit has its own text, so the draft stays as it was. It counts only while its exchange is the
   // last one of the open conversation. Another conversation or a reload of this one ends it.
   const [started, setStarted] = useState<MessageEdit | null>(null);
@@ -708,6 +717,7 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
   );
 
   const startNew = (): void => {
+    setNewChat(NO_NEW_CHAT);
     setFocusKey(open.key + 1);
     if (address !== null) {
       navigate("/chat");
@@ -738,6 +748,9 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
     setLeft(null);
     waits.set(null);
     setOpen({ ...open, chosen: { id: row.id, load: row.load } });
+    if (blank) {
+      setNewChat((kept) => ({ ...kept, chosen: { id: row.id, load: row.load } }));
+    }
   };
 
   // The last item of the log while the message waits, and the line above the box that says what a send does.
@@ -882,7 +895,12 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
         named={boxName}
         onChooseModel={onChooseModel}
         settings={state.settings}
-        onSettings={(next) => session.setSettings(next)}
+        onSettings={(next) => {
+          session.setSettings(next);
+          if (blank) {
+            setNewChat((kept) => ({ ...kept, settings: next }));
+          }
+        }}
         thinkingSwitch={thinkingOn}
         note={note}
         loading={loadingItem}

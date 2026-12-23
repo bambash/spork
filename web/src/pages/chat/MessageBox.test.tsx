@@ -109,6 +109,19 @@ describe("MessageBox settings", () => {
     expect(p.onSubmit).not.toHaveBeenCalled();
   });
 
+  test("Tab from the last field closes the panel, applies its value and goes to the message box", async () => {
+    const user = userEvent.setup();
+    const p = props([alpha]);
+    render(<MessageBox {...p} />);
+    await user.click(settingsButton());
+    await user.type(screen.getByRole("textbox", { name: "Longest reply" }), "64");
+
+    await user.tab();
+    expect(screen.queryByRole("dialog", { name: "Settings of this conversation" })).not.toBeInTheDocument();
+    expect(p.onSettings).toHaveBeenCalledWith({ instructions: "", temperature: null, max_tokens: 64, thinking_off: false });
+    expect(screen.getByRole("textbox", { name: "Message" })).toHaveFocus();
+  });
+
   test("Escape in the settings during a reply closes the panel and does not stop the reply; a second Escape stops it", async () => {
     const user = userEvent.setup();
     const p = { ...props([alpha]), streaming: true };
