@@ -463,13 +463,16 @@ reads a good state file. When the file cannot be moved, the daemon does not star
   4. The same name of two or more ordinary models: 409 `model_ambiguous`. Nothing loads
      or stops.
   5. The served name of exactly one draft, and of no ordinary model: the draft refusal.
-  6. The whole text names no model, and it has a colon: split it at the last colon, and
-     resolve the first part by items 1 to 5. The second part names a recipe (D1440-3).
+  6. The whole text names no model, and it has a colon: split it at the last colon. The
+     first part resolves by items 2 to 5, so the served name of a loaded instance does not
+     count for it, and the second part names a recipe (D1440-3).
   7. Nothing: `model_not_found`, or `no_model_running` when nothing is loaded. While the
      file of the short names cannot be read, 503 `state_unreadable`.
-  A name with a recipe for a model that is neither loaded nor loads on demand gets the answer
-  of its plain name. For a loaded model, or one that loads on demand, an unknown recipe gets
-  404 `recipe_not_found` (D1440-3).
+  A request can reach a model when it is loaded, when a load of it runs while load on demand
+  is on, or when load on demand can load it (on, its engine loads on demand, and the engine
+  copy can load the model). For a model that a request can reach, an unknown recipe gets 404
+  `recipe_not_found`. For any other model, a name with a recipe gets the answer of its plain
+  name (D1440-3).
   The short name is a fact of the model that the owner sets, in the facts file (D47). The
   gateway writes the served name into a request that used a short name, because the
   engine knows only the served name (D1064-2). The rule lives in `internal/modelname`.

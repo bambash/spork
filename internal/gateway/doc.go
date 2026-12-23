@@ -74,15 +74,18 @@
 // the loaded model, or with no model field, is routed as before.
 //
 // A name after the last colon, such as coder:long, names a recipe of the model
-// before the colon. The whole text is tried as a model name first. The loaded
-// model answers a name with a recipe when it was loaded with that recipe, and
-// a name without one when it is loaded with any recipe. Another recipe of the
-// loaded model is a swap, by the rules of a load on demand. A recipe that the
-// model does not have gets 404 recipe_not_found when the request can reach the
-// model: the model is loaded, or it loads on demand. For any other model, a
-// name with a recipe gets the answer of the plain name. The gateway strips no
-// provider prefix. The fleet remembers a failed load for the pair of model and
-// recipe.
+// before the colon. The whole text is tried as a model name first, and the
+// first part of a split name resolves without the served name of a loaded
+// instance. The loaded model answers a name without a recipe whatever its
+// recipe, and a name with a recipe when it was loaded with that recipe. Another
+// recipe of the loaded model is a swap, by the rules of a load on demand.
+//
+// A request can reach a model when the model is loaded, when a load of it runs
+// while load on demand is on, or when load on demand can load it. For such a
+// model, a recipe that it does not have gets 404 recipe_not_found. For any
+// other model, a name with a recipe gets the answer of the plain name, and no
+// load starts with the recipe. The gateway strips no provider prefix. The fleet
+// remembers a failed load for the pair of model and recipe.
 //
 // The daemon stops the gateway in two steps. Demand.BeginStop makes every
 // request for a model get 503 with the code gateway_stopping and

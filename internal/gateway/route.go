@@ -412,6 +412,12 @@ func (g *Gateway) serveProxy(w http.ResponseWriter, r *http.Request, c *call, ro
 		refuse(w, r, c, draftRefusal)
 		return
 	}
+	// A model that the request cannot reach gets the answer of the plain name.
+	reachable := g.reachable(m)
+	if !reachable {
+		recipe = ""
+	}
+
 	// The engine knows only the served name, so a request that used a short
 	// name or a recipe carries the served name. A model with no served name
 	// is named by its ID when a recipe was sent. From here the model is named
@@ -435,17 +441,10 @@ func (g *Gateway) serveProxy(w http.ResponseWriter, r *http.Request, c *call, ro
 			p, retiring = &swapping, true
 		}
 	}
-	// The model is reachable when it is loaded, or when load on demand loads it.
-	reachable := g.demand.enabled && g.demand.onDemand(m)
-	if _, ok := g.ready(Want{ModelID: m.ID}); ok {
-		reachable = true
-	}
-
-	// A recipe is answered for a model that the request can reach: a loaded
-	// model, or a model that loads on demand. A model that the request cannot
-	// reach gets the same answer for a name with a recipe as for the plain name:
-	// the checks below give that answer. Nothing loads or stops here.
-	if recipe != "" && reachable {
+	// A recipe is answered for a model that the request can reach. A model that
+	// the request cannot reach gets the answer of the plain name: the recipe
+	// takes no part, so no load is started with it. Nothing loads or stops here.
+	if recipe != "" {
 		if modelname.CheckRecipe(recipe) != nil {
 			refuse(w, r, c, recipeNotFound)
 			return
@@ -511,6 +510,23 @@ func (g *Gateway) serveProxy(w http.ResponseWriter, r *http.Request, c *call, ro
 	g.serveLoad(w, r, c, route, body, want, facts.stream, func(ctx context.Context) error {
 		return g.demand.await(ctx, want)
 	})
+}
+
+// reachable reports whether a request can reach the model: the model is loaded,
+// a load of it runs while load on demand is on, or load on demand can load it.
+// Load on demand can load a model when it is on, the engine of the model loads
+// on demand, and the engine copy can load the model.
+func (g *Gateway) reachable(m Model) bool {
+	if _, ok := g.ready(Want{ModelID: m.ID}); ok {
+		return true
+	}
+	if !g.demand.enabled {
+		return false
+	}
+	if g.demand.fleet.Loading(Want{ModelID: m.ID}) != "" {
+		return true
+	}
+	return g.demand.onDemand(m) && !m.Unsupported
 }
 
 // ready returns the ready target that want asks for: the model, and the

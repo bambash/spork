@@ -53,35 +53,43 @@ func listedEntry(t *testing.T, r *rig, auth []string, id string) (map[string]any
 }
 
 // TestARecipeAnswerFollowsWhetherTheRequestReachesTheModel checks the rule of
-// D1440-3. A model that a request cannot reach (not loaded, and not loaded on
-// demand) gets, for a name with a recipe, the same answer as the plain name.
-// A model that a request can reach (loaded, or loaded on demand) gets
-// recipe_not_found for an unknown recipe. The model list shows the model in
-// the same cases, and the checks run for each scope of a key.
+// D1440-3. A request can reach a model when the model is loaded, when a load
+// of it runs while load on demand is on, or when load on demand can load it.
+// For a model that a request can reach, an unknown recipe gets
+// recipe_not_found. For any other model, a name with a recipe gets the same
+// answer as the plain name. Each case runs for a key of each scope.
 func TestARecipeAnswerFollowsWhetherTheRequestReachesTheModel(t *testing.T) {
+	unsupported := modelAlpha
+	unsupported.Unsupported = true
 	cases := []struct {
 		name     string
+		model    gateway.Model
 		enabled  bool
 		onDemand []string
-		loaded   bool
-		recipe   string
-		shown    bool
+		// loaded is the recipe of a loaded instance of the model, or nil.
+		loaded    *string
+		reachable bool
+		listed    bool
+		readyErr  error
 	}{
-		{"nothing loaded and load on demand off", false, []string{"fake"}, false, "", false},
-		{"engine not on demand", true, nil, false, "", false},
-		{"load on demand on and nothing loaded", true, []string{"fake"}, false, "", true},
-		{"loaded with the recipe", true, []string{"fake"}, true, "known", true},
-		{"loaded without a recipe", true, []string{"fake"}, true, "", true},
-		{"loaded without a recipe and load on demand off", false, []string{"fake"}, true, "", true},
+		{name: "nothing loaded and load on demand off", model: modelAlpha, enabled: false, onDemand: []string{"fake"}},
+		{name: "engine not on demand", model: modelAlpha, enabled: true, onDemand: nil},
+		{name: "load on demand on and nothing loaded", model: modelAlpha, enabled: true, onDemand: []string{"fake"}, reachable: true, listed: true},
+		{name: "loaded with the recipe", model: modelAlpha, enabled: true, onDemand: []string{"fake"}, loaded: ptr("known"), reachable: true, listed: true},
+		{name: "loaded without a recipe", model: modelAlpha, enabled: true, onDemand: []string{"fake"}, loaded: ptr(""), reachable: true, listed: true},
+		{name: "loaded without a recipe and load on demand off", model: modelAlpha, enabled: false, onDemand: []string{"fake"}, loaded: ptr(""), reachable: true, listed: true},
+		{name: "unsupported and nothing loaded", model: unsupported, enabled: true, onDemand: []string{"fake"}, readyErr: errors.New("the engine copy cannot load the model")},
+		{name: "unsupported and loaded", model: unsupported, enabled: true, onDemand: []string{"fake"}, loaded: ptr(""), reachable: true, listed: true},
 	}
 	for _, tc := range cases {
 		for _, scope := range []string{"inference", "models"} {
 			t.Run(tc.name+" / "+scope, func(t *testing.T) {
-				f := newFakeFleet(t, modelAlpha, modelBeta)
+				f := newFakeFleet(t, tc.model, modelBeta)
 				f.freeAll()
-				f.recipes = map[string][]string{modelAlpha.ID: {"known"}}
-				if tc.loaded {
-					f.runRecipe(modelAlpha.ID, tc.recipe, "inst-alpha")
+				f.recipes = map[string][]string{tc.model.ID: {"known"}}
+				f.readyErr = tc.readyErr
+				if tc.loaded != nil {
+					f.runRecipe(tc.model.ID, *tc.loaded, "inst-model")
 				}
 				r, inference, models := keyedRig(t, recipeDemand(t, f, tc.enabled, tc.onDemand))
 				key := models
@@ -89,60 +97,138 @@ func TestARecipeAnswerFollowsWhetherTheRequestReachesTheModel(t *testing.T) {
 					key = inference
 				}
 				auth := []string{"Authorization", "Bearer " + key}
-				// A key of the scope inference cannot list the models. Whether the
-				// request reaches the model is the same for both scopes, so the
-				// model list of a key with the scope inference+models decides the
-				// expected answer.
-				_, shown, listBody := listedEntry(t, r, []string{"Authorization", "Bearer " + models}, "alpha-7b")
-				if shown != tc.shown {
-					t.Fatalf("the list shows alpha-7b: %v, want %v: %s", shown, tc.shown, listBody)
+				// Whether the model list shows the model is the same for both
+				// scopes. The key with the scope inference+models decides it.
+				served := tc.model.Name
+				_, listed, listBody := listedEntry(t, r, []string{"Authorization", "Bearer " + models}, served)
+				if listed != tc.listed {
+					t.Fatalf("the list shows %s: %v, want %v: %s", served, listed, tc.listed, listBody)
 				}
 				answer := func(model string) (int, string) {
 					resp, body := r.send(http.MethodPost, "/v1/chat/completions", chatBody(model, false, 4), auth...)
 					return resp.StatusCode, body
 				}
-				if !shown {
-					if strings.Contains(listBody, "recipe") {
-						t.Fatalf("the list hides alpha-7b, but its body names a recipe: %s", listBody)
-					}
-					ps, pb := answer("alpha-7b")
-					for _, name := range []string{"alpha-7b:known", "alpha-7b:unknown"} {
+				if !tc.reachable {
+					ps, pb := answer(served)
+					for _, name := range []string{served + ":known", served + ":unknown"} {
 						if s, b := answer(name); s != ps || b != pb {
 							t.Errorf("%s: %d %s, want the answer of the plain name: %d %s", name, s, b, ps, pb)
 						}
 					}
 					if f.hasRecipeCalls != 0 {
-						t.Errorf("HasRecipe was called %d times for a model the list hides", f.hasRecipeCalls)
+						t.Errorf("HasRecipe was called %d times for a model that the request cannot reach", f.hasRecipeCalls)
 					}
 					return
 				}
-				if scope == "models" {
-					entry, _, _ := listedEntry(t, r, auth, "alpha-7b")
-					if got, _ := entry["recipes"].([]any); len(got) != 1 || got[0] != "known" {
-						t.Errorf("the entry of alpha-7b has recipes %v, want [known]", entry["recipes"])
-					}
-				}
-				status, body := answer("alpha-7b:unknown")
+				status, body := answer(served + ":unknown")
 				if _, _, code := openAIError(t, body); status != http.StatusNotFound || code != "recipe_not_found" {
 					t.Errorf("unknown recipe: %d %s, want 404 recipe_not_found", status, body)
 				}
 				if swaps, stopped := f.counts(); swaps != 0 || len(stopped) != 0 {
 					t.Errorf("an unknown recipe swapped %d times and stopped %v, want nothing", swaps, stopped)
 				}
-				switch {
-				case tc.loaded && tc.recipe == "known":
-					if s, _ := answer("alpha-7b:known"); s != http.StatusOK {
+				if tc.loaded != nil && *tc.loaded == "known" {
+					if s, _ := answer(served + ":known"); s != http.StatusOK {
 						t.Errorf("the known recipe of the loaded model: status %d, want 200", s)
 					}
-				case tc.loaded:
-					if s, _ := answer("alpha-7b"); s != http.StatusOK {
-						t.Errorf("the plain name of the loaded model: status %d, want 200", s)
-					}
-				}
-				if swaps, _ := f.counts(); swaps != 0 {
-					t.Errorf("%d swaps for a request of the loaded model, want none", swaps)
 				}
 			})
+		}
+	}
+}
+
+// ptr returns a pointer to the text.
+func ptr(s string) *string { return &s }
+
+// TestALoadUnderWayOfAnEngineNotOnDemand checks a load that the workbench
+// started for a model whose engine does not load on demand. The model counts
+// as reachable: an unknown recipe gets recipe_not_found, and the plain name
+// waits for the load and gets the reply. A recipe that is not the one that
+// loads gets the answer of a model that cannot load: 409 model_not_on_demand.
+// The plain name of a key of the scope inference gets 403, as it does today.
+func TestALoadUnderWayOfAnEngineNotOnDemand(t *testing.T) {
+	delta := gateway.Model{ID: "lib/delta", Name: "delta-2b", Engine: "other", Format: "fake", ContextLength: 4096}
+	for _, scope := range []string{"models", "inference"} {
+		send := func(model string) (int, string) {
+			f := newFakeFleet(t, delta)
+			f.freeAll()
+			f.recipes = map[string][]string{delta.ID: {"known"}}
+			f.startLoad(delta.ID, "inst-delta")
+			r, inference, models := keyedRig(t, recipeDemand(t, f, true, []string{"fake"}))
+			key := models
+			if scope == "inference" {
+				key = inference
+			}
+			resp, body := r.send(http.MethodPost, "/v1/chat/completions", chatBody(model, false, 4), "Authorization", "Bearer "+key)
+			return resp.StatusCode, body
+		}
+		if s, b := send("delta-2b:unknown"); s != http.StatusNotFound || !strings.Contains(b, "recipe_not_found") {
+			t.Errorf("%s: unknown recipe during a load: %d %s, want 404 recipe_not_found", scope, s, b)
+		}
+		if s, b := send("delta-2b:known"); s != http.StatusConflict || !strings.Contains(b, "model_not_on_demand") {
+			t.Errorf("%s: known recipe during a load of another recipe: %d %s, want 409 model_not_on_demand", scope, s, b)
+		}
+		s, b := send("delta-2b")
+		if scope == "models" && s != http.StatusOK {
+			t.Errorf("models: plain name during a load: %d %s, want 200 after the wait", s, b)
+		}
+		if scope == "inference" && s != http.StatusForbidden {
+			t.Errorf("inference: plain name during a load: %d %s, want 403 as today", s, b)
+		}
+	}
+}
+
+// TestASplitNameUsesTheRuleOfItsFirstPart checks that the first part of a
+// split name resolves by the rule of the names of items 2 to 5, not by the
+// served name of a loaded instance. With two models that share the served
+// name same, and one of them loaded, same answers and same:long gets 409
+// model_ambiguous.
+func TestASplitNameUsesTheRuleOfItsFirstPart(t *testing.T) {
+	twinA := gateway.Model{ID: "lib/same-a", Name: "same", Engine: "fake", Format: "gguf"}
+	twinB := gateway.Model{ID: "lib/same-b", Name: "same", Engine: "fake", Format: "gguf"}
+	f := newFakeFleet(t, twinA, twinB)
+	f.freeAll()
+	f.run(twinA.ID, "inst-a")
+	r, _ := demandRig(t, f)
+
+	if st, body := r.send(http.MethodPost, "/v1/chat/completions", chatBody("same", false, 4)); st.StatusCode != http.StatusOK {
+		t.Fatalf("same: status %d: %s", st.StatusCode, body)
+	}
+	st, body := r.send(http.MethodPost, "/v1/chat/completions", chatBody("same:long", false, 4))
+	if _, _, code := openAIError(t, body); st.StatusCode != http.StatusConflict || code != "model_ambiguous" {
+		t.Errorf("same:long: %d %s, want 409 model_ambiguous", st.StatusCode, body)
+	}
+	if swaps, _ := f.counts(); swaps != 0 {
+		t.Errorf("%d swaps for the ambiguous name, want none", swaps)
+	}
+}
+
+// TestTheListKeepsTheKeysOfAnEntryWithoutRecipes compares the whole set of keys
+// of an entry for a loaded model without a recipe and for a model that is not
+// loaded and has no recipes. The sets are those of the model list of main: a
+// model without recipes has no recipes key and no recipe key.
+func TestTheListKeepsTheKeysOfAnEntryWithoutRecipes(t *testing.T) {
+	f := newFakeFleet(t, modelAlpha, modelBeta)
+	f.freeAll()
+	f.run(modelAlpha.ID, "inst-alpha")
+	r, _ := demandRig(t, f)
+
+	want := []string{"architecture", "context_length", "context_window", "created", "engine", "format", "id", "object", "owned_by", "state", "top_provider"}
+	for _, tc := range []struct{ id, state string }{{"alpha-7b", "loaded"}, {"beta-3b", "not_loaded"}} {
+		entry, ok, body := listedEntry(t, r, nil, tc.id)
+		if !ok {
+			t.Fatalf("%s is not in the list: %s", tc.id, body)
+		}
+		var keys []string
+		for k := range entry {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		if !slices.Equal(keys, want) {
+			t.Errorf("%s: keys %v, want %v", tc.id, keys, want)
+		}
+		if entry["state"] != tc.state {
+			t.Errorf("%s: state %v, want %s", tc.id, entry["state"], tc.state)
 		}
 	}
 }

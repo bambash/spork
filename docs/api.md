@@ -70,13 +70,20 @@ dots, with single dashes, at most 64 characters.
 - You can give a model a short name. The gateway accepts it beside the served name and the model ID.
 - A name that fits more than one model gets `model_ambiguous`. Send the model ID. A loaded model still
   answers to its served name, unless another listed model has that name as its short name.
-- Add a colon and the name of a recipe to choose the launch settings: `coder:long`. The gateway
-  tries the whole text as a model name first, and then splits it at the last colon.
+- From version 0.7.0, add a colon and the name of a recipe to choose the launch settings:
+  `coder:long`. The gateway tries the whole text as a model name first, and then splits it at the
+  last colon.
+- The first part of a split name resolves by the rules above, except that the served name of a
+  loaded model does not count. Two models with one served name give `model_ambiguous` for
+  `same:long`, even when one of them is loaded.
+- A loaded model answers a name without a recipe, whatever its recipe. It answers a name with a
+  recipe when it was loaded with that recipe.
 - A name without a recipe takes the model as it is loaded. When the model is not loaded, Spork loads
   it with its saved settings.
-- A name with a recipe gets 404 `recipe_not_found` when the model is loaded, or loads on demand, and
-  it has no recipe with that name. A model that is neither loaded nor loads on demand gets the same
-  answer for the name with a recipe as for the plain name.
+- A request can reach a model when the model is loaded, when a load of it runs while load on demand
+  is on, or when load on demand can load it. For such a model, a recipe that the model does not have
+  gets 404 `recipe_not_found`. For any other model, a name with a recipe gets the same answer as the
+  plain name.
 - The gateway removes no provider prefix. Configure a proxy to send the name without its prefix.
 - While a swap stops the loaded model, a request for it waits, and Spork loads the model again. You get
   503 `model_busy` with `Retry-After` instead in these cases:
@@ -225,11 +232,11 @@ Anthropic paths:
 | `forbidden_host` | 403 | The `Host` header names an address that the gateway does not hold. An address in `network.addresses` counts as held on a network address. |
 | `forbidden_origin` | 403 | The request comes from a web page. |
 | `not_found` | 404 | The gateway has no such route. |
-| `model_not_found` | 404 | No loaded model has the name in the `model` field. |
+| `model_not_found` | 404 | No loaded model has the name in the `model` field, and Spork does not load the model for this request. With load on demand off, this includes a loaded model that the request names with a recipe it was not loaded with. |
+| `recipe_not_found` | 404 | The model is loaded, or a load of it runs, or load on demand can load it, and the model has no recipe with the name after the last colon. Nothing loads or stops, and there is no `Retry-After`. |
 | `method_not_allowed` | 405 | The route takes another method. The `Allow` header names it. |
 | `request_timeout` | 408 | The body arrived too slowly, or no byte arrived for 30 seconds. A body gets 30 seconds, plus 1 second for each 64 KiB that arrived. |
-| `recipe_not_found` | 404 | The model has no recipe with the name after the last colon. Nothing loads or stops, and there is no `Retry-After`. |
-| `model_not_on_demand` | 409 | The model is not loaded, and its engine does not load on demand. |
+| `model_not_on_demand` | 409 | The model is not loaded with the recipe that the request names, and its engine does not load on demand. This includes a loaded model that the request names with another recipe, and a model whose load under way has another recipe. |
 | `model_ambiguous` | 409 | More than one model has the name in the `model` field. The message lists up to five model IDs, unless the key has the scope `inference`. Send one of them. Nothing loads or stops, and there is no `Retry-After`. |
 | `body_too_large` | 413 | The body is larger than 64 MiB. |
 | `unsupported_media_type` | 415 | The body is not sent as `application/json`. |
@@ -327,7 +334,8 @@ The facts of a model (`/api/v1/models/{id}/facts`) hold two names for the reques
 - `request_name` is the name that a request sends for the model: the short name, else the served
   name, else the model ID. The answer of each route holds it.
 
-The recipes of a model (`/api/v1/models/{id}/recipes/{name}`) are named sets of launch settings.
+From version 0.7.0, the recipes of a model (`/api/v1/models/{id}/recipes/{name}`) are named sets of
+launch settings.
 A recipe is saved with the settings of the model, and a clear of the saved settings keeps it. The
 name has these rules:
 
