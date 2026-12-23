@@ -56,7 +56,7 @@ func TestModelSettings(t *testing.T) {
 	if got.Engine != "fake" || got.EngineName != "Fake engine" || got.ContextKey != "context" || got.ContextLength != 32768 {
 		t.Errorf("answer = %+v, want the fake engine with the key context", got)
 	}
-	wantKeys := []string{"context", "load-time", "speed", "fail", "crash-after", "max-lifetime"}
+	wantKeys := []string{"context", "load-time", "speed", "fail", "crash-after", "max-lifetime", "thinking"}
 	keys := make([]string, 0, len(got.Settings))
 	for _, st := range got.Settings {
 		keys = append(keys, st.Key)

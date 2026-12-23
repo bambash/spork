@@ -36,7 +36,7 @@ func testAdapter(t *testing.T) (*Adapter, string) {
 // test.
 func wantCapabilities() engine.Capabilities {
 	return engine.Capabilities{
-		Options:  []string{"context", "crash-after", "fail", "host", "key-file", "load-time", "max-lifetime", "model", "port", "speed", "vision"},
+		Options:  []string{"context", "crash-after", "fail", "host", "key-file", "load-time", "max-lifetime", "model", "port", "speed", "thinking", "vision"},
 		Features: []string{"failure-injection", "prompt-progress"},
 		APIs: []engine.API{
 			engine.APIAnthropicCountTokens, engine.APIAnthropicMessages,
@@ -263,6 +263,7 @@ func TestSchemaDefaultsAreTheDefaultsOfTheProcess(t *testing.T) {
 		"fail":         engine.String(cfg.Fail),
 		"crash-after":  engine.Float(cfg.CrashAfter),
 		"max-lifetime": engine.Float(cfg.MaxLifetime),
+		"thinking":     engine.Bool(cfg.Thinking),
 	}
 	// A process has no maximum lifetime unless it is given one.
 	if cfg.MaxLifetime != 0 {
@@ -431,6 +432,7 @@ func TestThePlanIsACommandLineOfTheProcess(t *testing.T) {
 		req.Model = model.Ref
 		req.Options["fail"] = engine.String("slow")
 		req.Options["crash-after"] = engine.Float(2.5)
+		req.Options["thinking"] = engine.Bool(true)
 		plan, err := adapter.Plan(t.Context(), req)
 		if err != nil {
 			t.Fatalf("%s: %v", model.Title, err)
@@ -452,7 +454,7 @@ func TestThePlanIsACommandLineOfTheProcess(t *testing.T) {
 			Host: "127.0.0.1", Port: enginetest.Port, Model: model.Ref.Name,
 			KeyFile:  filepath.Join(req.InstanceDir, engine.KeyFileName),
 			LoadTime: 0.5, Speed: 80, Context: model.Ref.ContextLength,
-			Fail: "slow", CrashAfter: 2.5, Vision: model.Ref.Vision,
+			Fail: "slow", CrashAfter: 2.5, Vision: model.Ref.Vision, Thinking: true,
 		}
 		if cfg != want {
 			t.Errorf("%s: the process reads %+v\nwant %+v", model.Title, cfg, want)

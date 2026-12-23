@@ -93,6 +93,9 @@ type ProcessConfig struct {
 	CrashFile string
 	// Vision makes the engine accept images.
 	Vision bool
+	// Thinking makes the engine think before a chat reply, and take the
+	// effort that turns it off.
+	Thinking bool
 	// MaxLifetime is the time after which the process ends by itself with
 	// ExitExpired, in seconds. 0 means no limit. A test that starts an
 	// engine process sets it: when the test binary is killed, the process
@@ -116,6 +119,7 @@ func (c *ProcessConfig) Bind(fs *flag.FlagSet) {
 	fs.StringVar(&c.Fail, optFail, string(FailNone), "the failure to inject: none, load, crash, refuse, slow, stop, load-stop or request")
 	fs.Float64Var(&c.CrashAfter, optCrashAfter, DefaultCrashAfterSeconds, "with --fail crash: the seconds between ready and the crash")
 	fs.BoolVar(&c.Vision, optVision, false, "accept images")
+	fs.BoolVar(&c.Thinking, optThinking, false, "think before a chat reply")
 	fs.Float64Var(&c.MaxLifetime, optMaxLifetime, 0, "end the process by itself after this many seconds; 0 means no limit")
 }
 
@@ -177,6 +181,7 @@ func (c ProcessConfig) config() (Config, error) {
 		Model:         c.Model,
 		ContextLength: c.Context,
 		Vision:        c.Vision,
+		Thinking:      c.Thinking,
 		Key:           key,
 		LoadTime:      seconds(c.LoadTime),
 		Speed:         c.Speed,

@@ -32,6 +32,7 @@ const (
 	optModel       = "model"
 	optPort        = "port"
 	optSpeed       = "speed"
+	optThinking    = "thinking"
 	optVision      = "vision"
 )
 
@@ -184,6 +185,11 @@ func (a *Adapter) Schema(caps engine.Capabilities) engine.Schema {
 			Key: optMaxLifetime, Type: engine.TypeFloat, Group: engine.GroupAdvanced, Unit: "s",
 			Help:    "The time after which the engine process ends by itself. 0 means no limit.",
 			Default: engine.Float(0), Min: engine.Known(0.0), Max: engine.Known(float64(maxSeconds)),
+		},
+		{
+			Key: optThinking, Type: engine.TypeBool, Group: engine.GroupAdvanced,
+			Help:    "Think before a reply. The Chat page then shows the Thinking switch.",
+			Default: engine.Bool(false),
 		},
 	}
 	out := engine.Schema{Settings: make([]engine.Setting, 0, len(all))}
