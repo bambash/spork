@@ -9,7 +9,8 @@ recipe. The loaded model answers when it was loaded with that recipe, or when th
 no recipe. In every other case the load is a swap by the rules that exist, also when both sides
 are the same model: the pin refuses it, the fit is checked with the settings of the recipe, the
 replies in flight end first, and a failed load brings back the old instance with its settings
-and the name of its recipe. The fleet remembers a failed load for the pair of model and recipe.
+and the name of its recipe. An instance that an earlier daemon started and that shows no settings
+comes back with the saved settings and no name. The fleet remembers a failed load for the pair of model and recipe.
 
 ## Why
 

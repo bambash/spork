@@ -703,3 +703,154 @@ func TestARecipeThatWillNotFitKeepsTheLoadedModel(t *testing.T) {
 		t.Errorf("%d stops, want none", n)
 	}
 }
+
+// TestARecipeOfTheLoadedModelIsRefusedWhenItWillNotFit: another recipe of the
+// model that runs is a load that unloads it, so the fit refuses it as it
+// refuses another model. The loaded instance stays.
+func TestARecipeOfTheLoadedModelIsRefusedWhenItWillNotFit(t *testing.T) {
+	h, _ := wontFitHarness(t)
+	h.saveRecipeFor(fitModelName, "long", map[string]any{"max-context": 4096})
+	// A ready instance of the model, put in the list as a start does. The fit
+	// fake does not plan a start, so the instance is made by hand.
+	h.addInstance("i-loaded02", apitypes.InstanceReady, nil)
+	h.m.mu.Lock()
+	h.m.findLocked("i-loaded02").snap.Model = fitModelName
+	h.m.mu.Unlock()
+	// A start keeps the machine reading before its instance loads, and the fit
+	// uses that reading. The premise: the model with its saved settings does
+	// not fit.
+	h.m.keepFitReading("")
+	h.wantFit(apitypes.FitLabelWillNotFit)
+	ready := h.get("i-loaded02")
+	want := Want{Model: fitModelName, Recipe: "long"}
+
+	var refused *LoadError
+	if err := h.m.PrepareLoad(t.Context(), want); !errors.As(err, &refused) || refused.Class != wontFitLoadClass {
+		t.Fatalf("PrepareLoad = %v, want the will-not-fit *LoadError", err)
+	}
+	_, err := h.m.Swap(t.Context(), want, ready.ID)
+	if !errors.As(err, &refused) || refused.Class != wontFitLoadClass {
+		t.Fatalf("Swap = %v, want the will-not-fit *LoadError", err)
+	}
+	if got := h.get(ready.ID); got.State != apitypes.InstanceReady {
+		t.Errorf("the loaded instance is %s, want ready", got.State)
+	}
+	if n := len(h.procs.stops()); n != 0 {
+		t.Errorf("%d stops, want none", n)
+	}
+}
+
+// TestTheContextOfTheRecipeDecidesItsFit: the saved settings of the model will
+// not fit, and the smaller context of the recipe does. A load with the recipe
+// goes on, and a load with the saved settings is refused.
+func TestTheContextOfTheRecipeDecidesItsFit(t *testing.T) {
+	entry := fitEntry(engine.Basalt, fitModelName)
+	entry.Ref.ContextLength = 1048576
+	entry.SizeBytes = 56422 << 20
+	entry.Fit.SizeBytes = 56422 << 20
+	entry.Fit.ContextTokens = 1048576
+	entry.Fit.Geometry = fit.Geometry{Layers: 63, KVLayers: 63, KVHeads: 4, KeyDim: 128, ValueDim: 128}
+	kept := keptCopy(t, engine.Basalt)
+	h, samples := fitHarness(t, []engine.ID{engine.Basalt}, []ModelEntry{entry}, keptStartInstalls{kept})
+	sample := fitSample(h.clock.Now(), 96*fitGiBTest)
+	sample.Memory.TotalBytes = ptrInt(32742236160)
+	sample.Memory.AvailableBytes = ptrInt(8 * fitGiBTest)
+	sample.Memory.CommitChargeBytes = ptrInt(79 * fitGiBTest)
+	sample.Memory.CommitLimitBytes = ptrInt(129536 << 20)
+	*samples = append(*samples, sample)
+	ctx := t.Context()
+
+	if err := h.m.saved.set(fitModelName, engine.Options{"max-context": engine.Int(1048576), "kv-pool": engine.String("full")}); err != nil {
+		t.Fatalf("save the settings: %v", err)
+	}
+	if err := h.m.saved.setRecipe(fitModelName, "short", engine.Options{"max-context": engine.Int(4096), "kv-pool": engine.String("full")}); err != nil {
+		t.Fatalf("save the recipe: %v", err)
+	}
+	h.m.keepFitReading("")
+	h.addInstance("i-loaded01", apitypes.InstanceReady, nil)
+
+	// The premise: the saved settings do not fit, and the recipe does.
+	saved, err := h.m.fitLoad(ctx, fitModelName, "", nil)
+	if err != nil || saved.Verdict == nil || saved.Verdict.Label != apitypes.FitLabelWillNotFit {
+		t.Fatalf("the saved settings give %+v, %v; want will_not_fit: the premise of the test", saved.Verdict, err)
+	}
+	withRecipe, err := h.m.fitLoad(ctx, fitModelName, "short", nil)
+	if err != nil || (withRecipe.Verdict != nil && withRecipe.Verdict.Label == apitypes.FitLabelWillNotFit) {
+		t.Fatalf("the recipe gives %+v, %v; want a verdict that is not will_not_fit: the premise of the test", withRecipe.Verdict, err)
+	}
+
+	if err := h.m.PrepareLoad(ctx, Want{Model: fitModelName, Recipe: "short"}); err != nil {
+		t.Errorf("PrepareLoad with the recipe = %v, want nil: the recipe fits", err)
+	}
+	var refused *LoadError
+	if err := h.m.PrepareLoad(ctx, Want{Model: fitModelName}); !errors.As(err, &refused) || refused.Class != wontFitLoadClass {
+		t.Errorf("PrepareLoad with the saved settings = %v, want the will-not-fit *LoadError", err)
+	}
+}
+
+// TestALoadingInstanceOfTheSameModelWithAnotherRecipeIsBusy: while the model
+// loads with one recipe, a request for another recipe of it gets busy. A
+// request for the plain name takes the loading instance.
+func TestALoadingInstanceOfTheSameModelWithAnotherRecipeIsBusy(t *testing.T) {
+	h := newHarness(t)
+	h.saveRecipeFor(demoModel, "short", map[string]any{"speed": 42.0})
+	h.saveRecipeFor(demoModel, "long", map[string]any{"speed": 7.0})
+	started, err := h.m.Start(t.Context(), StartRequest{Model: demoModel, Recipe: "short"})
+	if err != nil {
+		t.Fatalf("Start with the recipe short: %v", err)
+	}
+
+	_, err = h.m.Swap(t.Context(), Want{Model: demoModel, Recipe: "long"}, "")
+	wantCode(t, err, apitypes.CodeBusy)
+	got, err := h.m.Swap(t.Context(), Want{Model: demoModel}, "")
+	if err != nil || got.ID != started.ID {
+		t.Errorf("Swap of the plain name = %s, %v; want the loading instance %s", got.ID, err, started.ID)
+	}
+	if n := len(h.procs.stops()); n != 0 {
+		t.Errorf("%d stops, want none", n)
+	}
+}
+
+// TestAComebackOfAnInstanceWithoutShownSettingsDropsItsRecipe: an instance
+// that an earlier daemon started shows only the settings that differ from the
+// defaults. Without any, its comeback reads the saved settings, so the name of
+// its recipe is dropped. With shown settings, the name stays.
+func TestAComebackOfAnInstanceWithoutShownSettingsDropsItsRecipe(t *testing.T) {
+	cases := []struct {
+		name  string
+		shown map[string]any
+		want  string
+	}{
+		{"no setting is shown", nil, ""},
+		{"a setting is shown", map[string]any{"speed": 42.0}, "short"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.saveRecipeFor(demoModel, "short", map[string]any{"speed": 42.0})
+			h.saveRecipeFor(otherModel, "bad", map[string]any{"fail": string(fake.FailRefuse)})
+			h.save(map[string]any{"speed": 7.0})
+			old := h.readyWith(demoModel, "short")
+			// The instance is as an earlier daemon left it: this daemon knows
+			// none of its options, and its snapshot shows only the given settings.
+			h.m.mu.Lock()
+			in := h.m.findLocked(old.ID)
+			in.options = nil
+			in.snap.Settings = tc.shown
+			h.m.mu.Unlock()
+
+			swapped, err := h.m.Swap(t.Context(), Want{Model: otherModel, Recipe: "bad"}, old.ID)
+			if err != nil {
+				t.Fatalf("Swap: %v", err)
+			}
+			wantFailure(t, h.ended(swapped.ID), apitypes.FailureEngineExited, engine.ExitRefusedSetting)
+			back := h.newest()
+			if back.Model != demoModel || back.StartReason != apitypes.StartReasonSwapFailed {
+				t.Fatalf("the newest instance = %+v, want %s after the failed swap", back, demoModel)
+			}
+			if back.Recipe != tc.want {
+				t.Errorf("the recipe of the model that came back = %q, want %q", back.Recipe, tc.want)
+			}
+		})
+	}
+}

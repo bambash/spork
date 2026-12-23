@@ -42,7 +42,8 @@ func (m *Manager) Servable(ctx context.Context) ([]ModelEntry, error) {
 // starts nothing and returns that instance. When the last load on demand of
 // the model failed a short time ago and nothing has changed since (see
 // CheckLoad), Swap starts and stops nothing and returns that *LoadError.
-// When an instance of another model has not ended, Swap evicts it: it stops
+// When an instance that want does not ask for has not ended, Swap evicts it:
+// it stops
 // it with the stop reason swap and waits for its end first. It evicts only
 // the instance whose ID is replace, so a load that somebody started in the
 // workbench is never cut; any other instance makes Swap fail with the code
@@ -65,8 +66,8 @@ func (m *Manager) Servable(ctx context.Context) ([]ModelEntry, error) {
 // before a process starts marks the model too.
 func (m *Manager) Swap(ctx context.Context, want Want, replace string) (apitypes.Instance, error) {
 	m.mu.Lock()
-	// A queued load has the place: the same model gets its instance, and any
-	// other model gets busy with the queued ID.
+	// A queued load has the place: the same model and recipe get its instance, and any
+	// model or recipe gets busy with the queued ID.
 	if w := m.queuedLoadLocked(); w != nil {
 		snap := cloneSnapshot(w.snap)
 		m.mu.Unlock()
@@ -125,7 +126,15 @@ func (m *Manager) Swap(ctx context.Context, want Want, replace string) (apitypes
 		note.evict = active.ID
 		if active.ReadyAt != nil {
 			options, exact := comebackOptions(sent, active.Settings)
-			note.comeback = &comebackTarget{model: active.Model, recipe: active.Recipe, options: options, exact: exact}
+			// The name of the recipe is shown only with the settings of the load.
+			// An instance that an earlier daemon started, and that shows no
+			// settings, comes back with the saved settings, so the name would
+			// stand beside settings that are not those of the load.
+			recipe := active.Recipe
+			if !exact && len(options) == 0 {
+				recipe = ""
+			}
+			note.comeback = &comebackTarget{model: active.Model, recipe: recipe, options: options, exact: exact}
 		}
 	}
 	snap, seq, err := m.start(ctx, StartRequest{Model: want.Model, Recipe: want.Recipe}, note)
@@ -154,8 +163,8 @@ func (m *Manager) Swap(ctx context.Context, want Want, replace string) (apitypes
 }
 
 // checkPin returns the pinned error when a load on demand of the model would
-// unload a pinned model: the ready instance serves another model, and the
-// policy pins that model. It returns nil in every other case. While a queued
+// unload a pinned model: the ready instance is not the one that the request
+// asks for, and the policy pins its model. It returns nil in every other case. While a queued
 // load has the place, and while the instance is not ready, Swap answers busy,
 // so checkPin says nothing then. It reads memory only.
 func (m *Manager) checkPin(want Want) error {
@@ -176,7 +185,8 @@ func (m *Manager) checkPin(want Want) error {
 const wontFitLoadClass = apitypes.CodeModelWontFit
 
 // checkDemandFit returns a *LoadError when a load on demand of the model would
-// unload the ready instance of another model, and the fit of the model with
+// unload the ready instance that the request does not ask for, and the fit of
+// the model with
 // its launch settings is will_not_fit. The error is marked, because the fit
 // uses the reading from before the load of the ready instance, so the answer
 // stays the same while that instance runs and the settings do not change. It

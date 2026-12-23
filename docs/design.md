@@ -963,6 +963,9 @@ classified reason and the log tail.
   engine, by the eviction rule above, so a pin protects a model that must stay. The pin
   is checked before the gateway waits for replies, and again in the swap. The fit of the new
   model is checked at the same two places, and only "will not fit" refuses the load (D1508).
+  The model and the recipe name a load on demand. The loaded model with another recipe is swapped
+  by the same rules: the pin, the fit with the settings of the recipe, and the wait for replies
+  (D1440-2).
 - **Idle unload**: one idle time for every model, off until the user sets it on the Models page. A request in flight counts as a use. A pinned model is never unloaded for idleness and never evicted; a person can still unload it. The fleet names the reason of a stop that it made by itself.
 - **Re-attach** after a daemon restart: a ready engine is taken over when its identity is
   proven, its adapter exists, the fleet's own key file reads, and the engine answers as
@@ -1002,17 +1005,19 @@ classified reason and the log tail.
 - **A swap that fails.** A load on demand unloads the ready model in its place (stop
   reason `swap`). When the new model fails before it is ready, the fleet starts the
   unloaded model again with the launch settings that its instance ran with, sent as named
-  settings, so a change of the saved settings does not change them. It does so once, only
+  settings, so a change of the saved settings does not change them. The name of its recipe comes
+  back with it when the settings are those of the load. An instance that an earlier daemon started,
+  and that shows no settings, comes back with the saved settings and no name. It does so once, only
   for a load on demand, and only when no other start took the place in between. The
   instance that comes back has the start reason `swap_failed`; an instance of a load on
   demand has `on_demand`. The gateway request that caused the swap gets its failure answer
   without waiting for the model to come back. A load that a person starts in the workbench
   or with the command line brings nothing back.
-- **A failed load on demand is remembered**, in memory only, by model: the failure class
+- **A failed load on demand is remembered**, in memory only, by model and recipe: the failure class
   and code, the time, and what the load depended on: the stamp and the size of the model
   files as the library last read them, the engine copy (program and version), and the
   launch settings. While these stay the same and the failure is younger than 15 minutes, a
-  load on demand of the model starts and stops nothing. Only a failure that repeats marks
+  load on demand of the same model and recipe starts and stops nothing. Only a failure that repeats marks
   a model: the engine ended, or reported a failed load, before the model was ready, and
   the class is not `port_in_use`. A readiness timeout, a stop and a busy fleet never mark.
   A load on demand whose start the engine adapter refuses before a process starts marks the model too.
