@@ -274,7 +274,7 @@ func Registry(deps Deps) []Check {
 	}
 	checks = append(checks, memoryHeadroom(deps.Memory, linux))
 	if linux {
-		checks = append(checks, basaltNeeds(profile, deps.Env, deps.Config.Engines.CublasDir))
+		checks = append(checks, basaltNeeds(profile, deps.Env, cublasReadOf(deps.Config, deps.Engines)))
 	} else {
 		checks = append(checks, runtimeVCRedist(profile, deps.VCRuntime), runtimeWebView2(deps.WebView2))
 	}

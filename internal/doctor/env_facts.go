@@ -45,6 +45,10 @@ type EnvFacts interface {
 	// LibraryVersions returns the version names that a shared library
 	// defines, such as "GLIBC_2.38". It reads the file and runs nothing.
 	LibraryVersions(path string) ([]string, error)
+	// LinkTarget returns the base name of the file that path leads to after
+	// its links are followed, such as "libcublas.so.13.11.0.59" for a link
+	// named "libcublas.so.13". It only reads the links.
+	LinkTarget(path string) (string, error)
 }
 
 // SystemEnv returns the EnvFacts of this machine. On a system other than
@@ -112,6 +116,16 @@ func (systemEnv) LibraryVersions(path string) ([]string, error) {
 		names = append(names, d.Name)
 	}
 	return names, nil
+}
+
+// LinkTarget returns the base name of the file that path leads to after its
+// links are followed. It reads the links; no program runs.
+func (systemEnv) LinkTarget(path string) (string, error) {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", fmt.Errorf("follow the links of the library: %w", err)
+	}
+	return filepath.Base(resolved), nil
 }
 
 // readLimitedFile returns the content of a regular file of at most limit

@@ -141,7 +141,9 @@ func causes() []logCause {
 // cublasMissingMessage says how to fix a cuBLAS library that Basalt cannot
 // load. The doctor of Linux gives the same cause, so both paths share it.
 const cublasMissingMessage = "Basalt cannot load a cuBLAS library. On Windows on Arm, put cublas64_13.dll and cublasLt64_13.dll next to basalt.exe. " +
-	"On Linux, install libcublas.so.13 and libcublasLt.so.13 in the ldconfig cache. Spork does not pass LD_LIBRARY_PATH to Basalt."
+	"On Linux, remove this copy of Basalt and install it again: the install downloads the libraries when the system has none. " +
+	"Or set engines.cublas_dir to a folder that holds libcublas.so.13 and libcublasLt.so.13. " +
+	"Or install the cuBLAS package of CUDA 13 and run \"sudo ldconfig\"."
 
 func packPatterns() []string {
 	return []string{

@@ -356,11 +356,11 @@ func Rules() []Rule {
 			FieldNote:   "FN-32",
 			Linux: &LinuxText{
 				Cause:     "Basalt cannot load its cuBLAS libraries.",
-				NextStep:  "Install the CUDA 13 cuBLAS package of your system, then load the model again. The command ldconfig -p must list libcublas.so.13 and libcublasLt.so.13.",
-				Action:    ActionLoadAgain,
+				NextStep:  "Remove this copy of Basalt and install it again. The install downloads the libraries when the system has none.",
+				Action:    ActionEngines,
 				FieldNote: "FN-49",
 			},
-			Source: "internal/engine/basalt/exit.go:184",
+			Source: "internal/engine/basalt/exit.go:137",
 		},
 		{
 			Code:             "driver_too_old",
