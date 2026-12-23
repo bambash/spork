@@ -46,6 +46,8 @@ func TestEveryMachineCallIsUnsupported(t *testing.T) {
 		"TCPListeners":            func() error { _, err := TCPListeners(); return err },
 		"FileSizeOnDisk":          func() error { _, err := FileSizeOnDisk("example.bin"); return err },
 		"NetAdapters":             func() error { _, err := NetAdapters(); return err },
+		"GPUProcessMemories":      func() error { _, err := GPUProcessMemories(); return err },
+		"WorkingSetBytes":         func() error { _, err := process.WorkingSetBytes(); return err },
 	}
 	for name, call := range calls {
 		if err := call(); !errors.Is(err, ErrUnsupported) {

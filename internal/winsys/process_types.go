@@ -26,7 +26,8 @@ type ProcessEntry struct {
 const (
 	// ProcessTerminate allows Terminate.
 	ProcessTerminate uint32 = 0x0001
-	// ProcessQueryLimited allows CreationTime, ExitCode and HasExitCode.
+	// ProcessQueryLimited allows CreationTime, ExitCode, HasExitCode and
+	// WorkingSetBytes.
 	ProcessQueryLimited uint32 = 0x1000
 	// ProcessSynchronize allows Wait and Exited.
 	ProcessSynchronize uint32 = 0x00100000
