@@ -284,9 +284,13 @@ export const NOTES_FEATURE = "model_notes";
 /** How often the notes are read while a file is still being written, in milliseconds. */
 export const NOTES_POLL_MS = 10_000;
 
-/** Reports whether the notes name an item that a program still writes, or that changed a moment ago. */
+/**
+ * Reports whether the notes count an item that a program still writes, or that
+ * changed a moment ago. It reads the count of all the items, not the names: the
+ * names stop at the cut of the route, and a changing item past the cut still counts.
+ */
 export function hasChanging(notes: LibraryNotes | undefined): boolean {
-  return (notes?.unlisted ?? []).some((entry) => entry.reason === UnlistedChanging);
+  return (notes?.counts[UnlistedChanging] ?? 0) > 0;
 }
 
 /** Returns the interval of the notes query: 10 seconds while an item is still being written, and none otherwise. */

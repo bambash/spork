@@ -29,7 +29,8 @@ function FolderForm({ saved, mainRef }: { readonly saved: ModelFolders; readonly
   const t = useT();
   const save = useSaveModelFolders();
   const queryClient = useQueryClient();
-  const scanning = useIsFetching({ queryKey: queryKeys.models }) > 0;
+  // Exact: the notes share the prefix of the models, and a poll of the notes is not a scan.
+  const scanning = useIsFetching({ queryKey: queryKeys.models, exact: true }) > 0;
   const [main, setMain] = useState(saved.dir);
   const [adding, setAdding] = useState("");
   const [action, setAction] = useState<Action | null>(null);

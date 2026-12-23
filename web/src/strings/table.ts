@@ -2293,12 +2293,6 @@ export type StringKey = keyof typeof table;
  * `{name}` marks as the entry of the table.
  */
 export const linuxTable: Readonly<Partial<Record<StringKey, string>>> = {
-  "models.unlisted.redirect":
-    "This is an item that another program manages. Copy the model into the folder, or add the folder that holds it under Model folders.",
-  "models.slowFolder.line":
-    "A model folder is on another disk. Loads from it are slow under WSL2. Keep the model folder on the Linux disk.",
-  "models.slowFolder.title": "Loads from another disk are slow under WSL2",
-  "models.slowFolder.body": "Keep the model folder on the Linux disk. On another disk now:",
   "settings.workbench.addresses.hint":
     "For a forwarded port, such as a port that the host of WSL2 or a router forwards to this machine. Separate addresses with a comma.",
   "machine.ram": "RAM",

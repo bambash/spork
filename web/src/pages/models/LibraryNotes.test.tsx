@@ -7,6 +7,7 @@ import { memoryLocation } from "wouter/memory-location";
 import { ApiProvider } from "../../api/provider";
 import type { LibraryNotes, UnlistedEntry } from "../../api/types.gen";
 import { PrefsProvider } from "../../app/prefs";
+import { LinuxWordsContext } from "../../strings";
 import { signedInApi, type TestApi } from "../../test/api";
 import { FakeDaemon, fakeMeta } from "../../test/fakeDaemon";
 import { Models } from "./Models";
@@ -34,15 +35,18 @@ function item(overrides: Partial<UnlistedEntry>): UnlistedEntry {
   return { folder: "/models/main", name: "tern-9b-link", reason: "link", ...overrides };
 }
 
-async function renderModels(daemon: FakeDaemon) {
+/** Renders the page. With linux, the page reads the Linux words, as a daemon on Linux does. */
+async function renderModels(daemon: FakeDaemon, linux = false) {
   current = await signedInApi(daemon);
   const { hook } = memoryLocation({ path: "/models" });
   return render(
     <Router hook={hook}>
       <PrefsProvider>
-        <ApiProvider api={current.api}>
-          <Models />
-        </ApiProvider>
+        <LinuxWordsContext.Provider value={linux}>
+          <ApiProvider api={current.api}>
+            <Models />
+          </ApiProvider>
+        </LinuxWordsContext.Provider>
       </PrefsProvider>
     </Router>,
   );
@@ -192,9 +196,10 @@ describe("the notes under the library", () => {
     await waitFor(() => expect(daemon.notesReads).toBe(2));
   });
 
-  test("a slow folder shows a line on the page and a notice in Model folders with the path", async () => {
+  test("a slow folder shows a line on the page and a notice in Model folders with the path, with the Linux words on", async () => {
+    // Under WSL2 the daemon is a Linux build, so the Linux words are the ones a person reads.
     const daemon = notesDaemon({ slow_folders: ["/mnt/c/models"] });
-    await renderModels(daemon);
+    await renderModels(daemon, true);
     expect(
       await screen.findByText(
         "A model folder is on a Windows drive. Loads from it are slow under WSL2. Keep the model folder on the Linux disk.",
@@ -202,6 +207,7 @@ describe("the notes under the library", () => {
     ).toBeInTheDocument();
     await openSection("Model folders");
     expect(await screen.findByText("Loads from a Windows drive are slow under WSL2")).toBeInTheDocument();
+    expect(screen.getByText("Keep the model folder on the Linux disk. On a Windows drive now:")).toBeInTheDocument();
     expect(screen.getByText("/mnt/c/models")).toBeInTheDocument();
   });
 
@@ -227,6 +233,23 @@ describe("the notes under the library", () => {
     expect(daemon.notesReads).toBe(2);
   });
 
+  test("Scan again does not turn busy while a notes read is held back", async () => {
+    const daemon = notesDaemon();
+    let release: () => void = () => {};
+    daemon.notesHold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await renderModels(daemon);
+    await openSection("Model folders");
+    const button = await screen.findByRole("button", { name: "Scan again" });
+    // The models were read, and the notes read waits: the button must not count it as a scan.
+    await waitFor(() => expect(daemon.modelReads).toBeGreaterThan(0));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(button).not.toHaveAttribute("aria-busy", "true");
+    release();
+    daemon.notesHold = null;
+  });
+
   test("an item at rest does not poll", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const daemon = notesDaemon({ unlisted_count: 1, unlisted: [item({})], counts: { link: 1 } });
@@ -239,6 +262,14 @@ describe("the notes under the library", () => {
 
 describe("the polling rule", () => {
   beforeEach(() => vi.useRealTimers());
+
+  test("polls for a changing item past the cut of the names, from the count", () => {
+    // The route names at most 50 items; a changing item past them is counted all the same.
+    const names = Array.from({ length: 50 }, (_, i) => item({ name: `linked-${i}`, reason: "link" }));
+    expect(
+      notesPollMs({ unlisted: names, unlisted_count: 51, counts: { link: 50, changing: 1 }, slow_folders: [] }),
+    ).toBe(NOTES_POLL_MS);
+  });
 
   test("polls only while an entry is changing", () => {
     expect(notesPollMs(undefined)).toBe(false);
