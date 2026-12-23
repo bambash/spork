@@ -180,6 +180,14 @@ func (c Config) validate(goos string) []Problem {
 				folder(d.Key, fmt.Sprintf("Entry %d of %s", n+1, d.Key), dir)
 			}
 
+		case "engines.cublas_dir":
+			if dir := c.Engines.CublasDir; dir != "" {
+				folder(d.Key, d.Key, dir)
+				if goos == "linux" && strings.ContainsAny(dir, ":;$") {
+					add(CodeInvalidPath, d.Key, "%s holds a colon, a semicolon or a dollar sign. The loader of Linux cannot take such a folder. Use a folder without these characters.", d.Key)
+				}
+			}
+
 		default:
 			// The repository of an engine. Empty means the default repository.
 			if strings.HasPrefix(d.Key, "engines.repos.") {

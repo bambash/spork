@@ -56,6 +56,10 @@ func (m *Manager) startReplacing(ctx context.Context, req StartRequest) (apitype
 	if err := m.saved.known(); err != nil {
 		return apitypes.Instance{}, err
 	}
+	// A recipe that the model does not have stops nothing, as for a plain start.
+	if _, err := m.recipeOptions(found.model.Ref.ID, req.Recipe); err != nil {
+		return apitypes.Instance{}, err
+	}
 	if !req.IgnoreUnsupported {
 		if u := m.checkSupport(ctx, found); u != nil {
 			return apitypes.Instance{}, errModelNotSupported(req.Model, u)
@@ -124,6 +128,7 @@ func (m *Manager) startReplacing(ctx context.Context, req StartRequest) (apitype
 			ModelName: active.snap.ModelName,
 			Unload:    apitypes.ReplaceUnloadNotStarted,
 		},
+		Recipe: req.Recipe,
 	}
 	m.list = append([]*instance{w}, m.list...)
 	m.queueLocked(w, now, true)
@@ -223,10 +228,10 @@ func (m *Manager) checkReplaceFit(ctx context.Context, req StartRequest) error {
 	if m.fitCoef == nil {
 		return nil
 	}
-	answer, err := m.Fit(ctx, req.Model, req.Options)
+	answer, err := m.fitLoad(ctx, req.Model, req.Recipe, req.Options)
 	if err != nil {
 		switch CodeOf(err) {
-		case apitypes.CodeOptionValueInvalid, apitypes.CodeModelNotFound:
+		case apitypes.CodeOptionValueInvalid, apitypes.CodeModelNotFound, apitypes.CodeRecipeNotFound:
 			return err
 		}
 		m.log.WarnContext(ctx, "the fleet could not check the fit of a replacement; the load goes on without the check",
@@ -252,7 +257,7 @@ func (m *Manager) runQueued(w *instance, req StartRequest, release func()) {
 	defer release()
 	evict, err := m.waitForReplies(w)
 	if err == nil {
-		plain := StartRequest{Model: req.Model, Options: req.Options, IgnoreUnsupported: req.IgnoreUnsupported}
+		plain := StartRequest{Model: req.Model, Options: req.Options, IgnoreUnsupported: req.IgnoreUnsupported, Recipe: req.Recipe}
 		_, _, err = m.start(m.ctx, plain, startNote{evict: evict, queued: w})
 	}
 	if err != nil {

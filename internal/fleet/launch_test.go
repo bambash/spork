@@ -236,3 +236,75 @@ func TestLaunchOptionsWithAProposal(t *testing.T) {
 		})
 	}
 }
+
+// TestLaunchChoiceOrder checks the order of the settings of a start: the
+// options of the request, then the recipe, then the saved settings, then the
+// proposal. Each case drops the steps above the one it checks, and the others
+// are all set, so a step that comes too early in the order changes the answer.
+func TestLaunchChoiceOrder(t *testing.T) {
+	schema := ruleSchemas()["basalt"]
+	requested := engine.Options{"max-context": engine.Int(4096)}
+	named := engine.Options{"max-context": engine.Int(2048), "kv": engine.String("fp16")}
+	saved := engine.Options{"max-context": engine.Int(1024), "kv": engine.String("int8")}
+	proposed := []recipe.Proposal{{Key: "kv", Value: engine.String("int8")}}
+	const (
+		req  = apitypes.SettingSourceRequest
+		rec  = apitypes.SettingSourceRecipe
+		sav  = apitypes.SettingSourceSaved
+		prop = apitypes.SettingSourceProposal
+	)
+	tests := []struct {
+		name        string
+		requested   engine.Options
+		named       engine.Options
+		saved       engine.Options
+		proposed    []recipe.Proposal
+		want        map[string]engine.Value
+		wantSources map[string]string
+	}{
+		{"the request beats the recipe", requested, named, saved, proposed,
+			map[string]engine.Value{"max-context": engine.Int(4096)},
+			map[string]string{"max-context": req}},
+		{"the recipe beats the saved settings", nil, named, saved, proposed,
+			map[string]engine.Value{"max-context": engine.Int(2048), "kv": engine.String("fp16")},
+			map[string]string{"max-context": rec, "kv": rec}},
+		{"the saved settings beat the proposal", nil, nil, saved, proposed,
+			map[string]engine.Value{"max-context": engine.Int(1024), "kv": engine.String("int8")},
+			map[string]string{"max-context": sav, "kv": sav}},
+		{"the proposal comes last", nil, nil, nil, proposed,
+			map[string]engine.Value{"kv": engine.String("int8")},
+			map[string]string{"kv": prop}},
+		{"nothing gives nothing", nil, nil, nil, nil, map[string]engine.Value{}, map[string]string{}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := launchChoice(tc.requested, tc.named, tc.saved, tc.proposed, schema, 0)
+			want := engine.Options{}
+			for k, v := range tc.want {
+				want[k] = v
+			}
+			if !reflect.DeepEqual(got.Options, want) {
+				t.Errorf("options = %v, want %v", got.Options, want)
+			}
+			if !reflect.DeepEqual(got.Sources, tc.wantSources) {
+				t.Errorf("sources = %v, want %v", got.Sources, tc.wantSources)
+			}
+		})
+	}
+}
+
+// TestARecipeGetsTheFullContext checks that a recipe without a context length
+// gets the full context of the model, as a saved set does, and that the source
+// of the context is the default, not the recipe.
+func TestARecipeGetsTheFullContext(t *testing.T) {
+	const million = 1048576
+	got := recipeLaunch(engine.Options{"kv": engine.String("int8")}, ruleSchemas()["basalt"], million)
+	want := engine.Options{"kv": engine.String("int8"), "max-context": engine.Int(million)}
+	if !reflect.DeepEqual(got.Options, want) {
+		t.Errorf("options = %v, want %v", got.Options, want)
+	}
+	wantSources := map[string]string{"kv": apitypes.SettingSourceRecipe, "max-context": apitypes.SettingSourceDefaultContext}
+	if !reflect.DeepEqual(got.Sources, wantSources) {
+		t.Errorf("sources = %v, want %v", got.Sources, wantSources)
+	}
+}

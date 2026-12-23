@@ -24,6 +24,7 @@ func documented() [][2]string {
 		{"engines.port_min", "7781"},
 		{"engines.port_max", "7799"},
 		{"engines.dirs", ""},
+		{"engines.cublas_dir", ""},
 		{"engines.repos.basalt.repo", ""},
 		{"engines.repos.basalt.accepted", ""},
 		{"engines.repos.llamacpp.repo", ""},

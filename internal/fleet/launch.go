@@ -73,6 +73,31 @@ func launchOptions(requested, saved engine.Options, proposed []recipe.Proposal, 
 	return out
 }
 
+// launchChoice applies the order of the settings of a start: the options of
+// the request; or else the settings of the recipe that the request names; or
+// else the saved settings and the proposal, as launchOptions applies them.
+// The caller passes no saved settings and no proposal for a request with
+// options or with a recipe, so neither is sent beside them.
+func launchChoice(requested, named, saved engine.Options, proposed []recipe.Proposal, schema engine.Schema, contextLength int) LaunchOptions {
+	if len(requested) == 0 && len(named) > 0 {
+		return recipeLaunch(named, schema, contextLength)
+	}
+	return launchOptions(requested, saved, proposed, schema, contextLength)
+}
+
+// recipeLaunch returns what a start with a recipe sends: the rule of the
+// saved settings, with the recipe in their place and no proposal. A value
+// that the engine no longer takes is left out and listed, as a saved value is.
+func recipeLaunch(named engine.Options, schema engine.Schema, contextLength int) LaunchOptions {
+	out := launchOptions(nil, named, nil, schema, contextLength)
+	for key, source := range out.Sources {
+		if source == apitypes.SettingSourceSaved {
+			out.Sources[key] = apitypes.SettingSourceRecipe
+		}
+	}
+	return out
+}
+
 // leftOutMessageMax is the longest message of a launch problem that a start
 // leaves out, in bytes, before the ellipsis. The message of an engine can
 // hold the refused value, and a saved value can be long.

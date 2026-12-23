@@ -4063,6 +4063,12 @@ export interface Instance {
    * fail since its load.
    */
   engine_fault?: InstanceEngineFault;
+  /**
+   * Recipe is the name of the recipe that the model was loaded with. It is
+   * left out for a start without a recipe, and for an instance of an
+   * earlier version of Spork.
+   */
+  recipe?: string;
 }
 /**
  * InstanceReplaces is the loaded model that a load replaces.
@@ -4551,6 +4557,14 @@ export interface StartInstanceRequest {
    * request gets the code CodeModelPinned.
    */
   replace_pinned?: boolean;
+  /**
+   * Recipe is the name of a recipe of the model. The start then uses the
+   * launch settings of that recipe, and nothing of the saved settings or of
+   * the proposal. Do not send it with options: the request gets the code
+   * CodeInvalidRequest. An unknown name gets CodeRecipeNotFound and nothing
+   * starts. The field can be left out.
+   */
+  recipe?: string;
 }
 /**
  * StartOptionsMax is the largest number of launch settings.
@@ -4820,6 +4834,11 @@ export const SettingSourceDefaultContext = "default_context";
  * machine and this model (LaunchProposal).
  */
 export const SettingSourceProposal = "proposal";
+/**
+ * SettingSourceRecipe: the start named a recipe of the model, and the
+ * recipe holds the value.
+ */
+export const SettingSourceRecipe = "recipe";
 /**
  * ModelSettingsResponse is the answer of GET, PUT and DELETE
  * /api/v1/models/{id}/settings: the launch settings of the engine of the

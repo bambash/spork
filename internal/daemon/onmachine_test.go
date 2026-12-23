@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -566,6 +567,29 @@ func TestMachineSourcesOfTheSettings(t *testing.T) {
 	}
 	if want := []string{c}; !slices.Equal(src.installs.dirs, want) {
 		t.Errorf("engine folders = %q, want %q", src.installs.dirs, want)
+	}
+}
+
+// TestMachineSourcesPassTheCublasSetting checks that engines.cublas_dir
+// reaches the adapter of Basalt. The setting applies on Linux only.
+func TestMachineSourcesPassTheCublasSetting(t *testing.T) {
+	cfg := config.Default()
+	cfg.Engines.CublasDir = t.TempDir()
+
+	src := newMachineSources(cfg, "", testLogger(&syncBuffer{}), func(string) string { return "" })
+	var found bool
+	for _, e := range src.engines {
+		a, ok := e.(*basalt.Adapter)
+		if !ok {
+			continue
+		}
+		found = true
+		if want := runtime.GOOS == "linux"; a.HasCublasDir() != want {
+			t.Errorf("HasCublasDir = %v on %s, want %v", a.HasCublasDir(), runtime.GOOS, want)
+		}
+	}
+	if !found {
+		t.Fatal("the engines hold no adapter of Basalt")
 	}
 }
 

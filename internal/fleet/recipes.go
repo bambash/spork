@@ -69,3 +69,22 @@ func (m *Manager) DeleteRecipe(ctx context.Context, modelID, name string) (Model
 	}
 	return m.settingsOf(ctx, found), nil
 }
+
+// recipeOptions returns a copy of the launch settings of the named recipe of
+// the model. An empty name gives nil and no error: the request names no
+// recipe. A name that the model has no recipe for fails with the code
+// recipe_not_found, and an unread settings file with its own error. Nothing
+// starts or stops on a failure.
+func (m *Manager) recipeOptions(modelID, name string) (engine.Options, error) {
+	if name == "" {
+		return nil, nil
+	}
+	if err := m.saved.known(); err != nil {
+		return nil, err
+	}
+	options, ok := m.saved.recipe(modelID, name)
+	if !ok {
+		return nil, errRecipeNotFound(modelID, name)
+	}
+	return options, nil
+}

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bambash/spork/internal/config"
 	"github.com/bambash/spork/internal/engine"
 )
 
@@ -72,6 +73,11 @@ type Options struct {
 	CheckTimeout time.Duration
 	// GOOS selects the launcher layout. Empty means runtime.GOOS.
 	GOOS string
+	// CublasDir is the value of engines.cublas_dir: a folder that holds the
+	// cuBLAS libraries of Basalt on Linux. Empty means none.
+	CublasDir string
+	// Access says who can change a folder. Nil means config.CheckFolderAccess.
+	Access func(path string) config.FolderAccess
 }
 
 // Adapter is the engine adapter of Basalt. It keeps no state, so several
@@ -84,6 +90,9 @@ type Adapter struct {
 	log          *slog.Logger
 	checkTimeout time.Duration
 	goos         string
+	cublasDir    string
+	access       func(path string) config.FolderAccess
+	system       folderSystem
 }
 
 // New returns the adapter of Basalt.
@@ -91,6 +100,7 @@ func New(opts Options) *Adapter {
 	a := &Adapter{
 		runner: opts.Runner, files: opts.Files, http: opts.HTTP,
 		environ: opts.Environ, log: opts.Logger, checkTimeout: opts.CheckTimeout, goos: opts.GOOS,
+		cublasDir: opts.CublasDir, access: opts.Access,
 	}
 	if a.goos == "" {
 		a.goos = runtime.GOOS
@@ -113,6 +123,10 @@ func New(opts Options) *Adapter {
 	if a.checkTimeout <= 0 {
 		a.checkTimeout = checkTimeout
 	}
+	if a.access == nil {
+		a.access = config.CheckFolderAccess
+	}
+	a.system = osFolderSystem{}
 	return a
 }
 
@@ -194,7 +208,9 @@ func (a *Adapter) isFile(path string) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
-// scrubbedEnv returns the environment of a question to the launcher.
+// scrubbedEnv returns the environment of a question to the launcher. The
+// probe gets no LD_LIBRARY_PATH: "--version" and "--help" open no cuBLAS, and a
+// bad setting must not make a healthy copy look broken in the list.
 func (a *Adapter) scrubbedEnv() ([]string, error) {
 	return engine.BuildEnv(a.environ(), engine.EnvSpec{Refuse: refusedEnv(), Set: engineEnv()})
 }

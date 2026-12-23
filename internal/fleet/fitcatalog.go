@@ -83,7 +83,7 @@ func (m *Manager) FitCatalogModel(ctx context.Context, variant apitypes.CatalogV
 	if err := m.findCopy(ctx, copies, entry.Engine); err != nil {
 		return apitypes.FitAnswer{}, err
 	}
-	out, err := m.fitAnswerOf(entry, nil, copies)
+	out, err := m.fitAnswerOf(entry, nil, nil, copies)
 	if err != nil {
 		return apitypes.FitAnswer{}, err
 	}
