@@ -153,8 +153,10 @@ type Instance struct {
 	// instance is not ready and when there is no reading. It is never estimated.
 	GPUMemoryBytes *int64 `json:"gpu_memory_bytes" tstype:"number | null,required"`
 	// RAMBytes is the RAM that the processes of the engine have in use now,
-	// mapped model files included. It is null like GPUMemoryBytes. Do not add
-	// the two: neither says that it is complete.
+	// mapped model files included. It is null like GPUMemoryBytes. It is null
+	// on every system for now: on Windows the working set is not an honest
+	// number of a model (D1312). Do not add the two: neither says that it is
+	// complete.
 	RAMBytes *int64 `json:"ram_bytes" tstype:"number | null,required"`
 	// Replaces names the instance that this load replaces. It is left out
 	// for a load that replaces none.

@@ -6,11 +6,11 @@ Date: 2026-12-23
 
 While an instance is ready, Spork reads what the processes of its engine hold: the dedicated GPU
 memory that Windows counts for each process. The instance carries that number as `gpu_memory_bytes`.
-It is null when there is no reading, and also when it is larger than the GPU memory in use on the
-whole machine. The field `ram_bytes` stays on the wire, and it is null on every system for now: on
+It is null when there is no reading, and also when it is more than 1 GiB above the GPU memory in use
+on the whole machine, as a recent sample shows it. The field `ram_bytes` stays on the wire, and it is null on every system for now: on
 Windows Spork shows no RAM of a model, because the working set of the processes is not an honest
 number of it. Spork never adds the two, never estimates one, and does not write them to the state
-file. The workbench shows the GPU number with the model.
+file. The workbench shows the GPU number with the model in a later change.
 
 ## Why
 
@@ -18,9 +18,10 @@ The GPU of an RTX Spark has a fixed share of the memory, and Windows sees only t
 dedicated GPU memory and working sets count different memory. A daemon that takes an engine over can
 read the GPU number again, because the process and its tree are in the state file (D95).
 
-The working set was measured on an RTX Spark, and it is not honest. On one engine that had run for
-21 hours, the working set of its process tree fell to 0.08 GiB, while Shared Usage stayed at 2.31 GiB.
-So the working set can fall to almost nothing while the engine still holds RAM. The read of the working set stays in the code for later use.
+The working set was measured on an RTX Spark, and it is not honest. The working set of an engine
+fell to almost nothing while the engine still held its model in RAM, and its shared GPU memory
+stayed in use (issue #312). So the working set cannot show the RAM of a model. The read of
+the working set stays in the code for later use.
 
 ## Rejected
 

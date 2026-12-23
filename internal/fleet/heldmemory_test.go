@@ -1,6 +1,7 @@
 package fleet
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"sync"
@@ -395,5 +396,43 @@ func TestASwapShowsTheNumberOfTheNewInstance(t *testing.T) {
 	}
 	if got := h.get(old.ID); got.GPUMemoryBytes != nil || got.State != apitypes.InstanceStopped {
 		t.Errorf("old instance = %s with GPU %v, want stopped with none", got.State, got.GPUMemoryBytes)
+	}
+}
+
+// A read whose context has ended changes nothing. The watcher of an engine
+// ends its context before the state changes, so this read can meet a ready
+// instance that has exited. The same read with a live context does change the
+// number, so the test shows that the check is what keeps the number out.
+func TestALateReadOfAnEndedWatcherChangesNothing(t *testing.T) {
+	r := &hmFake{readings: []hmAnswer{{gpu: hmGiB(50), ram: hmGiB(1)}}}
+	// No reader in the fleet: no watcher reads, so the test makes every read.
+	h := newHarness(t)
+	ready := h.readyDemo()
+	h.m.heldMemory = r.read
+	h.m.mu.Lock()
+	in := h.m.findLocked(ready.ID)
+	h.m.mu.Unlock()
+	var warned bool
+	before := len(h.events.all(ready.ID))
+
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	h.m.readHeld(ended, in, &warned)
+	h.m.mu.Lock()
+	gpu, ram := in.snap.GPUMemoryBytes, in.snap.RAMBytes
+	h.m.mu.Unlock()
+	if gpu != nil || ram != nil {
+		t.Errorf("a read with an ended context set GPU %v and RAM %v, want none", gpu, ram)
+	}
+	if got := len(h.events.all(ready.ID)); got != before {
+		t.Errorf("a read with an ended context sent %d events, want none", got-before)
+	}
+
+	h.m.readHeld(t.Context(), in, &warned)
+	h.m.mu.Lock()
+	gpu = in.snap.GPUMemoryBytes
+	h.m.mu.Unlock()
+	if gpu == nil || *gpu != *hmGiB(50) {
+		t.Errorf("a read with a live context: GPU %v, want %d", gpu, *hmGiB(50))
 	}
 }

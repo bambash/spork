@@ -4036,8 +4036,10 @@ export interface Instance {
   gpu_memory_bytes: number | null;
   /**
    * RAMBytes is the RAM that the processes of the engine have in use now,
-   * mapped model files included. It is null like GPUMemoryBytes. Do not add
-   * the two: neither says that it is complete.
+   * mapped model files included. It is null like GPUMemoryBytes. It is null
+   * on every system for now: on Windows the working set is not an honest
+   * number of a model (D1312). Do not add the two: neither says that it is
+   * complete.
    */
   ram_bytes: number | null;
   /**
