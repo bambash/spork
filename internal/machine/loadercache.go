@@ -19,8 +19,13 @@ const (
 	// ldCacheFlagsAt is the byte of the header with the byte order.
 	ldCacheFlagsAt = 28
 	// ldCacheTextMax is the longest library name or path that Spork reads,
-	// without its zero byte. A real name or path is far shorter.
+	// without its zero byte. It is the longest path that Linux takes.
 	ldCacheTextMax = 4096
+	// ldCacheTextTotalMax is the most bytes of names and paths that one parse
+	// copies. Each matching entry copies its text, so the total bounds the
+	// memory of a damaged cache whose entries share one long text. A real
+	// cache holds a few hundred kilobytes of text.
+	ldCacheTextTotalMax = 4 << 20
 	// ldCacheEntriesMax is the largest entry count that Spork reads. A real
 	// cache holds a few thousand entries. Above the cap the reader refuses the
 	// whole cache, and the caller reports that it could not read it.
@@ -48,9 +53,10 @@ func loaderFlags(goarch string) (uint32, error) {
 // processor is left out.
 //
 // The function reads only the bytes that it is given and never panics on
-// damaged bytes. Each one that it cannot read is an error, and so is a cache
-// with more than ldCacheEntriesMax entries. The caller limits the size of the
-// file.
+// damaged bytes. Each one that it cannot read is an error. The limits are:
+// at most ldCacheEntriesMax entries, at most ldCacheTextMax bytes in one
+// name or path, and at most ldCacheTextTotalMax bytes of names and paths
+// copied in one parse. The caller limits the size of the file.
 func LoaderLibraries(cache []byte, goarch string) (map[string][]string, error) {
 	want, err := loaderFlags(goarch)
 	if err != nil {
@@ -77,6 +83,7 @@ func LoaderLibraries(cache []byte, goarch string) (map[string][]string, error) {
 		return nil, errors.New("the loader cache is shorter than its entry count")
 	}
 	libs := map[string][]string{}
+	copied := 0
 	for i := range count {
 		e := data[ldCacheHeaderLen+i*ldCacheEntryLen:]
 		if binary.LittleEndian.Uint32(e[0:4]) != want {
@@ -89,6 +96,10 @@ func LoaderLibraries(cache []byte, goarch string) (map[string][]string, error) {
 		value, err := cacheText(data, binary.LittleEndian.Uint32(e[8:12]))
 		if err != nil {
 			return nil, fmt.Errorf("read a library path of the loader cache: %w", err)
+		}
+		copied += len(key) + len(value)
+		if copied > ldCacheTextTotalMax {
+			return nil, fmt.Errorf("the names and paths of the loader cache for this processor are more than %d bytes", ldCacheTextTotalMax)
 		}
 		libs[key] = append(libs[key], value)
 	}

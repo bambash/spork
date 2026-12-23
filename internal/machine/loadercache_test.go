@@ -49,13 +49,14 @@ func buildCache(entries ...cacheEntry) []byte {
 	return buf
 }
 
-// exampleEntries: two paths of one x86-64 library, one i386 library, and one
-// arm64 library with the name of the x86-64 one.
+// exampleEntries are the entries of the fixture. The i386 entry and the arm64
+// entry have the name of the x86-64 library, libexample.so.1, with their own
+// paths. Only the flags decide which path counts for a processor.
 var exampleEntries = []cacheEntry{
 	{0x0303, "libexample.so.1", "/example/lib/libexample.so.1"},
-	{0x0003, "libexample-i386.so.1", "/example/lib32/libexample-i386.so.1"},
+	{0x0003, "libexample.so.1", "/example/lib32/libexample-i386.so.1"},
 	{0x0303, "libexample.so.1", "/example/usr/lib/libexample.so.1"},
-	{0x0a03, "libexample-arm.so.1", "/example/arm/libexample-arm.so.1"},
+	{0x0a03, "libexample.so.1", "/example/arm/libexample-arm.so.1"},
 }
 
 func TestLoaderLibraries(t *testing.T) {
@@ -70,7 +71,7 @@ func TestLoaderLibraries(t *testing.T) {
 			"libexample.so.1": {"/example/lib/libexample.so.1", "/example/usr/lib/libexample.so.1"},
 		}},
 		{"new format, arm64 only the arm64 library", buildCache(exampleEntries...), "arm64", map[string][]string{
-			"libexample-arm.so.1": {"/example/arm/libexample-arm.so.1"},
+			"libexample.so.1": {"/example/arm/libexample-arm.so.1"},
 		}},
 		{"an older table before the new one", oldTable, "amd64", map[string][]string{
 			"libexample.so.1": {"/example/lib/libexample.so.1", "/example/usr/lib/libexample.so.1"},
@@ -139,6 +140,8 @@ func TestLoaderLibrariesRefusesDamage(t *testing.T) {
 		})},
 		{"a string with no terminator", noEnd},
 		{"a text of 4097 bytes", long},
+		{"a name of 4097 bytes", buildCache(cacheEntry{0x0303, strings.Repeat("n", ldCacheTextMax+1), "/example/lib/x"})},
+		{"more than 4 MiB of names and paths", bigTotal(1100)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -151,6 +154,34 @@ func TestLoaderLibrariesRefusesDamage(t *testing.T) {
 				t.Errorf("the damage %q was accepted", tt.name)
 			}
 		})
+	}
+}
+
+// bigTotal returns a cache of n x86-64 entries that share one name and one
+// path of the limit length. Each entry copies the name and the path, so the
+// total is n times their length, and the file itself is about the same size.
+func bigTotal(n int) []byte {
+	path := strings.Repeat("p", ldCacheTextMax)
+	entries := make([]cacheEntry, n)
+	for i := range entries {
+		entries[i] = cacheEntry{0x0303, "libexample.so.1", path}
+	}
+	return buildCache(entries...)
+}
+
+// TestLoaderLibrariesLimitsTheTotalText checks both sides of the total limit:
+// 1000 entries of the shared path copy 4,111,000 bytes and pass, and 1100
+// entries copy more than 4 MiB and are refused.
+func TestLoaderLibrariesLimitsTheTotalText(t *testing.T) {
+	got, err := LoaderLibraries(bigTotal(1000), "amd64")
+	if err != nil {
+		t.Fatalf("1000 entries under the total limit were refused: %v", err)
+	}
+	if n := len(got["libexample.so.1"]); n != 1000 {
+		t.Errorf("1000 entries kept %d paths", n)
+	}
+	if _, err := LoaderLibraries(bigTotal(1100), "amd64"); err == nil {
+		t.Errorf("1100 entries copying more than 4 MiB were accepted")
 	}
 }
 
