@@ -26,16 +26,20 @@ const (
 
 // The sentences that say what to do for a missing need. Each is shown once.
 const (
-	// fixCuBLAS names the loader cache, which this check reads. The folder of
-	// engines.cublas_dir is a way too, but this check does not read it yet.
+	// fixCuBLAS names the loader cache, which this check reads, and the folder
+	// of engines.cublas_dir, which it does not read.
 	fixCuBLAS = `Install the cuBLAS package of CUDA 13, then run "sudo ldconfig". The output of "ldconfig -p" must list libcublas.so.13 and libcublasLt.so.13. ` +
-		`Or name a folder that holds both libraries with "spork config set engines.cublas_dir", as the install guide says. ` +
+		`Or name a folder that holds both libraries with "spork config set engines.cublas_dir <folder>", then restart Spork. ` +
 		`This check reads only the loader cache, so it does not read that folder.`
 	fixGlibc  = "Basalt does not start with an older glibc. Use a newer release of your distribution."
 	fixStdcxx = "Basalt needs the libstdc++ of GCC 13.2 or newer. Use a newer release of your distribution."
 	fixGPU    = "Basalt runs on Blackwell GPUs only. The NVIDIA tool names the GPU %q."
 	// fixNoGPU is the fix when the NVIDIA tool names no GPU.
 	fixNoGPU = "Basalt runs on Blackwell GPUs only. Spork found no NVIDIA GPU."
+	// folderSummary and folderText say that a library is not in the loader cache
+	// while the setting engines.cublas_dir names a folder for it.
+	folderSummary = "Spork does not read the folder of engines.cublas_dir, so it cannot tell whether Basalt finds cuBLAS there."
+	folderText    = "The setting engines.cublas_dir names a folder for cuBLAS. This check reads only the loader cache, so it cannot tell whether that folder holds both libraries."
 	// guideText points to the install guide, which lists the needs.
 	guideText = "The install guide lists the needs: " + linuxInstallGuide + "."
 	// pinnedText is the limit of WSL2 that the platform guide of Basalt names.
@@ -55,6 +59,10 @@ const (
 	needMissing
 	// needUnread: Spork could not read whether the system has the need.
 	needUnread
+	// needFolder: the loader cache lacks the library, and the setting
+	// engines.cublas_dir names a folder for it. This check does not read the
+	// folder, so the need is neither met nor missing.
+	needFolder
 )
 
 // need is one thing that Basalt needs, as the check read it.
@@ -72,9 +80,11 @@ type need struct {
 
 // basaltNeeds checks what the Linux archive of Basalt needs from the system.
 // It reads files only: the loader cache, the libraries that the cache names,
-// and the GPU name of the machine profile. It runs no program. A need that
-// Spork cannot read is a warning; a need that is missing is a failure.
-func basaltNeeds(profile *profileSource, env EnvFacts) Check {
+// and the GPU name of the machine profile. It runs no program. cublasDir is
+// the value of engines.cublas_dir: only whether it is set matters here, since
+// this check does not read the folder. A need that Spork cannot read is a
+// warning; a need that is missing is a failure.
+func basaltNeeds(profile *profileSource, env EnvFacts, cublasDir string) Check {
 	return Check{
 		ID: "runtime.basalt", Title: "What Basalt needs from the system", Group: GroupRuntimes,
 		Run: func(ctx context.Context) Result {
@@ -92,7 +102,7 @@ func basaltNeeds(profile *profileSource, env EnvFacts) Check {
 			case env == nil:
 				return noEnvFacts()
 			}
-			needs, gpuUnknown := readBasaltNeeds(env, p)
+			needs, gpuUnknown := readBasaltNeeds(env, p, cublasDir != "")
 			return judgeBasaltNeeds(needs, gpuUnknown, p)
 		},
 	}
@@ -105,10 +115,11 @@ func basaltOK(p machine.Profile) bool {
 	return ok
 }
 
-// readBasaltNeeds reads each need for the processor of the system. gpuUnknown
-// says that no GPU of the profile is a Blackwell GPU, and that Spork does not
-// know the generation of one. The caller checks basaltOK first.
-func readBasaltNeeds(env EnvFacts, p machine.Profile) ([]need, bool) {
+// readBasaltNeeds reads each need for the processor of the system. folderSet
+// says that engines.cublas_dir is set. gpuUnknown says that no GPU of the
+// profile is a Blackwell GPU, and that Spork does not know the generation of
+// one. The caller checks basaltOK first.
+func readBasaltNeeds(env EnvFacts, p machine.Profile, folderSet bool) ([]need, bool) {
 	gpu, gpuUnknown := gpuNeed(p)
 	arch, _ := basaltArch(p)
 	libs, err := cacheLibraries(env, arch)
@@ -116,6 +127,10 @@ func readBasaltNeeds(env EnvFacts, p machine.Profile) ([]need, bool) {
 		n := need{label: name, name: name, fix: fix}
 		if err != nil {
 			n.state, n.value = needUnread, "not read"
+			return n
+		}
+		if folderSet && len(libs[name]) == 0 {
+			n.state, n.value = needFolder, "not in the loader cache, and engines.cublas_dir is set"
 			return n
 		}
 		n = libraryNeed(env, libs, name)
@@ -345,6 +360,7 @@ func judgeBasaltNeeds(needs []need, gpuUnknown bool, p machine.Profile) Result {
 	r := Result{FieldNote: "FN-49"}
 	var missing, fixes []string
 	unread := 0
+	folder := false
 	for _, n := range needs {
 		r.Evidence = append(r.Evidence, apitypes.DoctorEvidence{Label: n.label, Value: n.value})
 		switch n.state {
@@ -355,6 +371,8 @@ func judgeBasaltNeeds(needs []need, gpuUnknown bool, p machine.Profile) Result {
 			}
 		case needUnread:
 			unread++
+		case needFolder:
+			folder = true
 		}
 	}
 	r.Evidence = append(r.Evidence, apitypes.DoctorEvidence{Label: "WSL2", Value: wsl2Text(wsl2, known)})
@@ -370,6 +388,13 @@ func judgeBasaltNeeds(needs []need, gpuUnknown bool, p machine.Profile) Result {
 		r.Status = apitypes.DoctorWarn
 		r.Summary = "Spork could not read everything that Basalt needs from this system."
 		r.Explanation = readText + " " + guideText
+	case folder:
+		r.Status = apitypes.DoctorInfo
+		r.Summary = folderSummary
+		r.Explanation = folderText + " " + guideText
+		if wsl2 {
+			r.Explanation += " " + pinnedText
+		}
 	case gpuUnknown:
 		g, _ := chosenGPU(gpusOf(p))
 		r.Status = apitypes.DoctorInfo

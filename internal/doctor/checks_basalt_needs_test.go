@@ -44,7 +44,25 @@ func healthyEnvFor(flag uint32) fakeEnv {
 // runBasalt runs the check of the needs with the environment and the profile.
 func runBasalt(t *testing.T, env EnvFacts, p machine.Profile) Result {
 	t.Helper()
-	return basaltNeeds(fixedProfile(p), env).Run(context.Background())
+	return basaltNeeds(fixedProfile(p), env, "").Run(context.Background())
+}
+
+// runBasaltWithFolder runs the check of the needs with engines.cublas_dir set.
+// The folder is invented, and no text of the finding may show it.
+func runBasaltWithFolder(t *testing.T, env EnvFacts, p machine.Profile) Result {
+	t.Helper()
+	return basaltNeeds(fixedProfile(p), env, "/example/cublas-folder").Run(context.Background())
+}
+
+// noCuBLASEnv is the environment of a system whose loader cache lists glibc
+// and libstdc++ for the processor of flag, and no cuBLAS library.
+func noCuBLASEnv(flag uint32) fakeEnv {
+	env := healthyEnvFor(flag)
+	env.cache = loaderCache(
+		loaderEntry{flag, glibcLibrary, "/example/lib/" + glibcLibrary},
+		loaderEntry{flag, stdcxxLibrary, "/example/lib/" + stdcxxLibrary},
+	)
+	return env
 }
 
 // withoutEntry returns the healthy environment without the cache entries of
@@ -379,5 +397,67 @@ func TestBasaltNeedsSaysWhatItReads(t *testing.T) {
 	}
 	if strings.Contains(r.Explanation, "does not pass LD_LIBRARY_PATH") {
 		t.Errorf("the explanation still says that Spork does not pass LD_LIBRARY_PATH: %q", r.Explanation)
+	}
+}
+
+// TestBasaltNeedsWithFolderSetting checks the cuBLAS libraries when
+// engines.cublas_dir is set. A library that the cache lacks is information,
+// because this check does not read the folder. The other needs still decide.
+func TestBasaltNeedsWithFolderSetting(t *testing.T) {
+	oldGlibc := func(flag uint32) fakeEnv {
+		env := noCuBLASEnv(flag)
+		env.versions["/example/lib/"+glibcLibrary] = []string{"GLIBC_2.2.5", "GLIBC_2.35"}
+		return env
+	}
+	tests := []struct {
+		name    string
+		env     func() EnvFacts
+		profile machine.Profile
+		status  apitypes.DoctorStatus
+		summary string
+		text    string
+	}{
+		{"an RTX Spark under WSL2 without cuBLAS in the cache", func() EnvFacts { return noCuBLASEnv(0x0a03) }, sparkBlackwellWSL2(),
+			apitypes.DoctorInfo, folderSummary, "engines.cublas_dir names a folder"},
+		{"Linux x86-64 without cuBLAS in the cache", func() EnvFacts { return noCuBLASEnv(0x0303) }, rtxLinuxProfile(),
+			apitypes.DoctorInfo, folderSummary, "engines.cublas_dir names a folder"},
+		{"an RTX Spark under WSL2 with an old glibc", func() EnvFacts { return oldGlibc(0x0a03) }, sparkBlackwellWSL2(),
+			apitypes.DoctorFail, "lacks what Basalt needs: glibc 2.38.", "Use a newer release"},
+		{"Linux x86-64 with an old glibc", func() EnvFacts { return oldGlibc(0x0303) }, rtxLinuxProfile(),
+			apitypes.DoctorFail, "lacks what Basalt needs: glibc 2.38.", "Use a newer release"},
+		{"Linux x86-64 with everything present", func() EnvFacts { return healthyEnv() }, rtxLinuxProfile(),
+			apitypes.DoctorOK, "This system has what Basalt needs.", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := runBasaltWithFolder(t, tt.env(), tt.profile)
+			if r.Status != tt.status {
+				t.Errorf("status = %s, want %s (summary %q)", r.Status, tt.status, r.Summary)
+			}
+			if !strings.Contains(r.Summary, tt.summary) {
+				t.Errorf("summary = %q, want it to hold %q", r.Summary, tt.summary)
+			}
+			if tt.text != "" && !strings.Contains(resultText(r), tt.text) {
+				t.Errorf("the text of the finding does not hold %q: %q", tt.text, resultText(r))
+			}
+			if strings.Contains(resultText(r), "cublas-folder") {
+				t.Errorf("the finding shows the folder of the setting: %q", resultText(r))
+			}
+		})
+	}
+}
+
+// TestBasaltNeedsWithoutFolderSettingFailsForCuBLAS checks that an empty setting
+// keeps the failure for a missing cuBLAS library, on Arm64 too, and that the
+// fix names the setting with a folder and the restart.
+func TestBasaltNeedsWithoutFolderSettingFailsForCuBLAS(t *testing.T) {
+	r := runBasalt(t, noCuBLASEnv(0x0a03), sparkBlackwellWSL2())
+	if r.Status != apitypes.DoctorFail || !strings.Contains(r.Summary, cublasLibrary) {
+		t.Errorf("result = %s %q, want fail for the cuBLAS libraries", r.Status, r.Summary)
+	}
+	for _, want := range []string{"engines.cublas_dir <folder>", "then restart Spork"} {
+		if !strings.Contains(r.Explanation, want) {
+			t.Errorf("the explanation does not hold %q: %q", want, r.Explanation)
+		}
 	}
 }
