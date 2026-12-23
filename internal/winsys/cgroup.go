@@ -39,10 +39,12 @@ type cgroupStat struct {
 // nothing.
 //
 // It returns the smallest limit and the smallest free memory of the groups
-// that have a limit. A limit of zero counts as no limit. A group whose files
-// cannot be read has no limit that Spork knows. The error is for a process
-// that has no version 2 line, and for a number that does not parse. The error
-// names a file, never the content of a file or the path of a group.
+// that have a limit. A limit of zero counts as no limit. A group whose
+// memory.max cannot be read has no limit. When only the use of a group cannot
+// be read, its limit still counts, and the available memory is the limit. The
+// error is for a process that has no version 2 line, and for a number that
+// does not parse. The error names a file, never the content of a file or the
+// path of a group.
 func readMemoryLimit(procRoot, cgroupRoot, pid string) (limit, available uint64, err error) {
 	text, err := os.ReadFile(filepath.Join(procRoot, pid, "cgroup"))
 	if err != nil {
@@ -116,8 +118,10 @@ func groupFolders(cgroupRoot, group string) []string {
 
 // readFolderLimit reads the limit of one group and its free memory. ok is
 // false when the group has no limit that Spork knows: the file memory.max is
-// missing, cannot be read or says max, or it says zero, or one of the files
-// of the use cannot be read. The error is for a number that does not parse.
+// missing, cannot be read or says max, or it says zero. When memory.max is a
+// limit, ok is true even if the use of the group cannot be read: the limit
+// then bounds the available memory too, so the free memory is the limit. The
+// error is for a number that does not parse.
 func readFolderLimit(folder string) (limit, available uint64, ok bool, err error) {
 	value, ok := readFile(folder, cgroupMemoryMax)
 	if !ok || value == "max" {
@@ -129,7 +133,7 @@ func readFolderLimit(folder string) (limit, available uint64, ok bool, err error
 	}
 	currentText, ok := readFile(folder, cgroupMemoryCurrent)
 	if !ok {
-		return 0, 0, false, nil
+		return limit, limit, true, nil
 	}
 	current, err := parseCgroupNumber(cgroupMemoryCurrent, currentText)
 	if err != nil {
@@ -137,7 +141,7 @@ func readFolderLimit(folder string) (limit, available uint64, ok bool, err error
 	}
 	statText, ok := readFile(folder, cgroupMemoryStat)
 	if !ok {
-		return 0, 0, false, nil
+		return limit, limit, true, nil
 	}
 	stat, err := parseCgroupStat(statText)
 	if err != nil {

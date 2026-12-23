@@ -149,10 +149,33 @@ func TestReadMemoryLimit(t *testing.T) {
 			wantLimit: 8 * fixtureGiB, wantAvail: 7 * fixtureGiB,
 		},
 		{
-			name:      "a group without its use has no known limit",
-			cgroup:    v2Unit,
-			files:     map[string]string{fixtureService + "/memory.max": "8589934592\n"},
-			wantLimit: 0, wantAvail: 0,
+			name:   "a readable limit with an unreadable use still bounds the available memory",
+			cgroup: v2Unit,
+			files: map[string]string{
+				fixtureService + "/memory.max":     "8589934592\n",
+				fixtureService + "/memory.current": "",
+				fixtureService + "/memory.stat":    "file 0\n",
+			},
+			wantLimit: 8 * fixtureGiB, wantAvail: 8 * fixtureGiB,
+		},
+		{
+			name:   "a readable limit with an unreadable memory.stat still bounds the available memory",
+			cgroup: v2Unit,
+			files: map[string]string{
+				fixtureService + "/memory.max":     "8589934592\n",
+				fixtureService + "/memory.current": "1073741824\n",
+				fixtureService + "/memory.stat":    "",
+			},
+			wantLimit: 8 * fixtureGiB, wantAvail: 8 * fixtureGiB,
+		},
+		{
+			name:   "an unreadable use of one group does not hide a smaller free memory of another",
+			cgroup: v2Unit,
+			files: merge(map[string]string{
+				fixtureService + "/memory.max":     "8589934592\n",
+				fixtureService + "/memory.current": "",
+			}, group(fixtureApp, "6442450944", "5905580032")),
+			wantLimit: 6 * fixtureGiB, wantAvail: fixtureGiB / 2,
 		},
 		{
 			name:      "a folder that does not exist has no limit",
@@ -337,6 +360,58 @@ func TestMemoryFromProcWithCgroupLimit(t *testing.T) {
 			}
 			if got.PhysicalTotalBytes != 33554432*1024 {
 				t.Errorf("PhysicalTotalBytes = %d: the system counter must not change", got.PhysicalTotalBytes)
+			}
+		})
+	}
+}
+
+// TestReadMemoryLimitPageCache checks that each counter of memory.stat that
+// the free memory uses changes the result. A typo in a key name would leave a
+// counter at zero, and the result would differ from the one here.
+func TestReadMemoryLimitPageCache(t *testing.T) {
+	const reserve = 9 * fixtureGiB / 64 // min(reclaimable/2, limit/64) for a limit of 9 GiB
+	tests := []struct {
+		name string
+		stat string
+		want uint64
+	}{
+		{
+			name: "shmem is not cache",
+			stat: "file 5368709120\nshmem 1073741824\n",
+			want: 5*fixtureGiB - reserve,
+		},
+		{
+			name: "inactive_file counts when it is the larger",
+			stat: "file 3221225472\nshmem 1073741824\ninactive_file 2684354560\n",
+			// The cache is max(3 GiB - 1 GiB, 2.5 GiB) = 2.5 GiB: free is 9 - (8 - 2.5) = 3.5 GiB.
+			want: 7*fixtureGiB/2 - reserve,
+		},
+		{
+			name: "dirty pages are not free",
+			stat: "file 5368709120\nfile_dirty 1073741824\n",
+			want: 5*fixtureGiB - reserve,
+		},
+		{
+			name: "written-back pages are not free",
+			stat: "file 5368709120\nfile_writeback 1073741824\n",
+			want: 5*fixtureGiB - reserve,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			procRoot, cgroupRoot := t.TempDir(), t.TempDir()
+			writeProcCgroup(t, procRoot, "self", "0::"+fixtureService+"\n")
+			writeCgroupTree(t, cgroupRoot, map[string]string{
+				fixtureService + "/memory.max":     "9663676416\n",
+				fixtureService + "/memory.current": "8589934592\n",
+				fixtureService + "/memory.stat":    tt.stat,
+			})
+			_, avail, err := readMemoryLimit(procRoot, cgroupRoot, "self")
+			if err != nil {
+				t.Fatalf("readMemoryLimit: %v", err)
+			}
+			if avail != tt.want {
+				t.Errorf("available = %d, want %d", avail, tt.want)
 			}
 		})
 	}
