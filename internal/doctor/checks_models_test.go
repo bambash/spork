@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -206,4 +207,187 @@ func TestRegistryHasTheUnlistedCheckOnlyWithNotes(t *testing.T) {
 	if len(with) != len(without)+1 {
 		t.Errorf("the notes add %d checks, want 1", len(with)-len(without))
 	}
+}
+
+// wsl2Main and wsl2Other are the model folders of the drive tests. The names
+// are invented, and no finding may show them.
+const (
+	wsl2Main  = "/srv/fixture-main"
+	wsl2Other = "/srv/fixture-other"
+)
+
+// TestStorageWSL2 checks the grade and the text of storage.wsl2 for each set of
+// folders. The grade is a warning when a folder is on a Windows drive, and no
+// text names a folder.
+func TestStorageWSL2(t *testing.T) {
+	cases := []struct {
+		name    string
+		notes   apitypes.LibraryNotes
+		err     error
+		status  apitypes.DoctorStatus
+		summary string
+		labels  []string
+	}{
+		{
+			name:    "none",
+			notes:   apitypes.LibraryNotes{SlowFolders: []string{}},
+			status:  apitypes.DoctorOK,
+			summary: "No model folder is on a Windows drive under WSL2.",
+		},
+		{
+			name:    "the main folder",
+			notes:   apitypes.LibraryNotes{SlowFolders: []string{wsl2Main}},
+			status:  apitypes.DoctorWarn,
+			summary: "A model folder is on a Windows drive. Loads from it are slow under WSL2.",
+			labels:  []string{"a model folder"},
+		},
+		{
+			name:    "another folder",
+			notes:   apitypes.LibraryNotes{SlowFolders: []string{wsl2Other}},
+			status:  apitypes.DoctorWarn,
+			summary: "A model folder is on a Windows drive. Loads from it are slow under WSL2.",
+			labels:  []string{"a model folder"},
+		},
+		{
+			name:    "two folders",
+			notes:   apitypes.LibraryNotes{SlowFolders: []string{wsl2Main, wsl2Other}},
+			status:  apitypes.DoctorWarn,
+			summary: "2 model folders are on a Windows drive. Loads from them are slow under WSL2.",
+			labels:  []string{"a model folder", "a model folder"},
+		},
+		{
+			name:    "cannot read the mount table",
+			notes:   apitypes.LibraryNotes{SlowFolders: nil},
+			status:  apitypes.DoctorInfo,
+			summary: "Spork cannot tell whether a model folder is on a Windows drive under WSL2, because it cannot read the mount table.",
+		},
+		{
+			name:    "read fails",
+			err:     errors.New("example failure"),
+			status:  apitypes.DoctorInfo,
+			summary: "Spork could not read the model folders, so it cannot tell.",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			check := storageWSL2(func(context.Context) (apitypes.LibraryNotes, error) {
+				return tc.notes, tc.err
+			}, time.Second)
+			if check.ID != "storage.wsl2" || check.Group != GroupStorage {
+				t.Fatalf("check = %s in %s, want storage.wsl2 in storage", check.ID, check.Group)
+			}
+			got := check.Run(context.Background())
+			if got.Status != tc.status {
+				t.Errorf("status = %s, want %s", got.Status, tc.status)
+			}
+			if got.Summary != tc.summary {
+				t.Errorf("summary = %q, want %q", got.Summary, tc.summary)
+			}
+			if len(got.Evidence) != len(tc.labels) {
+				t.Fatalf("evidence = %+v, want %d rows", got.Evidence, len(tc.labels))
+			}
+			for i, e := range got.Evidence {
+				if e.Label != tc.labels[i] || e.Value != "on a Windows drive" {
+					t.Errorf("evidence %d = %+v, want %s = on a Windows drive", i, e, tc.labels[i])
+				}
+			}
+			text := got.Summary + " " + got.Explanation
+			for _, e := range got.Evidence {
+				text += " " + e.Label + " " + e.Value
+			}
+			for _, folder := range []string{wsl2Main, wsl2Other, "fixture-main", "fixture-other"} {
+				if strings.Contains(text, folder) {
+					t.Errorf("the finding shows the folder %q: %s", folder, text)
+				}
+			}
+		})
+	}
+}
+
+// TestStorageWSL2Waits checks that a read that runs past the wait gives the
+// information, as storage.unlisted does.
+func TestStorageWSL2Waits(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+	slow := func(context.Context) (apitypes.LibraryNotes, error) {
+		<-release
+		return apitypes.LibraryNotes{}, nil
+	}
+	got := storageWSL2(slow, 10*time.Millisecond).Run(context.Background())
+	if got.Status != apitypes.DoctorInfo || got.Summary != "Spork could not read the model folders, so it cannot tell." {
+		t.Errorf("result = %+v, want the information of a read that did not finish", got)
+	}
+}
+
+// TestSharedNotesUsesTheReadThatRuns checks that a check gets the answer of a
+// read that runs, and does not start a read of its own, and that a read that
+// has ended is not kept.
+func TestSharedNotesUsesTheReadThatRuns(t *testing.T) {
+	var reads atomic.Int32
+	shared := &sharedNotes{read: func(context.Context) (apitypes.LibraryNotes, error) {
+		reads.Add(1)
+		return apitypes.LibraryNotes{UnlistedCount: 7}, nil
+	}}
+	running := &notesRead{done: make(chan struct{})}
+	shared.cur = running
+	got := make(chan apitypes.LibraryNotes, 1)
+	go func() {
+		n, _ := shared.get(context.Background())
+		got <- n
+	}()
+	running.notes = apitypes.LibraryNotes{UnlistedCount: 3}
+	close(running.done)
+	if n := <-got; n.UnlistedCount != 3 {
+		t.Errorf("get = %d, want the answer of the read that ran (3)", n.UnlistedCount)
+	}
+	if reads.Load() != 0 {
+		t.Errorf("get started %d reads, want none while a read runs", reads.Load())
+	}
+	// run clears the read when it ends; the test does the same step by hand.
+	shared.mu.Lock()
+	shared.cur = nil
+	shared.mu.Unlock()
+	n, err := shared.get(context.Background())
+	if err != nil || n.UnlistedCount != 7 || reads.Load() != 1 {
+		t.Errorf("get after the read = %d, %v (%d reads), want a new read with 7", n.UnlistedCount, err, reads.Load())
+	}
+}
+
+// TestRegistryHasTheWSL2CheckOnlyOnLinuxWithNotes checks that storage.wsl2 is
+// in the registry after storage.unlisted, on Linux and with the notes only.
+func TestRegistryHasTheWSL2CheckOnlyOnLinuxWithNotes(t *testing.T) {
+	ids := func(deps Deps) []string {
+		var out []string
+		for _, c := range Registry(deps) {
+			out = append(out, c.ID)
+		}
+		return out
+	}
+	notes := func(context.Context) (apitypes.LibraryNotes, error) { return apitypes.LibraryNotes{}, nil }
+	if has(ids(Deps{GOOS: "windows", ModelNotes: notes}), "storage.wsl2") {
+		t.Error("storage.wsl2 is in the registry on Windows")
+	}
+	if has(ids(Deps{GOOS: "linux"}), "storage.wsl2") {
+		t.Error("storage.wsl2 is in the registry without the notes")
+	}
+	linux := ids(Deps{GOOS: "linux", ModelNotes: notes})
+	at := -1
+	for i, id := range linux {
+		if id == "storage.wsl2" {
+			at = i
+		}
+	}
+	if at < 1 || linux[at-1] != "storage.unlisted" {
+		t.Fatalf("registry = %s, want storage.wsl2 directly after storage.unlisted", fmt.Sprint(linux))
+	}
+}
+
+// has reports whether a list of check IDs holds id.
+func has(ids []string, id string) bool {
+	for _, x := range ids {
+		if x == id {
+			return true
+		}
+	}
+	return false
 }

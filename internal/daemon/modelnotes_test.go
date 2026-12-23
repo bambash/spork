@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -128,5 +129,55 @@ func TestReadModelNotesReadsTheSettings(t *testing.T) {
 	}
 	if got.UnlistedCount != 2 {
 		t.Errorf("unlisted_count = %d, want 2", got.UnlistedCount)
+	}
+}
+
+// TestModelNotesNamesTheSlowFolders checks that the notes ask the check of the
+// drive about the model folders that the library scans, and that they give
+// the answer as it is. A nil answer becomes an empty list, never null.
+func TestModelNotesNamesTheSlowFolders(t *testing.T) {
+	root := t.TempDir()
+	var asked []string
+	slow := func(folders []string) ([]string, bool) {
+		asked = slices.Clone(folders)
+		return folders, true
+	}
+	notes := newModelNotes(modelNotesDeps{
+		Library:     restedLibrary([]string{root}, testLogger(&syncBuffer{})),
+		SlowFolders: slow,
+	})
+	got, err := notes.Notes(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(asked, []string{root}) {
+		t.Errorf("the check got %q, want the model folder %q", asked, root)
+	}
+	if !slices.Equal(got.SlowFolders, []string{root}) {
+		t.Errorf("slow_folders = %q, want %q", got.SlowFolders, root)
+	}
+
+	none := newModelNotes(modelNotesDeps{
+		Library:     restedLibrary([]string{root}, testLogger(&syncBuffer{})),
+		SlowFolders: func([]string) ([]string, bool) { return nil, true },
+	})
+	got, err = none.Notes(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.SlowFolders == nil || len(got.SlowFolders) != 0 {
+		t.Errorf("slow_folders = %#v, want an empty list that is not null", got.SlowFolders)
+	}
+
+	unknown := newModelNotes(modelNotesDeps{
+		Library:     restedLibrary([]string{root}, testLogger(&syncBuffer{})),
+		SlowFolders: func([]string) ([]string, bool) { return nil, false },
+	})
+	got, err = unknown.Notes(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.SlowFolders != nil {
+		t.Errorf("slow_folders = %#v, want nil: the answer is not known", got.SlowFolders)
 	}
 }

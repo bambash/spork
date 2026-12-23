@@ -199,6 +199,9 @@ func TestLibraryNotesAnswersWithAListThatIsNeverNull(t *testing.T) {
 	if !strings.Contains(body, `"unlisted":[]`) || !strings.Contains(body, `"unlisted_count":0`) {
 		t.Errorf("answer %s holds no empty list and a zero count", body)
 	}
+	if !strings.Contains(body, `"slow_folders":[]`) {
+		t.Errorf("answer %s holds no empty list of slow folders", body)
+	}
 }
 
 func TestLibraryNotesAnswersTheItemsWithTheirReason(t *testing.T) {
