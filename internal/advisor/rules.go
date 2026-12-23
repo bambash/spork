@@ -252,7 +252,7 @@ func Rules() []Rule {
 			Engines:  []engine.ID{engine.Basalt},
 			Patterns: noRoomForContextPatterns(),
 			Certain:  true,
-			Cause:    "The weights of the model took all of the GPU memory that was free, so no memory was left for the context. A shorter context does not help.",
+			Cause:    "The weights of the model fill the GPU memory, so no memory is left for the context. A shorter context does not help.",
 			NextStep: "Choose another model. If another program uses the GPU, close it and load the model again.",
 			Action:   ActionModels,
 			Source:   "Basalt v0.10.0 src/models/museglimmer/model.cpp:384",

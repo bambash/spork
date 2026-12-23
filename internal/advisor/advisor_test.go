@@ -695,6 +695,22 @@ func TestLinuxTexts(t *testing.T) {
 	}
 }
 
+// TestTheTextOfWeightsThatFillTheGPUMemory pins the advice for weights that
+// leave no room for the context. It is the same on both systems.
+func TestTheTextOfWeightsThatFillTheGPUMemory(t *testing.T) {
+	want := textCase{
+		code:     "weights_over_gpu_memory",
+		cause:    "The weights of the model fill the GPU memory, so no memory is left for the context. A shorter context does not help.",
+		nextStep: "Choose another model. If another program uses the GPU, close it and load the model again.",
+		action:   ActionModels,
+	}
+	for _, goos := range []string{"windows", "linux"} {
+		if got := textOf(ruleOf(Rules(), want.code).on(goos)); got != want {
+			t.Errorf("%s:\n got  %+v\n want %+v", goos, got, want)
+		}
+	}
+}
+
 // TestLinuxTextsAreComplete holds for each Linux text: the cause, the next step
 // and the action are set, an uncertain cause says probably, and a probable
 // variant is set on Linux when it is set on Windows.
