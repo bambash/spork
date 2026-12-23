@@ -373,7 +373,7 @@ export const table = {
   "about.engines.adopts": "You point Spork at your copy",
   "about.engines.notRecorded": "Not recorded yet",
   "about.engines.cublas":
-    "Basalt needs two NVIDIA cuBLAS libraries beside its program. When no copy of Basalt on this machine has them, Spork downloads them from NVIDIA during the install and keeps NVIDIA's licence file beside them. They are NVIDIA software under NVIDIA's licence, not under the licence of Spork.",
+    "Basalt needs two NVIDIA cuBLAS libraries. When this machine has none that Basalt can use, Spork downloads NVIDIA's package of them during the install and keeps NVIDIA's licence file beside them. They are NVIDIA software under NVIDIA's licence, not under the licence of Spork.",
   "about.engines.cublasLicence": "The NVIDIA CUDA Toolkit licence",
   "about.components.title": "Components",
   "about.components.intro":
@@ -1999,7 +1999,7 @@ export const table = {
   "engines.install.step.preflight": "Check the disk and the driver",
   "engines.install.step.download": "Download the archive",
   "engines.install.step.unpack": "Unpack and check the files",
-  "engines.install.step.libraries": "Get the libraries beside the program",
+  "engines.install.step.libraries": "Get the NVIDIA libraries",
   "engines.install.step.uv": "Get the Python tool",
   "engines.install.step.place": "Move the copy to its folder",
   "engines.install.step.environment": "Make the Python environment",
@@ -2227,7 +2227,7 @@ export const table = {
   "engines.release.confirm.signed": "The release carries a signed manifest. Spork checks the signature during the install.",
   "engines.release.confirm.back": "Do not install",
   "engines.release.librariesNotice":
-    "If no copy of {engine} on this laptop has the cuBLAS libraries, Spork downloads them from NVIDIA. The NVIDIA CUDA licence applies to them.",
+    "If this machine has no cuBLAS libraries that {engine} can use, the install downloads NVIDIA's package of them, up to 520 MB. The NVIDIA CUDA licence applies to them.",
   "engines.release.librariesIncluded":
     "The release of {engine} includes NVIDIA CUDA runtime libraries. The NVIDIA CUDA licence applies to them.",
   "engines.release.librariesLicence": "Read the licence",

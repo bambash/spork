@@ -71,8 +71,16 @@ libraries, so on Windows Spork gets `cublas64_13.dll` and `cublasLt64_13.dll` in
 Before you install, the **Engines** tab of the **Models** page links the NVIDIA licence when the install can download the
 libraries.
 
-On Linux, Spork downloads no cuBLAS libraries. Basalt uses the libraries of the system. For the
-requirements, see [Linux and WSL2](install.md#linux-and-wsl2).
+On Linux, Basalt gets the cuBLAS libraries from the first of these that has them:
+
+- The folder that you set in `engines.cublas_dir`.
+- The system, when its loader cache lists both `libcublas.so.13` and `libcublasLt.so.13`.
+- Another copy of Basalt that Spork installed.
+- The download of `nvidia-cublas` 13.11.0.59 from PyPI. It is 516 MB on Arm64 and 401 MB on x86-64.
+  The NVIDIA CUDA license applies to it.
+
+Spork downloads the package only during an install that you start. For the requirements, see
+[Linux and WSL2](install.md#linux-and-wsl2).
 
 To install a release:
 

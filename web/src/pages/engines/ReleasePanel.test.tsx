@@ -177,7 +177,7 @@ describe("the releases of Basalt", () => {
         { name: "libraries", state: "running", done_bytes: 25, total_bytes: 100, note: "" },
       ],
     });
-    expect(await screen.findByRole("meter", { name: "Get the libraries beside the program" })).toBeInTheDocument();
+    expect(await screen.findByRole("meter", { name: "Get the NVIDIA libraries" })).toBeInTheDocument();
   });
 
   test("shows the result of a done update", async () => {
@@ -581,7 +581,7 @@ describe("the licence of the libraries that an install downloads", () => {
     );
     await renderEngines(daemon);
     expect(
-      await screen.findByText(/If no copy of Basalt on this laptop has the cuBLAS libraries, Spork downloads them from NVIDIA/),
+      await screen.findByText(/If this machine has no cuBLAS libraries that Basalt can use, the install downloads NVIDIA's package of them/),
     ).toBeInTheDocument();
     const link = screen.getByRole("link", { name: /Read the licence/ });
     expect(link).toHaveAttribute("href", librariesLicence);
@@ -604,7 +604,7 @@ describe("the licence of the libraries that an install downloads", () => {
         "The release of llama.cpp includes NVIDIA CUDA runtime libraries. The NVIDIA CUDA licence applies to them.",
       ),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/Spork downloads them from NVIDIA/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/the install downloads NVIDIA's package of them/)).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Read the licence/ })).toHaveAttribute("href", librariesLicence);
   });
 
@@ -612,7 +612,7 @@ describe("the licence of the libraries that an install downloads", () => {
     // The daemon leaves libraries_licence out for such an engine.
     await renderEngines(installDaemon(releasesOf([newer, older])));
     expect(await screen.findByRole("button", { name: "Update Basalt to 0.10.0" })).toBeInTheDocument();
-    expect(screen.queryByText(/Spork downloads them from NVIDIA/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/the install downloads NVIDIA's package of them/)).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /Read the licence/ })).not.toBeInTheDocument();
   });
 });

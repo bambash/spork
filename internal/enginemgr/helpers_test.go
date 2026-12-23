@@ -423,8 +423,11 @@ func newFixture(t *testing.T) *fixture {
 		// No test reaches the real source: a test that needs the download
 		// serves it with serveLibraries.
 		LibraryPins: map[string]LibraryPin{},
-		FreeSpace:   space,
-		FreePort:    func() (int, error) { return testPort, nil },
+		// The system has the libraries unless a test says otherwise, so no
+		// test reads the loader cache of the machine.
+		SystemLibraries: func([]string) bool { return true },
+		FreeSpace:       space,
+		FreePort:        func() (int, error) { return testPort, nil },
 		Environ: func() []string {
 			return []string{"PATH=/usr/bin", "EXAMPLE_TOKEN=invented-secret", "UV_INDEX_URL=https://example.invalid/simple"}
 		},

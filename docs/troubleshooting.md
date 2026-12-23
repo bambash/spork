@@ -40,7 +40,7 @@ ones.
 | `machine.identity` | Information: a Linux x86-64 machine with an NVIDIA RTX GPU. | Nothing. Basalt needs a Blackwell GPU on this machine. The checks for an RTX Spark are skipped. |
 | `machine.identity` | Information: an RTX Spark under WSL2. | Nothing. WSL2 does not show the model of the device. |
 | `machine.identity` | Warning: the machine is not an RTX Spark, or Spork cannot tell. | On Linux x86-64, check that `nvidia-smi` lists your RTX GPU. Under WSL2 on an RTX Spark, check that `nvidia-smi` lists the GPU. On another machine, the checks for an RTX Spark are skipped. |
-| `runtime.basalt` | On Linux, the system lacks something that Basalt needs: a cuBLAS library, glibc 2.38, `GLIBCXX_3.4.32`, or a Blackwell GPU. | Install the cuBLAS package of CUDA 13 and run `sudo ldconfig`. For glibc or `GLIBCXX`, use a newer release of your distribution. For the GPU, `Basalt for Linux x86-64 runs on Blackwell GPUs only.` Use a machine with a Blackwell GPU. See [Linux and WSL2](guide/install.md#linux-and-wsl2). |
+| `runtime.basalt` | On Linux, the system lacks something that Basalt needs: a cuBLAS library, glibc 2.38, `GLIBCXX_3.4.32`, or a Blackwell GPU. | Install the cuBLAS package of CUDA 13 and run `sudo ldconfig`. Or set `spork config set engines.cublas_dir <folder>` to a folder that holds both libraries, then restart Spork. Doctor then reports information for the cuBLAS libraries, because it does not read that folder. For glibc or `GLIBCXX`, use a newer release of your distribution. For the GPU, `Basalt runs on Blackwell GPUs only.` Use a machine with a Blackwell GPU. See [Linux and WSL2](guide/install.md#linux-and-wsl2). |
 | `runtime.basalt` | `Spork could not read everything that Basalt needs from this system.` | Check that `/etc/ld.so.cache` exists and that you can read it. Run `sudo ldconfig`, then run Doctor again. If the warning stays, compare the output of `ldconfig -p` with the needs in [Linux and WSL2](guide/install.md#linux-and-wsl2). |
 | `runtime.basalt` | Information: WSL2 limits the RAM that CUDA can pin. | Nothing, unless a load fails. See the [platform guide of Basalt](https://github.com/jesdga95/basalt/blob/v0.10.0/docs/platforms.md#wsl2). |
 | `engine.basalt` | No engine is installed. | Open the **Engines** tab of the **Models** page and install Basalt. |
@@ -166,7 +166,7 @@ Other facts for the rows above:
 - The driver check in Doctor is `driver.version`. The oldest branch is R616 on Windows on Arm, also for WSL2 there, and R580 on other Linux systems.
 - For llama.cpp, the CUDA runtime libraries must sit beside `llama-server.exe` ([FN-50](field-notes.md)).
 - On Windows on Arm, the two Basalt libraries are `cublas64_13.dll` and `cublasLt64_13.dll`. For a copy that Spork did not install, copy the two files beside its program yourself.
-- On Linux, the two Basalt libraries are `libcublas.so.13` and `libcublasLt.so.13`. Spork does not download them. The command `ldconfig -p` must list both, because Spork does not pass `LD_LIBRARY_PATH` to Basalt.
+- On Linux, Basalt needs `libcublas.so.13` and `libcublasLt.so.13`. Spork does not download them, and `ldconfig -p` or the folder of `engines.cublas_dir` (from version 0.7.0) must list or hold both. Spork never passes the `LD_LIBRARY_PATH` of the person to Basalt; it sets its own value to one checked folder.
 - For `port_in_use`, close the program that holds the port, or move the engine range with `engines.port_min` and `engines.port_max`.
 - For `crash`, you can also run Doctor.
 

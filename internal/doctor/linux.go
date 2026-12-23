@@ -15,6 +15,20 @@ func onRTXLinux(p machine.Profile) bool {
 	return p.Verdict.Kind == machine.VerdictRTXLinux && p.GPU != nil
 }
 
+// basaltArch returns the processor architecture whose Basalt archive this
+// Linux system takes, and false when Spork has no rules for the system.
+func basaltArch(p machine.Profile) (string, bool) {
+	switch {
+	case p.GPU == nil:
+		return "", false
+	case p.Verdict.Kind == machine.VerdictRTXLinux:
+		return machine.ArchAMD64, true
+	case p.Verdict.Kind == machine.VerdictSparkWSL2:
+		return machine.ArchARM64, true
+	}
+	return "", false
+}
+
 // underWSL2 reports whether the profile shows WSL2, from the Linux part of
 // the profile. known is false when the profile has no Linux part. An unknown
 // state reads as not WSL2.
