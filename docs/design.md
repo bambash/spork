@@ -887,10 +887,12 @@ load on demand of the gateway:
 
 1. A start that names settings uses those, and nothing of the saved settings or of the
    proposal.
-2. A start that names none uses the saved settings of the model.
-3. A start that names none, for a model with no saved settings, uses the values that Spork
+2. A start that names a recipe uses the settings of that recipe, and nothing of the saved
+   settings or of the proposal.
+3. A start that names none uses the saved settings of the model.
+4. A start that names none, for a model with no saved settings, uses the values that Spork
    proposes for the machine and the model, unless the owner ignores the proposal.
-4. When the settings then hold no context length and the model states one, Spork sets the
+5. When the settings then hold no context length and the model states one, Spork sets the
    context length to the full context of the model, but only on an engine whose cache grows
    with the conversation, so that the full context costs no memory at the start. Basalt is
    such an engine. llama.cpp and vLLM already use the context of the model when the setting
@@ -909,7 +911,7 @@ setting, the field note that proves its value, and whether the value was measure
 reference machine. It reads the machine profile and the model, and proposes a value only when
 the machine verdict says RTX Spark, tested device or not. A rule is silent when the build of the
 engine does not offer its setting or refuses its value. A rule never sets the context length:
-rule 4 owns it, on every machine. Two rules may set one setting in disjoint bands; the first
+rule 5 owns it, on every machine. Two rules may set one setting in disjoint bands; the first
 that gives a value wins. A start reads the machine profile only for an engine that a rule
 covers. The daemon also reads it once in the background when it starts, so the fit check has
 a kept profile. The fit check never reads the machine itself.

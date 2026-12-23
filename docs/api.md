@@ -310,7 +310,7 @@ name has these rules:
 A model has 16 recipes at most, and a recipe needs at least one launch setting. A `PUT` replaces
 the recipe with that name, and a `DELETE` removes it. Both answer the settings of the model.
 
-Nothing uses a recipe yet. A start and a load on demand take the saved settings of the model.
+A start with `recipe` uses that recipe. A start with no recipe, and a load on demand, take the saved settings of the model.
 
 | Code | Status | Meaning |
 |---|---|---|
@@ -332,6 +332,8 @@ A request with a session of another device, a sign-in with the password, and a s
 A start of a model, and a load of a model on demand, answer the same way while Spork cannot read the saved launch settings of the model. The gateway sends a `Retry-After` with that answer. A read of the launch settings or of the facts of a model answers the same way while its file cannot be read.
 
 `POST /api/v1/fleet/instances` takes `replace`, the ID of the loaded instance. Spork answers 202 with the state `queued`, waits until the replies end, unloads that model, and loads the new one.
+
+`recipe` in the same body names a recipe of the model. Do not send it together with `options`. An unknown recipe answers 404 `recipe_not_found`, and nothing stops.
 
 A plain `DELETE` on the new ID ends the load. After the unload has started, the unload still finishes, and no model is loaded.
 
