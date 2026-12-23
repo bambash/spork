@@ -49,11 +49,11 @@ func storageUnlisted(notes func(ctx context.Context) (apitypes.LibraryNotes, err
 				notes apitypes.LibraryNotes
 				err   error
 			}
-			readCtx, cancel := context.WithCancel(ctx)
-			defer cancel()
+			// The read is not cancelled when the wait ends: a first scan of a large
+			// folder can be slow, and the next run of the check reads again.
 			done := make(chan answer, 1)
 			go func() {
-				n, err := notes(readCtx)
+				n, err := notes(context.WithoutCancel(ctx))
 				done <- answer{n, err}
 			}()
 			timer := time.NewTimer(wait)
@@ -75,32 +75,23 @@ func storageUnlisted(notes func(ctx context.Context) (apitypes.LibraryNotes, err
 }
 
 // unlistedResult builds the result of storage.unlisted from what the notes
-// hold. The evidence counts the items of each reason that the list names. A
-// count is "at least" when the list is cut at apitypes.MaxUnlisted.
+// hold. The evidence counts all the items of each reason, from the counts of
+// the notes, so a reason that the cut list leaves out is still counted.
 func unlistedResult(n apitypes.LibraryNotes) Result {
 	if n.UnlistedCount == 0 {
 		return Result{Status: apitypes.DoctorOK, Summary: "Spork leaves out no model file of the model folders."}
 	}
-	counts := map[apitypes.UnlistedReason]int{}
-	for _, e := range n.Unlisted {
-		counts[e.Reason]++
-	}
-	cut := n.UnlistedCount > len(n.Unlisted)
 	var evidence []apitypes.DoctorEvidence
 	var why []string
-	seenWhy := map[string]bool{}
+	seen := map[string]bool{}
 	for _, u := range unlistedNames {
-		c := counts[u.reason]
+		c := n.Counts[u.reason]
 		if c == 0 {
 			continue
 		}
-		value := fmt.Sprint(c)
-		if cut {
-			value = fmt.Sprintf("at least %d", c)
-		}
-		evidence = append(evidence, apitypes.DoctorEvidence{Label: u.label, Value: value})
-		if !seenWhy[u.why] {
-			seenWhy[u.why] = true
+		evidence = append(evidence, apitypes.DoctorEvidence{Label: u.label, Value: fmt.Sprint(c)})
+		if !seen[u.why] {
+			seen[u.why] = true
 			why = append(why, u.why)
 		}
 	}
@@ -108,6 +99,6 @@ func unlistedResult(n apitypes.LibraryNotes) Result {
 	if n.UnlistedCount > 1 {
 		summary = fmt.Sprintf("%d items in the model folders are not listed.", n.UnlistedCount)
 	}
-	why = append(why, "The Models page names each item with its reason.")
+	why = append(why, "`GET /api/v1/library/notes` names each item with its reason.")
 	return Result{Status: apitypes.DoctorInfo, Summary: summary, Explanation: strings.Join(why, " "), Evidence: evidence}
 }

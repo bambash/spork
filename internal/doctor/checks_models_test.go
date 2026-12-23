@@ -43,12 +43,14 @@ func TestStorageUnlisted(t *testing.T) {
 	}{
 		{
 			name:    "nothing",
+			notes:   apitypes.LibraryNotes{Counts: map[apitypes.UnlistedReason]int{}},
 			status:  apitypes.DoctorOK,
 			summary: "Spork leaves out no model file of the model folders.",
 		},
 		{
-			name:    "one link",
-			notes:   apitypes.LibraryNotes{Unlisted: fixtureItems(1, apitypes.UnlistedLink), UnlistedCount: 1},
+			name: "one link",
+			notes: apitypes.LibraryNotes{Unlisted: fixtureItems(1, apitypes.UnlistedLink), UnlistedCount: 1,
+				Counts: map[apitypes.UnlistedReason]int{apitypes.UnlistedLink: 1}},
 			status:  apitypes.DoctorInfo,
 			summary: "1 item in the model folders is not listed.",
 			labels:  []string{"links"},
@@ -59,6 +61,7 @@ func TestStorageUnlisted(t *testing.T) {
 			notes: apitypes.LibraryNotes{
 				Unlisted:      append(fixtureItems(2, apitypes.UnlistedRedirect), fixtureItems(1, apitypes.UnlistedChanging)...),
 				UnlistedCount: 3,
+				Counts:        map[apitypes.UnlistedReason]int{apitypes.UnlistedRedirect: 2, apitypes.UnlistedChanging: 1},
 			},
 			status:  apitypes.DoctorInfo,
 			summary: "3 items in the model folders are not listed.",
@@ -66,16 +69,27 @@ func TestStorageUnlisted(t *testing.T) {
 			values:  []string{"2", "1"},
 		},
 		{
-			name:    "cut list",
-			notes:   apitypes.LibraryNotes{Unlisted: fixtureItems(2, apitypes.UnlistedIncomplete), UnlistedCount: 60},
+			name: "cut list counts every item",
+			notes: apitypes.LibraryNotes{Unlisted: fixtureItems(2, apitypes.UnlistedIncomplete), UnlistedCount: 60,
+				Counts: map[apitypes.UnlistedReason]int{apitypes.UnlistedIncomplete: 60}},
 			status:  apitypes.DoctorInfo,
 			summary: "60 items in the model folders are not listed.",
 			labels:  []string{"incomplete"},
-			values:  []string{"at least 2"},
+			values:  []string{"60"},
 		},
 		{
-			name:    "unreadable",
-			notes:   apitypes.LibraryNotes{Unlisted: fixtureItems(1, apitypes.UnlistedUnreadable), UnlistedCount: 1},
+			name: "reason only after the cut",
+			notes: apitypes.LibraryNotes{Unlisted: fixtureItems(50, apitypes.UnlistedLink), UnlistedCount: 51,
+				Counts: map[apitypes.UnlistedReason]int{apitypes.UnlistedLink: 50, apitypes.UnlistedUnreadable: 1}},
+			status:  apitypes.DoctorInfo,
+			summary: "51 items in the model folders are not listed.",
+			labels:  []string{"links", "cannot be read"},
+			values:  []string{"50", "1"},
+		},
+		{
+			name: "unreadable",
+			notes: apitypes.LibraryNotes{Unlisted: fixtureItems(1, apitypes.UnlistedUnreadable), UnlistedCount: 1,
+				Counts: map[apitypes.UnlistedReason]int{apitypes.UnlistedUnreadable: 1}},
 			status:  apitypes.DoctorInfo,
 			summary: "1 item in the model folders is not listed.",
 			labels:  []string{"cannot be read"},
@@ -124,21 +138,41 @@ func TestStorageUnlisted(t *testing.T) {
 	}
 }
 
-// TestStorageUnlistedStopsWaiting checks that a read that runs past the wait
-// gives information, and that the check does not wait for the read.
-func TestStorageUnlistedStopsWaiting(t *testing.T) {
-	block := make(chan struct{})
-	defer close(block)
-	check := storageUnlisted(func(context.Context) (apitypes.LibraryNotes, error) {
-		<-block
-		return apitypes.LibraryNotes{}, nil
-	}, 10*time.Millisecond)
-	got := check.Run(context.Background())
+// TestStorageUnlistedKeepsTheReadGoing checks that a read which runs past the
+// wait gives information, that the read is not cancelled when the wait ends,
+// that it finishes, and that a later run gets the answer at once.
+func TestStorageUnlistedKeepsTheReadGoing(t *testing.T) {
+	release := make(chan struct{})
+	started := make(chan context.Context, 1)
+	finished := make(chan bool, 1)
+	slow := func(ctx context.Context) (apitypes.LibraryNotes, error) {
+		started <- ctx
+		<-release
+		// The read finishes only when it is not cancelled.
+		finished <- ctx.Err() == nil
+		return apitypes.LibraryNotes{Counts: map[apitypes.UnlistedReason]int{}}, nil
+	}
+	got := storageUnlisted(slow, 10*time.Millisecond).Run(context.Background())
 	if got.Status != apitypes.DoctorInfo {
 		t.Errorf("status = %s, want info", got.Status)
 	}
 	if want := "Spork did not finish reading the model folders, so it cannot tell. Run Doctor again."; got.Summary != want {
 		t.Errorf("summary = %q, want %q", got.Summary, want)
+	}
+	readCtx := <-started
+	if err := readCtx.Err(); err != nil {
+		t.Fatalf("the read was cancelled when the wait ended: %v", err)
+	}
+	close(release)
+	if ok := <-finished; !ok {
+		t.Fatal("the read was cancelled before it finished")
+	}
+
+	fast := storageUnlisted(func(context.Context) (apitypes.LibraryNotes, error) {
+		return apitypes.LibraryNotes{Counts: map[apitypes.UnlistedReason]int{}}, nil
+	}, time.Minute)
+	if got := fast.Run(context.Background()); got.Status != apitypes.DoctorOK {
+		t.Errorf("a later run: status = %s, want ok", got.Status)
 	}
 }
 
