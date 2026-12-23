@@ -69,6 +69,7 @@ export function parseSums(text, file) {
 /** Returns the HTML of the install part: the release, or the build from source before one. */
 export function renderGet(release, links) {
   const releases = escapeHtml(links.releases);
+  const linux = `<a class="link" href="${escapeHtml(links.install_linux)}">Linux and WSL2 guide</a>`;
   if (release === null) {
     return `<div class="get">
             <p class="get-version">No release yet</p>
@@ -81,7 +82,7 @@ powershell -ExecutionPolicy Bypass -File tools\\build.ps1
 bin\\spork.exe serve --demo   <span class="c"># pretend engine, no GPU</span>
 bin\\spork.exe start          <span class="c"># real engines</span></code></pre>
             </figure>
-            <p class="fineprint"><a class="link" href="${releases}">Releases</a></p>
+            <p class="fineprint"><a class="link" href="${releases}">Releases</a> · ${linux}</p>
           </div>`;
   }
   const r = release;
@@ -106,6 +107,6 @@ Expand-Archive .\\${file} -DestinationPath spork
 .\\spork\\spork.exe open</code></pre>
             </figure>
             <p class="hash">SHA-256 <code>${escapeHtml(r.sha256)}</code></p>${winget}
-            <p class="fineprint"><a class="link" href="${escapeHtml(r.notes_url)}">Release notes</a> · <a class="link" href="${releases}">All releases</a></p>
+            <p class="fineprint"><a class="link" href="${escapeHtml(r.notes_url)}">Release notes</a> · <a class="link" href="${releases}">All releases</a> · ${linux}</p>
           </div>`;
 }
