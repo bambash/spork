@@ -1197,14 +1197,16 @@ A report that withholds a value says what the mark means.
 
 ## 9. Build, test and release
 
-- Go 1.26, `CGO_ENABLED=0` for release builds, targets `windows/arm64` and `linux/amd64`.
+- Go 1.26, `CGO_ENABLED=0` for release builds, targets `windows/arm64`,
+  `linux/amd64` and `linux/arm64`.
   All packages also compile on Linux so CI can test them.
   Windows-only code lives in `_windows.go` files with stubs.
 - The workbench builds with Vite into `internal/webui/dist`, which the Go build embeds.
   A placeholder is committed so the Go build works without Node.
 - CI is GitHub Actions. The `PR` workflow runs on every pull request to `main` that is
   not a draft: web typecheck, lint, test and build; Go vet, lint and race tests on Linux,
-  a cross-vet for `windows/arm64`; Go build and tests on a hosted Windows on Arm64 runner;
+  a cross-vet for `windows/arm64`; Go build, vet and race tests on a hosted Linux on Arm64
+  runner; Go build and tests on a hosted Windows on Arm64 runner;
   the site; the lint of the workflows and the dependency audits. A pull request merges
   when the `Required checks` job of `PR` and the `Private terms` scan pass.
 - Varroa can also build a commit from the `Jenkinsfile`. It runs the same checks through
@@ -1216,7 +1218,7 @@ A report that withholds a value says what the mark means.
 - Tests never touch a real engine, the real home directory, or a real power setting.
   The fake engine and temporary directories stand in.
 - release-please cuts each release from the Conventional Commits on `main`. The `Release`
-  workflow builds the two archives, `SHA256SUMS`, the software bill of materials and the
+  workflow builds the three archives, `SHA256SUMS`, the software bill of materials and the
   winget manifest, and attests their build provenance. The signed manifest that the
   self-update reads (`release.json` and its signature) comes with the self-update.
   [releasing.md](releasing.md) has the steps.

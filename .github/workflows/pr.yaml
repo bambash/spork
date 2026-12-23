@@ -251,10 +251,10 @@ jobs:
           SITE_BROWSER: /usr/bin/google-chrome
         run: bash tools/ci.sh web-csp-daemon
 
-  # One job of release.yaml makes the archives of both systems, so a change that
-  # breaks the Linux archive would stop the Windows release too.
+  # One job of release.yaml makes the archives of every system, so a change that
+  # breaks a Linux archive would stop the Windows release too.
   linux-archive:
-    name: Linux archive
+    name: Linux archives
     needs: changes
     if: needs.changes.outputs.go == 'true' || needs.changes.outputs.web == 'true'
     runs-on: ubuntu-24.04
@@ -280,22 +280,43 @@ jobs:
         run: |
           npm --prefix web ci --no-audit --no-fund
           npm --prefix web run build
-      - name: Make the Linux archive and start its program
+      - name: Make the Linux archives and start the x86-64 program
         run: bash tools/ci.sh linux-archive
-      - name: Check that a second build gives the same archive
+      - name: Check that a second build gives the same archives
         run: |
           set -euo pipefail
-          archive=dist/out/spork-linux-amd64.tar.gz
-          cp "$archive" "$RUNNER_TEMP/first.tar.gz"
+          mkdir "$RUNNER_TEMP/first"
+          cp dist/out/spork-linux-*.tar.gz "$RUNNER_TEMP/first/"
           # An empty build cache compiles every package again.
           GOCACHE="$RUNNER_TEMP/empty-build-cache" bash tools/ci.sh linux-archive
-          cmp "$RUNNER_TEMP/first.tar.gz" "$archive"
+          for arch in amd64 arm64; do
+            cmp "$RUNNER_TEMP/first/spork-linux-$arch.tar.gz" "dist/out/spork-linux-$arch.tar.gz"
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: linux-archive
-          path: dist/out/spork-linux-amd64.tar.gz
+          name: linux-archives
+          path: dist/out/spork-linux-*.tar.gz
           if-no-files-found: error
           retention-days: 7
+
+  # The x86-64 runner builds the Arm64 program and cannot start it.
+  linux-arm64-start:
+    name: Start the Linux on Arm64 program
+    needs: linux-archive
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-archives
+          path: dist/out
+      - name: Start the program of the archive
+        run: bash tools/ci.sh linux-start arm64
 
   site:
     name: Site
@@ -404,7 +425,7 @@ jobs:
   required:
     name: Required checks
     if: always()
-    needs: [changes, go-linux, go-linux-arm64, go-windows-arm64, web, linux-archive, site, docs, workflow-lint, vulncheck, npm-audit]
+    needs: [changes, go-linux, go-linux-arm64, go-windows-arm64, web, linux-archive, linux-arm64-start, site, docs, workflow-lint, vulncheck, npm-audit]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
