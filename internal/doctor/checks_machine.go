@@ -79,7 +79,7 @@ func onlyOnSpark(p machine.Profile, err error) (Result, bool) {
 			Explanation: seeIdentity}, true
 	}
 	switch p.Verdict.Kind {
-	case machine.VerdictSpark, machine.VerdictSparkUntested:
+	case machine.VerdictSpark, machine.VerdictSparkUntested, machine.VerdictSparkWSL2:
 		if p.GPU != nil {
 			return Result{}, false
 		}
@@ -117,6 +117,9 @@ func machineIdentity(profile *profileSource, linux bool) Check {
 			case machine.VerdictSparkUntested:
 				r.Status, r.Summary = apitypes.DoctorInfo, "This is an RTX Spark, on a device that Spork is not tested on yet."
 				r.Explanation += " Spork runs the same. The field notes were measured on another device, so a number in a finding may not fit this one."
+			case machine.VerdictSparkWSL2:
+				r.Status, r.Summary = apitypes.DoctorInfo, "This is an RTX Spark under WSL2."
+				r.Explanation += " WSL2 does not show Linux the model of the device, so Spork cannot say whether it is tested on it. Basalt is the only engine that Spork installs here."
 			case machine.VerdictRTXLinux:
 				r.Status, r.Summary = apitypes.DoctorInfo, "This is a Linux machine with an NVIDIA RTX GPU."
 				r.Explanation += " It is not an RTX Spark, so the checks for an RTX Spark are skipped. Basalt needs a Blackwell GPU there. Basalt is the only engine that Spork installs on Linux."

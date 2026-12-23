@@ -284,7 +284,8 @@ type MachineMemory struct {
 	// VisibleBytes is the physical memory that Windows can use, in bytes.
 	// It is above zero. On an RTX Spark it does not hold the share of the
 	// GPU. Spork does not add the two up: the firmware and the hardware
-	// keep more memory than both.
+	// keep more memory than both. Under WSL2 it is the RAM of the virtual
+	// machine.
 	VisibleBytes int64 `json:"visible_bytes"`
 }
 
@@ -393,7 +394,7 @@ type MachineVerdict struct {
 // MachineVerdictKind is the verdict about the machine.
 type MachineVerdictKind string
 
-// The five verdicts.
+// The six verdicts.
 const (
 	// MachineVerdictSpark: Windows on Arm with an NVIDIA GPU that reports a memory
 	// share, on a device on which the field notes were confirmed. No other
@@ -405,6 +406,10 @@ const (
 	// MachineVerdictRTXLinux: Linux on x86-64 with an NVIDIA RTX GPU. It is
 	// not an RTX Spark. Basalt there needs a Blackwell GPU.
 	MachineVerdictRTXLinux MachineVerdictKind = "rtx_linux"
+	// MachineVerdictSparkWSL2: Linux on Arm64 under WSL2, with an NVIDIA GPU
+	// whose name says RTX Spark. The RAM of the profile is then the RAM of the
+	// virtual machine, and not the RAM that Windows sees.
+	MachineVerdictSparkWSL2 MachineVerdictKind = "spark_wsl2"
 	// MachineVerdictNotSpark: Spork read the facts, and they say that this is
 	// not an RTX Spark.
 	MachineVerdictNotSpark MachineVerdictKind = "not_spark"

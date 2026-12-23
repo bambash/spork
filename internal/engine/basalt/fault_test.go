@@ -104,7 +104,7 @@ func TestReadFault(t *testing.T) {
 	}
 	// An error that the request caused is no sign of a fault, whatever the
 	// text after it.
-	for _, start := range requestErrors() {
+	for _, start := range engine.RefusalStarts() {
 		cases = append(cases, struct {
 			name string
 			line string

@@ -610,6 +610,14 @@ func TestSystemDeps(t *testing.T) {
 	}
 }
 
+// sparkWSL2Files returns the recorded files of an invented RTX Spark under
+// WSL2: Arm64 and the kernel mark of WSL2.
+func sparkWSL2Files() fakeFiles {
+	files := exampleFiles()
+	files.texts[FileKernelRelease] = "6.6.87.2-microsoft-standard-WSL2\n"
+	return files
+}
+
 // profileScenarios returns one profile for each kind of machine and of
 // failure that the tests of this package know.
 func profileScenarios(t *testing.T) map[string]Profile {
@@ -637,6 +645,7 @@ func profileScenarios(t *testing.T) map[string]Profile {
 		"the reference machine":    read(sparkFacts(), &fakeTool{output: referenceListing}),
 		"native Linux":             readLinux(exampleFiles(), exampleGPULine, "amd64"),
 		"WSL2 on Linux":            readLinux(wslFiles, exampleGPULine, "amd64"),
+		"WSL2 on an RTX Spark":     readLinux(sparkWSL2Files(), "0, 98304, 621.12, NVIDIA RTX Spark N1X\n", "arm64"),
 		"Linux with no file":       readLinux(fakeFiles{}, "", "amd64"),
 		"not Windows":              read(otherSystemFacts(), &fakeTool{err: ErrToolMissing}),
 		"Windows without a tool":   read(sparkFacts(), &fakeTool{err: ErrToolMissing}),
@@ -735,11 +744,11 @@ func checkProfile(t *testing.T, profile Profile) {
 		checkAbsent(t, "the disk of "+folder.Path, folder.Absent)
 	}
 	switch profile.Verdict.Kind {
-	case VerdictSpark, VerdictSparkUntested, VerdictRTXLinux, VerdictNotSpark, VerdictUnknown:
+	case VerdictSpark, VerdictSparkUntested, VerdictSparkWSL2, VerdictRTXLinux, VerdictNotSpark, VerdictUnknown:
 	default:
 		t.Errorf("Verdict.Kind = %q, which is no verdict", profile.Verdict.Kind)
 	}
-	if (profile.Verdict.Kind == VerdictSpark || profile.Verdict.Kind == VerdictSparkUntested) && profile.GPU == nil {
+	if (profile.Verdict.Kind == VerdictSpark || profile.Verdict.Kind == VerdictSparkUntested || profile.Verdict.Kind == VerdictSparkWSL2) && profile.GPU == nil {
 		t.Errorf("the verdict is %q, and the profile has no GPU", profile.Verdict.Kind)
 	}
 	checkMessage(t, profile.Verdict.Reason)
