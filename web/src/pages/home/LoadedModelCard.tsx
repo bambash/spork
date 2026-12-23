@@ -14,6 +14,7 @@ import { Meter } from "../../ui/Meter";
 import { Notice } from "../../ui/Notice";
 import { Spinner } from "../../ui/Spinner";
 import type { UsedOfTotal } from "../../vitals/vitalsData";
+import { faultWord } from "../models/engineFault";
 import { UnloadDialog } from "../models/UnloadDialog";
 import { adviceOf } from "../serve/advice";
 import { canUnload, isNotAvailable, useFleet, useUnloadInstance } from "../serve/fleet";
@@ -81,6 +82,7 @@ function LoadedInstance({
   const t = useT();
   const [, navigate] = useLocation();
   const view = stateView[instance.state] ?? unknownView;
+  const fault = faultWord(instance);
   const ready = instance.state === "ready";
   const failed = instance.state === "failed";
   const busyUnload = instance.state === "stopping" || unloading;
@@ -122,7 +124,7 @@ function LoadedInstance({
       <div className={styles.info}>
         <div className={styles.head}>
           <h3 className={styles.name}>{instance.model_name}</h3>
-          <Status tone={view.tone}>{t(view.text)}</Status>
+          <Status tone={fault === null ? view.tone : "caution"}>{t(fault ?? view.text)}</Status>
         </div>
         <ul className={styles.facts}>
           {factsOf(t, instance, now).map((fact) => (

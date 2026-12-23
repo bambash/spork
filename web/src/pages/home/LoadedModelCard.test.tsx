@@ -57,6 +57,20 @@ describe("LoadedModelCard", () => {
     expect(screen.getByText("Loaded 2 min ago")).toBeInTheDocument();
   });
 
+  test("says the engine stopped, and never Ready, after a failure inside a request", async () => {
+    const daemon = new FakeDaemon();
+    daemon.instances = [
+      fakeInstance({
+        state: "ready",
+        ready_at: minutesAgo(2),
+        engine_fault: { phase: "stopped", count: 1, last_at: minutesAgo(1), message: "" },
+      }),
+    ];
+    await renderCard(daemon);
+    expect(await screen.findByText("Engine stopped")).toBeInTheDocument();
+    expect(screen.queryByText("Ready")).toBeNull();
+  });
+
   test("shows the engine name alone when the version is not known", async () => {
     const daemon = new FakeDaemon();
     daemon.instances = [fakeInstance({ state: "ready", engine_version: "" })];

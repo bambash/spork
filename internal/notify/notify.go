@@ -102,6 +102,12 @@ func ruleOf(kind string) (rule, bool) {
 			target:   apitypes.NotifyTargetServe,
 			params:   []string{apitypes.NotifyParamModelName, apitypes.NotifyParamClass},
 		}, true
+	case apitypes.NotifyKindEngineFault:
+		return rule{
+			severity: apitypes.NotifySeverityProblem,
+			target:   apitypes.NotifyTargetServe,
+			params:   []string{apitypes.NotifyParamModelName},
+		}, true
 	case apitypes.NotifyKindDownloadFinished:
 		return rule{
 			severity: apitypes.NotifySeverityInfo,

@@ -66,6 +66,7 @@ import type { StartOptions } from "../serve/settings";
 import { UnloadRules } from "../serve/UnloadRules";
 import { cancelNoteOf, useModelLoad } from "../serve/swap";
 import { DeleteDialog, RemainingPaths } from "./DeleteModel";
+import { EngineFaultNotice } from "./EngineFaultNotice";
 import { EngineLog } from "./EngineLog";
 import { Folders } from "./Folders";
 import { ModelPanel, shownView } from "./ModelPanel";
@@ -735,6 +736,7 @@ export function Models() {
           />
         </div>
       ) : null}
+      {current !== null && current.state === "ready" && current.engine_fault !== undefined ? <EngineFaultNotice instance={current} /> : null}
       {fleet.isError && !isNotAvailable(fleet.error) ? (
         <Notice
           kind="failure"

@@ -19,6 +19,13 @@ func loadFailedPrefix(modelID string) string {
 	return apitypes.NotifyKindLoadFailed + "|" + hex.EncodeToString(sum[:8]) + "|"
 }
 
+// engineFaultKey returns the key of the engine failure of one load of a
+// model. A later failure of the same load has the same key.
+func engineFaultKey(modelID, instanceID string) string {
+	sum := sha256.Sum256([]byte(modelID))
+	return apitypes.NotifyKindEngineFault + "|" + hex.EncodeToString(sum[:8]) + "|" + instanceID
+}
+
 // downloadKey returns the key of a notification of a download.
 func downloadKey(kind, downloadID string) string {
 	return kind + "|" + downloadID
@@ -53,11 +60,21 @@ func (c *Center) Follow(ctx context.Context, sub *events.Subscription) {
 // NoteInstance updates the notifications for an instance as the fleet
 // reports it. A load that ended before the model was ready raises
 // load_failed. A model that becomes ready resolves the load failures of
-// that model.
+// that model. A ready instance whose engine failed inside a request raises
+// engine_fault once for its load. Nothing withdraws that notice (D1516-3).
 func (c *Center) NoteInstance(ctx context.Context, in apitypes.Instance) {
 	switch {
 	case in.State == apitypes.InstanceReady:
 		c.ResolvePrefix(ctx, loadFailedPrefix(in.Model))
+		if in.EngineFault != nil {
+			c.raiseLogged(ctx, Notice{
+				Kind: apitypes.NotifyKindEngineFault,
+				Key:  engineFaultKey(in.Model, in.ID),
+				Params: map[string]string{
+					apitypes.NotifyParamModelName: Clip(in.ModelName),
+				},
+			})
+		}
 	case in.State == apitypes.InstanceFailed && in.ReadyAt == nil:
 		class := ""
 		if in.Failure != nil {

@@ -62,6 +62,15 @@ func TestSystemFilesReadFromARoot(t *testing.T) {
 		{"one byte over the limit", func(t *testing.T, root string) {
 			write(t, root, "sys/class/dmi/id/product_name", strings.Repeat("a", 4097))
 		}, FileProductName, "", ErrFileTooLarge},
+		{"the mount table is read from its place", func(t *testing.T, root string) {
+			write(t, root, "proc/self/mountinfo", mountTable(rootLine, drvfsLine))
+		}, FileMountInfo, mountTable(rootLine, drvfsLine), nil},
+		{"the mount table at its limit", func(t *testing.T, root string) {
+			write(t, root, "proc/self/mountinfo", strings.Repeat("a", 1<<20))
+		}, FileMountInfo, strings.Repeat("a", 1<<20), nil},
+		{"the mount table one byte over its limit", func(t *testing.T, root string) {
+			write(t, root, "proc/self/mountinfo", strings.Repeat("a", 1<<20+1))
+		}, FileMountInfo, "", ErrFileTooLarge},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

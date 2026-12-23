@@ -29,6 +29,8 @@ ones.
 | `network.wsl2` | Information: under the default network of WSL2, another device needs a forwarded port on Windows. | With the mirrored network of WSL2, nothing. Otherwise, forward the port on Windows, and name the address of Windows in `network.addresses`. See [Reach Spork under WSL2 from another device](guide/install.md#reach-spork-under-wsl2-from-another-device). |
 | `storage.space` | A disk of Spork has little free space. | Free space, or choose a models folder on another disk. |
 | `storage.unlisted` | Information: an item in the model folders is not in the model list, such as a link or an incomplete file. | To see each name and its reason, read `GET /api/v1/library/notes`. Copy a linked model into the folder, or add the folder that holds it as a model folder. |
+| `storage.wsl2` | A model folder is on a Windows drive under WSL2, and loads from it are slow. Under WSL2 on an RTX Spark, Qwen4 35B-A3B NVFP4 loaded in 200.1 s and 220.7 s from a Windows drive, and in 29.1 s to 31.1 s from the Linux disk ([FN-87](field-notes.md)). Spork moves and blocks nothing. | Copy the models to a folder on the Linux disk, and set it as the model folder. A copy takes the disk space twice until you delete the first one. See [Loads and speeds](guide/install.md#loads-and-speeds). |
+| `storage.wsl2` | Information: Spork cannot read the mount table of Linux under WSL2, so it cannot tell whether a model folder is on a Windows drive. | Run Doctor again. If the information stays, check that you can read `/proc/self/mountinfo`. |
 | `home-writable` | Spork cannot write to its home folder. | Check the access rights of the folder, or set `SPORK_HOME` to a folder that you can write to. |
 | `home-access` | Another account can change files in the home folder, `engines`, or `tools`. | Spork does not start. Run `spork doctor --fix home-private` to make the home folder private. If the fix refuses, set `SPORK_HOME` to a folder that does not exist yet, and install the engines again in the new home. |
 | `home-access` | Another account can read files in the home folder, `engines`, or `tools`. | Spork starts, and the secrets stay in the private `run` folder. To make the home private, run `spork doctor --fix home-private`. |
@@ -183,6 +185,24 @@ Other answers:
   demand. Load it on the **Models** page, or add its engine under **Load on demand**. That control is in **Gateway and network settings** on the **Settings** page, so open that section first.
 - **`key_scope`** from the gateway: the key has the scope `inference` and cannot start a load. Load
   the model first, or use a key with the scope `inference+models`.
+
+## The engine fails during a request
+
+From version 0.7.0, an error of the engine during a request has the code `engine_error`, and the model stays loaded. With Basalt, the row of the model then shows **Engine stopped**. With another engine, the row stays **Loaded**.
+
+1. Send the request again. With Basalt, the engine loads the model again first, so the reply takes longer to start.
+2. If it fails again, send a shorter prompt.
+3. If a short prompt works and a long one fails, update Basalt on the **Engines** tab of the **Models** page, or choose another model.
+
+| The row shows | Meaning |
+|---|---|
+| **Engine stopped** | The engine does not run. The next request starts it. |
+| **Engine starts again** | The engine loads the model again. |
+| **Loaded** | The engine answers requests. |
+
+- With Basalt, the **Models** page shows how often the engine failed since the load. It shows what the engine said when the text is plain. Otherwise, it points to the engine log.
+- With Basalt, `spork ps` shows `ready (engine stopped)` or `ready (engine starts again)`.
+- With Basalt v0.10.0, Mistral 5 Nano MXFP4 ends a request with a prompt of 500 words in an error, on a WSL2 machine with an RTX 5080 (16 GB of GPU memory) ([FN-86](field-notes.md)).
 
 ## An unload is not confirmed
 

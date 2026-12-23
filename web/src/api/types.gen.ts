@@ -6516,6 +6516,13 @@ export interface LibraryNotes {
    * occurs only after the cut of Unlisted is counted too. Never null.
    */
   counts: { [key: UnlistedReason]: number /* int */};
+  /**
+   * SlowFolders are the model folders that are on a Windows drive under
+   * WSL2, as the settings name them. A load from such a folder is slow.
+   * On the wire it is never null. In the process, nil means that Spork
+   * cannot tell, because it cannot read the mount table under WSL2.
+   */
+  slow_folders: string[];
 }
 /**
  * MaxUnlisted is the most items that LibraryNotes names.
@@ -7302,6 +7309,12 @@ export const TopicNotification = "notification";
  * the model was ready. Parameters: model_name, class.
  */
 export const NotifyKindLoadFailed = "load_failed";
+/**
+ * NotifyKindEngineFault: the engine of a loaded model failed inside a
+ * request. The model stays loaded, and the next request starts the engine
+ * again. Parameters: model_name.
+ */
+export const NotifyKindEngineFault = "engine_fault";
 /**
  * NotifyKindDownloadFinished: a download of the Hub has every file, and
  * the library lists its model. Parameters: repo, label.

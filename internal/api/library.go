@@ -191,5 +191,8 @@ func (s *Server) handleLibraryNotes(w http.ResponseWriter, r *http.Request) {
 	if out.Counts == nil {
 		out.Counts = map[apitypes.UnlistedReason]int{}
 	}
+	if out.SlowFolders == nil {
+		out.SlowFolders = []string{}
+	}
 	WriteJSON(w, http.StatusOK, out)
 }

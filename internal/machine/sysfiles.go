@@ -17,6 +17,9 @@ const (
 	FileProductVendor
 	// FileKernelRelease is the file that holds the version of the kernel.
 	FileKernelRelease
+	// FileMountInfo is the table of the mounts of the system. Spork reads it
+	// for one fact only: whether a model folder is on a Windows drive.
+	FileMountInfo
 )
 
 // SystemFiles reads the files of Linux. SystemDeps gives the real ones. A
