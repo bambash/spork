@@ -605,7 +605,7 @@ func wantStuckLoad(t *testing.T, err error, model string) {
 	if !errors.As(err, &le) {
 		t.Fatalf("error = %v, want a *LoadError", err)
 	}
-	if le.Model != model || le.Class != unconfirmedLoadClass || le.Code != apitypes.FailureStopFailed ||
+	if le.Model != model || le.Class != "stop_unconfirmed" || le.Code != apitypes.FailureStopFailed ||
 		!le.Marked || !le.FailedAt.IsZero() {
 		t.Errorf("LoadError = %+v, want the model %s, the class stop_unconfirmed, the code stop_failed, marked, and no time", le, model)
 	}
@@ -675,5 +675,36 @@ func TestALoadOnDemandWorksAfterTheStopIsConfirmed(t *testing.T) {
 	if err := h.m.CheckLoad(t.Context(), thirdModel); err != nil {
 		t.Fatalf("CheckLoad = %v, want nil after the stop worked", err)
 	}
+	wantWireFollows(t, h)
+}
+
+// TestTheUnconfirmedStopWinsOverAFailedLoadMark: a load on demand fails, and the
+// stop after it fails too. The fleet then holds a mark of the failed load and
+// the unconfirmed stop. A check and a swap answer the unconfirmed refusal, not
+// the mark: a person must unload first, whatever the failed load said.
+func TestTheUnconfirmedStopWinsOverAFailedLoadMark(t *testing.T) {
+	// The engine ends by itself with its failed load, and the group that it
+	// leaves cannot be ended. That is the stop after the failure.
+	g := &groupProcs{}
+	h := newHarness(t, withGroups(g))
+	h.saveFor(demoModel, map[string]any{"fail": "load"})
+	g.setGroupErr(errLeft)
+	failed := h.failOnDemand(demoModel)
+	if failed.StopUnconfirmed == nil {
+		t.Fatal("the failed load has no unconfirmed stop, want one")
+	}
+	h.m.mu.Lock()
+	_, marked := h.m.marks[demoModel]
+	h.m.mu.Unlock()
+	if !marked {
+		t.Fatal("the failed load left no mark, so the test proves nothing")
+	}
+
+	wantStuckLoad(t, h.m.CheckLoad(t.Context(), demoModel), demoModel)
+	wantStuckLoad(t, h.m.CheckLoad(t.Context(), thirdModel), thirdModel)
+	_, err := h.m.Swap(t.Context(), demoModel, "")
+	wantStuckLoad(t, err, demoModel)
+	_, err = h.m.Swap(t.Context(), thirdModel, "")
+	wantStuckLoad(t, err, thirdModel)
 	wantWireFollows(t, h)
 }

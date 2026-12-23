@@ -188,8 +188,9 @@ hold GPU memory, so Spork loads no model.
 
 **What to do.**
 
-1. Unload the model again with `spork unload MODEL`, or with `spork unload --all`.
-2. If that fails, read the message. `spork ps` shows the process IDs that may still run.
+1. Run `spork ps`. It shows the model whose unload is not confirmed, and that model is the one to unload.
+2. Unload that model with `spork unload MODEL`, where MODEL is the model ID that `spork ps` shows.
+   If that fails, read the message. `spork ps` shows the process IDs that may still run.
 3. Check that each process is the engine, and end it, as
    [A process was left running](#a-process-was-left-running) says.
 4. Unload the model again. Spork then confirms that the engine ended, and loads work.

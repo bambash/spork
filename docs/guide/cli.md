@@ -40,7 +40,7 @@ The commands, in the order that `spork --help` lists them:
 | `spork start` | Start Spork in the background and wait until it answers. |
 | `spork status [--json]` | Show whether Spork runs, its addresses, its version, its uptime, and a newer release of Spork that the daemon knows of. In network mode, it lists each `https://` address under **Network**, and the fingerprint of the authority under **Certificate**. With `--json`, the keys `newer_version` and `newer_url` hold that release, or are empty. |
 | `spork stop [--engines] [--wait DURATION \| --now]` | Stop Spork. Loaded models keep running unless you pass `--engines`. |
-| `spork unload MODEL \| --all [--no-wait] [--json]` | Unload a model, or every loaded model. The command waits until the model stops, unless you pass `--no-wait`. An unload that Spork cannot confirm is tried again. |
+| `spork unload MODEL \| --all [--no-wait] [--json]` | Unload a model, or every loaded model. The command waits until the model stops, unless you pass `--no-wait`. The command also tries again an unload that Spork could not confirm. |
 | `spork version [--json]` | Print the version of this build. When the daemon runs and knows of a newer release of Spork, a second line on standard error names it. |
 
 The rules of `spork config set`:

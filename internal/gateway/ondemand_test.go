@@ -1292,7 +1292,8 @@ var errUnconfirmedStop = &gateway.LoadFailure{Class: "stop_unconfirmed", Code: "
 
 // unconfirmedMessage is the message of that refusal. It names no model.
 const unconfirmedMessage = "Spork could not confirm that the engine of an earlier model has ended, so it loads no model now. " +
-	"Unload that model again, then send the request again."
+	"On the machine that runs Spork, spork ps shows the model whose unload is not confirmed. " +
+	"Unload that model with spork unload MODEL, then send the request again."
 
 // TestAnUnconfirmedStopRefusesALoadAtOnce: while the end of an earlier engine is
 // not confirmed, a load on demand gets the true reason at once, and no

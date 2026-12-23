@@ -62,7 +62,8 @@ const (
 	unconfirmedClass = "stop_unconfirmed"
 	// unconfirmedText is the message of that refusal. It names no model.
 	unconfirmedText = "Spork could not confirm that the engine of an earlier model has ended, so it loads no model now. " +
-		"Unload that model again, then send the request again."
+		"On the machine that runs Spork, spork ps shows the model whose unload is not confirmed. " +
+		"Unload that model with spork unload MODEL, then send the request again."
 	// prepRunningText is the message of a load that a model conversion refuses.
 	// It names no path, no log and no prompt.
 	prepRunningText = "A model conversion is running, and Spork loads no model while it runs. Send the request again after the conversion ends. The Spork workbench shows the conversion."
