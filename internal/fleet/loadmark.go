@@ -38,17 +38,37 @@ type LoadError struct {
 	FailedAt time.Time
 	// Marked says that the fleet started and stopped nothing: the last load
 	// on demand of the model failed at FailedAt, and nothing that the load
-	// depends on has changed since.
+	// depends on has changed since. A refusal for an unconfirmed stop is
+	// marked too: it stands until an unload works.
 	Marked bool
 }
 
 // Error says what failed, for the log.
 func (e *LoadError) Error() string {
+	if e.Class == unconfirmedLoadClass {
+		return fmt.Sprintf("the load of the model %s was refused: the end of an earlier engine is not confirmed", e.Model)
+	}
 	if e.Marked {
 		return fmt.Sprintf("the last load of the model %s failed at %s with the code %s and the class %s, and nothing has changed since",
 			e.Model, e.FailedAt.Format(time.RFC3339), e.Code, e.Class)
 	}
 	return fmt.Sprintf("the load of the model %s failed with the code %s and the class %s", e.Model, e.Code, e.Class)
+}
+
+// unconfirmedLoadClass is the failure class of a load on demand that is refused
+// while the end of an earlier engine is not confirmed.
+const unconfirmedLoadClass = "stop_unconfirmed"
+
+// unconfirmedLoadError is the error of that load. It is marked: the same load is
+// refused until a stop works. It has no time, because no load ran.
+func unconfirmedLoadError(modelID string) *LoadError {
+	return &LoadError{
+		Model:  modelID,
+		Class:  unconfirmedLoadClass,
+		Code:   apitypes.FailureStopFailed,
+		Reason: "Spork could not confirm that the engine of an earlier model has ended.",
+		Marked: true,
+	}
 }
 
 // prepLoadClass is the failure class of a load on demand that a prep job stops.
@@ -182,7 +202,9 @@ func (m *Manager) markLocked(modelID string, mark loadMark) {
 // and the launch settings are the same as then. It returns nil when an
 // instance of the model runs and is not stopping, and when the fleet
 // remembers no failed load of the model. While a prep job runs it returns the
-// *LoadError of class prep_running, unmarked. It starts and stops nothing.
+// *LoadError of class prep_running, unmarked. While the end of an earlier
+// engine is not confirmed, it returns the marked *LoadError of class
+// stop_unconfirmed, for any model. It starts and stops nothing.
 //
 // Every call that finds no running instance resolves the model in the model
 // source, and reads the program file of the kept engine copy once through the
@@ -199,9 +221,16 @@ func (m *Manager) CheckLoad(ctx context.Context, modelID string) error {
 		running = true
 	}
 	_, prepBusy := m.prepRunningLocked()
+	stuck := m.stuckLocked()
 	m.mu.Unlock()
 	if running {
 		return nil
+	}
+	// The end of an earlier engine that is not confirmed refuses every load,
+	// before the saved settings or a prep job are read. Nothing has changed
+	// that a person could not see, so the answer needs no look at the files.
+	if stuck {
+		return unconfirmedLoadError(modelID)
 	}
 	// A load on demand reads the saved settings of the model. It is refused
 	// before the gateway drains the model that runs.
