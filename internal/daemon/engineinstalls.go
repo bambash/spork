@@ -291,7 +291,7 @@ func buildInstaller(w *wiring, fleetMgr *fleet.Manager) (*enginemgr.Installer, e
 	installer, err := enginemgr.NewInstaller(enginemgr.InstallOptions{
 		Layout: w.layout,
 		Channels: []enginemgr.Channel{
-			enginemgr.NewBasaltChannel(basalt.DefaultInstallSpec(), basalt.New(basalt.Options{Logger: w.log})),
+			enginemgr.NewBasaltChannel(basalt.DefaultInstallSpec(), basalt.New(basalt.Options{Logger: w.log, CublasDir: w.cfg.Engines.CublasDir})),
 			enginemgr.NewLlamaCppChannel(llamacpp.New(llamacpp.Deps{Logger: w.log})),
 			enginemgr.NewVLLMChannel(vllm.New(vllm.Options{Logger: w.log})),
 		},

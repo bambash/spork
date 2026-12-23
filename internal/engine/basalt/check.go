@@ -63,7 +63,11 @@ func (a *Adapter) CheckSettings(ctx context.Context, inst engine.Installation, r
 	if err != nil {
 		return nil, err
 	}
-	env, err := engine.BuildEnv(req.BaseEnv, engine.EnvSpec{Extra: req.Env, Refuse: refusedEnv(), Set: engineEnv()})
+	set, err := a.ownEnv(inst.Root)
+	if err != nil {
+		return nil, err
+	}
+	env, err := engine.BuildEnv(req.BaseEnv, engine.EnvSpec{Extra: req.Env, Refuse: refusedEnv(), Set: set})
 	if err != nil {
 		return nil, err
 	}

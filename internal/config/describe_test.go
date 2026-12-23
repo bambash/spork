@@ -91,6 +91,7 @@ func TestDescribeGivesTheDocumentedLimits(t *testing.T) {
 		"engines.port_min":                {TypeInt, false, nil, 1, 65535},
 		"engines.port_max":                {TypeInt, false, nil, 1, 65535},
 		"engines.dirs":                    {TypeString, true, nil, none, none},
+		"engines.cublas_dir":              {TypeString, false, nil, none, none},
 		"engines.repos.basalt.repo":       {TypeString, false, nil, none, none},
 		"engines.repos.basalt.accepted":   {TypeString, false, nil, none, none},
 		"engines.repos.llamacpp.repo":     {TypeString, false, nil, none, none},
