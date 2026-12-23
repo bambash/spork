@@ -81,15 +81,19 @@ test("a later failure of the same model keeps its popup, and is not marked read"
   expect(daemon.notificationCalls).not.toContain("POST /api/v1/notifications/n-again/read");
 });
 
-test("an older popup of the same model, open before the failure, stays", async () => {
+test("an older popup of the same model leaves for the newer one and stays unread", async () => {
   const daemon = await waitingChat();
   act(() => {
     daemon.raiseNotification(loadFailed("n-old", "2026-01-01T00:01:00Z"));
+  });
+  const region = await screen.findByRole("region", { name: "New notifications" });
+  expect(await within(region).findByText("Demo Chat 1B did not load")).toBeInTheDocument();
+  act(() => {
     daemon.updateInstance("i-load", failed);
     daemon.raiseNotification(loadFailed("n-same", "2026-01-01T00:05:01Z"));
   });
-  const region = await screen.findByRole("region", { name: "New notifications" });
-  await waitFor(() => expect(within(region).getAllByText("Demo Chat 1B did not load")).toHaveLength(1));
+  expect(await within(await screen.findByRole("log")).findByText("Invented engine message.")).toBeInTheDocument();
+  await waitFor(() => expect(within(region).queryByText("Demo Chat 1B did not load")).not.toBeInTheDocument());
   expect(daemon.notificationCalls).not.toContain("POST /api/v1/notifications/n-old/read");
   expect(daemon.notifications.find((note) => note.id === "n-old")?.read).toBe(false);
 });

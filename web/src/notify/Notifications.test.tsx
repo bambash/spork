@@ -102,6 +102,45 @@ describe("the notifications in the workbench", () => {
     expect(within(region).queryByText("Download failed: example/model-1")).not.toBeInTheDocument();
   });
 
+  test("a second failure of a model takes the place of its popup, and the bell keeps both", async () => {
+    const daemon = withNotifications();
+    await renderApp(daemon);
+    await bell();
+    act(() => daemon.raiseNotification(fakeNotification({ id: "n-1" })));
+    await screen.findByText("Mirepoix 9B did not load");
+    act(() => daemon.raiseNotification(fakeNotification({ id: "n-2" })));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Notifications, 2 unread" })).toBeInTheDocument());
+    expect(within(await popupRegion()).getAllByRole("article")).toHaveLength(1);
+  });
+
+  test("failures of two models show two popups", async () => {
+    const daemon = withNotifications();
+    await renderApp(daemon);
+    await bell();
+    act(() => daemon.raiseNotification(fakeNotification({ id: "n-1" })));
+    act(() =>
+      daemon.raiseNotification(fakeNotification({ id: "n-2", params: { model_name: "Heron 4B", class: "crash" } })),
+    );
+    const region = await popupRegion();
+    await waitFor(() => expect(within(region).getAllByRole("article")).toHaveLength(2));
+    expect(within(region).getByText("Mirepoix 9B did not load")).toBeInTheDocument();
+    expect(within(region).getByText("Heron 4B did not load")).toBeInTheDocument();
+  });
+
+  test("a popup with the focus stays when its model fails again", async () => {
+    const daemon = withNotifications();
+    await renderApp(daemon);
+    await bell();
+    act(() => daemon.raiseNotification(fakeNotification({ id: "n-1" })));
+    const close = within(await popupRegion()).getByRole("button", { name: "Close" });
+    act(() => close.focus());
+    act(() => daemon.raiseNotification(fakeNotification({ id: "n-2" })));
+    const region = await popupRegion();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Notifications, 2 unread" })).toBeInTheDocument());
+    expect(within(region).getAllByRole("article")).toHaveLength(2);
+    expect(close).toHaveFocus();
+  });
+
   test("a fresh unread notification shows at load, an old one does not", async () => {
     const daemon = withNotifications();
     daemon.notifications = [
