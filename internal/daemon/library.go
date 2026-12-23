@@ -13,12 +13,14 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 	"unicode"
 
+	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/engine"
 	"github.com/bambash/spork/internal/fit"
 	"github.com/bambash/spork/internal/fleet"
@@ -83,6 +85,9 @@ type modelLibrary struct {
 	mu sync.Mutex
 	// files holds what the last scan read, by path.
 	files map[string]record
+	// unlisted holds the items of the model folders that the last scan left
+	// out (D1575).
+	unlisted []skipped
 	// problems holds the problem that the last scan logged, by folder, so
 	// a problem is logged once and not at every list.
 	problems map[string]string
@@ -141,7 +146,7 @@ type record struct {
 	others []setFile
 	// reason says why the model is left out. It is empty for a model that is
 	// listed and for a file that is no model of its own.
-	reason skipReason
+	reason apitypes.UnlistedReason
 	// changing is true when a program writes a file of the model, or when a
 	// file with a problem changed a moment ago. The scan reads such a model
 	// again at each list.
@@ -267,28 +272,31 @@ func (l *modelLibrary) scan(ctx context.Context) (*fleet.StaticModels, error) {
 	limitHit := false
 	problems := map[string]string{}
 	var found []candidate
+	var links []skipped
 	for _, root := range l.dirs {
 		if err := ctx.Err(); err != nil {
 			return nil, fmt.Errorf("scan the model folders: %w", err)
 		}
-		files, subdirs, full, err := readFolder(root, &budget)
+		files, subdirs, lk, full, err := readFolder(root, 1, &budget)
 		limitHit = limitHit || full
 		if err != nil {
 			problems[root] = err.Error()
 			continue
 		}
 		found = append(found, files...)
+		links = append(links, lk...)
 		for _, sub := range subdirs {
 			if isCheckpointCandidate(sub) {
 				found = append(found, candidate{path: sub, format: engine.FormatSafetensors})
 			}
-			files, inner, full, err := readFolder(sub, &budget)
+			files, inner, lk, full, err := readFolder(sub, 2, &budget)
 			limitHit = limitHit || full
 			if err != nil {
 				problems[sub] = err.Error()
 				continue
 			}
 			found = append(found, files...)
+			links = append(links, lk...)
 			// A subfolder of a subfolder can be a checkpoint, and its model
 			// files count, as in <publisher>/<repository>/<file>.gguf. Its
 			// own subfolders are not read.
@@ -296,13 +304,14 @@ func (l *modelLibrary) scan(ctx context.Context) (*fleet.StaticModels, error) {
 				if isCheckpointCandidate(dir) {
 					found = append(found, candidate{path: dir, format: engine.FormatSafetensors})
 				}
-				files, _, full, err := readFolder(dir, &budget)
+				files, _, lk, full, err := readFolder(dir, 3, &budget)
 				limitHit = limitHit || full
 				if err != nil {
 					problems[dir] = err.Error()
 					continue
 				}
 				found = append(found, files...)
+				links = append(links, lk...)
 			}
 		}
 	}
@@ -342,6 +351,13 @@ func (l *modelLibrary) scan(ctx context.Context) (*fleet.StaticModels, error) {
 	}
 	l.report(ctx, problems)
 	checkpoints := checkpointFolders(usable)
+	l.unlisted = unlistedOf(links, seen, checkpoints, l.dirs)
+	for _, it := range l.unlisted {
+		if it.reason == apitypes.UnlistedLink || it.reason == apitypes.UnlistedRedirect {
+			l.log.DebugContext(ctx, "a link or a junction in a model folder is left out, and Spork does not follow it",
+				"path", it.path, "reason", string(it.reason))
+		}
+	}
 	var entries []fleet.ModelEntry
 	ids := map[string]string{} // ID to path
 	for _, c := range usable {
@@ -373,40 +389,182 @@ func (l *modelLibrary) scan(ctx context.Context) (*fleet.StaticModels, error) {
 	return s, nil
 }
 
-// readFolder lists one folder. It returns the model files and the
-// subfolders, sorted by name, and skips every other entry: a link, a device
-// or another file. budget counts the entries that may still be read; it is
-// reduced by the entries that this call reads. full is true when the budget
-// ran out.
-func readFolder(dir string, budget *int) (files []candidate, subdirs []string, full bool, err error) {
+// skipped is an item of a model folder that the scan leaves out and names
+// (D1575): a link, a junction, or a file or folder that a reader rejects.
+type skipped struct {
+	path   string
+	reason apitypes.UnlistedReason
+}
+
+// readFolder lists one folder. level is the depth of the entries that it
+// reads below the model folder: 1 for the entries of a model folder, 2 for
+// those of its subfolders, and 3 for those of a subfolder of one. It returns
+// the model files and the subfolders, sorted by name, and the links and the
+// junctions that the list names (see namesLink). It skips every other entry:
+// a device, a pipe, a socket or a file of another kind. budget counts the
+// entries that may still be read; it is reduced by the entries that this call
+// reads. full is true when the budget ran out.
+func readFolder(dir string, level int, budget *int) (files []candidate, subdirs []string, links []skipped, full bool, err error) {
 	f, err := os.Open(dir)
 	if err != nil {
-		return nil, nil, false, fmt.Errorf("open the model folder: %w", err)
+		return nil, nil, nil, false, fmt.Errorf("open the model folder: %w", err)
 	}
 	defer f.Close()
 	if *budget <= 0 {
-		return nil, nil, true, nil
+		return nil, nil, nil, true, nil
 	}
 	want := *budget
 	entries, err := f.ReadDir(want)
 	if err != nil && !errors.Is(err, io.EOF) {
-		return nil, nil, false, fmt.Errorf("read the model folder: %w", err)
+		return nil, nil, nil, false, fmt.Errorf("read the model folder: %w", err)
 	}
 	*budget -= len(entries)
 	full = len(entries) == want
 	slices.SortFunc(entries, func(a, b fs.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
 	for _, e := range entries {
 		path := filepath.Join(dir, e.Name())
+		typ := e.Type()
 		switch {
-		case e.Type() == fs.ModeDir:
+		case typ&fs.ModeSymlink != 0:
+			// The type comes from ReadDir alone. The scan never stats a link,
+			// so a link to a share that is gone holds nothing up.
+			if namesLink(e.Name(), level) {
+				links = append(links, skipped{path: path, reason: apitypes.UnlistedLink})
+			}
+		case typ&fs.ModeIrregular != 0:
+			// A junction on Windows, and a file or folder of a cloud drive.
+			if namesLink(e.Name(), level) {
+				links = append(links, skipped{path: path, reason: apitypes.UnlistedRedirect})
+			}
+		case typ == fs.ModeDir:
 			subdirs = append(subdirs, path)
-		case e.Type() == 0:
+		case typ == 0:
 			if format := fileFormat(e.Name()); format != "" {
 				files = append(files, candidate{path: path, format: format})
 			}
 		}
 	}
-	return files, subdirs, full, nil
+	return files, subdirs, links, full, nil
+}
+
+// companionExts are the endings of the files that sit beside a model and that
+// the scan never lists by itself. A link with one of these names is not named.
+var companionExts = []string{".json", ".jinja", ".md", ".txt", ".safetensors", ".part"}
+
+// namesLink reports whether the list names a link, or a junction, that has
+// this name at this level (see readFolder). A model file is always named. At
+// levels 1 and 2 a folder would be read, so any other name can be a linked
+// folder and is named too, except a hidden name and a companion file. At level
+// 3 a folder is not read, so only a model file is named.
+func namesLink(name string, level int) bool {
+	if fileFormat(name) != "" {
+		return true
+	}
+	if level > 2 || strings.HasPrefix(name, ".") {
+		return false
+	}
+	lower := strings.ToLower(name)
+	for _, ext := range companionExts {
+		if strings.HasSuffix(lower, ext) {
+			return false
+		}
+	}
+	return true
+}
+
+// pathKey returns the form of a path that compares equal paths: lower case on
+// Windows, where the file system ignores case.
+func pathKey(path string) string {
+	if runtime.GOOS == "windows" {
+		return strings.ToLower(path)
+	}
+	return path
+}
+
+// unlistedOf returns the items that the list leaves out and names, once for
+// each path, the models that come first, then by path. A link that is a later
+// part or a later file of a usable model is left out: the reader follows it,
+// and the model is listed. So is a link inside a usable checkpoint. A record
+// with a reason is named, except one inside a usable checkpoint, and except
+// a later part or a later file that another record holds: that part is named
+// once, by the record that holds it. Nothing below a folder whose name starts
+// with "." is named.
+func unlistedOf(links []skipped, seen map[string]record, checkpoints, dirs []string) []skipped {
+	laterOfUsable := map[string]bool{}
+	heldLater := map[string]bool{}
+	for _, rec := range seen {
+		for _, f := range slices.Concat(rec.others, rec.set) {
+			heldLater[pathKey(f.path)] = true
+			if rec.usable {
+				laterOfUsable[pathKey(f.path)] = true
+			}
+		}
+	}
+	var out []skipped
+	have := map[string]bool{}
+	add := func(it skipped) {
+		key := pathKey(it.path)
+		if have[key] || insideAny(it.path, checkpoints) || inHiddenFolder(it.path, dirs) {
+			return
+		}
+		have[key] = true
+		out = append(out, it)
+	}
+	for _, it := range links {
+		if !laterOfUsable[pathKey(it.path)] {
+			add(it)
+		}
+	}
+	for path, rec := range seen {
+		if rec.reason == "" || heldLater[pathKey(path)] {
+			continue
+		}
+		add(skipped{path: path, reason: rec.reason})
+	}
+	slices.SortFunc(out, func(a, b skipped) int {
+		ma, mb := fileFormat(filepath.Base(a.path)) != "", fileFormat(filepath.Base(b.path)) != ""
+		if ma != mb {
+			if ma {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a.path, b.path)
+	})
+	return out
+}
+
+// inHiddenFolder reports whether an entry lies below a folder whose name starts
+// with "." inside one of the model folders.
+func inHiddenFolder(path string, dirs []string) bool {
+	i := folderIndex(path, dirs)
+	if i < 0 {
+		return false
+	}
+	rel, err := filepath.Rel(dirs[i], path)
+	if err != nil {
+		return false
+	}
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	for _, p := range parts[:len(parts)-1] {
+		if strings.HasPrefix(p, ".") {
+			return true
+		}
+	}
+	return false
+}
+
+// Unlisted scans the model folders, as a list does, and returns the items that
+// the list leaves out, and the model folders that the scan read. A file is read
+// again only when its size or its time changed, so a call costs a walk of the
+// folders and a stat for each model. The returned slices are copies.
+func (l *modelLibrary) Unlisted(ctx context.Context) (items []skipped, dirs []string, err error) {
+	if _, err := l.scan(ctx); err != nil {
+		return nil, nil, err
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Clone(l.unlisted), slices.Clone(l.dirs), nil
 }
 
 // fileFormat returns the format that the extension of a file name names, or
@@ -485,7 +643,7 @@ func (l *modelLibrary) readOne(ctx context.Context, c candidate, setBudget *int,
 	if c.format != engine.FormatSafetensors && l.stillWritten(ctx, c.path, writerWait) {
 		// A program writes the file, so the reader does not run on a part
 		// of it: the scan asks again at the next list.
-		rec = record{reason: reasonChanging, changing: true}
+		rec = record{reason: apitypes.UnlistedChanging, changing: true}
 	} else {
 		switch c.format {
 		case engine.FormatBasaltPack:
@@ -559,10 +717,10 @@ func (l *modelLibrary) packRecord(ctx context.Context, path string) record {
 		l.log.DebugContext(ctx, "a later part of a pack is not a model of its own", "file", path)
 		return record{}
 	case err != nil:
-		return record{problem: "a pack file cannot be read, so it is left out", detail: err.Error(), reason: reasonUnreadable}
+		return record{problem: "a pack file cannot be read, so it is left out", detail: err.Error(), reason: apitypes.UnlistedUnreadable}
 	case !info.Complete():
 		return record{problem: "a part of a pack is missing or has the wrong size, so the pack is left out",
-			reason: reasonIncomplete, others: packOthers(info)}
+			reason: apitypes.UnlistedIncomplete, others: packOthers(info)}
 	}
 	return record{entry: packEntry(path, info), usable: true, others: packOthers(info)}
 }

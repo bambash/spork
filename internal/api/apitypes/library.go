@@ -208,3 +208,54 @@ type StorageDuplicate struct {
 	// TotalBytes is the space on disk of the models of the group.
 	TotalBytes int64 `json:"total_bytes"`
 }
+
+// LibraryNotes is the answer of GET /api/v1/library/notes: what a person
+// should know of the files of the model folders that the model list does not
+// show. The route scans the model folders as a list of the models does, and
+// changes nothing.
+type LibraryNotes struct {
+	// Unlisted are the items of the model folders that the list leaves out,
+	// at most MaxUnlisted. Never null.
+	Unlisted []UnlistedEntry `json:"unlisted"`
+	// UnlistedCount is the number of all of them.
+	UnlistedCount int `json:"unlisted_count"`
+	// Counts is the number of all of them for each reason, so a reason that
+	// occurs only after the cut of Unlisted is counted too. Never null.
+	Counts map[UnlistedReason]int `json:"counts"`
+}
+
+// MaxUnlisted is the most items that LibraryNotes names.
+const MaxUnlisted = 50
+
+// UnlistedEntry is one item of a model folder that the model list leaves out.
+type UnlistedEntry struct {
+	// Folder is the model folder that holds the item, as the settings name
+	// it, cleaned.
+	Folder string `json:"folder"`
+	// Name is the path of the item inside Folder, with "/" between the names
+	// of the folders. It is at most 200 characters. It is for people, not for
+	// a program.
+	Name string `json:"name"`
+	// Reason says why the list leaves the item out.
+	Reason UnlistedReason `json:"reason"`
+}
+
+// UnlistedReason says why the model list leaves out an item of a model
+// folder. It is a closed list: a client that gets a value it does not know
+// must show the item with a general text, and must not fail.
+type UnlistedReason string
+
+const (
+	// UnlistedLink is a symbolic link. Spork does not follow it (D1575).
+	UnlistedLink UnlistedReason = "link"
+	// UnlistedRedirect is a junction, or an item that a cloud drive manages.
+	UnlistedRedirect UnlistedReason = "redirect"
+	// UnlistedChanging is a file that a program still writes, or a file with
+	// a problem that changed a moment ago.
+	UnlistedChanging UnlistedReason = "changing"
+	// UnlistedIncomplete is a model whose part is missing or cut short.
+	UnlistedIncomplete UnlistedReason = "incomplete"
+	// UnlistedUnreadable is a model that Spork cannot read, such as a damaged
+	// file or a file of a version that Spork does not know.
+	UnlistedUnreadable UnlistedReason = "unreadable"
+)

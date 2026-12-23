@@ -6495,6 +6495,80 @@ export interface StorageDuplicate {
    */
   total_bytes: number /* int64 */;
 }
+/**
+ * LibraryNotes is the answer of GET /api/v1/library/notes: what a person
+ * should know of the files of the model folders that the model list does not
+ * show. The route scans the model folders as a list of the models does, and
+ * changes nothing.
+ */
+export interface LibraryNotes {
+  /**
+   * Unlisted are the items of the model folders that the list leaves out,
+   * at most MaxUnlisted. Never null.
+   */
+  unlisted: UnlistedEntry[];
+  /**
+   * UnlistedCount is the number of all of them.
+   */
+  unlisted_count: number /* int */;
+  /**
+   * Counts is the number of all of them for each reason, so a reason that
+   * occurs only after the cut of Unlisted is counted too. Never null.
+   */
+  counts: { [key: UnlistedReason]: number /* int */};
+}
+/**
+ * MaxUnlisted is the most items that LibraryNotes names.
+ */
+export const MaxUnlisted = 50;
+/**
+ * UnlistedEntry is one item of a model folder that the model list leaves out.
+ */
+export interface UnlistedEntry {
+  /**
+   * Folder is the model folder that holds the item, as the settings name
+   * it, cleaned.
+   */
+  folder: string;
+  /**
+   * Name is the path of the item inside Folder, with "/" between the names
+   * of the folders. It is at most 200 characters. It is for people, not for
+   * a program.
+   */
+  name: string;
+  /**
+   * Reason says why the list leaves the item out.
+   */
+  reason: UnlistedReason;
+}
+/**
+ * UnlistedReason says why the model list leaves out an item of a model
+ * folder. It is a closed list: a client that gets a value it does not know
+ * must show the item with a general text, and must not fail.
+ */
+export type UnlistedReason = string;
+/**
+ * UnlistedLink is a symbolic link. Spork does not follow it (D1575).
+ */
+export const UnlistedLink: UnlistedReason = "link";
+/**
+ * UnlistedRedirect is a junction, or an item that a cloud drive manages.
+ */
+export const UnlistedRedirect: UnlistedReason = "redirect";
+/**
+ * UnlistedChanging is a file that a program still writes, or a file with
+ * a problem that changed a moment ago.
+ */
+export const UnlistedChanging: UnlistedReason = "changing";
+/**
+ * UnlistedIncomplete is a model whose part is missing or cut short.
+ */
+export const UnlistedIncomplete: UnlistedReason = "incomplete";
+/**
+ * UnlistedUnreadable is a model that Spork cannot read, such as a damaged
+ * file or a file of a version that Spork does not know.
+ */
+export const UnlistedUnreadable: UnlistedReason = "unreadable";
 
 //////////
 // source: machine.go

@@ -128,6 +128,10 @@ type Deps struct {
 	// know them: env.ports then leaves the engine port range out, because
 	// it cannot tell an engine of Spork from another program there.
 	EnginePorts func(ctx context.Context) []int
+	// ModelNotes reads the items of the model folders that the model list
+	// leaves out. Nil means that there is no storage.unlisted check, as in
+	// tests and demo mode.
+	ModelNotes func(ctx context.Context) (apitypes.LibraryNotes, error)
 	// Now is the clock. Nil means time.Now.
 	Now func() time.Time
 	// Rand gives the bytes of the preview tokens. Nil means
@@ -279,6 +283,7 @@ func Registry(deps Deps) []Check {
 		checks = append(checks, engineDirsAccess(deps.Config.Engines.Dirs, config.CheckFolderAccess))
 	}
 	checks = append(checks, storageSpace(profile))
+	checks = append(checks, modelChecks(deps)...)
 	if !linux {
 		checks = append(checks, envWSL(deps.Env, deps.Memory), envPorts(deps.Env, deps.Config, deps.DaemonPorts, deps.EnginePorts))
 	}

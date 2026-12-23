@@ -158,3 +158,38 @@ func (s *Server) handleLibraryStorage(w http.ResponseWriter, r *http.Request) {
 	}
 	WriteJSON(w, http.StatusOK, out)
 }
+
+// modelNotesFeature is the name of the notes of the model folders in
+// Meta.Features.
+const modelNotesFeature = "model_notes"
+
+// ModelNotes is what the API asks of the items of the model folders that the
+// model list leaves out. The daemon implements it.
+type ModelNotes interface {
+	// Notes scans the model folders, as a list of the models does, and returns
+	// the items that the list leaves out, with their reasons. It changes
+	// nothing.
+	Notes(ctx context.Context) (apitypes.LibraryNotes, error)
+}
+
+// handleLibraryNotes answers what the model list leaves out. The list of
+// items is a list in JSON, never null.
+func (s *Server) handleLibraryNotes(w http.ResponseWriter, r *http.Request) {
+	service := s.services.ModelNotes
+	if service == nil {
+		writeNotAvailable(w, modelNotesFeature)
+		return
+	}
+	out, err := service.Notes(r.Context())
+	if err != nil {
+		writeFailure(w, err, "Spork could not read the model folders.")
+		return
+	}
+	if out.Unlisted == nil {
+		out.Unlisted = []apitypes.UnlistedEntry{}
+	}
+	if out.Counts == nil {
+		out.Counts = map[apitypes.UnlistedReason]int{}
+	}
+	WriteJSON(w, http.StatusOK, out)
+}

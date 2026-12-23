@@ -220,6 +220,9 @@ type Services struct {
 	// ModelStorage measures the space of the models of the model folders,
 	// and gives the last use of each model.
 	ModelStorage ModelStorage `feature:"model_storage"`
+	// ModelNotes names the items of the model folders that the model list
+	// leaves out, such as a link, and the reason of each.
+	ModelNotes ModelNotes `feature:"model_notes"`
 	// EngineCopies makes a copy of an engine the default, checks a copy
 	// again, and takes a copy out of Spork.
 	EngineCopies EngineCopies `feature:"engine_copies"`
