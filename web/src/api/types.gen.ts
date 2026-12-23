@@ -4132,8 +4132,8 @@ export interface InstanceEngineFault {
  */
 export type EngineFaultPhase = string;
 /**
- * EngineFaultStopped is the phase of an engine that does not run. The next
- * request starts it.
+ * EngineFaultStopped is the phase of an engine that does not run. While the
+ * instance runs, the next request starts it.
  */
 export const EngineFaultStopped: EngineFaultPhase = "stopped";
 /**

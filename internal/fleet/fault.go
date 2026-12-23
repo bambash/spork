@@ -141,12 +141,35 @@ func (m *Manager) followFaults(in *instance, reader engine.FaultReader) {
 	defer m.work.Done()
 	log := faultLog{path: in.logFile}
 	var state faultState
+	// The count of the state file. A daemon that takes the engine over
+	// replays the log, and the log shows only the failures that have a line:
+	// a failure that ended through a health answer has none. So the count
+	// does not fall below the stored one.
+	m.mu.Lock()
+	var stored apitypes.InstanceEngineFault
+	if f := in.snap.EngineFault; f != nil {
+		stored = *f
+	}
+	m.mu.Unlock()
+	first := true
 	for in.wakeCtx.Err() == nil {
 		now := m.clock.Now()
 		if err := log.next(func(line string) {
 			state.sign(reader.ReadFault(maskText(in.Key, line)), now)
 		}); err != nil {
 			m.log.Debug("the fleet cannot read the log of an engine", "instance", in.id)
+		}
+		if first {
+			first = false
+			if stored.Count > state.count {
+				state.count = stored.Count
+				if state.phase == "" {
+					// A stored phase that is not serving is asked again: the
+					// answer of the engine then sets the phase.
+					state.phase = stored.Phase
+					state.down = stored.Phase != apitypes.EngineFaultServing
+				}
+			}
 		}
 		if state.down || now.Before(state.until) {
 			ctx, cancel := context.WithTimeout(in.wakeCtx, faultAskLimit)
@@ -158,7 +181,11 @@ func (m *Manager) followFaults(in *instance, reader engine.FaultReader) {
 			}
 		}
 		m.noteFault(in, state, now)
-		if now.Before(state.until) || (state.down && m.inFlight(in.id) > 0) {
+		// A starting engine is polled while no request is in flight too: its
+		// load ends by itself, and no request may come to show it. A stopped
+		// engine is polled only for a request, because nothing else starts it.
+		loading := state.down && state.phase == apitypes.EngineFaultStarting
+		if now.Before(state.until) || loading || (state.down && m.inFlight(in.id) > 0) {
 			_ = m.clock.Sleep(in.wakeCtx, faultPause)
 			continue
 		}

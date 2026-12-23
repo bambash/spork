@@ -216,8 +216,8 @@ type InstanceEngineFault struct {
 type EngineFaultPhase string
 
 const (
-	// EngineFaultStopped is the phase of an engine that does not run. The next
-	// request starts it.
+	// EngineFaultStopped is the phase of an engine that does not run. While the
+	// instance runs, the next request starts it.
 	EngineFaultStopped EngineFaultPhase = "stopped"
 	// EngineFaultStarting is the phase of an engine that loads the model again.
 	EngineFaultStarting EngineFaultPhase = "starting"

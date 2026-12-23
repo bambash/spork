@@ -147,10 +147,12 @@ func TestTheEngineServesAgain(t *testing.T) {
 		return e != nil && e.Phase == apitypes.EngineFaultStarting
 	})
 
+	// The engine is loading, so the follower polls it on the clock, and no
+	// request is needed: the time moves until the poll sees the end.
 	f.set(engine.StateReady)
 	h.logLines(runningLine)
-	h.m.InFlightChanged(ready.ID)
-	h.wantFault(ready.ID, "phase serving", func(e *apitypes.InstanceEngineFault) bool {
+	h.until("phase serving", func() bool {
+		e := h.faultOf(ready.ID)
 		return e != nil && e.Phase == apitypes.EngineFaultServing && e.Count == 1
 	})
 }
@@ -364,24 +366,147 @@ func TestTheFaultLogReadsWholeLines(t *testing.T) {
 // shows.
 func TestAFaultNotedAgainKeepsItsNumbers(t *testing.T) {
 	h := newHarness(t)
-	ready := h.readyDemo()
-	h.m.mu.Lock()
-	in := h.m.findLocked(ready.ID)
-	in.snap.EngineFault = &apitypes.InstanceEngineFault{
-		Phase: apitypes.EngineFaultServing, Count: 1, LastAt: testStart(), Message: "first",
-	}
-	h.m.mu.Unlock()
+	// An instance with no follower, so no other goroutine writes its fault.
+	in := &instance{id: "i-noted", engineID: engine.Fake, snap: apitypes.Instance{
+		ID: "i-noted", State: apitypes.InstanceReady,
+		EngineFault: &apitypes.InstanceEngineFault{
+			Phase: apitypes.EngineFaultServing, Count: 1, LastAt: testStart(), Message: "first",
+		},
+	}}
 
 	later := testStart().Add(time.Hour)
 	h.m.noteFault(in, faultState{phase: apitypes.EngineFaultServing, count: 1, reason: "second"}, later)
-	got := h.get(ready.ID).EngineFault
+	got := in.snap.EngineFault
 	if got.Count != 1 || !got.LastAt.Equal(testStart()) || got.Message != "first" {
 		t.Fatalf("fault = %+v, want the count 1, the time %v and the text first", got, testStart())
 	}
 
 	h.m.noteFault(in, faultState{phase: apitypes.EngineFaultStarting, count: 1, reason: "second"}, later)
-	got = h.get(ready.ID).EngineFault
+	got = in.snap.EngineFault
 	if got.Phase != apitypes.EngineFaultStarting || got.Count != 1 || !got.LastAt.Equal(testStart()) {
 		t.Fatalf("fault = %+v, want the phase starting and the numbers kept", got)
 	}
+}
+
+// TestAStartingEngineIsPolledWithNoRequest: the engine loads the model again
+// and no request is in flight, because the client gave up. The fleet still
+// asks, and the phase becomes serving when the load is over.
+func TestAStartingEngineIsPolledWithNoRequest(t *testing.T) {
+	f := &faultEngine{state: engine.StateStarting}
+	h := newHarness(t, withFaults(t, f))
+	ready := h.readyDemo()
+	h.logLines(faultLine, endedLine)
+	h.m.InFlightChanged(ready.ID)
+	h.wantFault(ready.ID, "phase stopped", func(e *apitypes.InstanceEngineFault) bool {
+		return e != nil && e.Phase == apitypes.EngineFaultStopped
+	})
+	// The engine loads again. The question must be asked for the phase to
+	// become starting, so wait until it was: the follower is then idle.
+	f.set(engine.StateLoading)
+	h.m.InFlightChanged(ready.ID)
+	h.eventually("the question about the load", func() bool { return f.count() >= 2 })
+	h.wantFault(ready.ID, "phase starting", func(e *apitypes.InstanceEngineFault) bool {
+		return e != nil && e.Phase == apitypes.EngineFaultStarting
+	})
+
+	// No further InFlightChanged: only the poll can see the end of the load.
+	f.set(engine.StateReady)
+	h.until("phase serving without a request", func() bool {
+		e := h.faultOf(ready.ID)
+		return e != nil && e.Phase == apitypes.EngineFaultServing
+	})
+	if got := h.faultOf(ready.ID).Count; got != 1 {
+		t.Fatalf("count = %d, want 1", got)
+	}
+}
+
+// TestTheStartingPollEndsWithTheInstance: an instance that ends while its
+// engine loads again ends the poll too, so Close does not wait for it.
+func TestTheStartingPollEndsWithTheInstance(t *testing.T) {
+	f := &faultEngine{state: engine.StateStarting}
+	h := newHarness(t, withFaults(t, f))
+	ready := h.readyDemo()
+	h.logLines(faultLine, endedLine)
+	h.m.InFlightChanged(ready.ID)
+	f.set(engine.StateLoading)
+	h.m.InFlightChanged(ready.ID)
+	h.wantFault(ready.ID, "phase starting", func(e *apitypes.InstanceEngineFault) bool {
+		return e != nil && e.Phase == apitypes.EngineFaultStarting
+	})
+
+	if err := h.m.Stop(h.t.Context(), ready.ID); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	h.close()
+}
+
+// TestTheCountSurvivesATakeOver: a failure that ended through the health
+// answer has no line in the log. After a take-over the count of the state
+// file is kept, and the next failure counts on from it.
+func TestTheCountSurvivesATakeOver(t *testing.T) {
+	f := &faultEngine{state: engine.StateStarting}
+	h := newHarness(t, withFaults(t, f))
+	ready := h.readyDemo()
+	// The first failure: its end is in the log.
+	h.logLines(faultLine, endedLine)
+	h.m.InFlightChanged(ready.ID)
+	h.wantFault(ready.ID, "the first failure", func(e *apitypes.InstanceEngineFault) bool {
+		return e != nil && e.Count == 1
+	})
+	// The engine serves again, with no running line. The second failure has
+	// only its error line: the health answer shows the end.
+	f.set(engine.StateReady)
+	h.m.InFlightChanged(ready.ID)
+	h.wantFault(ready.ID, "serving", func(e *apitypes.InstanceEngineFault) bool {
+		return e != nil && e.Phase == apitypes.EngineFaultServing
+	})
+	f.set(engine.StateStarting)
+	h.logLines(faultLine)
+	h.m.InFlightChanged(ready.ID)
+	h.wantFault(ready.ID, "the second failure", func(e *apitypes.InstanceEngineFault) bool {
+		return e != nil && e.Count == 2
+	})
+
+	// A new daemon takes the engine over. Its replay sees one failure only.
+	f.set(engine.StateReady)
+	h = h.restart(withFaults(t, f))
+	h.untilState(ready.ID, apitypes.InstanceReady)
+	h.wantFault(ready.ID, "the taken-over engine serves", func(e *apitypes.InstanceEngineFault) bool {
+		return e != nil && e.Phase == apitypes.EngineFaultServing
+	})
+
+	// The third failure is counted on from the stored count.
+	h.elapse(time.Minute)
+	later := h.clock.Now()
+	f.set(engine.StateStarting)
+	h.logLines(faultLine, endedLine)
+	h.m.InFlightChanged(ready.ID)
+	h.wantFault(ready.ID, "the third failure", func(e *apitypes.InstanceEngineFault) bool {
+		return e != nil && e.Count == 3
+	})
+	got := h.faultOf(ready.ID)
+	if !got.LastAt.Equal(later) || got.Message != faultText {
+		t.Errorf("fault = last_at %v message %q, want %v and %q", got.LastAt, got.Message, later, faultText)
+	}
+}
+
+// TestATakeOverShowsTheStoredPhase: a failure with no line in the log leaves
+// the stored phase stopped. The engine serves when the daemon takes it over,
+// and the phase shows that.
+func TestATakeOverShowsTheStoredPhase(t *testing.T) {
+	f := &faultEngine{state: engine.StateStarting}
+	h := newHarness(t, withFaults(t, f))
+	ready := h.readyDemo()
+	h.logLines(faultLine)
+	h.m.InFlightChanged(ready.ID)
+	h.wantFault(ready.ID, "the failure, stopped", func(e *apitypes.InstanceEngineFault) bool {
+		return e != nil && e.Phase == apitypes.EngineFaultStopped
+	})
+
+	f.set(engine.StateReady)
+	h = h.restart(withFaults(t, f))
+	h.untilState(ready.ID, apitypes.InstanceReady)
+	h.wantFault(ready.ID, "phase serving after the take-over", func(e *apitypes.InstanceEngineFault) bool {
+		return e != nil && e.Phase == apitypes.EngineFaultServing && e.Count == 1
+	})
 }
