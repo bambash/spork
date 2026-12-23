@@ -5,6 +5,8 @@ import (
 	"runtime"
 	"slices"
 	"testing"
+
+	"github.com/bambash/spork/internal/machine"
 )
 
 // TestSystemEnvReadsTheLoaderCache checks the real reader against the loader
@@ -23,7 +25,7 @@ func TestSystemEnvReadsTheLoaderCache(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	libs, err := loaderLibraries(cache)
+	libs, err := machine.LoaderLibraries(cache, "amd64")
 	if err != nil {
 		t.Fatal(err)
 	}
