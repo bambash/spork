@@ -48,7 +48,7 @@ func (h *harness) newest() apitypes.Instance {
 // load fail, and returns the failed instance.
 func (h *harness) failOnDemand(model string) apitypes.Instance {
 	h.t.Helper()
-	started, err := h.m.Swap(h.t.Context(), model, "")
+	started, err := h.m.Swap(h.t.Context(), Want{Model: model}, "")
 	if err != nil {
 		h.t.Fatalf("Swap %s: %v", model, err)
 	}
@@ -145,7 +145,7 @@ func TestAFailedSwapBringsTheEvictedModelBack(t *testing.T) {
 	h.save(map[string]any{"speed": 7.0})
 	h.refuse(otherModel)
 
-	swapped, err := h.m.Swap(t.Context(), otherModel, old.ID)
+	swapped, err := h.m.Swap(t.Context(), Want{Model: otherModel}, old.ID)
 	if err != nil {
 		t.Fatalf("Swap: %v", err)
 	}
@@ -202,7 +202,7 @@ func TestAFailedStartFromTheWorkbenchBringsNothingBack(t *testing.T) {
 		t.Errorf("the newest instance is %s of %s, want the failed start: nothing comes back", got.ID, got.Model)
 	}
 	h.wantStarts(2)
-	if err := h.m.CheckLoad(t.Context(), otherModel); err != nil {
+	if err := h.m.CheckLoad(t.Context(), Want{Model: otherModel}); err != nil {
 		t.Errorf("CheckLoad after a failed start from the workbench = %v, want nil: only a load on demand marks", err)
 	}
 }
@@ -211,7 +211,7 @@ func TestTheModelThatComesBackIsNotBroughtBackTwice(t *testing.T) {
 	h := newHarness(t)
 	old := h.readyDemo()
 	h.refuse(otherModel)
-	swapped, err := h.m.Swap(t.Context(), otherModel, old.ID)
+	swapped, err := h.m.Swap(t.Context(), Want{Model: otherModel}, old.ID)
 	if err != nil {
 		t.Fatalf("Swap: %v", err)
 	}
@@ -231,7 +231,7 @@ func TestASecondLoadOnDemandOfAFailedModelStartsAndStopsNothing(t *testing.T) {
 	h := newHarness(t)
 	old := h.readyDemo()
 	h.refuse(otherModel)
-	swapped, err := h.m.Swap(t.Context(), otherModel, old.ID)
+	swapped, err := h.m.Swap(t.Context(), Want{Model: otherModel}, old.ID)
 	if err != nil {
 		t.Fatalf("Swap: %v", err)
 	}
@@ -239,9 +239,9 @@ func TestASecondLoadOnDemandOfAFailedModelStartsAndStopsNothing(t *testing.T) {
 	back := h.untilState(h.newest().ID, apitypes.InstanceReady)
 	starts, stops := len(h.procs.specs()), len(h.procs.stops())
 
-	_, err = h.m.Swap(t.Context(), otherModel, back.ID)
+	_, err = h.m.Swap(t.Context(), Want{Model: otherModel}, back.ID)
 	wantMarked(t, err, otherModel)
-	wantMarked(t, h.m.CheckLoad(t.Context(), otherModel), otherModel)
+	wantMarked(t, h.m.CheckLoad(t.Context(), Want{Model: otherModel}), otherModel)
 	h.wantStarts(starts)
 	if n := len(h.procs.stops()); n != stops {
 		t.Errorf("%d stops, want %d: a marked load unloads nothing", n, stops)
@@ -249,7 +249,7 @@ func TestASecondLoadOnDemandOfAFailedModelStartsAndStopsNothing(t *testing.T) {
 	if got := h.get(back.ID); got.State != apitypes.InstanceReady {
 		t.Errorf("the model that came back is %s, want ready", got.State)
 	}
-	if err := h.m.CheckLoad(t.Context(), demoModel); err != nil {
+	if err := h.m.CheckLoad(t.Context(), Want{Model: demoModel}); err != nil {
 		t.Errorf("CheckLoad of the model that runs = %v, want nil", err)
 	}
 }
@@ -290,11 +290,11 @@ func TestAMarkedLoadIsTriedAgainWhenSomethingChanged(t *testing.T) {
 			})
 			h.refuse(otherModel)
 			h.failOnDemand(otherModel)
-			wantMarked(t, h.m.CheckLoad(t.Context(), otherModel), otherModel)
+			wantMarked(t, h.m.CheckLoad(t.Context(), Want{Model: otherModel}), otherModel)
 
 			h = tt.change(h, models, installs)
 			starts := len(h.procs.specs())
-			if err := h.m.CheckLoad(t.Context(), otherModel); err != nil {
+			if err := h.m.CheckLoad(t.Context(), Want{Model: otherModel}); err != nil {
 				t.Fatalf("CheckLoad after the change = %v, want nil", err)
 			}
 			h.failOnDemand(otherModel)
@@ -314,7 +314,7 @@ func TestAStartFromTheWorkbenchTriesAMarkedModel(t *testing.T) {
 	}
 	h.ended(started.ID)
 	h.wantStarts(starts + 1)
-	wantMarked(t, h.m.CheckLoad(t.Context(), otherModel), otherModel)
+	wantMarked(t, h.m.CheckLoad(t.Context(), Want{Model: otherModel}), otherModel)
 }
 
 func TestALoadThatBecomesReadyClearsTheMark(t *testing.T) {
@@ -329,7 +329,7 @@ func TestALoadThatBecomesReadyClearsTheMark(t *testing.T) {
 	if err := h.m.Stop(t.Context(), started.ID); err != nil {
 		t.Fatalf("Stop: %v", err)
 	}
-	if err := h.m.CheckLoad(t.Context(), otherModel); err != nil {
+	if err := h.m.CheckLoad(t.Context(), Want{Model: otherModel}); err != nil {
 		t.Errorf("CheckLoad after a load that became ready = %v, want nil", err)
 	}
 	starts := len(h.procs.specs())
@@ -341,7 +341,7 @@ func TestAStopOfALoadOnDemandBringsNothingBackAndMarksNothing(t *testing.T) {
 	h := newHarness(t)
 	old := h.readyDemo()
 	h.saveFor(otherModel, map[string]any{"load-time": 600.0})
-	swapped, err := h.m.Swap(t.Context(), otherModel, old.ID)
+	swapped, err := h.m.Swap(t.Context(), Want{Model: otherModel}, old.ID)
 	if err != nil {
 		t.Fatalf("Swap: %v", err)
 	}
@@ -352,7 +352,7 @@ func TestAStopOfALoadOnDemandBringsNothingBackAndMarksNothing(t *testing.T) {
 		t.Errorf("the stopped load is %s, want stopped", got.State)
 	}
 	h.wantStarts(2)
-	if err := h.m.CheckLoad(t.Context(), otherModel); err != nil {
+	if err := h.m.CheckLoad(t.Context(), Want{Model: otherModel}); err != nil {
 		t.Errorf("CheckLoad after a stop = %v, want nil", err)
 	}
 }
@@ -362,15 +362,15 @@ func TestTheFleetRemembersAtMostMarkLimitFailedLoads(t *testing.T) {
 	h.m.mu.Lock()
 	defer h.m.mu.Unlock()
 	for i := range markLimit + 1 {
-		h.m.markLocked(fmt.Sprintf("model-%03d", i), loadMark{failure: LoadError{FailedAt: testStart().Add(time.Duration(i) * time.Second)}})
+		h.m.markLocked(Want{Model: fmt.Sprintf("model-%03d", i)}, loadMark{failure: LoadError{FailedAt: testStart().Add(time.Duration(i) * time.Second)}})
 	}
 	if n := len(h.m.marks); n != markLimit {
 		t.Errorf("%d marks, want %d", n, markLimit)
 	}
-	if _, ok := h.m.marks["model-000"]; ok {
+	if _, ok := h.m.marks[Want{Model: "model-000"}]; ok {
 		t.Error("the oldest mark stays")
 	}
-	if _, ok := h.m.marks[fmt.Sprintf("model-%03d", markLimit)]; !ok {
+	if _, ok := h.m.marks[Want{Model: fmt.Sprintf("model-%03d", markLimit)}]; !ok {
 		t.Error("the newest mark is missing")
 	}
 }
@@ -428,12 +428,12 @@ func TestTwoLoadsOnDemandAtOnceBringTheEvictedModelBackOnce(t *testing.T) {
 	h.procs.set(func(p *fakeProcs) { p.startGate = gate })
 	first := make(chan error, 1)
 	go func() {
-		_, err := h.m.Swap(t.Context(), otherModel, old.ID)
+		_, err := h.m.Swap(t.Context(), Want{Model: otherModel}, old.ID)
 		first <- err
 	}()
 	h.eventually("the start of the first load on demand", func() bool { return len(h.procs.specs()) == 2 })
 	// The second load finds the place taken.
-	_, err := h.m.Swap(t.Context(), thirdModel, old.ID)
+	_, err := h.m.Swap(t.Context(), Want{Model: thirdModel}, old.ID)
 	wantCode(t, err, apitypes.CodeBusy)
 	h.procs.set(func(p *fakeProcs) { p.startGate = nil })
 	close(gate)
@@ -465,7 +465,7 @@ func TestALoadOnDemandOfTheFailedModelWhileTheEvictedModelComesBack(t *testing.T
 	h.procs.set(func(p *fakeProcs) { p.startGate = first })
 	swapped := make(chan error, 1)
 	go func() {
-		_, err := h.m.Swap(t.Context(), otherModel, old.ID)
+		_, err := h.m.Swap(t.Context(), Want{Model: otherModel}, old.ID)
 		swapped <- err
 	}()
 	h.eventually("the start of the load on demand", func() bool { return len(h.procs.specs()) == 2 })
@@ -477,7 +477,7 @@ func TestALoadOnDemandOfTheFailedModelWhileTheEvictedModelComesBack(t *testing.T
 	}
 	h.eventually("the start of the model that comes back", func() bool { return len(h.procs.specs()) == 3 })
 
-	_, err := h.m.Swap(t.Context(), otherModel, "")
+	_, err := h.m.Swap(t.Context(), Want{Model: otherModel}, "")
 	wantMarked(t, err, otherModel)
 	h.wantStarts(3)
 
@@ -495,7 +495,7 @@ func TestAStopWhileTheEvictedModelComesBackEndsIt(t *testing.T) {
 	h := newHarness(t)
 	old := h.readyDemo()
 	h.refuse(otherModel)
-	swapped, err := h.m.Swap(t.Context(), otherModel, old.ID)
+	swapped, err := h.m.Swap(t.Context(), Want{Model: otherModel}, old.ID)
 	if err != nil {
 		t.Fatalf("Swap: %v", err)
 	}
@@ -535,14 +535,14 @@ func TestMarkRefusedStartMarksOnlyALoadOnDemand(t *testing.T) {
 	schema := found.adapter.Schema(found.capabilities)
 	options := launchOptions(nil, h.m.saved.get(found.model.Ref.ID), nil, schema, found.model.Ref.ContextLength).Options
 
-	h.m.markRefusedStart(startNote{}, found, options)
-	if err := h.m.CheckLoad(t.Context(), otherModel); err != nil {
+	h.m.markRefusedStart(startNote{}, found, options, "")
+	if err := h.m.CheckLoad(t.Context(), Want{Model: otherModel}); err != nil {
 		t.Fatalf("CheckLoad after a start that is no load on demand = %v, want nil", err)
 	}
 
-	h.m.markRefusedStart(startNote{onDemand: true}, found, options)
+	h.m.markRefusedStart(startNote{onDemand: true}, found, options, "")
 	var failed *LoadError
-	if err := h.m.CheckLoad(t.Context(), otherModel); !errors.As(err, &failed) || !failed.Marked {
+	if err := h.m.CheckLoad(t.Context(), Want{Model: otherModel}); !errors.As(err, &failed) || !failed.Marked {
 		t.Fatalf("CheckLoad after a refused load on demand = %v, want a marked LoadError", err)
 	}
 	if failed.Code != apitypes.FailureLoadFailed || failed.Class != string(engine.ExitRefusedSetting) {
@@ -563,7 +563,7 @@ func TestARefusedPlanOfALoadOnDemandMarksTheModel(t *testing.T) {
 	h := newHarness(t, scripted(t, script))
 	old := h.readyDemo()
 
-	_, err := h.m.Swap(t.Context(), otherModel, old.ID)
+	_, err := h.m.Swap(t.Context(), Want{Model: otherModel}, old.ID)
 	wantCode(t, err, apitypes.CodeLaunchRefused)
 	h.eventually("the model that comes back", func() bool { return h.newest().StartReason == apitypes.StartReasonSwapFailed })
 	back := h.untilState(h.newest().ID, apitypes.InstanceReady)
@@ -572,7 +572,7 @@ func TestARefusedPlanOfALoadOnDemandMarksTheModel(t *testing.T) {
 	}
 
 	starts, stops := len(h.procs.specs()), len(h.procs.stops())
-	_, err = h.m.Swap(t.Context(), otherModel, back.ID)
+	_, err = h.m.Swap(t.Context(), Want{Model: otherModel}, back.ID)
 	var failed *LoadError
 	if !errors.As(err, &failed) || !failed.Marked || failed.Code != apitypes.FailureLoadFailed ||
 		failed.Class != string(engine.ExitRefusedSetting) {
@@ -592,7 +592,7 @@ func TestAModelThatComesBackReadsNoSavedSettings(t *testing.T) {
 	h.save(map[string]any{"speed": 7.0})
 	h.refuse(otherModel)
 
-	swapped, err := h.m.Swap(t.Context(), otherModel, old.ID)
+	swapped, err := h.m.Swap(t.Context(), Want{Model: otherModel}, old.ID)
 	if err != nil {
 		t.Fatalf("Swap: %v", err)
 	}

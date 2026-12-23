@@ -187,7 +187,7 @@ func TestStartLeavesOutASavedValueTheEngineNoLongerTakes(t *testing.T) {
 func TestSwapUsesTheSavedSettings(t *testing.T) {
 	h := newHarness(t, growingContext(t))
 	h.save(map[string]any{"load-time": 0.5})
-	in, err := h.m.Swap(t.Context(), demoModel, "")
+	in, err := h.m.Swap(t.Context(), Want{Model: demoModel}, "")
 	if err != nil {
 		t.Fatalf("Swap: %v", err)
 	}

@@ -327,8 +327,8 @@ type Manager struct {
 	// counts it up.
 	startSeq uint64
 	// marks holds the failed loads on demand that the fleet remembers, by
-	// model ID. See CheckLoad. They live in memory only.
-	marks map[string]loadMark
+	// model and recipe. See CheckLoad. They live in memory only.
+	marks map[Want]loadMark
 	// prepCheck reports whether a prep job is reserved or runs, and the ID of
 	// that job. It is nil until the daemon sets it. reserve, CheckLoad and
 	// Swap call it with mu held, so it must take no lock that is held while
@@ -514,7 +514,7 @@ func New(deps Deps) (*Manager, error) {
 		inFlight:    deps.InFlight,
 		readMachine: deps.Machine,
 		advise:      deps.Advise,
-		marks:       map[string]loadMark{},
+		marks:       map[Want]loadMark{},
 		archs:       engine.NewArchitectureReader(),
 	}
 	if m.advise == nil {

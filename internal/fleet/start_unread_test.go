@@ -28,13 +28,13 @@ func TestAStartIsRefusedBeforeAnythingStopsWhileTheSavedSettingsCannotBeRead(t *
 	})
 	h.m.saved = openSavedSettingsWith(file, tickingNow(), slog.New(slog.DiscardHandler))
 
-	if err := h.m.CheckLoad(t.Context(), otherModel); !refusedUnread(err) {
+	if err := h.m.CheckLoad(t.Context(), Want{Model: otherModel}); !refusedUnread(err) {
 		t.Errorf("CheckLoad = %v, want the refusal of a file that cannot be read", err)
 	}
-	if err := h.m.PrepareLoad(t.Context(), otherModel); !refusedUnread(err) {
+	if err := h.m.PrepareLoad(t.Context(), Want{Model: otherModel}); !refusedUnread(err) {
 		t.Errorf("PrepareLoad = %v, want the refusal of a file that cannot be read", err)
 	}
-	if _, err := h.m.Swap(t.Context(), otherModel, started.ID); !refusedUnread(err) {
+	if _, err := h.m.Swap(t.Context(), Want{Model: otherModel}, started.ID); !refusedUnread(err) {
 		t.Errorf("Swap = %v, want the refusal of a file that cannot be read", err)
 	}
 	if _, err := h.m.Start(t.Context(), StartRequest{Model: otherModel, Replace: started.ID}); !refusedUnread(err) {
@@ -52,7 +52,7 @@ func TestAStartIsRefusedBeforeAnythingStopsWhileTheSavedSettingsCannotBeRead(t *
 	}
 
 	held.Store(false)
-	if _, err := h.m.Swap(t.Context(), otherModel, started.ID); err != nil {
+	if _, err := h.m.Swap(t.Context(), Want{Model: otherModel}, started.ID); err != nil {
 		t.Errorf("Swap after the file can be read: %v", err)
 	}
 }
