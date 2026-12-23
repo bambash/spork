@@ -93,24 +93,33 @@ export function Downloads() {
               <TD label={t("downloads.col.actions")}>
                 {actionsOf(job.state).length === 0 ? null : (
                   <span className={styles.badges}>
-                    {actionsOf(job.state).map((name) => (
-                      <Button
-                        key={name}
-                        size="small"
-                        aria-label={t(actionNamedKey(name), { name: nameOf(t, job) })}
-                        disabled={action.isPending}
-                        busy={action.isPending && action.variables?.id === job.id && action.variables.action === name}
-                        onClick={() => {
-                          if (name === "cancel") {
-                            setCancelling(job);
-                          } else {
-                            action.mutate({ id: job.id, action: name });
-                          }
-                        }}
-                      >
-                        {t(actionKey(name))}
-                      </Button>
-                    ))}
+                    {actionsOf(job.state).map((name) => {
+                      // The kept button is one of pause, resume and retry, and cancel is the other. A new state of the
+                      // download can arrive before the answer, so the button is matched by its kind, not by its word.
+                      const pressed =
+                        action.isPending &&
+                        action.variables?.id === job.id &&
+                        (action.variables.action === "cancel") === (name === "cancel");
+                      return (
+                        <Button
+                          // Pause, Resume and Retry are one button that changes its word, so it keeps the focus.
+                          key={name === "cancel" ? "cancel" : "main"}
+                          size="small"
+                          aria-label={t(actionNamedKey(name), { name: nameOf(t, job) })}
+                          disabled={action.isPending && !pressed}
+                          busy={pressed}
+                          onClick={() => {
+                            if (name === "cancel") {
+                              setCancelling(job);
+                            } else {
+                              action.mutate({ id: job.id, action: name });
+                            }
+                          }}
+                        >
+                          {t(actionKey(name))}
+                        </Button>
+                      );
+                    })}
                   </span>
                 )}
               </TD>

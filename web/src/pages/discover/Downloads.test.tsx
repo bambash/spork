@@ -51,6 +51,30 @@ async function renderDownloads(daemon = downloadDaemon(), handler?: FakeDaemon["
   );
 }
 
+/**
+ * Lets the pause of the first download reach the daemon at once, and holds
+ * its answer until the test calls `release`. With `announce`, the daemon also
+ * sends the paused download on the event stream while the answer is held.
+ */
+function holdPauseAnswer(daemon: FakeDaemon, announce: boolean): { handler: FakeDaemon["fetch"]; release: () => void } {
+  let release: () => void = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = () => resolve();
+  });
+  const handler: FakeDaemon["fetch"] = async (input, init) => {
+    if (init.method === "POST" && input.endsWith("/pause")) {
+      const answer = await daemon.fetch(input, init);
+      if (announce) {
+        daemon.publish("hub.download", daemon.hubDownloads[0]);
+      }
+      await held;
+      return answer;
+    }
+    return daemon.fetch(input, init);
+  };
+  return { handler, release };
+}
+
 const text = (node: HTMLElement) => (node.textContent ?? "").replaceAll("\u00a0", " ");
 
 describe("Download list", () => {
@@ -176,12 +200,60 @@ describe("Download list", () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Pause mapleworks/heron-7b-gguf, Q2_K" }));
 
-    expect(await screen.findByRole("button", { name: "Pause mapleworks/heron-7b-gguf, Q2_K" })).toBeDisabled();
+    // The pressed button stays enabled, so it keeps the focus. A press on it does nothing while it is busy.
+    const pressed = await screen.findByRole("button", { name: "Pause mapleworks/heron-7b-gguf, Q2_K" });
+    expect(pressed).not.toBeDisabled();
+    expect(pressed).toHaveAttribute("aria-disabled", "true");
     expect(screen.getByRole("button", { name: "Resume mapleworks/heron-7b-gguf, Q3_K" })).toBeDisabled();
     release();
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Resume mapleworks/heron-7b-gguf, Q3_K" })).toBeEnabled(),
     );
+  });
+
+  test("a new state that comes before the answer keeps the busy button", async () => {
+    const daemon = downloadDaemon();
+    daemon.hubDownloads = [fakeDownload({ state: "running" })];
+    const hold = holdPauseAnswer(daemon, true);
+    await renderDownloads(daemon, hold.handler);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Pause mapleworks/heron-7b-gguf, Q4_K_M" }));
+
+    // The list shows the paused download while the answer to the pause is still held.
+    const resume = await screen.findByRole("button", { name: "Resume mapleworks/heron-7b-gguf, Q4_K_M" });
+    expect(resume).not.toBeDisabled();
+    expect(resume).toHaveAttribute("aria-busy", "true");
+    expect(resume).toHaveFocus();
+    hold.release();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Resume mapleworks/heron-7b-gguf, Q4_K_M" })).toBeEnabled());
+    expect(screen.getByText("Paused")).toBeInTheDocument();
+  });
+
+  test("a second press of the busy button sends no second request", async () => {
+    const daemon = downloadDaemon();
+    daemon.hubDownloads = [fakeDownload({ state: "running" })];
+    const hold = holdPauseAnswer(daemon, false);
+    await renderDownloads(daemon, hold.handler);
+    const user = userEvent.setup();
+    const pause = await screen.findByRole("button", { name: "Pause mapleworks/heron-7b-gguf, Q4_K_M" });
+    await user.click(pause);
+    await user.click(pause);
+
+    hold.release();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Resume mapleworks/heron-7b-gguf, Q4_K_M" })).toBeEnabled());
+    const pauses = daemon.downloadRequests.filter((request) => request.route.endsWith("/pause"));
+    expect(pauses).toHaveLength(1);
+  });
+
+  test("a pause keeps the focus on the button, which then says Resume", async () => {
+    const daemon = downloadDaemon();
+    daemon.hubDownloads = [fakeDownload({ state: "running" })];
+    await renderDownloads(daemon);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Pause mapleworks/heron-7b-gguf, Q4_K_M" }));
+
+    const resume = await screen.findByRole("button", { name: "Resume mapleworks/heron-7b-gguf, Q4_K_M" });
+    expect(resume).toHaveFocus();
   });
 
   test("says when the list is empty", async () => {
