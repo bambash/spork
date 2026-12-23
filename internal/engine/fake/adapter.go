@@ -35,6 +35,19 @@ const (
 	optVision      = "vision"
 )
 
+// StopFails reports whether the arguments of a fake engine ask for a stop that
+// the demo reports as failed. The adapter writes an option as its flag and one
+// argument.
+func StopFails(args []string) bool {
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == "--"+optFail {
+			f := Failure(args[i+1])
+			return f == FailStop || f == FailLoadStop
+		}
+	}
+	return false
+}
+
 // refusedEnv returns the variables that the adapter refuses in a recipe. The
 // fake engine reads no variable. The names stand for the variables from
 // which a real engine reads its options and its key, so the refusal of a
@@ -156,7 +169,9 @@ func (a *Adapter) Schema(caps engine.Capabilities) engine.Schema {
 			Key: optFail, Type: engine.TypeChoice, Group: engine.GroupAdvanced, Choices: choices,
 			Help: "The failure to inject. load: the load fails. crash: the engine crashes after it became ready. " +
 				"refuse: the engine refuses its settings and does not start. " +
-				"slow: the load takes ten times as long and the engine writes ten times as slowly.",
+				"slow: the load takes ten times as long and the engine writes ten times as slowly. " +
+				"stop: the model loads, and its unload is not confirmed until the third try. " +
+				"load-stop: the load fails, and its stop is not confirmed until the third try.",
 			Default: engine.String(string(FailNone)),
 		},
 		{

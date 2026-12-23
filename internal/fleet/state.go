@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -487,9 +488,10 @@ func (m *Manager) endRestored(in *instance, why string) {
 			// then fail, as it does for a group that is not empty. One try
 			// is all: the daemon must start.
 			gone = false
-			in.setUnconfirmed(err, m.unconfirmedText(in, err))
+			note, field := m.stopFailure(in, in.identity.PID, err)
+			in.setUnconfirmed(err, field)
 			failure.Code = apitypes.FailureStopFailed
-			failure.Message = stopFailedMessage(in.identity.PID, err)
+			failure.Message = note
 			log.Warn("the fleet could not stop an engine of the daemon before this one; the process may still run",
 				"error", err.Error())
 		}
@@ -502,9 +504,10 @@ func (m *Manager) endRestored(in *instance, why string) {
 		ended = end.ended
 		if end.err != nil {
 			gone = false
-			in.setUnconfirmed(end.err, m.unconfirmedText(in, end.err))
+			note, field := m.stopFailure(in, end.pid, end.err)
+			in.setUnconfirmed(end.err, field)
 			failure.Code = apitypes.FailureStopFailed
-			failure.Message = stopFailedMessage(end.pid, end.err)
+			failure.Message = note
 		}
 	}
 	if gone {
@@ -658,6 +661,22 @@ func (m *Manager) sweep(list []*instance) {
 func stopFailedMessage(pid int, cause error) string {
 	return fmt.Sprintf("Spork could not confirm that the engine process %d has ended: %s. "+
 		"End the process yourself if it still runs.", pid, cause.Error())
+}
+
+// stopFailure returns the message of a failure with the code stop_failed, and
+// the text of the field stop_unconfirmed. Both read the same processes. When no
+// process that Spork recorded for the instance runs, the failure takes the text
+// of the field: it names no process number and tells no person to end a
+// process. That holds in every daemon. Otherwise the failure keeps the message
+// of stopFailedMessage. The caller holds no mutex.
+func (m *Manager) stopFailure(in *instance, pid int, cause error) (failure, field string) {
+	left := m.runningLeft(in)
+	field = maskText(in.Key, unconfirmedMessage(runtime.GOOS, cause, left))
+	failure = maskText(in.Key, stopFailedMessage(pid, cause))
+	if len(left) == 0 {
+		failure = field
+	}
+	return failure, field
 }
 
 // boundRestoredSettings bounds what a record of the state file says about the

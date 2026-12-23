@@ -968,3 +968,20 @@ func portOf(t *testing.T, ts *httptest.Server) int {
 	}
 	return n
 }
+
+// TestStopFails: only the failures that the demo reports as a failed stop
+// make StopFails true.
+func TestStopFails(t *testing.T) {
+	for _, f := range Failures() {
+		want := f == FailStop || f == FailLoadStop
+		if got := StopFails([]string{Command, "--" + optFail, string(f)}); got != want {
+			t.Errorf("StopFails with --fail %q = %v, want %v", f, got, want)
+		}
+	}
+	if StopFails([]string{Command, "--" + optModel, "demo"}) {
+		t.Error("StopFails with no failure = true, want false")
+	}
+	if StopFails([]string{Command, "--" + optFail}) {
+		t.Error("StopFails with the flag as the last argument = true, want false")
+	}
+}

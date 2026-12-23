@@ -674,7 +674,7 @@ func buildFleet(w *wiring) (*fleet.Manager, error) {
 		Engines:     registry,
 		Models:      modelSource,
 		Installs:    installSource,
-		Procs:       w.procs,
+		Procs:       fleetProcs(w.demo, w.procs),
 		Events:      w.hub,
 		Layout:      w.layout,
 		Ports:       w.cfg.Engines,
