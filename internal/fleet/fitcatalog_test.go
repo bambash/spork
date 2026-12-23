@@ -197,7 +197,22 @@ func catalogFitCases() []catalogFitCase {
 	gguf40L.Ref.Format = engine.FormatGGUF
 	gguf40L.SizeBytes = 40 * fitGiBTest
 	gguf40L.Fit.SizeBytes = 40 * fitGiBTest
+	// The Mistral pack has a file larger than its GPU share, and a long context.
+	// On a shared GPU its cache is the pool that the load takes (D1294).
+	mistralV, mistralL := basaltPackPair("demo-mistral-5-nano", "MXFP4", 59214119810, 1048576,
+		fit.Geometry{Layers: 72, KVLayers: 72, KVHeads: 1, KeyDim: 256, ValueDim: 192})
 	return []catalogFitCase{
+		{
+			name:    "a Basalt pack with a long context on a shared GPU",
+			engine:  engine.Basalt,
+			variant: mistralV,
+			library: mistralL,
+			sample: func(at time.Time) apitypes.Vitals {
+				return splitSample(at, 96, 31222, 12, 129536)
+			},
+			change: splitChange(96, 31222),
+			want:   "fits",
+		},
 		{
 			name:   "a Qwen4 pack on the 96 GB split, with the proposed RAM cap",
 			engine: engine.Basalt,
@@ -869,7 +884,7 @@ func TestFitCatalogRatesTheOfficialPacks(t *testing.T) {
 		"qwen4-35b-a3b-mxfp8":            "fits",
 		"muse-glimmer-1.5-nvfp4":         "fits",
 		"qwen3.8-flash-next-nvfp4-dq6-k": "tight",
-		"mistral-5-nano-mxfp4":           "tight",
+		"mistral-5-nano-mxfp4":           "fits",
 	})
 	noReasonOnTheWire(t, list)
 }
@@ -884,9 +899,9 @@ func TestFitCatalogRatesTheOfficialPacksAtThe80GBSplit(t *testing.T) {
 	}, map[string]string{
 		"muse-glimmer-1.5-nvfp4":         "fits",
 		"qwen4-35b-a3b-nvfp4":            "fits",
-		"qwen4-35b-a3b-mxfp8":            "tight",
-		"mistral-5-nano-mxfp4":           "tight",
-		"qwen3.8-flash-next-nvfp4-dq6-k": "tight",
+		"qwen4-35b-a3b-mxfp8":            "fits",
+		"mistral-5-nano-mxfp4":           "fits",
+		"qwen3.8-flash-next-nvfp4-dq6-k": "streams_from_disk",
 	})
 	noReasonOnTheWire(t, list)
 }

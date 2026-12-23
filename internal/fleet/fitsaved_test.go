@@ -97,6 +97,49 @@ func TestFitReadingSurvivesARestartThatSaves(t *testing.T) {
 	}
 }
 
+// TestFitSharedRuleSurvivesARestart checks that a label which only the shared
+// GPU rule gives (D1294) is the same after a restart of the daemon. The restored
+// reading does not hold SharedGPU: fitCheck sets it from the machine profile at
+// every check, so the restart keeps the rule. A machine that shares its GPU
+// memory is given by the profile of splitChange (unified memory).
+func TestFitSharedRuleSurvivesARestart(t *testing.T) {
+	entry := fitEntry(engine.Basalt, fitModelName)
+	entry.Ref.ContextLength = 1048576
+	entry.SizeBytes = 56422 << 20
+	entry.Fit.SizeBytes = 56422 << 20
+	entry.Fit.ContextTokens = 1048576
+	entry.Fit.Geometry = fit.Geometry{Layers: 63, KVLayers: 63, KVHeads: 4, KeyDim: 128, ValueDim: 128}
+	change, samples := mixedChange(t, []ModelEntry{entry}, splitChange(96, 31222))
+	h := newHarness(t, change)
+	*samples = append(*samples, splitSample(h.clock.Now(), 96, 31222, 12, 129536))
+	options := map[string]any{"resident-budget-gib": 8}
+	before := fitLabelOf(t, h, options)
+	if before != apitypes.FitLabelFits {
+		t.Fatalf("before the restart the label is %q, want fits: the test needs the shared rule", before)
+	}
+
+	readyThenClosed(h)
+	h = h.restart(change)
+	*samples = append(*samples, splitSample(h.clock.Now().Add(time.Second), 96, 31222, 1, 129536))
+	if h.keptNow() == nil {
+		t.Fatal("the restart kept no reading, so the label does not come from before the load")
+	}
+	if after := fitLabelOf(t, h, options); after != before {
+		t.Errorf("after the restart the label is %q, want %q as before the restart", after, before)
+	}
+}
+
+// fitLabelOf returns the label of fitModelName from the fit route, with the
+// options given, and fails the test when there is no verdict.
+func fitLabelOf(t *testing.T, h *harness, options map[string]any) apitypes.FitLabel {
+	t.Helper()
+	got, err := h.m.Fit(t.Context(), fitModelName, options)
+	if err != nil || got.Verdict == nil {
+		t.Fatalf("fit: %v, %+v", err, got)
+	}
+	return got.Verdict.Label
+}
+
 // TestFitReadingOfAnEndedEngineIsNotUsed checks that a restart does not use the
 // reading of an engine that ended before the restart.
 func TestFitReadingOfAnEndedEngineIsNotUsed(t *testing.T) {
@@ -218,10 +261,14 @@ func TestTheStateFileHoldsNumbersOnlyForTheReading(t *testing.T) {
 
 // TestSavedReadingKeepsEveryField checks that the form in the state file keeps
 // every field of the machine reading, through JSON and back. A field that is
-// added to fit.Machine must be added to savedReading too.
+// added to fit.Machine must be added to savedReading too, unless the machine
+// profile gives it at every check. DedicatedGPU and SharedGPU are such fields:
+// fitCheck sets both from the profile, so a restored reading does not need them
+// and the state file does not hold them (D1517, D1294). The restart test
+// TestFitSharedRuleSurvivesARestart checks that the label stays after a restart.
 func TestSavedReadingKeepsEveryField(t *testing.T) {
-	if n := reflect.TypeOf(fit.Machine{}).NumField(); n != 8 {
-		t.Fatalf("fit.Machine has %d fields, want 8: extend savedReading (D1517) and this count", n)
+	if n := reflect.TypeOf(fit.Machine{}).NumField(); n != 9 {
+		t.Fatalf("fit.Machine has %d fields, want 9: extend savedReading (D1517) and this count", n)
 	}
 	full := fit.Machine{
 		GPUShareBytes: 1, WindowsRAMBytes: 2,

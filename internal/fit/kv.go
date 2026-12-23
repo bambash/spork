@@ -160,20 +160,7 @@ func SoftCacheContext(in Input, c Coefficients) (int64, bool) {
 	// fitsAt reports whether, at n steps, a limit holds a soft cache term and
 	// every such limit has its sum at or below its tight threshold.
 	fitsAt := func(n int64) bool {
-		probe := in
-		probe.Settings.ContextTokens = n * contextStep
-		v := Evaluate(probe, c)
-		soft := false
-		for _, l := range v.Limits {
-			if !hasSoftCache(l) {
-				continue
-			}
-			if !l.CapacityKnown || l.SumBytes > l.TightAboveBytes {
-				return false
-			}
-			soft = true
-		}
-		return soft
+		return wholeCacheFits(in, c, n*contextStep)
 	}
 	if !fitsAt(1) {
 		return 0, false
@@ -189,6 +176,24 @@ func SoftCacheContext(in Input, c Coefficients) (int64, bool) {
 		}
 	}
 	return lo * contextStep, true
+}
+
+// wholeCacheFits reports whether, at the context, a limit holds a soft cache
+// term and every such limit has its sum at or below its tight threshold. It
+// counts the cache of one full conversation.
+func wholeCacheFits(in Input, c Coefficients, tokens int64) bool {
+	in.Settings.ContextTokens = tokens
+	soft := false
+	for _, l := range evaluate(in, c, true).Limits {
+		if !hasSoftCache(l) {
+			continue
+		}
+		if !l.CapacityKnown || l.SumBytes > l.TightAboveBytes {
+			return false
+		}
+		soft = true
+	}
+	return soft
 }
 
 // hasSoftCache reports whether a limit holds a known cache term that is soft.

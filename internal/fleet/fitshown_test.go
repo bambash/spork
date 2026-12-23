@@ -44,6 +44,14 @@ func TestShownOf(t *testing.T) {
 	fullLimit := fit.Limit{Code: fit.LimitGPUMemory, Status: fit.StatusTight, CapacityKnown: true, CapacityBytes: 8 << 30,
 		TightAboveBytes: 7 << 30, SumBytes: 14 << 30, Terms: []fit.Term{{Code: fit.TermWeightsGPU, Known: true, Bytes: 8 << 30}, softCache}}
 	launchSoft := fitLaunch{ContextTokens: 32768, ContextKnown: true, softTokens: 20480}
+	// commitLimit is a commit sum above its tight threshold, from the weights of a
+	// pack larger than the share.
+	commitLimit := fit.Limit{Code: fit.LimitCommit, Status: fit.StatusTight, CapacityKnown: true, CapacityBytes: 40,
+		SumBytes: 30, TightAboveBytes: 20, Terms: []fit.Term{knownTerm(fit.TermCommitCharge)}}
+	// commitCache is a commit sum that the soft cache alone puts above its tight
+	// threshold: without the 6 GiB cache it is 16 GiB, below the 20 GiB threshold.
+	commitCache := fit.Limit{Code: fit.LimitCommit, Status: fit.StatusTight, CapacityKnown: true, CapacityBytes: 40,
+		SumBytes: 22, TightAboveBytes: 20, Terms: []fit.Term{knownTerm(fit.TermCommitCharge), softCache}}
 	tests := []struct {
 		name    string
 		v       fit.Verdict
@@ -55,6 +63,8 @@ func TestShownOf(t *testing.T) {
 		step    string
 		tokens  string
 		context string
+		// sys is the system of the machine. The zero value is Windows.
+		sys fit.System
 	}{
 		{name: "fits shows the context only", v: fit.Verdict{Label: fit.LabelFits}, launch: launchQ8,
 			limit: "<nil>", reason: "<nil>", step: "<nil>", tokens: "<nil>", context: "32768"},
@@ -132,10 +142,30 @@ func TestShownOf(t *testing.T) {
 			Binding: fit.LimitGPUMemory, Reasons: []fit.Reason{fit.ReasonWeightsExceedMemory},
 			Limits: []fit.Limit{shownLimit(fit.LimitGPUMemory, fit.StatusOver, 20, 10)}}, launch: launchQ8,
 			limit: "gpu_memory", reason: "<nil>", step: "smaller_model", tokens: "<nil>", context: "32768"},
+		{name: "a commit limit tight with streamed weights gives a smaller model", v: fit.Verdict{Label: fit.LabelTight,
+			Binding: fit.LimitCommit, StreamedBytes: 1 << 30, Limits: []fit.Limit{commitLimit}}, eng: fit.EngineBasalt, launch: launchQ8,
+			limit: "commit_limit", reason: "<nil>", step: "smaller_model", tokens: "<nil>", context: "32768"},
+		{name: "the same on Linux gives the free RAM step", v: fit.Verdict{Label: fit.LabelTight,
+			Binding: fit.LimitCommit, StreamedBytes: 1 << 30, Limits: []fit.Limit{commitLimit}}, eng: fit.EngineBasalt, launch: launchQ8,
+			sys: fit.SystemLinux, limit: "commit_limit", reason: "<nil>", step: "free_ram", tokens: "<nil>", context: "32768"},
+		{name: "a commit sum tight only by the soft cache of a streamed pack gives the smaller model", v: fit.Verdict{Label: fit.LabelTight,
+			Binding: fit.LimitCommit, StreamedBytes: 1 << 30, Limits: []fit.Limit{commitCache}}, eng: fit.EngineBasalt, launch: launchQ8,
+			limit: "commit_limit", reason: "<nil>", step: "smaller_model", tokens: "<nil>", context: "32768"},
+		{name: "a commit sum tight only by the soft cache of a pack that does not stream keeps the shorter context", v: fit.Verdict{Label: fit.LabelTight,
+			Binding: fit.LimitCommit, Limits: []fit.Limit{commitCache}}, eng: fit.EngineBasalt, launch: launchSoft,
+			limit: "commit_limit", reason: "<nil>", step: "shorter_context", tokens: "20480", context: "32768"},
+		{name: "a streamed pack with a page file below the share keeps the larger page file", v: fit.Verdict{Label: fit.LabelTight,
+			Binding: fit.LimitCommit, StreamedBytes: 1 << 30, Limits: []fit.Limit{{Code: fit.LimitCommit, Status: fit.StatusTight, CapacityKnown: true, CapacityBytes: 40,
+				SumBytes: 30, TightAboveBytes: 20, PageFileBelowShare: true, Terms: []fit.Term{knownTerm(fit.TermCommitCharge)}}}},
+			eng: fit.EngineBasalt, launch: launchQ8,
+			limit: "commit_limit", reason: "<nil>", step: "larger_page_file", tokens: "<nil>", context: "32768"},
+		{name: "a commit limit tight with no streamed weights gives a larger page file", v: fit.Verdict{Label: fit.LabelTight,
+			Binding: fit.LimitCommit, Limits: []fit.Limit{commitLimit}}, eng: fit.EngineBasalt, launch: launchQ8,
+			limit: "commit_limit", reason: "<nil>", step: "larger_page_file", tokens: "<nil>", context: "32768"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := shownOf(tt.v, tt.ctxs, tt.eng, tt.launch, fit.SystemWindows)
+			got := shownOf(tt.v, tt.ctxs, tt.eng, tt.launch, tt.sys)
 			checks := map[string][2]string{
 				"limit":   {kindOf(got.Limit), tt.limit},
 				"reason":  {kindOf(got.Reason), tt.reason},

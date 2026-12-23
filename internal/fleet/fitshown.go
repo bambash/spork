@@ -111,6 +111,10 @@ func shownOf(v fit.Verdict, ctxs []fit.ContextFit, eng fit.Engine, launch fitLau
 				tokens := launch.softTokens
 				out.NextStep = &step
 				out.Tokens = &tokens
+			} else if streamedStep(v, l, eng, sys) {
+				// No shorter context fits, so the streamed weights are the step.
+				step := apitypes.FitNextStepSmallerModel
+				out.NextStep = &step
 			}
 			return out
 		}
@@ -118,6 +122,11 @@ func shownOf(v fit.Verdict, ctxs []fit.ContextFit, eng fit.Engine, launch fitLau
 			step := apitypes.FitNextStepShorterContext
 			out.NextStep = &step
 			out.Tokens = &tokens
+			return out
+		}
+		if streamedStep(v, l, eng, sys) {
+			step := apitypes.FitNextStepSmallerModel
+			out.NextStep = &step
 			return out
 		}
 		if step, ok := limitSteps[l.Code]; ok {
@@ -143,6 +152,15 @@ func shownOf(v fit.Verdict, ctxs []fit.ContextFit, eng fit.Engine, launch fitLau
 		return out
 	}
 	return out
+}
+
+// streamedStep reports whether a streaming Basalt pack whose commit limit binds
+// shows the smaller model. The weights fill the GPU share, so a smaller model
+// helps. A larger page file raises the commit limit, so it stays the step when
+// the page file is below the share (D1294). The rule covers Windows only.
+func streamedStep(v fit.Verdict, l fit.Limit, eng fit.Engine, sys fit.System) bool {
+	return l.Code == fit.LimitCommit && eng == fit.EngineBasalt && v.StreamedBytes > 0 &&
+		sys != fit.SystemLinux && !l.PageFileBelowShare
 }
 
 // exceedReason returns the reason of a pack that is larger than the memory and
