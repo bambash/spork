@@ -204,7 +204,16 @@ func TestInstallLinuxReportsMissingCublas(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Linux executable bits are not available on Windows")
 	}
-	fx := newLinuxFixture(t)
+	for _, tt := range []struct{ platform, uvDir string }{
+		{"linux-x64", "uv-x86_64-unknown-linux-gnu"},
+		{"linux-arm64", "uv-aarch64-unknown-linux-gnu"},
+	} {
+		t.Run(tt.platform, func(t *testing.T) { testInstallLinuxReportsMissingCublas(t, tt.platform, tt.uvDir) })
+	}
+}
+
+func testInstallLinuxReportsMissingCublas(t *testing.T, platform, uvDir string) {
+	fx := newLinuxFixtureOn(t, platform, uvDir)
 	fx.runner.doctorExit = 1
 	// The answer is the real output of the doctor with cuBLAS missing.
 	fx.runner.doctorStdout = []byte(readBasaltTestdata(t, "doctor-cublas-fail.json"))
