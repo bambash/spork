@@ -34,10 +34,26 @@ func TestWithEngineCode(t *testing.T) {
 			in:   `{"type":"error","error":{"type":"api_error","message":"an illegal memory access was encountered"}}`,
 			want: `{"error":{"code":"engine_error","message":` + plain + `,"type":"api_error"},"type":"error"}`,
 		},
+		{name: "an error without a type stays", in: `{"error":{}}`, want: `{"error":{}}`},
 		{
-			name: "an empty error object gets the code and the fixed message",
-			in:   `{"error":{}}`,
-			want: `{"error":{"code":"engine_error","message":` + fixedMessage + `}}`,
+			name: "an invalid_request_error stays",
+			in:   `{"error":{"message":"bad input","type":"invalid_request_error"}}`,
+			want: `{"error":{"message":"bad input","type":"invalid_request_error"}}`,
+		},
+		{
+			name: "a grammar refusal stays with its message",
+			in:   `{"error":{"message":"grammar: unexpected end of input","type":"server_error"}}`,
+			want: `{"error":{"message":"grammar: unexpected end of input","type":"server_error"}}`,
+		},
+		{
+			name: "a long context refusal with a quoted setting stays",
+			in:   `{"error":{"message":"request exceeds the context window: prompt (13112 tokens) needs \"fit-max-tokens\" lowered","type":"server_error"}}`,
+			want: `{"error":{"message":"request exceeds the context window: prompt (13112 tokens) needs \"fit-max-tokens\" lowered","type":"server_error"}}`,
+		},
+		{
+			name: "a refusal with the type of an Anthropic error stays",
+			in:   `{"type":"error","error":{"type":"api_error","message":"prompt is too long: 9000 tokens > 4096 maximum"}}`,
+			want: `{"type":"error","error":{"type":"api_error","message":"prompt is too long: 9000 tokens > 4096 maximum"}}`,
 		},
 		{
 			name: "a message with a path gets the fixed message",
@@ -266,3 +282,97 @@ func TestAnEngineBodyThatBreaksOffPassesWhatWasRead(t *testing.T) {
 type errReader struct{}
 
 func (errReader) Read([]byte) (int, error) { return 0, errors.New("the engine went away") }
+
+// A refusal of the request inside a stream keeps its bytes, even when its type
+// is server_error, its text is not plain, or the stream has the status 200.
+func TestAStreamRefusalKeepsItsBytes(t *testing.T) {
+	const done = "data: [DONE]\n\n"
+	tests := []struct {
+		name, event string
+	}{
+		{"a grammar error", `data: {"error":{"message":"grammar: unexpected end of input","type":"server_error"}}` + "\n\n"},
+		{"a long context refusal with a quoted setting",
+			`data: {"error":{"message":"request exceeds the context window: prompt (13112 tokens) needs \"fit-max-tokens\" lowered","type":"server_error"}}` + "\n\n"},
+		{"an invalid_request_error", `data: {"error":{"message":"bad input","type":"invalid_request_error"}}` + "\n\n"},
+		{"an Anthropic refusal", "event: error\n" +
+			`data: {"type":"error","error":{"type":"api_error","message":"prompt is too long: 9000 tokens > 4096 maximum"}}` + "\n\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			rec.Header().Set("Content-Type", "text/event-stream")
+			ew := &eventWriter{ResponseWriter: rec, isEnd: endMarkerOf("/v1/chat/completions")}
+			ew.WriteHeader(http.StatusOK)
+			in := tt.event + done
+			if _, err := ew.Write([]byte(in)); err != nil {
+				t.Fatalf("Write: %v", err)
+			}
+			if got := rec.Body.String(); got != in {
+				t.Errorf("the refusal changed:\n got %q\nwant %q", got, in)
+			}
+		})
+	}
+}
+
+// A stream error of the measured engine failure still gets the code.
+func TestAStreamFailureOfTheEngineGetsTheCode(t *testing.T) {
+	const in = `data: {"error":{"message":"mistral5 stream_step: an illegal memory access was encountered","type":"server_error"}}` + "\n\n"
+	const want = `data: {"error":{"code":"engine_error","message":"mistral5 stream_step: an illegal memory access was encountered","type":"server_error"}}` + "\n\n"
+	rec := httptest.NewRecorder()
+	rec.Header().Set("Content-Type", "text/event-stream")
+	ew := &eventWriter{ResponseWriter: rec, isEnd: endMarkerOf("/v1/chat/completions")}
+	ew.WriteHeader(http.StatusOK)
+	if _, err := ew.Write([]byte(in)); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	if got := rec.Body.String(); got != want {
+		t.Errorf("failure of the engine:\n got %q\nwant %q", got, want)
+	}
+}
+
+// replyOf returns a JSON reply of an engine with the headers given.
+func replyOf(status int, headers map[string]string, body string) *http.Response {
+	header := http.Header{"Content-Type": {"application/json"}}
+	for k, v := range headers {
+		header.Set(k, v)
+	}
+	return &http.Response{StatusCode: status, Header: header, Body: io.NopCloser(strings.NewReader(body))}
+}
+
+// A 503 with Retry-After is the engine that starts or pauses: it gets no code,
+// whatever its type. A dead engine answers 503 without Retry-After, and keeps
+// the code. A type that is no engine failure gets no code either.
+func TestA503AnswersTheCodeOnlyWhenTheEngineFailed(t *testing.T) {
+	const busy = `{"error":{"message":"the engine is starting","type":"server_error"}}`
+	const overloaded = `{"type":"error","error":{"type":"overloaded_error","message":"the queue is full"}}`
+	const dead = `{"error":{"message":"an illegal memory access was encountered","type":"server_error"}}`
+	tests := []struct {
+		name    string
+		headers map[string]string
+		body    string
+		coded   bool
+	}{
+		{"a starting engine with Retry-After", map[string]string{"Retry-After": "5"}, busy, false},
+		{"a server_error with Retry-After", map[string]string{"Retry-After": "5"}, dead, false},
+		{"an overloaded queue with Retry-After", map[string]string{"Retry-After": "5"}, overloaded, false},
+		{"an overloaded queue without Retry-After", nil, overloaded, false},
+		{"a dead engine without Retry-After", nil, dead, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			res := replyOf(http.StatusServiceUnavailable, tt.headers, tt.body)
+			codeEngineReply(res)
+			data, err := io.ReadAll(res.Body)
+			if err != nil {
+				t.Fatalf("read: %v", err)
+			}
+			got := strings.Contains(string(data), `"code":"engine_error"`)
+			if got != tt.coded {
+				t.Errorf("coded = %v, want %v: %s", got, tt.coded, data)
+			}
+			if !tt.coded && (string(data) != tt.body || res.Header.Get("Content-Length") != "") {
+				t.Errorf("a reply with no code changed: %s; Content-Length %q", data, res.Header.Get("Content-Length"))
+			}
+		})
+	}
+}

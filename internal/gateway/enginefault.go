@@ -18,12 +18,13 @@ import (
 const engineErrorMessage = "The engine failed while it answered this request. Send the request again. " +
 	"If the engine had stopped, the new request waits for the model to load again."
 
-// withEngineCode returns the error object of an engine with the code
+// withEngineCode returns the body of an engine failure with the code
 // engine_error. The message is the text of the engine when it is plain, and
 // engineErrorMessage otherwise. data itself comes back when it is no error
-// object, or when the error has a code already, so the engine's own code is
-// never replaced. The other values keep their meaning; the keys are written
-// in sorted order.
+// object, when the error is no engine failure (see engineFailure), or when the
+// error has a code already, so the engine's own code is never replaced. The
+// whole body is written again when the code is added: its keys are written in
+// sorted order, and its spacing changes. The values keep their meaning.
 func withEngineCode(data []byte) []byte {
 	var body map[string]json.RawMessage
 	if json.Unmarshal(data, &body) != nil {
@@ -38,6 +39,9 @@ func withEngineCode(data []byte) []byte {
 		return data
 	}
 	if _, has := object["code"]; has {
+		return data
+	}
+	if !engineFailure(object) {
 		return data
 	}
 	object["code"] = json.RawMessage(`"` + codeEngineError + `"`)
@@ -55,6 +59,25 @@ func withEngineCode(data []byte) []byte {
 	return out
 }
 
+// engineFailure tells whether an error object is a failure of the engine. Its
+// type must be server_error or api_error, the types that Basalt gives an
+// engine failure. A refusal of the request can carry the same type after the
+// stream has started, so a message that starts like a refusal is no failure.
+func engineFailure(object map[string]json.RawMessage) bool {
+	var kind string
+	if json.Unmarshal(object["type"], &kind) != nil {
+		return false
+	}
+	if kind != "server_error" && kind != "api_error" {
+		return false
+	}
+	var message string
+	if json.Unmarshal(object["message"], &message) == nil && engine.RefusesRequest(message) {
+		return false
+	}
+	return true
+}
+
 // engineMessage returns the message of an engine error when it is plain text
 // that engine.PlainReason keeps, and engineErrorMessage otherwise.
 func engineMessage(raw json.RawMessage) string {
@@ -68,11 +91,14 @@ func engineMessage(raw json.RawMessage) string {
 }
 
 // codeEngineReply adds the code to the JSON error of an engine whose status is
-// 500 or more. Every other reply passes unchanged. A body that is too large,
-// or that a read fails on, is given back as it was read, so the proxy copies
-// the same bytes that the engine sent.
+// 500 or more. A 503 with a Retry-After header is the engine that starts or
+// pauses, not a failure, so it gets no code. A reply that gets no code passes
+// unchanged, with its headers. A body that is too large, or that a read fails
+// on, is given back as it was read, so the proxy copies the same bytes that
+// the engine sent.
 func codeEngineReply(res *http.Response) {
 	if res.StatusCode < http.StatusInternalServerError ||
+		(res.StatusCode == http.StatusServiceUnavailable && res.Header.Get("Retry-After") != "") ||
 		!strings.HasPrefix(res.Header.Get("Content-Type"), "application/json") ||
 		res.Header.Get("Content-Encoding") != "" {
 		return
@@ -85,6 +111,9 @@ func codeEngineReply(res *http.Response) {
 	_ = res.Body.Close()
 	coded := withEngineCode(data)
 	res.Body = io.NopCloser(bytes.NewReader(coded))
+	if bytes.Equal(coded, data) {
+		return
+	}
 	res.ContentLength = int64(len(coded))
 	res.Header.Set("Content-Length", strconv.Itoa(len(coded)))
 }

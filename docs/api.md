@@ -10,8 +10,8 @@ The routes, the authentication, the model name rule, and the error codes on this
 within the 0.x releases. The fields of a request and of a reply are those of the engine: the gateway
 passes them through unchanged.
 
-The one exception is the code `engine_error`, which the gateway adds to an engine error that has no
-code, and the message that goes with it.
+The one exception is the code `engine_error`, which the gateway adds to some engine failures that have
+no code, and the message that goes with it. The **Errors** section says which ones.
 
 ### Routes
 
@@ -157,12 +157,19 @@ a `data:` line in the OpenAI API, and an `event: error` in the Anthropic API.
 ### Errors
 
 The gateway writes its own errors in the shape of the API of the path. An error of the engine passes
-through with its status and message.
+through with its status, and its message passes through too, unless the gateway replaces it as
+described below.
 
-When an engine error with the status 500 or more, or an error event in a stream, has no code, the
-gateway adds the code `engine_error`. The message then is the text of the engine when that text is
-plain: at most 160 characters, with no slash, backslash, quote, backquote, control character, or
-non-ASCII character. Otherwise the message says what happened, in the words of Spork.
+The gateway adds the code `engine_error` to an error of the engine that has no code, when all of
+these hold: the reply has the status 500 or more, or it is an error event of a stream whose status
+is not 400 to 499; the type is `server_error` or `api_error`; the message does not start with a
+refusal of the request; and a 503 has no `Retry-After` header. The message is then the text of the
+engine when that text is plain: at most 160 characters, with no slash, backslash, quote, backquote,
+control character, or non-ASCII character. Otherwise the message says what happened, in the words
+of Spork.
+
+The gateway writes the whole error again when it adds the code. Its keys are sorted, and its spacing
+changes. Every other reply passes unchanged.
 
 After a load on demand, a stream gets an error of the engine as its last event.
 
@@ -202,7 +209,7 @@ Anthropic paths:
 | `headers_too_many` | 431 | The request has more than 100 header lines. |
 | `keys_unreadable` | 500 | Spork could not read its key file. The daemon log has the details. |
 | `upstream_unreachable` | 502 | Spork could not reach the engine. |
-| `engine_error` | 500 or more, or 200 in a stream | The engine failed during the request. Send the request again. If the engine stopped, the request waits for the model to load again. The code is set on an engine error that has no code of its own. |
+| `engine_error` | 500 or more, or an error event of a stream | The engine failed during the request, and the request was not refused. Send the request again once, after a short wait. If the engine stopped, the request waits for the model to load again. A 503 with `Retry-After` gets no code, because the engine is starting or paused. See **Errors**. |
 | `no_model_running` | 503 | No model is loaded. |
 | `model_loading` | 503 | The model is still loading. |
 | `model_busy` | 503 | A swap of the model is about to happen, another load has the place, or the loaded model still answers another request. |
