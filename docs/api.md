@@ -343,7 +343,7 @@ An instance in the state `stopped` or `failed` has the field `stop_unconfirmed` 
 | `retrying` | A stop of the instance runs again now. |
 | `message` | The cause, the processes that may still run, how to check them, and the next step. |
 
-When no process that Spork recorded for the instance runs, `message` holds no process ID. The cause is shortened or left out when its text holds one. The log of Spork has the whole cause.
+When no process that Spork recorded for the instance runs, `message` keeps the count of a group that still runs, and leaves out any other part of the cause that holds a number. The log of Spork has the whole cause.
 
 `DELETE /api/v1/fleet/instances/{id}` tries the stop again and answers 200. The field is left out once a stop works. Spork ends only a process that it can prove is its own.
 
