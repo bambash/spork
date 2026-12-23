@@ -114,11 +114,13 @@ func commitEnforced(text string) bool {
 }
 
 // memoryFromProc reads the memory of a Linux system from a proc file system
-// that the folder root holds. A failed read of the overcommit mode is no
-// error: the commit limit then counts as enforced, so the caller does not
-// leave out a limit that it cannot tell.
-func memoryFromProc(root string) (MemoryStatus, error) {
-	text, err := os.ReadFile(filepath.Join(root, meminfoFile))
+// that the folder procRoot holds, and the memory limit of the process pid from
+// the cgroup file system at cgroupRoot. A failed read of the overcommit mode or
+// of the limit is no error: the commit limit then counts as enforced, and
+// LimitRead is false, so the caller does not leave out a limit that it cannot
+// tell. A limit at or above the RAM of the system is no limit.
+func memoryFromProc(procRoot, cgroupRoot, pid string) (MemoryStatus, error) {
+	text, err := os.ReadFile(filepath.Join(procRoot, meminfoFile))
 	if err != nil {
 		return MemoryStatus{}, fmt.Errorf("read memory status: %w", err)
 	}
@@ -126,9 +128,17 @@ func memoryFromProc(root string) (MemoryStatus, error) {
 	if err != nil {
 		return MemoryStatus{}, fmt.Errorf("read memory status: /proc/meminfo: %w", err)
 	}
-	if mode, err := os.ReadFile(filepath.Join(root, overcommitFile)); err == nil {
+	if mode, err := os.ReadFile(filepath.Join(procRoot, overcommitFile)); err == nil {
 		status.Linux.CommitEnforced = commitEnforced(string(mode))
 		status.Linux.CommitStrict = strings.TrimSpace(string(mode)) == "2"
+	}
+	limit, available, err := readMemoryLimit(procRoot, cgroupRoot, pid)
+	if err == nil {
+		status.Linux.LimitRead = true
+		if limit > 0 && limit < status.PhysicalTotalBytes {
+			status.Linux.LimitBytes = limit
+			status.Linux.LimitAvailableBytes = available
+		}
 	}
 	return status, nil
 }
