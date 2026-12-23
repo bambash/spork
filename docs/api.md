@@ -374,6 +374,8 @@ An instance has the field `engine_fault` after its engine failed inside a reques
 | `message` | The text of the engine. It is empty when the text could hold a path or a part of a request. |
 | `advice` | The next step, from the second failure on. Otherwise null. |
 
+After the instance ends, the phase stays `stopped`, and no request starts the engine.
+
 Spork notices this for Basalt.
 
 After a restart of the daemon, an instance can have the state `starting` with a `ready_at`. Spork then cannot read the key file of the running engine, and `detail` says so. The instance becomes `ready` when the file can be read.

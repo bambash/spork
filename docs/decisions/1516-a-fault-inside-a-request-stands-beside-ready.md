@@ -12,7 +12,13 @@ Spork does not start the engine again. It keeps sending requests to it. The next
 starts the engine.
 
 Spork reads the engine log after each request, and asks the health route only after the log
-shows a failure. A reported error counts only when the engine then stops.
+shows a failure. A reported error counts only when the engine then stops. While the engine loads
+the model again, Spork keeps asking, so the phase `serving` shows when the load ends, even with
+no request in flight. A stopped engine is asked only for a request.
+
+A daemon that takes the engine over replays the log. The count of the state file is the lower
+bound of the count after the take-over, because a failure that ended through a health answer
+has no line in the log.
 
 Spork stores the text of the engine only when the text has no path separator, no quote, no
 control or non-ASCII character, and at most 160 characters. Otherwise it stores no text.
