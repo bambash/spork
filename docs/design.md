@@ -834,7 +834,9 @@ The disk limit reads the disk of the models folder and the disk of the home fold
 
 The Discover tab shows the label on each card and reads the numbers of a card when a person opens them. A label that the daemon cannot give reads as not known, with the reason. The label covers memory only, and it changes neither the order of the cards nor their download.
 
-`GET /api/v1/catalog/fit/{id}` returns the verdict of one variant with its arithmetic, from the same rule. Both routes can search for an engine copy that is not kept. One search runs at a time, a search that finds none stands for 10 seconds, and a request that waits stops with its context.
+`GET /api/v1/catalog/fit/{id}` returns the verdict of one variant with its arithmetic, from the same rule. Both routes, and the verdict of one library model, can search for an engine copy that is not kept. The list of the library never searches. One search runs at a time, a search that finds none stands for 10 seconds, and a request that waits stops with its context.
+
+While a model is loaded, the labels use the reading from before its load. The state file of the fleet holds that reading, so the labels stay after a restart of the daemon (D1517). A reading is not used when its engine has ended.
 
 ### 5.3 Catalog and rules
 

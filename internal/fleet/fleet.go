@@ -323,8 +323,9 @@ type Manager struct {
 	// Swap call it with mu held, so it must take no lock that is held while
 	// the fleet is called.
 	prepCheck func() (busy bool, job string)
-	// fitKept is the machine reading that the start of the instance kept. It
-	// lives in memory only. The fit route reads it while an instance has not
+	// fitKept is the machine reading that the start of the instance kept. The
+	// state file holds a copy of it, so a daemon that takes the engine over has
+	// it too (D1517). The fit route reads it while an instance has not
 	// ended, and it is dropped when none may still run. After the last end it
 	// stays for fitHoldAfterEnd, so a quick start can use it.
 	fitKept *fit.Machine

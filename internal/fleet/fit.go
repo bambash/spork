@@ -114,8 +114,9 @@ func (m *Manager) listLabel(entry ModelEntry, st fitState, rd fitReading, copies
 
 // Fit returns the verdict of one load of a model with the launch settings
 // that the request gives. Options that are null or empty mean the settings of
-// a start with no settings. The route starts nothing, and it changes nothing
-// on the daemon.
+// a start with no settings. The route loads nothing. For an engine with no kept
+// copy it finds the copy as FitCatalogModel does, so the first call can take as
+// long as that search (D1517).
 //
 // The options pass the schema of the kept copy, as a start checks them. A
 // value that does not fit its setting is an error with the code
@@ -135,7 +136,11 @@ func (m *Manager) Fit(ctx context.Context, modelID string, options map[string]an
 	if err != nil {
 		return apitypes.FitAnswer{}, errSettingsInvalid(err)
 	}
-	return m.fitAnswerOf(entry, requested, newCopyCache(m.installs))
+	copies := newCopyCache(m.installs)
+	if err := m.findCopy(ctx, copies, entry.Engine); err != nil {
+		return apitypes.FitAnswer{}, err
+	}
+	return m.fitAnswerOf(entry, requested, copies)
 }
 
 // fitAnswerOf returns the verdict of one load of the entry. Requested settings
