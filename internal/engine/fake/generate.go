@@ -86,6 +86,12 @@ func (s *Server) generate(w http.ResponseWriter, r *http.Request, route string, 
 		return
 	}
 	defer s.release()
+	if s.cfg.Fail == FailRequest {
+		if err := s.revive(ctx); err != nil {
+			s.abandon(w, r)
+			return
+		}
+	}
 
 	u := usage{prompt: tokens, cached: s.cachedPrefix(p.tokens)}
 	promptSeconds := s.promptTime(u)
@@ -99,6 +105,10 @@ func (s *Server) generate(w http.ResponseWriter, r *http.Request, route string, 
 		return
 	}
 	s.rememberPrompt(p.tokens)
+	if s.cfg.Fail == FailRequest && s.fails() {
+		s.failRequest(w, style, stream, started)
+		return
+	}
 
 	steps, truncated := replySteps(p, limit)
 	err = out.begin(u)

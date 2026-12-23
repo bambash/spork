@@ -171,7 +171,8 @@ func (a *Adapter) Schema(caps engine.Capabilities) engine.Schema {
 				"refuse: the engine refuses its settings and does not start. " +
 				"slow: the load takes ten times as long and the engine writes ten times as slowly. " +
 				"stop: the model loads, and its unload is not confirmed until the third try. " +
-				"load-stop: the load fails, and its stop is not confirmed until the third try.",
+				"load-stop: the load fails, and its stop is not confirmed until the third try. " +
+				"request: every second request fails, the first one included, and the next request loads the model again.",
 			Default: engine.String(string(FailNone)),
 		},
 		{
@@ -315,11 +316,59 @@ func (a *Adapter) Ready(ctx context.Context, ep engine.Endpoint) (engine.Readine
 	case healthFailed:
 		out.State = engine.StateFailed
 		out.Detail = plainText(reply.Error)
+	case healthStopped:
+		out.State = engine.StateStarting
 	default:
 		return engine.Readiness{}, engine.NewError(engine.CodeEngineReply, "",
 			"the fake engine reports a state that the adapter does not know")
 	}
 	return out, nil
+}
+
+var _ engine.FaultReader = (*Adapter)(nil)
+
+// ReadFault reads one line of the log of a fake engine. It knows the four
+// lines that tell of a failure inside a request, and no other.
+func (a *Adapter) ReadFault(line string) engine.FaultSign {
+	switch line {
+	case faultLine:
+		return engine.FaultSign{Kind: engine.FaultSuspected, Reason: faultText}
+	case endedLine:
+		return engine.FaultSign{Kind: engine.FaultEnded, Reason: faultText}
+	case restartLine:
+		return engine.FaultSign{Kind: engine.FaultRestarting}
+	case runningLine:
+		return engine.FaultSign{Kind: engine.FaultOver}
+	}
+	return engine.FaultSign{}
+}
+
+// Health asks a running fake engine for its state with GET /health and no
+// key. An engine that gives no answer is an error that wraps
+// engine.ErrNoAnswer.
+func (a *Adapter) Health(ctx context.Context, ep engine.Endpoint) (engine.State, error) {
+	ep.Key = engine.Secret{}
+	_, body, err := engine.Get(ctx, a.http, ep, pathHealth, maxHealthBytes)
+	if err != nil {
+		return "", fmt.Errorf("ask the fake engine for its health: %w", err)
+	}
+	var reply healthReply
+	if err := json.Unmarshal(body, &reply); err != nil {
+		return "", engine.NewError(engine.CodeEngineReply, "",
+			"the health reply of the fake engine is not the JSON that the adapter expects")
+	}
+	switch reply.Status {
+	case healthStarting, healthStopped:
+		return engine.StateStarting, nil
+	case healthLoading:
+		return engine.StateLoading, nil
+	case healthOK:
+		return engine.StateReady, nil
+	case healthFailed:
+		return engine.StateFailed, nil
+	}
+	return "", engine.NewError(engine.CodeEngineReply, "",
+		"the fake engine reports a state that the adapter does not know")
 }
 
 // plainText makes a text from an engine safe to show: one line of limited

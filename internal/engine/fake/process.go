@@ -113,7 +113,7 @@ func (c *ProcessConfig) Bind(fs *flag.FlagSet) {
 	fs.Float64Var(&c.LoadTime, optLoadTime, DefaultLoadSeconds, "how long the pretend load takes, in seconds")
 	fs.Float64Var(&c.Speed, optSpeed, DefaultSpeed, "the number of tokens written each second")
 	fs.IntVar(&c.Context, optContext, DefaultContextLength, "the context length in tokens")
-	fs.StringVar(&c.Fail, optFail, string(FailNone), "the failure to inject: none, load, crash, refuse, slow, stop or load-stop")
+	fs.StringVar(&c.Fail, optFail, string(FailNone), "the failure to inject: none, load, crash, refuse, slow, stop, load-stop or request")
 	fs.Float64Var(&c.CrashAfter, optCrashAfter, DefaultCrashAfterSeconds, "with --fail crash: the seconds between ready and the crash")
 	fs.BoolVar(&c.Vision, optVision, false, "accept images")
 	fs.Float64Var(&c.MaxLifetime, optMaxLifetime, 0, "end the process by itself after this many seconds; 0 means no limit")
@@ -238,6 +238,8 @@ func Run(ctx context.Context, cfg ProcessConfig, stderr io.Writer) int {
 	var srv *Server
 	if err == nil {
 		conf.Logger = log
+		// One write holds one whole line, so the lines of concurrent requests do not mix.
+		conf.Print = func(line string) { _, _ = stderr.Write([]byte(line + "\n")) }
 		srv, err = NewServer(conf)
 	}
 	if err != nil {
