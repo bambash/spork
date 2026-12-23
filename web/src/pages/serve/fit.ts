@@ -97,6 +97,7 @@ export const reasonWords: WordMap = {
   no_context_fits: "serve.fit.reason.no_context_fits",
   limit_ignores_context: "serve.fit.reason.limit_ignores_context",
   weights_gpu_only: "serve.fit.reason.weights_gpu_only",
+  weights_exceed_memory: "serve.fit.reason.weights_exceed_memory",
 };
 
 export const stepWords: WordMap = {
@@ -117,6 +118,7 @@ export const stepWords: WordMap = {
   open_doctor: "serve.fit.step.open_doctor",
   expect_slower: "serve.fit.step.expect_slower",
   choose_model: "serve.fit.step.choose_model",
+  expect_slow_replies: "serve.fit.step.expect_slow_replies",
 };
 
 export const termWords: WordMap = {

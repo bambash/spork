@@ -55,8 +55,8 @@ func (m *Manager) FitCatalog(ctx context.Context, variants []apitypes.CatalogVar
 	m.mu.Unlock()
 	rd := m.fitReadingOf(st)
 	for _, entry := range entries {
-		label, reason := m.listLabel(entry, st, rd, copies)
-		out.Models = append(out.Models, apitypes.FitListEntry{Model: entry.Ref.Name, Label: label, Unavailable: reason})
+		label, reason, missing := m.listLabel(entry, st, rd, copies)
+		out.Models = append(out.Models, apitypes.FitListEntry{Model: entry.Ref.Name, Label: label, Unavailable: missing, Reason: reason})
 	}
 	out.Basis = basisPtr(rd.basis)
 	return out, nil

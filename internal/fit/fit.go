@@ -289,6 +289,10 @@ const (
 	// ReasonWeightsGPUOnly: the weights that Basalt keeps in the GPU memory are
 	// larger than the whole GPU memory, so the load fails at any context (D1459).
 	ReasonWeightsGPUOnly Reason = "weights_gpu_only"
+	// ReasonWeightsExceedMemory: on a GPU with memory of its own, the pack is
+	// larger than the GPU memory and the available RAM together, so Basalt can
+	// read a part of its weights from the disk while it replies (D1517-3).
+	ReasonWeightsExceedMemory Reason = "weights_exceed_memory"
 )
 
 // PlanUse says whether the engine's plan changed the verdict.

@@ -25,6 +25,10 @@ type FitListEntry struct {
 	Label *FitLabel `json:"label" tstype:"FitLabel | null,required"`
 	// Unavailable says why there is no label. It is null when Label is set.
 	Unavailable *FitUnavailable `json:"unavailable" tstype:"FitUnavailable | null,required"`
+	// Reason is weights_exceed_memory when the model has that reason and may
+	// still load. It is left out in every other case. The verdict of the model
+	// holds every reason.
+	Reason *FitReason `json:"reason,omitempty"`
 }
 
 // FitRequest is the body of POST /api/v1/models/{id}/fit. The body changes
@@ -135,4 +139,5 @@ const (
 	FitNextStepOpenDoctor         FitNextStep = "open_doctor"
 	FitNextStepExpectSlower       FitNextStep = "expect_slower"
 	FitNextStepChooseModel        FitNextStep = "choose_model"
+	FitNextStepExpectSlowReplies  FitNextStep = "expect_slow_replies"
 )
