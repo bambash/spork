@@ -269,15 +269,24 @@ export function largerThanGpu(pick: CatalogPick, gpuBytes: number | null): boole
 }
 
 /**
+ * Returns the size of a GPU memory in whole GB, as the card is sold: 16 for a
+ * card that reports 16,303 MiB. The driver keeps a part back, so the reported
+ * size is a little below the whole number. This is the one place that rounds
+ * the GPU memory, so the text and the comparison of a pick agree.
+ */
+export function soldGpuGb(bytes: number): number {
+  return Math.round(bytes / 2 ** 30);
+}
+
+/**
  * Returns the size of a GPU memory as the card is sold: "16 GB" for a card
- * that reports 16,303 MiB. The driver keeps a part back, so the reported
- * size is a little below the whole number. Below 1 GB it is the plain size.
+ * that reports 16,303 MiB. Below 1 GB it is the plain size.
  */
 export function soldGpuText(t: Translate, bytes: number): string | null {
   if (bytes < 2 ** 30) {
     return sizeText(t, bytes);
   }
-  return t("amount.unit", { amount: String(Math.round(bytes / 2 ** 30)), unit: t("unit.gb") });
+  return t("amount.unit", { amount: String(soldGpuGb(bytes)), unit: t("unit.gb") });
 }
 
 /** What the model step shows: the first pick that fits, and up to OTHER_PICKS others. */

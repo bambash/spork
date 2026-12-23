@@ -43,6 +43,7 @@ import {
   largerThanGpu,
   measuredSpeed,
   pickView,
+  soldGpuGb,
   soldGpuText,
   type CatalogPick,
   type MeasuredSpeed,
@@ -173,12 +174,18 @@ export function ModelStep({
 
   // A pick that will not fit keeps its download, and Open Discover comes first.
   const willNotFit = fitOf(pick)?.label === FitLabelWillNotFit;
-  // A tight pick larger than the GPU memory names that memory, as the card is sold. A pick that reads the same
-  // as the card, such as 32.02 GB on a 32 GB card, keeps the words of a tight pick: the sentence would read as a fault.
-  // Shared or unknown memory keeps them too.
+  // A tight pick names the GPU memory as the card is sold, only when the pick is larger than that sold size.
+  // A pick that reads the same as the card, such as 32.02 GB on a 32 GB card, or that lies between the reported
+  // and the sold size, keeps the words of a tight pick: the sentence would read as a fault.
+  // Shared or unknown memory keeps them too. See D1514.
   const gpuText = gpuBytes === null ? null : soldGpuText(t, gpuBytes);
+  const soldBytes = gpuBytes === null ? 0 : soldGpuGb(gpuBytes) * 2 ** 30;
   const tightGpuText =
-    fitOf(pick)?.label === FitLabelTight && gpuBytes !== null && largerThanGpu(pick, gpuBytes) && size !== gpuText
+    fitOf(pick)?.label === FitLabelTight &&
+    gpuBytes !== null &&
+    largerThanGpu(pick, gpuBytes) &&
+    pick.download.size_bytes > soldBytes &&
+    size !== gpuText
       ? gpuText
       : null;
 

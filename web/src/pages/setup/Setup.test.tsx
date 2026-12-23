@@ -1239,6 +1239,20 @@ describe("the setup page: the fit of a pick", () => {
     expect(within(model).queryByText(/larger than the 16 GB/)).not.toBeInTheDocument();
   });
 
+  test("a tight pick between the reported and the sold size keeps the words of a tight pick", async () => {
+    const daemon = largerThanGpuDaemon("discrete");
+    const download = daemon.catalog.families[0]?.variants[0]?.download;
+    if (download === undefined || download === null) {
+      throw new Error("the catalog has no download");
+    }
+    // Invented: the card reports 16,303 MiB and reads "16 GB". A pick of 15.94 GB reads "15.9 GB", smaller than the card as sold.
+    download.size_bytes = Math.round(15.94 * 2 ** 30);
+    await renderSetup(daemon);
+    const model = stepOf("3. Download a model");
+    expect(await within(model).findByText("Memory is close to the limit for this model on this machine.")).toBeInTheDocument();
+    expect(within(model).queryByText(/larger than the/)).not.toBeInTheDocument();
+  });
+
   test("no measured speed shows until the machine read answers", async () => {
     const daemon = largerThanGpuDaemon("discrete");
     twoMeasurements(daemon);
