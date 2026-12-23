@@ -2,6 +2,7 @@ package fleet
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -81,8 +82,9 @@ func basaltPackPair(id, quant string, size, contextTokens int64, geom fit.Geomet
 }
 
 // checkOfficialLabels rates the official packs on the machine that the change
-// and the sample give, and checks the label of each pack in want.
-func checkOfficialLabels(t *testing.T, change func(*Deps), sample func(at time.Time) apitypes.Vitals, want map[string]string) {
+// and the sample give, checks the label of each pack in want, and returns the
+// list that it rated.
+func checkOfficialLabels(t *testing.T, change func(*Deps), sample func(at time.Time) apitypes.Vitals, want map[string]string) apitypes.FitListResponse {
 	t.Helper()
 	cat, err := catalog.Embedded(catalog.Names{
 		RepoID:   func(string) bool { return true },
@@ -111,6 +113,41 @@ func checkOfficialLabels(t *testing.T, change func(*Deps), sample func(at time.T
 		if got, reason := labelOf(t, list, id); got != label {
 			t.Errorf("%s: label = %q (%q), want %s", id, got, reason, label)
 		}
+	}
+	return list
+}
+
+// reasonOfEntry returns the reason that the list shows for a model, or "".
+func reasonOfEntry(t *testing.T, list apitypes.FitListResponse, id string) string {
+	t.Helper()
+	for _, e := range list.Models {
+		if e.Model != id {
+			continue
+		}
+		if e.Reason == nil {
+			return ""
+		}
+		return string(*e.Reason)
+	}
+	t.Fatalf("the list has no model %s", id)
+	return ""
+}
+
+// noReasonOnTheWire checks that no entry of the list has a reason, and that the
+// JSON of the list has no reason key, so an older page sees the list it had.
+func noReasonOnTheWire(t *testing.T, list apitypes.FitListResponse) {
+	t.Helper()
+	for _, e := range list.Models {
+		if e.Reason != nil {
+			t.Errorf("%s has the reason %q, want none", e.Model, *e.Reason)
+		}
+	}
+	raw, err := json.Marshal(list)
+	if err != nil {
+		t.Fatalf("marshal the list: %v", err)
+	}
+	if strings.Contains(string(raw), `"reason"`) {
+		t.Errorf("the JSON of the list has a reason key: %s", raw)
 	}
 }
 
@@ -825,7 +862,7 @@ func TestFitCatalogIgnoresTheDisk(t *testing.T) {
 // TestFitCatalogRatesTheOfficialPacks checks the labels of the official packs
 // on a 96 GiB GPU share. The expected labels are worked out by hand.
 func TestFitCatalogRatesTheOfficialPacks(t *testing.T) {
-	checkOfficialLabels(t, splitChange(96, 31222), func(at time.Time) apitypes.Vitals {
+	list := checkOfficialLabels(t, splitChange(96, 31222), func(at time.Time) apitypes.Vitals {
 		return splitSample(at, 96, 31222, 12, 129536)
 	}, map[string]string{
 		"qwen4-35b-a3b-nvfp4":            "fits",
@@ -834,6 +871,7 @@ func TestFitCatalogRatesTheOfficialPacks(t *testing.T) {
 		"qwen3.8-flash-next-nvfp4-dq6-k": "tight",
 		"mistral-5-nano-mxfp4":           "tight",
 	})
+	noReasonOnTheWire(t, list)
 }
 
 // TestFitCatalogRatesTheOfficialPacksAtThe80GBSplit checks the labels of the
@@ -841,7 +879,7 @@ func TestFitCatalogRatesTheOfficialPacks(t *testing.T) {
 // packs that fit the share have no cap, so the measured tier of FN-46 applies to
 // them. The expected labels are worked out by hand.
 func TestFitCatalogRatesTheOfficialPacksAtThe80GBSplit(t *testing.T) {
-	checkOfficialLabels(t, splitChange(80, 47606), func(at time.Time) apitypes.Vitals {
+	list := checkOfficialLabels(t, splitChange(80, 47606), func(at time.Time) apitypes.Vitals {
 		return splitSample(at, 80, 47606, 26, 145910)
 	}, map[string]string{
 		"muse-glimmer-1.5-nvfp4":         "fits",
@@ -850,6 +888,7 @@ func TestFitCatalogRatesTheOfficialPacksAtThe80GBSplit(t *testing.T) {
 		"mistral-5-nano-mxfp4":           "tight",
 		"qwen3.8-flash-next-nvfp4-dq6-k": "tight",
 	})
+	noReasonOnTheWire(t, list)
 }
 
 // linuxCardChange returns the change of a Linux machine with a 16 GiB card. The
@@ -882,13 +921,25 @@ func linuxCardSample(at time.Time) apitypes.Vitals {
 // Muse Glimmer as will not fit on a 16 GiB card with its own memory. The other
 // packs have no number, so they keep their label, which is tight on Linux.
 func TestFitCatalogRatesTheOfficialPacksOnA16GBGPU(t *testing.T) {
-	checkOfficialLabels(t, linuxCardChange(apitypes.MachineMemoryDiscrete), linuxCardSample, map[string]string{
+	list := checkOfficialLabels(t, linuxCardChange(apitypes.MachineMemoryDiscrete), linuxCardSample, map[string]string{
 		"muse-glimmer-1.5-nvfp4":         "will_not_fit",
 		"qwen4-35b-a3b-nvfp4":            "tight",
 		"qwen4-35b-a3b-mxfp8":            "tight",
 		"qwen3.8-flash-next-nvfp4-dq6-k": "tight",
 		"mistral-5-nano-mxfp4":           "tight",
 	})
+	// The sample has 15.9 GiB of GPU memory and 23.4 GiB free: 39.3 GiB together.
+	for id, want := range map[string]string{
+		"qwen4-35b-a3b-mxfp8":            "weights_exceed_memory",
+		"qwen3.8-flash-next-nvfp4-dq6-k": "weights_exceed_memory",
+		"mistral-5-nano-mxfp4":           "weights_exceed_memory",
+		"qwen4-35b-a3b-nvfp4":            "",
+		"muse-glimmer-1.5-nvfp4":         "",
+	} {
+		if got := reasonOfEntry(t, list, id); got != want {
+			t.Errorf("%s: reason = %q, want %q", id, got, want)
+		}
+	}
 }
 
 // TestFitCatalogKeepsTheLabelForAnUnknownMemoryKind checks that the rule does
@@ -903,13 +954,13 @@ func TestFitCatalogKeepsTheLabelForAnUnknownMemoryKind(t *testing.T) {
 		"mistral-5-nano-mxfp4":           "tight",
 	}
 	t.Run("unknown kind", func(t *testing.T) {
-		checkOfficialLabels(t, linuxCardChange(apitypes.MachineMemoryUnknown), linuxCardSample, want)
+		noReasonOnTheWire(t, checkOfficialLabels(t, linuxCardChange(apitypes.MachineMemoryUnknown), linuxCardSample, want))
 	})
 	t.Run("no kept profile", func(t *testing.T) {
 		noProfile := func(d *Deps) {
 			d.MachineKept = func() (machine.Profile, bool) { return machine.Profile{}, false }
 		}
-		checkOfficialLabels(t, noProfile, linuxCardSample, want)
+		noReasonOnTheWire(t, checkOfficialLabels(t, noProfile, linuxCardSample, want))
 	})
 }
 
@@ -993,4 +1044,71 @@ func TestGPUOnlyPackReplacementIsRefused(t *testing.T) {
 	if len(rig.holds) != 0 {
 		t.Fatalf("holds = %v, want none: the refusal came before the wait", rig.holds)
 	}
+}
+
+// largePackSize is the file size of the Basalt pack of 122.6 GiB, and
+// largePackGeometry is its geometry. The pack is larger than a 16 GiB card and
+// 24 GiB of free RAM together (D1517-3).
+const largePackSize int64 = 131681979197
+
+func largePackGeometry() fit.Geometry {
+	return fit.Geometry{Layers: 48, KVLayers: 12, KVHeads: 2, KeyDim: 256, ValueDim: 256}
+}
+
+// checkLargePackLabel checks that the list gives the large pack the label tight,
+// the reason weights_exceed_memory and the basis that is given.
+func checkLargePackLabel(t *testing.T, list apitypes.FitListResponse, id string, basis apitypes.FitBasis) {
+	t.Helper()
+	if label, reason := labelOf(t, list, id); label != "tight" {
+		t.Errorf("%s: label = %q (%q), want tight", id, label, reason)
+	}
+	if got := reasonOfEntry(t, list, id); got != "weights_exceed_memory" {
+		t.Errorf("%s: reason = %q, want weights_exceed_memory", id, got)
+	}
+	if list.Basis == nil || *list.Basis != basis {
+		t.Errorf("basis = %v, want %s", list.Basis, basis)
+	}
+}
+
+// TestLibraryAndCatalogAgreeOnTheReason checks that a library pack and the catalog
+// variant with the same facts get the label and the reason of the same rule, and
+// that the single-model route says what to expect.
+func TestLibraryAndCatalogAgreeOnTheReason(t *testing.T) {
+	variant, entry := basaltPackPair("large-pack", "NVFP4", largePackSize, 32768, largePackGeometry())
+	h, samples := fitHarness(t, []engine.ID{engine.Basalt}, []ModelEntry{entry}, keptCopy(t, engine.Basalt),
+		linuxCardChange(apitypes.MachineMemoryDiscrete))
+	*samples = append(*samples, linuxCardSample(h.clock.Now()))
+
+	checkLargePackLabel(t, listOf(t, h), entry.Ref.ID, apitypes.FitBasisCurrent)
+	catalogList, err := h.m.FitCatalog(t.Context(), []apitypes.CatalogVariant{variant})
+	if err != nil {
+		t.Fatalf("FitCatalog: %v", err)
+	}
+	checkLargePackLabel(t, catalogList, variant.ID, apitypes.FitBasisCurrent)
+
+	answer, err := h.m.Fit(t.Context(), entry.Ref.ID, nil)
+	if err != nil {
+		t.Fatalf("Fit: %v", err)
+	}
+	if answer.Shown == nil || answer.Shown.NextStep == nil || *answer.Shown.NextStep != apitypes.FitNextStepExpectSlowReplies {
+		t.Errorf("the single-model route shows %+v, want expect_slow_replies", answer.Shown)
+	}
+	if answer.Shown != nil && (answer.Shown.Reason == nil || *answer.Shown.Reason != apitypes.FitReasonWeightsExceedMemory) {
+		t.Errorf("the single-model route shows the reason %v, want weights_exceed_memory", answer.Shown.Reason)
+	}
+}
+
+// TestALibraryPackHasALabelWhileAnotherModelIsLoaded checks that a library pack
+// keeps its label while another model runs, and after a restart of the daemon
+// with that model still running.
+func TestALibraryPackHasALabelWhileAnotherModelIsLoaded(t *testing.T) {
+	_, entry := basaltPackPair("library-large-pack", "NVFP4", largePackSize, 32768, largePackGeometry())
+	change, samples := mixedChange(t, []ModelEntry{entry}, linuxCardChange(apitypes.MachineMemoryDiscrete))
+	h := newHarness(t, change)
+	*samples = append(*samples, linuxCardSample(h.clock.Now()))
+	h.readyDemo()
+
+	checkLargePackLabel(t, listOf(t, h), entry.Ref.ID, apitypes.FitBasisBeforeLoad)
+	h = h.restart(change)
+	checkLargePackLabel(t, listOf(t, h), entry.Ref.ID, apitypes.FitBasisBeforeLoad)
 }

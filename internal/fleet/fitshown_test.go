@@ -121,6 +121,17 @@ func TestShownOf(t *testing.T) {
 		{name: "a tight label with no reason shows nothing", v: fit.Verdict{Label: fit.LabelTight,
 			Binding: fit.LimitDisk, Limits: []fit.Limit{shownLimit(fit.LimitDisk, fit.StatusUnknown, 0, 0)}}, launch: launchQ8,
 			limit: "<nil>", reason: "<nil>", step: "<nil>", tokens: "<nil>", context: "32768"},
+		{name: "a tight pack larger than the memory has the reason and the slow step", v: fit.Verdict{Label: fit.LabelTight,
+			Binding: fit.LimitGPUMemory, Reasons: []fit.Reason{fit.ReasonWeightsExceedMemory},
+			Limits: []fit.Limit{shownLimit(fit.LimitGPUMemory, fit.StatusTight, 20, 10)}}, launch: launchQ8,
+			limit: "<nil>", reason: "weights_exceed_memory", step: "expect_slow_replies", tokens: "<nil>", context: "32768"},
+		{name: "invalid input comes before the reason of a pack larger than the memory", v: fit.Verdict{Label: fit.LabelTight,
+			Reasons: []fit.Reason{fit.ReasonInputInvalid, fit.ReasonWeightsExceedMemory}}, launch: launchQ8,
+			limit: "<nil>", reason: "input_invalid", step: "check_settings", tokens: "<nil>", context: "32768"},
+		{name: "a refused pack larger than the memory keeps the limit step and no reason", v: fit.Verdict{Label: fit.LabelWillNotFit,
+			Binding: fit.LimitGPUMemory, Reasons: []fit.Reason{fit.ReasonWeightsExceedMemory},
+			Limits: []fit.Limit{shownLimit(fit.LimitGPUMemory, fit.StatusOver, 20, 10)}}, launch: launchQ8,
+			limit: "gpu_memory", reason: "<nil>", step: "smaller_model", tokens: "<nil>", context: "32768"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

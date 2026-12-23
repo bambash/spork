@@ -828,6 +828,8 @@ Basalt sizes its RAM tier itself when no cap is set. The fit model then leaves t
 
 Basalt keeps a part of some packs in RAM, and it keeps all text weights of other packs in the GPU memory. The catalog gives the least size of those weights for a pack where it is known. On a GPU with its own memory, a pack whose number is larger than the GPU memory will not fit. For any other pack, and on a machine that shares its memory, the rule does not run (D1459).
 
+On a GPU with memory of its own, a Basalt pack can be larger than the GPU memory and the available RAM together. Basalt then reads a part of it from the disk while it replies. The verdict says so with the reason `weights_exceed_memory`, and the label stays as it is, because the load can still fail (D1517-3).
+
 The disk limit reads the disk of the models folder and the disk of the home folder, and counts the one with less free space. A disk with no reading is left out. The place of an engine's cache is not recorded, so either disk can hold it.
 
 `GET /api/v1/catalog/fit` rates the catalog variants before a download. It uses the machine reading, the proposed settings, and the rules of the library labels, and it treats the files as on the disk. The setup page compares the download size with the free space of the models disk by itself. The setup page shows the label, and a pick that will not fit is not the first pick while another one can be downloaded.

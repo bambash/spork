@@ -89,6 +89,14 @@ func shownOf(v fit.Verdict, ctxs []fit.ContextFit, eng fit.Engine, launch fitLau
 		out.NextStep = &step
 		return out
 	}
+	if reason := exceedReason(v); reason != nil {
+		// No setting makes this pack fit in the memory, so the page says what to
+		// expect and names no limit.
+		step := apitypes.FitNextStepExpectSlowReplies
+		out.Reason = reason
+		out.NextStep = &step
+		return out
+	}
 	if l, ok := bindingLimit(v); ok {
 		code := apitypes.FitLimitCode(l.Code)
 		out.Limit = &code
@@ -135,6 +143,18 @@ func shownOf(v fit.Verdict, ctxs []fit.ContextFit, eng fit.Engine, launch fitLau
 		return out
 	}
 	return out
+}
+
+// exceedReason returns the reason of a pack that is larger than the memory and
+// may still load, or nil. A refused load has a stronger reason, and settings
+// that did not parse come first.
+func exceedReason(v fit.Verdict) *apitypes.FitReason {
+	if v.Label == fit.LabelWillNotFit || hasFitReason(v.Reasons, fit.ReasonInputInvalid) ||
+		!hasFitReason(v.Reasons, fit.ReasonWeightsExceedMemory) {
+		return nil
+	}
+	reason := apitypes.FitReasonWeightsExceedMemory
+	return &reason
 }
 
 // bindingLimit returns the limit that binds the verdict, when it is over or

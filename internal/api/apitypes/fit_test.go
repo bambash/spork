@@ -145,7 +145,9 @@ func TestFitNames(t *testing.T) {
 		{"reason limit ignores context", string(FitReasonLimitIgnoresContext), "limit_ignores_context"},
 		{"reason page file below share", string(FitReasonPageFileBelowShare), "page_file_below_share"},
 		{"reason weights GPU only", string(FitReasonWeightsGPUOnly), "weights_gpu_only"},
+		{"reason weights exceed memory", string(FitReasonWeightsExceedMemory), "weights_exceed_memory"},
 		{"next step choose model", string(FitNextStepChooseModel), "choose_model"},
+		{"next step expect slow replies", string(FitNextStepExpectSlowReplies), "expect_slow_replies"},
 
 		{"plan none", string(FitPlanNone), "none"},
 		{"plan used", string(FitPlanUsed), "used"},

@@ -3537,6 +3537,12 @@ export const FitReasonSettingNotModeled: FitReason = "setting_not_modeled";
  */
 export const FitReasonWeightsGPUOnly: FitReason = "weights_gpu_only";
 /**
+ * FitReasonWeightsExceedMemory: the model is larger than the GPU memory and
+ * the available RAM together, so the engine can read a part of it from the
+ * disk while it replies.
+ */
+export const FitReasonWeightsExceedMemory: FitReason = "weights_exceed_memory";
+/**
  * FitPlanUse says whether the engine's own plan changed a verdict.
  */
 export type FitPlanUse = string;
@@ -3597,6 +3603,12 @@ export interface FitListEntry {
    * Unavailable says why there is no label. It is null when Label is set.
    */
   unavailable: FitUnavailable | null;
+  /**
+   * Reason is weights_exceed_memory when the model has that reason and may
+   * still load. It is left out in every other case. The verdict of the model
+   * holds every reason.
+   */
+  reason?: FitReason;
 }
 /**
  * FitRequest is the body of POST /api/v1/models/{id}/fit. The body changes
@@ -3793,6 +3805,10 @@ export const FitNextStepExpectSlower: FitNextStep = "expect_slower";
  * The codes of FitNextStep.
  */
 export const FitNextStepChooseModel: FitNextStep = "choose_model";
+/**
+ * The codes of FitNextStep.
+ */
+export const FitNextStepExpectSlowReplies: FitNextStep = "expect_slow_replies";
 
 //////////
 // source: fleet.go

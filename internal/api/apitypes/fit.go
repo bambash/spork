@@ -259,6 +259,10 @@ const (
 	// FitReasonWeightsGPUOnly: the weights that the engine keeps in the GPU
 	// memory are larger than it.
 	FitReasonWeightsGPUOnly FitReason = "weights_gpu_only"
+	// FitReasonWeightsExceedMemory: the model is larger than the GPU memory and
+	// the available RAM together, so the engine can read a part of it from the
+	// disk while it replies.
+	FitReasonWeightsExceedMemory FitReason = "weights_exceed_memory"
 )
 
 // FitPlanUse says whether the engine's own plan changed a verdict.

@@ -171,6 +171,20 @@ describe("FitPanel", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  test("a pack larger than the memory says why and what to expect, and the label stays tight", () => {
+    panel(
+      answerOf({
+        verdict: verdictOf("tight", { binding: "gpu_memory", reasons: ["weights_exceed_memory"] }),
+        shown: { limit: null, reason: "weights_exceed_memory", next_step: "expect_slow_replies", tokens: null, context_tokens: 8192 },
+      }),
+    );
+    expect(screen.getByText("Tight")).toBeInTheDocument();
+    expect(screen.getByText(t("serve.fit.reason.weights_exceed_memory"))).toBeInTheDocument();
+    expect(screen.getByText(t("serve.fit.step.expect_slow_replies"))).toBeInTheDocument();
+    expect(screen.queryByText(t("serve.fit.limit.gpu_memory.over"))).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   test.each(Object.keys(unavailableWords))("the unavailable code %s has its line", (code) => {
     panel(answerOf({ verdict: null, unavailable: code, shown: null }));
     expect(screen.getByText(t(unavailableWords[code] as StringKey))).toBeInTheDocument();

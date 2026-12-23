@@ -68,11 +68,12 @@ func (m *Manager) FitList(ctx context.Context) (apitypes.FitListResponse, error)
 	rd := m.fitReadingOf(st)
 	copies := newCopyCache(m.installs)
 	for _, entry := range entries {
-		label, unavailable := m.listLabel(entry, st, rd, copies)
+		label, reason, unavailable := m.listLabel(entry, st, rd, copies)
 		out.Models = append(out.Models, apitypes.FitListEntry{
 			Model:       entry.Ref.ID,
 			Label:       label,
 			Unavailable: unavailable,
+			Reason:      reason,
 		})
 	}
 	out.Basis = basisPtr(rd.basis)
@@ -80,25 +81,26 @@ func (m *Manager) FitList(ctx context.Context) (apitypes.FitListResponse, error)
 }
 
 // listLabel returns the label of one model in the list, or the code of why
-// there is none.
-func (m *Manager) listLabel(entry ModelEntry, st fitState, rd fitReading, copies *copyCache) (*apitypes.FitLabel, *apitypes.FitUnavailable) {
+// there is none. The reason is set only for a pack that is larger than the
+// memory (D1517-3).
+func (m *Manager) listLabel(entry ModelEntry, st fitState, rd fitReading, copies *copyCache) (*apitypes.FitLabel, *apitypes.FitReason, *apitypes.FitUnavailable) {
 	if st.prepBusy {
-		return nil, unavailable(apitypes.FitUnavailablePrepRunning)
+		return nil, nil, unavailable(apitypes.FitUnavailablePrepRunning)
 	}
 	fe, ok := fitEngineOf(entry.Engine)
 	if !ok {
-		return nil, unavailable(apitypes.FitUnavailableEngineNotModeled)
+		return nil, nil, unavailable(apitypes.FitUnavailableEngineNotModeled)
 	}
 	copyOf, ok := copies.kept(entry.Engine)
 	if !ok {
-		return nil, unavailable(apitypes.FitUnavailableEngineNotChecked)
+		return nil, nil, unavailable(apitypes.FitUnavailableEngineNotChecked)
 	}
 	if rd.unavailable != "" {
-		return nil, unavailable(rd.unavailable)
+		return nil, nil, unavailable(rd.unavailable)
 	}
 	adapter, ok := m.adapterOf(entry.Engine)
 	if !ok {
-		return nil, unavailable(apitypes.FitUnavailableEngineNotChecked)
+		return nil, nil, unavailable(apitypes.FitUnavailableEngineNotChecked)
 	}
 	schema := adapter.Schema(copyOf.Capabilities)
 	saved := m.saved.get(entry.Ref.ID)
@@ -106,10 +108,10 @@ func (m *Manager) listLabel(entry ModelEntry, st fitState, rd fitReading, copies
 	resolved := launchOptions(nil, saved, proposed, schema, entry.Ref.ContextLength).Options
 	res, ok := m.fitCheck(entry, fe, resolved, rd.machine, schema, false)
 	if !ok {
-		return nil, unavailable(apitypes.FitUnavailableCheckFailed)
+		return nil, nil, unavailable(apitypes.FitUnavailableCheckFailed)
 	}
 	label := res.label
-	return &label, nil
+	return &label, res.reason, nil
 }
 
 // Fit returns the verdict of one load of a model with the launch settings
@@ -206,6 +208,8 @@ type fitResult struct {
 	label   apitypes.FitLabel
 	verdict apitypes.FitVerdict
 	shown   apitypes.FitShown
+	// reason is the reason that the list shows beside the label, or nil.
+	reason *apitypes.FitReason
 }
 
 // fitCheck runs the whole fit check of one load of a model: the settings, the
@@ -240,6 +244,7 @@ func (m *Manager) fitCheck(entry ModelEntry, fe fit.Engine, resolved engine.Opti
 			forceInvalid(&verdict)
 		}
 		out.label = apitypes.FitLabel(verdict.Label)
+		out.reason = exceedReason(verdict)
 		if !withContexts {
 			return
 		}

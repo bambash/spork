@@ -45,6 +45,9 @@
 //     that holds memory the fit model does not count makes the label at most
 //     tight, with setting_not_modeled. The sums and the binding limit do not
 //     change, and will_not_fit stays.
+//   - Pack larger than the memory. On a GPU with memory of its own, a Basalt pack
+//     larger than the GPU memory and the available RAM together gets
+//     weights_exceed_memory. The rule changes no sum and no label (D1517-3).
 //
 // Rules that make a label less strict than the arithmetic does:
 //
