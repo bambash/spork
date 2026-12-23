@@ -30,7 +30,8 @@ A text that calls this system supported names these limits or links to them. A t
 every system names this target last. The home page and the other short texts can leave it out. They
 still name Linux x86-64, as D1460 says.
 
-Linux on Arm64 without WSL2 is not a target, because nobody has tried it.
+Linux on Arm64 without WSL2 is wanted later. On 2026-12-23 nobody had tried it, so Spork makes no
+promise there until a machine is measured.
 
 ## Why
 
@@ -44,5 +45,5 @@ has loaded a model on this system, and cuBLAS from the `ldconfig` cache was not 
 
 - Wait until every limit is gone: the parts worked in the trial, and a test on each pull request
   guards the code.
-- Every Linux machine on Arm64 as a target: the archive of Basalt is for a GPU of the kind
+- Every Linux machine on Arm64 as a target today: the archive of Basalt is for a GPU of the kind
   `sm_121`, and no machine without WSL2 was tried.
