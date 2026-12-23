@@ -21,6 +21,7 @@ import (
 	"github.com/bambash/spork/internal/config/configtest"
 	"github.com/bambash/spork/internal/doctor"
 	"github.com/bambash/spork/internal/proc"
+	"github.com/bambash/spork/internal/winsys"
 )
 
 var doctorTime = time.Date(2031, 3, 4, 5, 6, 7, 0, time.UTC)
@@ -300,6 +301,43 @@ func TestRunningDaemonPorts(t *testing.T) {
 	empty := config.Layout{Home: t.TempDir()}
 	if got := runningDaemonPorts(empty, alive(true))(context.Background()); got != nil {
 		t.Errorf("ports on a home without a run file = %v, want nil", got)
+	}
+}
+
+// TestDaemonMemory checks that the memory of the doctor is the memory of the
+// daemon's process when the run file names a live one, and the memory of this
+// command otherwise. No process starts.
+func TestDaemonMemory(t *testing.T) {
+	layout := config.Layout{Home: configtest.Home(t)}
+	if err := layout.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.WriteRunInfo(layout, client.RunInfo{PID: 4242, Created: 7,
+		ControlAddr: "127.0.0.1:41001", GatewayAddr: "127.0.0.1:41002"}); err != nil {
+		t.Fatal(err)
+	}
+	ofProcess := func(pid int) (winsys.MemoryStatus, error) {
+		return winsys.MemoryStatus{PhysicalTotalBytes: uint64(pid)}, nil
+	}
+	ofThis := func() (winsys.MemoryStatus, error) { return winsys.MemoryStatus{PhysicalTotalBytes: 1}, nil }
+	alive := func(answer bool) func(proc.Identity) bool {
+		return func(id proc.Identity) bool {
+			return answer && id.PID == 4242 && id.Created == 7
+		}
+	}
+
+	got, err := daemonMemory(layout, alive(true), ofProcess, ofThis)
+	if err != nil || got.PhysicalTotalBytes != 4242 {
+		t.Errorf("memory with a running daemon = %d, %v; want the memory of PID 4242", got.PhysicalTotalBytes, err)
+	}
+	got, _ = daemonMemory(layout, alive(false), ofProcess, ofThis)
+	if got.PhysicalTotalBytes != 1 {
+		t.Errorf("memory with a dead daemon = %d, want the memory of this command", got.PhysicalTotalBytes)
+	}
+	empty := config.Layout{Home: t.TempDir()}
+	got, _ = daemonMemory(empty, alive(true), ofProcess, ofThis)
+	if got.PhysicalTotalBytes != 1 {
+		t.Errorf("memory on a home without a run file = %d, want the memory of this command", got.PhysicalTotalBytes)
 	}
 }
 

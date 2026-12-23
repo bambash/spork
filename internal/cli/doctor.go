@@ -57,12 +57,15 @@ func defaultDoctorDeps() *doctorDeps {
 		profile := machine.New(machine.SystemDeps(func() machine.Folders {
 			return machine.FoldersFrom(layout, cfg.Models)
 		}))
+		alive := proc.New(nil).Alive
 		d, err := doctor.New(doctor.Deps{
 			Layout:      layout,
 			Config:      cfg,
-			DaemonPorts: runningDaemonPorts(layout, proc.New(nil).Alive),
+			DaemonPorts: runningDaemonPorts(layout, alive),
 			Profile:     profile.Read,
-			Memory:      winsys.Memory,
+			Memory: func() (winsys.MemoryStatus, error) {
+				return daemonMemory(layout, alive, winsys.MemoryFor, winsys.Memory)
+			},
 			VCRuntime:   winsys.VCRuntimeARM64,
 			WebView2:    winsys.WebView2,
 			NetAdapters: winsys.NetAdapters,
@@ -116,6 +119,19 @@ func runningDaemonPorts(layout config.Layout, alive func(proc.Identity) bool) fu
 		}
 		return ports
 	}
+}
+
+// daemonMemory reads the memory of the daemon's process when the run file
+// names a process that runs. The engine runs under the daemon, so the memory
+// limit of the daemon is the one that a load meets. Without a running daemon it
+// reads the memory of this command.
+func daemonMemory(layout config.Layout, alive func(proc.Identity) bool,
+	ofProcess func(pid int) (winsys.MemoryStatus, error), ofThis func() (winsys.MemoryStatus, error)) (winsys.MemoryStatus, error) {
+	info, err := client.ReadRunInfo(layout)
+	if err == nil && alive(proc.Identity{PID: info.PID, Created: info.Created}) {
+		return ofProcess(info.PID)
+	}
+	return ofThis()
 }
 
 func newDoctorCmd(deps *doctorDeps) *cobra.Command {

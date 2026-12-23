@@ -15,6 +15,19 @@ import (
 // bytesPerMB is the unit of the page file sizes in the settings of Windows.
 const bytesPerMB = 1 << 20
 
+// basaltPinPercent is the part of the RAM that Linux reports that Basalt
+// v0.10.0 locks in one buffer at most, under WSL2 with no resident budget. The
+// engine printed "at most 45% of the 11.65 GiB total RAM" in a trial on an RTX
+// Spark (FN-93). A memory limit does not change this part. It can lower the
+// buffer through the free RAM.
+const basaltPinPercent = 45
+
+// wsl2PinWarnBytes is the size of that buffer from which the check warns. On
+// an RTX Spark, a load with an 8.77 GiB buffer was stopped early with 4,079 MiB
+// of RAM free on Windows, and a load with a 2.97 GiB buffer ran to the end
+// (FN-93). Nothing between those sizes is measured.
+const wsl2PinWarnBytes = 8 << 30
+
 // memoryShare explains the memory share of the GPU: what the GPU gets, what
 // Windows keeps, and the tool that changes the share (FN-06). It gives
 // information only: the field notes give no share that is right for every
@@ -144,43 +157,90 @@ func pagefileSteps(needMB int64) string {
 		"Choose Set and OK, then restart Windows.", needMB)
 }
 
+// wsl2RAMSentence replaces the last sentence of the explanation of Linux under
+// WSL2. Linux takes its RAM from Windows, so the words say where the RAM goes.
+const wsl2RAMSentence = "Linux takes this RAM from Windows, and its file cache counts too. Spork cannot see how much RAM Windows has free."
+
 // linuxHeadroom reports the free RAM and the swap of a Linux system. It gives
-// information only, except in one case: with the overcommit mode 2 the kernel
+// information only, except in two cases. With the overcommit mode 2 the kernel
 // refuses memory above the commit limit, so a charge at the limit makes a
-// load fail, and the check warns. The mode must be read as 2 for that. No note
-// gives a floor for the free RAM there. The commit rows appear only when the
-// system enforces its limit.
-func linuxHeadroom(status winsys.MemoryStatus) Result {
+// load fail, and the check warns. The mode must be read as 2 for that. On an
+// RTX Spark under WSL2 with no memory limit on Spork, a buffer that Basalt
+// locks at this size can take the RAM that Windows needs, and the check warns
+// too (D1573-5). The commit rows appear only when the system enforces its
+// limit. p is the machine profile, or nil when it could not be read.
+func linuxHeadroom(status winsys.MemoryStatus, p *machine.Profile) Result {
+	lin := status.Linux
 	available := clampBytes(status.PhysicalAvailableBytes)
-	swapFree := clampBytes(status.Linux.SwapFreeBytes)
+	swapFree := clampBytes(lin.SwapFreeBytes)
 	evidence := []apitypes.DoctorEvidence{
 		{Label: "available RAM", Value: sizeText(available)},
 		{Label: "total RAM", Value: sizeText(clampBytes(status.PhysicalTotalBytes))},
 		{Label: "swap free", Value: sizeText(swapFree)},
-		{Label: "swap size", Value: sizeText(clampBytes(status.Linux.SwapTotalBytes))},
+		{Label: "swap size", Value: sizeText(clampBytes(lin.SwapTotalBytes))},
+		{Label: "memory limit of Spork", Value: limitText(lin)},
 	}
-	if status.Linux.CommitEnforced {
-		evidence = append(evidence,
+	wsl2 := p != nil && p.Linux != nil && p.Linux.WSL2
+	sparkWSL2 := p != nil && p.Verdict.Kind == machine.VerdictSparkWSL2
+	explanation := "An engine needs free RAM even when every weight is on the GPU. " +
+		"Close programs that hold much RAM before a load. "
+	if wsl2 {
+		explanation += wsl2RAMSentence
+	} else {
+		explanation += "Under WSL2 these numbers are those of the virtual machine, and the host can have less."
+	}
+	r := Result{
+		Status:      apitypes.DoctorInfo,
+		Summary:     fmt.Sprintf("Linux has %s of RAM available and %s of swap free.", sizeText(available), sizeText(swapFree)),
+		Explanation: explanation,
+		Evidence:    evidence,
+		FieldNote:   "FN-78",
+	}
+	if lin.CommitEnforced {
+		r.Evidence = append(r.Evidence,
 			apitypes.DoctorEvidence{Label: "commit charge", Value: sizeText(clampBytes(status.CommitChargeBytes))},
 			apitypes.DoctorEvidence{Label: "commit limit", Value: sizeText(clampBytes(status.CommitLimitBytes))},
 		)
 	}
-	r := Result{
-		Status:  apitypes.DoctorInfo,
-		Summary: fmt.Sprintf("Linux has %s of RAM available and %s of swap free.", sizeText(available), sizeText(swapFree)),
-		Explanation: "An engine needs free RAM even when every weight is on the GPU. " +
-			"Close programs that hold much RAM before a load. " +
-			"Under WSL2 these numbers are those of the virtual machine, and the host can have less.",
-		Evidence:  evidence,
-		FieldNote: "FN-78",
-	}
-	if status.Linux.CommitStrict && status.CommitChargeBytes >= status.CommitLimitBytes {
+	if lin.CommitStrict && status.CommitChargeBytes >= status.CommitLimitBytes {
 		r.Status = apitypes.DoctorWarn
 		r.Summary = "Linux cannot commit more memory now, so a load fails."
 		r.Explanation = "The system refuses memory above its commit limit, because vm.overcommit_memory is 2. " +
 			"Close programs that hold much memory, then run the doctor again. " + r.Explanation
 	}
+	if !sparkWSL2 {
+		return r
+	}
+	pin := status.PhysicalTotalBytes * basaltPinPercent / 100
+	r.Evidence = append(r.Evidence, apitypes.DoctorEvidence{Label: "most that Basalt locks by itself",
+		Value: "up to " + sizeText(clampBytes(min(pin, status.PhysicalAvailableBytes)))})
+	// The strict-commit warning comes first and hides this one: its status is
+	// already a warning here.
+	if r.Status == apitypes.DoctorInfo && lin.LimitRead && lin.LimitBytes == 0 && pin >= wsl2PinWarnBytes {
+		r.Status = apitypes.DoctorWarn
+		r.Summary = "Basalt can take more RAM than Windows can spare."
+		r.Explanation = fmt.Sprintf("Linux reports %s of RAM, and Spork has no memory limit. "+
+			"Without the setting resident-budget-gib, Basalt locks up to %s of it in one buffer, and a load needs more RAM beside that. "+
+			"On an RTX Spark, a load with a buffer of this size was stopped with 4,079 MiB of RAM free on Windows. "+
+			"To lower the RAM, set resident-budget-gib in the launch settings of the model, "+
+			"or set a lower memory value in .wslconfig on Windows, or set MemoryMax on the systemd unit that runs Spork. "+
+			"Spork sets none of these.", sizeText(clampBytes(status.PhysicalTotalBytes)), sizeText(clampBytes(pin)))
+		r.FieldNote = "FN-93"
+	}
 	return r
+}
+
+// limitText gives the memory limit of the control group of Spork for the
+// evidence: its size, none, or not read.
+func limitText(lin *winsys.LinuxMemory) string {
+	switch {
+	case !lin.LimitRead:
+		return "not read"
+	case lin.LimitBytes == 0:
+		return "none"
+	default:
+		return sizeText(clampBytes(lin.LimitBytes))
+	}
 }
 
 // memoryHeadroom reports the free RAM and the free commit of the system now.
@@ -190,14 +250,14 @@ func linuxHeadroom(status winsys.MemoryStatus) Result {
 // gives the values as information. It warns only when Windows cannot commit
 // more memory at all, because then every load fails. linux says that the
 // system is Linux, so the words name Linux.
-func memoryHeadroom(read func() (winsys.MemoryStatus, error), linux bool) Check {
+func memoryHeadroom(profile *profileSource, read func() (winsys.MemoryStatus, error), linux bool) Check {
 	system := "Windows"
 	if linux {
 		system = "Linux"
 	}
 	return Check{
 		ID: "memory.headroom", Title: "The system has free memory for an engine", Group: GroupMemory,
-		Run: func(context.Context) Result {
+		Run: func(ctx context.Context) Result {
 			if read == nil {
 				return Result{Status: apitypes.DoctorWarn, Summary: "Spork has no reader of the memory of " + system + ", so it cannot tell.",
 					Explanation: "This is a fault in Spork."}
@@ -214,7 +274,13 @@ func memoryHeadroom(read func() (winsys.MemoryStatus, error), linux bool) Check 
 					Evidence:    []apitypes.DoctorEvidence{{Label: "error", Value: err.Error()}}}
 			}
 			if status.Linux != nil {
-				return linuxHeadroom(status)
+				// A profile that cannot be read leaves out the WSL2 facts, and the
+				// check gives the words that it gave before.
+				p, perr := profile.get(ctx)
+				if perr != nil {
+					p = machine.Profile{}
+				}
+				return linuxHeadroom(status, &p)
 			}
 			if linux {
 				// Linux memory always has the Linux facts. A status without them
