@@ -226,29 +226,32 @@ func (m *Manager) checkKeptSupport(ctx context.Context, modelID string) error {
 // not fit, and the error of the start when no copy or no model is found. It
 // returns nil when the fleet cannot tell. Swap and the start check again,
 // because the pin, the copy and the settings can change after this call.
-func (m *Manager) PrepareLoad(ctx context.Context, modelID string) error {
+func (m *Manager) PrepareLoad(ctx context.Context, want Want) error {
 	// The pin comes first: it needs no search, and no copy of the engine
 	// changes the answer.
-	if err := m.checkPin(modelID); err != nil {
+	if err := m.checkPin(want); err != nil {
 		return err
 	}
-	found, err := m.resolve(ctx, modelID)
+	found, err := m.resolve(ctx, want.Model)
 	if err != nil {
 		return err
 	}
 	if found.model.Kind.IsDraft() {
-		return errModelIsDraft(modelID)
+		return errModelIsDraft(want.Model)
 	}
-	// The saved settings are checked before the gateway drains the model
-	// that runs: a load that cannot read its settings stops nothing.
+	// The saved settings and the recipe are checked before the gateway drains
+	// the model that runs: a load that cannot read them stops nothing.
 	if err := m.saved.known(); err != nil {
 		return err
 	}
+	if _, err := m.recipeOptions(want.Model, want.Recipe); err != nil {
+		return err
+	}
 	if m.checkSupport(ctx, found) != nil {
-		return unsupportedLoadError(modelID, m.clock.Now())
+		return unsupportedLoadError(want.Model, m.clock.Now())
 	}
 	// The fit comes last: the search above keeps the copy that it reads.
-	return m.checkDemandFit(ctx, modelID)
+	return m.checkDemandFit(ctx, want)
 }
 
 // keptTarget returns the model, its adapter and the kept copy of its engine.

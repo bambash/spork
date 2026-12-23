@@ -72,7 +72,7 @@ func TestSwapIsRefusedWhileAPrepJobRunsAndStopsNothing(t *testing.T) {
 	h.untilState(started.ID, apitypes.InstanceReady)
 	setPrepBusy(h, true)
 
-	_, err := h.m.Swap(t.Context(), otherModel, started.ID)
+	_, err := h.m.Swap(t.Context(), Want{Model: otherModel}, started.ID)
 	var failed *LoadError
 	if !errors.As(err, &failed) {
 		t.Fatalf("Swap error = %v, want a *LoadError", err)
@@ -97,7 +97,7 @@ func TestCheckLoadNamesThePrepJob(t *testing.T) {
 	h := newHarness(t)
 	setPrepBusy(h, true)
 	var failed *LoadError
-	if err := h.m.CheckLoad(t.Context(), demoModel); !errors.As(err, &failed) || failed.Class != prepLoadClass {
+	if err := h.m.CheckLoad(t.Context(), Want{Model: demoModel}); !errors.As(err, &failed) || failed.Class != prepLoadClass {
 		t.Fatalf("CheckLoad = %v, want the prep load error", err)
 	}
 	if failed.Marked || failed.Model != demoModel {
@@ -105,7 +105,7 @@ func TestCheckLoadNamesThePrepJob(t *testing.T) {
 	}
 
 	setPrepBusy(h, false)
-	if err := h.m.CheckLoad(t.Context(), demoModel); err != nil {
+	if err := h.m.CheckLoad(t.Context(), Want{Model: demoModel}); err != nil {
 		t.Errorf("CheckLoad after the job = %v, want nil", err)
 	}
 }

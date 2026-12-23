@@ -17,7 +17,7 @@ const otherModel = "demo-brioche-27b"
 
 func TestSwapStartsTheModelWhenNothingRuns(t *testing.T) {
 	h := newHarness(t)
-	started, err := h.m.Swap(t.Context(), demoModel, "")
+	started, err := h.m.Swap(t.Context(), Want{Model: demoModel}, "")
 	if err != nil {
 		t.Fatalf("Swap: %v", err)
 	}
@@ -36,7 +36,7 @@ func TestSwapStartsTheModelWhenNothingRuns(t *testing.T) {
 func TestSwapGivesTheInstanceOfTheSameModel(t *testing.T) {
 	h := newHarness(t)
 	started := h.start(nil)
-	got, err := h.m.Swap(t.Context(), demoModel, "")
+	got, err := h.m.Swap(t.Context(), Want{Model: demoModel}, "")
 	if err != nil || got.ID != started.ID {
 		t.Fatalf("Swap = %s, %v; want the instance %s and no error", got.ID, err, started.ID)
 	}
@@ -49,7 +49,7 @@ func TestSwapStopsTheInstanceToReplace(t *testing.T) {
 	h := newHarness(t)
 	started := h.start(nil)
 	h.untilState(started.ID, apitypes.InstanceReady)
-	got, err := h.m.Swap(t.Context(), otherModel, started.ID)
+	got, err := h.m.Swap(t.Context(), Want{Model: otherModel}, started.ID)
 	if err != nil {
 		t.Fatalf("Swap: %v", err)
 	}
@@ -69,7 +69,7 @@ func TestSwapLeavesAnotherInstanceAlone(t *testing.T) {
 	started := h.start(nil)
 	h.untilState(started.ID, apitypes.InstanceReady)
 	for _, replace := range []string{"", "i-someone2"} {
-		_, err := h.m.Swap(t.Context(), otherModel, replace)
+		_, err := h.m.Swap(t.Context(), Want{Model: otherModel}, replace)
 		busy := wantCode(t, err, apitypes.CodeBusy)
 		if busy.Detail["instance"] != started.ID {
 			t.Errorf("replace %q: detail = %v, want the instance %s", replace, busy.Detail, started.ID)
@@ -112,7 +112,7 @@ func TestSwapNeverEvictsAPinnedModel(t *testing.T) {
 	h := newHarness(t)
 	h.setPolicy(0, demoModel)
 	ready := h.readyDemo()
-	_, err := h.m.Swap(t.Context(), otherModel, ready.ID)
+	_, err := h.m.Swap(t.Context(), Want{Model: otherModel}, ready.ID)
 	pinned := wantCode(t, err, apitypes.CodeModelPinned)
 	if pinned.Detail["instance"] != ready.ID || pinned.Detail["model"] != demoModel {
 		t.Errorf("detail = %v, want the instance %s and the model %s", pinned.Detail, ready.ID, demoModel)
@@ -133,7 +133,7 @@ func TestPrepareLoadRefusesALoadThatThePinRefuses(t *testing.T) {
 	searched := calls
 	seq, reserved := h.reservation()
 
-	err := h.m.PrepareLoad(t.Context(), otherModel)
+	err := h.m.PrepareLoad(t.Context(), Want{Model: otherModel})
 	pinned := wantCode(t, err, apitypes.CodeModelPinned)
 	if pinned.Detail["instance"] != ready.ID || pinned.Detail["model"] != demoModel {
 		t.Errorf("detail = %v, want the instance %s and the model %s", pinned.Detail, ready.ID, demoModel)
@@ -154,7 +154,7 @@ func TestPrepareLoadRefusesALoadThatThePinRefuses(t *testing.T) {
 		t.Errorf("the pinned instance is %s, want ready", got.State)
 	}
 
-	_, swapErr := h.m.Swap(t.Context(), otherModel, ready.ID)
+	_, swapErr := h.m.Swap(t.Context(), Want{Model: otherModel}, ready.ID)
 	var swapped *Error
 	if !errors.As(swapErr, &swapped) {
 		t.Fatalf("Swap error = %v, want a *Error", swapErr)
@@ -164,7 +164,7 @@ func TestPrepareLoadRefusesALoadThatThePinRefuses(t *testing.T) {
 	}
 
 	h.setPolicy(0)
-	if err := h.m.PrepareLoad(t.Context(), otherModel); err != nil {
+	if err := h.m.PrepareLoad(t.Context(), Want{Model: otherModel}); err != nil {
 		t.Errorf("PrepareLoad with the pin removed = %v, want nil", err)
 	}
 }
@@ -173,7 +173,7 @@ func TestPrepareLoadLetsALoadPassThatThePinDoesNotRefuse(t *testing.T) {
 	t.Run("nothing runs", func(t *testing.T) {
 		h := newHarness(t)
 		h.setPolicy(0, demoModel)
-		if err := h.m.PrepareLoad(t.Context(), otherModel); err != nil {
+		if err := h.m.PrepareLoad(t.Context(), Want{Model: otherModel}); err != nil {
 			t.Errorf("PrepareLoad = %v, want nil", err)
 		}
 	})
@@ -181,7 +181,7 @@ func TestPrepareLoadLetsALoadPassThatThePinDoesNotRefuse(t *testing.T) {
 		h := newHarness(t)
 		h.setPolicy(0, otherModel)
 		h.readyDemo()
-		if err := h.m.PrepareLoad(t.Context(), otherModel); err != nil {
+		if err := h.m.PrepareLoad(t.Context(), Want{Model: otherModel}); err != nil {
 			t.Errorf("PrepareLoad = %v, want nil", err)
 		}
 	})
@@ -189,7 +189,7 @@ func TestPrepareLoadLetsALoadPassThatThePinDoesNotRefuse(t *testing.T) {
 		h := newHarness(t)
 		h.setPolicy(0, demoModel)
 		h.readyDemo()
-		if err := h.m.PrepareLoad(t.Context(), demoModel); err != nil {
+		if err := h.m.PrepareLoad(t.Context(), Want{Model: demoModel}); err != nil {
 			t.Errorf("PrepareLoad = %v, want nil", err)
 		}
 	})
@@ -197,7 +197,7 @@ func TestPrepareLoadLetsALoadPassThatThePinDoesNotRefuse(t *testing.T) {
 		h := newHarness(t)
 		h.setPolicy(0, demoModel)
 		h.start(nil)
-		if err := h.m.PrepareLoad(t.Context(), otherModel); err != nil {
+		if err := h.m.PrepareLoad(t.Context(), Want{Model: otherModel}); err != nil {
 			t.Errorf("PrepareLoad = %v, want nil: the pin is read for a ready instance only", err)
 		}
 	})
@@ -210,7 +210,7 @@ func TestPrepareLoadLetsALoadPassThatThePinDoesNotRefuse(t *testing.T) {
 		if err != nil {
 			t.Fatalf("replace: %v", err)
 		}
-		if err := h.m.PrepareLoad(t.Context(), thirdModel); err != nil {
+		if err := h.m.PrepareLoad(t.Context(), Want{Model: thirdModel}); err != nil {
 			t.Errorf("PrepareLoad during a queued load = %v, want nil: Swap answers busy", err)
 		}
 		if _, err := h.m.RequestStop(queued.ID); err != nil {
@@ -229,7 +229,7 @@ func TestThePinRefusesBeforeTheArchitecture(t *testing.T) {
 	h.untilState(started.ID, apitypes.InstanceReady)
 	h.setPolicy(0, otherModel)
 
-	err = h.m.PrepareLoad(t.Context(), demoModel)
+	err = h.m.PrepareLoad(t.Context(), Want{Model: demoModel})
 	wantCode(t, err, apitypes.CodeModelPinned)
 	var loadErr *LoadError
 	if errors.As(err, &loadErr) {
@@ -240,12 +240,12 @@ func TestThePinRefusesBeforeTheArchitecture(t *testing.T) {
 func TestSwapRefusesAPinSetAfterThePreparation(t *testing.T) {
 	h := newHarness(t)
 	ready := h.readyDemo()
-	if err := h.m.PrepareLoad(t.Context(), otherModel); err != nil {
+	if err := h.m.PrepareLoad(t.Context(), Want{Model: otherModel}); err != nil {
 		t.Fatalf("PrepareLoad before the pin = %v, want nil", err)
 	}
 	h.setPolicy(0, demoModel)
 
-	_, err := h.m.Swap(t.Context(), otherModel, ready.ID)
+	_, err := h.m.Swap(t.Context(), Want{Model: otherModel}, ready.ID)
 	wantCode(t, err, apitypes.CodeModelPinned)
 	if n := len(h.procs.stops()); n != 0 {
 		t.Errorf("%d stops, want none", n)
@@ -255,7 +255,7 @@ func TestSwapRefusesAPinSetAfterThePreparation(t *testing.T) {
 func TestSwapNeverEvictsAnInstanceWithARequestInFlight(t *testing.T) {
 	h := newHarness(t, func(d *Deps) { d.InFlight = func(string) int { return 1 } })
 	ready := h.readyDemo()
-	_, err := h.m.Swap(t.Context(), otherModel, ready.ID)
+	_, err := h.m.Swap(t.Context(), Want{Model: otherModel}, ready.ID)
 	wantCode(t, err, apitypes.CodeBusy)
 	if got := h.get(ready.ID); got.State != apitypes.InstanceReady {
 		t.Errorf("the busy instance is %s, want ready", got.State)
@@ -311,9 +311,9 @@ func TestALoadThatWillNotFitKeepsTheLoadedModel(t *testing.T) {
 		name string
 		load func(h *harness, loaded string) error
 	}{
-		{"the preparation", func(h *harness, _ string) error { return h.m.PrepareLoad(h.t.Context(), fitModelName) }},
+		{"the preparation", func(h *harness, _ string) error { return h.m.PrepareLoad(h.t.Context(), Want{Model: fitModelName}) }},
 		{"the swap", func(h *harness, loaded string) error {
-			_, err := h.m.Swap(h.t.Context(), fitModelName, loaded)
+			_, err := h.m.Swap(h.t.Context(), Want{Model: fitModelName}, loaded)
 			return err
 		}},
 	}
@@ -350,10 +350,10 @@ func TestALoadThatWillNotFitKeepsTheLoadedModel(t *testing.T) {
 
 			// Nothing is remembered: with another verdict the load is tried.
 			need.Store(0)
-			if err := h.m.CheckLoad(t.Context(), fitModelName); err != nil {
+			if err := h.m.CheckLoad(t.Context(), Want{Model: fitModelName}); err != nil {
 				t.Errorf("CheckLoad after the refusal = %v, want nil: no load failed", err)
 			}
-			if err := h.m.PrepareLoad(t.Context(), fitModelName); err != nil {
+			if err := h.m.PrepareLoad(t.Context(), Want{Model: fitModelName}); err != nil {
 				t.Errorf("PrepareLoad after the change = %v, want nil", err)
 			}
 		})
@@ -365,7 +365,7 @@ func TestALoadThatWillNotFitKeepsTheLoadedModel(t *testing.T) {
 func TestPrepareLoadPassesWithoutARefusalOfTheFit(t *testing.T) {
 	prepare := func(t *testing.T, h *harness) {
 		t.Helper()
-		if err := h.m.PrepareLoad(t.Context(), fitModelName); err != nil {
+		if err := h.m.PrepareLoad(t.Context(), Want{Model: fitModelName}); err != nil {
 			t.Errorf("PrepareLoad = %v, want nil", err)
 		}
 	}
@@ -401,7 +401,7 @@ func TestThePinRefusesBeforeTheFit(t *testing.T) {
 	h.setPolicy(0, demoModel)
 	ready := h.readyDemo()
 	h.wantFit(apitypes.FitLabelWillNotFit)
-	wantCode(t, h.m.PrepareLoad(t.Context(), fitModelName), apitypes.CodeModelPinned)
-	_, err := h.m.Swap(t.Context(), fitModelName, ready.ID)
+	wantCode(t, h.m.PrepareLoad(t.Context(), Want{Model: fitModelName}), apitypes.CodeModelPinned)
+	_, err := h.m.Swap(t.Context(), Want{Model: fitModelName}, ready.ID)
 	wantCode(t, err, apitypes.CodeModelPinned)
 }

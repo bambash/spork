@@ -664,7 +664,7 @@ func TestMachineSourcesNeverServeAFileOfAnUnknownType(t *testing.T) {
 	if !ok {
 		t.Fatal("the started instance is gone")
 	}
-	if _, err := mgr.Swap(ctx, otherID, inst.ID); fleet.CodeOf(err) != apitypes.CodeModelNotFound {
+	if _, err := mgr.Swap(ctx, fleet.Want{Model: otherID}, inst.ID); fleet.CodeOf(err) != apitypes.CodeModelNotFound {
 		t.Errorf("Swap to the file = %v, want %s", err, apitypes.CodeModelNotFound)
 	}
 	if n := len(procs.started()); n != 1 {

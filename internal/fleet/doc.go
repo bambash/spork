@@ -75,11 +75,12 @@
 // start took the place in between. A load on demand whose engine ended
 // before the model was ready marks the model: while the model files, the
 // engine copy and the launch settings stay the same, and for markAge at
-// most, Swap and CheckLoad refuse a load on demand of the model with a
-// *LoadError, and start and stop nothing. A load on demand whose start the
-// engine adapter refuses before a process starts marks the model too. The
-// marks live in memory only. A start from the workbench always tries, and a
-// load that becomes ready clears the mark.
+// most, Swap and CheckLoad refuse a load on demand of the same model and
+// recipe with a *LoadError, and start and stop nothing. A mark is kept for
+// each pair of model and recipe. A load on demand whose start the engine
+// adapter refuses before a process starts marks the model too. The marks
+// live in memory only. A start from the workbench always tries, and a load
+// that becomes ready clears the mark of its model and recipe.
 //
 // # Locks
 //

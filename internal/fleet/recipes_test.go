@@ -504,3 +504,172 @@ func (s keptStartInstalls) Installation(ctx context.Context, id engine.ID) (engi
 	}
 	return in.Installation, in.Capabilities, nil
 }
+
+// saveRecipeFor saves a recipe of a model and fails the test on an error.
+func (h *harness) saveRecipeFor(model, name string, options map[string]any) {
+	h.t.Helper()
+	if _, err := h.m.SaveRecipe(h.t.Context(), model, name, options); err != nil {
+		h.t.Fatalf("SaveRecipe %s:%s: %v", model, name, err)
+	}
+}
+
+// readyWith starts the model with the recipe and returns the instance once it
+// is ready.
+func (h *harness) readyWith(model, recipe string) apitypes.Instance {
+	h.t.Helper()
+	started, err := h.m.Start(h.t.Context(), StartRequest{Model: model, Recipe: recipe})
+	if err != nil {
+		h.t.Fatalf("Start %s with the recipe %s: %v", model, recipe, err)
+	}
+	return h.untilState(started.ID, apitypes.InstanceReady)
+}
+
+func TestASwapToAnotherRecipeOfTheLoadedModel(t *testing.T) {
+	h := newHarness(t)
+	h.saveRecipeFor(demoModel, "short", map[string]any{"speed": 42.0})
+	h.saveRecipeFor(demoModel, "long", map[string]any{"speed": 7.0})
+	old := h.readyWith(demoModel, "short")
+
+	got, err := h.m.Swap(t.Context(), Want{Model: demoModel, Recipe: "long"}, old.ID)
+	if err != nil {
+		t.Fatalf("Swap to the recipe long: %v", err)
+	}
+	if got.ID == old.ID || got.Recipe != "long" || got.StartReason != apitypes.StartReasonOnDemand {
+		t.Errorf("Swap = %+v, want a new instance with the recipe long and the start reason on_demand", got)
+	}
+	if stopped := h.get(old.ID); stopped.State != apitypes.InstanceStopped || stopped.StopReason != apitypes.StopReasonSwap {
+		t.Errorf("the old instance = %+v, want it stopped with the reason swap", stopped)
+	}
+	h.untilState(got.ID, apitypes.InstanceReady)
+}
+
+func TestAPlainRequestTakesTheLoadedRecipe(t *testing.T) {
+	h := newHarness(t)
+	h.saveRecipeFor(demoModel, "long", map[string]any{"speed": 7.0})
+	ready := h.readyWith(demoModel, "long")
+	starts, stops := len(h.procs.specs()), len(h.procs.stops())
+
+	got, err := h.m.Swap(t.Context(), Want{Model: demoModel}, "")
+	if err != nil || got.ID != ready.ID {
+		t.Fatalf("Swap of the plain name = %s, %v; want the loaded instance %s", got.ID, err, ready.ID)
+	}
+	if n := len(h.procs.specs()); n != starts {
+		t.Errorf("%d engine starts, want %d: the plain name must not reload", n, starts)
+	}
+	if n := len(h.procs.stops()); n != stops {
+		t.Errorf("%d stops, want %d", n, stops)
+	}
+}
+
+func TestAPinRefusesAnotherRecipeOfTheSameModel(t *testing.T) {
+	h := newHarness(t)
+	h.saveRecipeFor(demoModel, "short", map[string]any{"speed": 42.0})
+	h.saveRecipeFor(demoModel, "long", map[string]any{"speed": 7.0})
+	h.setPolicy(0, demoModel)
+	ready := h.readyWith(demoModel, "short")
+	want := Want{Model: demoModel, Recipe: "long"}
+
+	wantCode(t, h.m.PrepareLoad(t.Context(), want), apitypes.CodeModelPinned)
+	_, err := h.m.Swap(t.Context(), want, ready.ID)
+	wantCode(t, err, apitypes.CodeModelPinned)
+	if got := h.get(ready.ID); got.State != apitypes.InstanceReady {
+		t.Errorf("the loaded instance is %s, want ready", got.State)
+	}
+}
+
+// TestAFailedRecipeBringsTheOldRecipeBack: the model that a swap stopped comes
+// back with the name of its recipe and the settings of its instance, also
+// when the recipe was changed or deleted while the model ran.
+func TestAFailedRecipeBringsTheOldRecipeBack(t *testing.T) {
+	cases := []struct {
+		name   string
+		change func(h *harness)
+	}{
+		{"the recipe is unchanged", func(*harness) {}},
+		{"the recipe is changed", func(h *harness) {
+			h.saveRecipeFor(demoModel, "short", map[string]any{"speed": 9.0})
+		}},
+		{"the recipe is deleted", func(h *harness) {
+			if _, err := h.m.DeleteRecipe(h.t.Context(), demoModel, "short"); err != nil {
+				h.t.Fatalf("DeleteRecipe: %v", err)
+			}
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.saveRecipeFor(demoModel, "short", map[string]any{"speed": 42.0})
+			h.saveRecipeFor(otherModel, "bad", map[string]any{"fail": string(fake.FailRefuse)})
+			old := h.readyWith(demoModel, "short")
+			tc.change(h)
+
+			swapped, err := h.m.Swap(t.Context(), Want{Model: otherModel, Recipe: "bad"}, old.ID)
+			if err != nil {
+				t.Fatalf("Swap: %v", err)
+			}
+			wantFailure(t, h.ended(swapped.ID), apitypes.FailureEngineExited, engine.ExitRefusedSetting)
+
+			back := h.newest()
+			if back.Model != demoModel || back.Recipe != "short" || back.StartReason != apitypes.StartReasonSwapFailed {
+				t.Fatalf("the newest instance = %+v, want %s with the recipe short and the start reason %s",
+					back, demoModel, apitypes.StartReasonSwapFailed)
+			}
+			h.untilState(back.ID, apitypes.InstanceReady)
+			if !reflect.DeepEqual(back.Settings, old.Settings) {
+				t.Errorf("the settings of the model that came back = %v, want those of the old instance %v", back.Settings, old.Settings)
+			}
+			if v, ok := h.argValue("--speed"); !ok || v != "42" {
+				t.Errorf("--speed of the model that came back = %q, %v; want 42, the value of the instance", v, ok)
+			}
+		})
+	}
+}
+
+// TestTheMarksOfTwoRecipesAreApart: a failed load of one recipe marks that
+// recipe only. A plain name loads, and the other recipe is still refused until
+// its own settings change.
+func TestTheMarksOfTwoRecipesAreApart(t *testing.T) {
+	h := newHarness(t)
+	h.saveRecipeFor(otherModel, "long", map[string]any{"fail": string(fake.FailRefuse)})
+	long := Want{Model: otherModel, Recipe: "long"}
+	started, err := h.m.Swap(t.Context(), long, "")
+	if err != nil {
+		t.Fatalf("Swap to the recipe long: %v", err)
+	}
+	if failed := h.ended(started.ID); failed.State != apitypes.InstanceFailed {
+		t.Fatalf("the load of the recipe long ended as %s, want failed", failed.State)
+	}
+	wantMarked(t, h.m.CheckLoad(t.Context(), long), otherModel)
+
+	if err := h.m.CheckLoad(t.Context(), Want{Model: otherModel}); err != nil {
+		t.Fatalf("CheckLoad of the plain name = %v, want nil: the mark belongs to the recipe", err)
+	}
+	plain, err := h.m.Swap(t.Context(), Want{Model: otherModel}, "")
+	if err != nil {
+		t.Fatalf("Swap to the plain name: %v", err)
+	}
+	h.untilState(plain.ID, apitypes.InstanceReady)
+	wantMarked(t, h.m.CheckLoad(t.Context(), long), otherModel)
+
+	h.saveRecipeFor(otherModel, "long", map[string]any{"fail": string(fake.FailRefuse), "speed": 5.0})
+	if err := h.m.CheckLoad(t.Context(), long); err != nil {
+		t.Errorf("CheckLoad after a change of the recipe = %v, want nil", err)
+	}
+}
+
+func TestAnUnknownRecipeOnDemandStopsNothing(t *testing.T) {
+	h := newHarness(t)
+	ready := h.readyDemo()
+	want := Want{Model: otherModel, Recipe: "nosuch"}
+
+	wantCode(t, h.m.CheckLoad(t.Context(), want), apitypes.CodeRecipeNotFound)
+	wantCode(t, h.m.PrepareLoad(t.Context(), want), apitypes.CodeRecipeNotFound)
+	_, err := h.m.Swap(t.Context(), want, ready.ID)
+	wantCode(t, err, apitypes.CodeRecipeNotFound)
+	if got := h.get(ready.ID); got.State != apitypes.InstanceReady {
+		t.Errorf("the loaded instance is %s, want ready", got.State)
+	}
+	if n := len(h.procs.stops()); n != 0 {
+		t.Errorf("%d stops, want none", n)
+	}
+}

@@ -179,7 +179,7 @@ func TestSwapRefusesAnUnsupportedModelAndKeepsTheRunningModel(t *testing.T) {
 	h.untilState(started.ID, apitypes.InstanceReady)
 	seq, _ := h.reservation()
 
-	_, err = h.m.Swap(t.Context(), demoModel, started.ID)
+	_, err = h.m.Swap(t.Context(), Want{Model: demoModel}, started.ID)
 	var loadErr *LoadError
 	if !errors.As(err, &loadErr) {
 		t.Fatalf("Swap error = %v, want a *LoadError", err)
@@ -243,7 +243,7 @@ func withInstalls(hideKept, likely bool, calls *int) func(*Deps) {
 func TestCheckLoadOfAnUnsupportedModel(t *testing.T) {
 	t.Run("kept copy", func(t *testing.T) {
 		h, _ := unsupportedHarness(t)
-		err := h.m.CheckLoad(t.Context(), demoModel)
+		err := h.m.CheckLoad(t.Context(), Want{Model: demoModel})
 		var loadErr *LoadError
 		if !errors.As(err, &loadErr) {
 			t.Fatalf("CheckLoad of %s = %v, want a *LoadError", demoModel, err)
@@ -256,7 +256,7 @@ func TestCheckLoadOfAnUnsupportedModel(t *testing.T) {
 		calls := 0
 		h := newHarness(t, withArchitecture(t, map[string]string{otherModel: unknownArch},
 			&engine.ArchitectureTable{Files: []string{programFile(t)}, Anchors: []string{anchorArch}}), withInstalls(true, false, &calls))
-		if err := h.m.CheckLoad(t.Context(), otherModel); err != nil {
+		if err := h.m.CheckLoad(t.Context(), Want{Model: otherModel}); err != nil {
 			t.Errorf("CheckLoad with no kept copy = %v, want nil", err)
 		}
 		if calls != 0 {
@@ -271,7 +271,7 @@ func TestCheckLoadOfAnUnsupportedModel(t *testing.T) {
 			t.Fatalf("Start with IgnoreUnsupported: %v", err)
 		}
 		h.untilState(started.ID, apitypes.InstanceReady)
-		if err := h.m.CheckLoad(t.Context(), demoModel); err != nil {
+		if err := h.m.CheckLoad(t.Context(), Want{Model: demoModel}); err != nil {
 			t.Errorf("CheckLoad of the running model = %v, want nil", err)
 		}
 	})
@@ -285,7 +285,7 @@ func TestPrepareLoad(t *testing.T) {
 		h := newHarness(t, withArchitecture(t, map[string]string{demoModel: unknownArch},
 			&engine.ArchitectureTable{Files: []string{programFile(t)}, Anchors: []string{anchorArch}}), withInstalls(true, false, &calls))
 		seq, _ := h.reservation()
-		err := h.m.PrepareLoad(t.Context(), demoModel)
+		err := h.m.PrepareLoad(t.Context(), Want{Model: demoModel})
 		var loadErr *LoadError
 		if !errors.As(err, &loadErr) {
 			t.Fatalf("PrepareLoad = %v, want a *LoadError", err)
@@ -309,23 +309,23 @@ func TestPrepareLoad(t *testing.T) {
 	})
 	t.Run("the copy knows the model", func(t *testing.T) {
 		h, _ := unsupportedHarness(t)
-		if err := h.m.PrepareLoad(t.Context(), otherModel); err != nil {
+		if err := h.m.PrepareLoad(t.Context(), Want{Model: otherModel}); err != nil {
 			t.Errorf("PrepareLoad of a supported model = %v, want nil", err)
 		}
 	})
 	t.Run("the fleet cannot tell", func(t *testing.T) {
 		h := newHarness(t, withArchitecture(t, map[string]string{demoModel: unknownArch}, nil))
-		if err := h.m.PrepareLoad(t.Context(), demoModel); err != nil {
+		if err := h.m.PrepareLoad(t.Context(), Want{Model: demoModel}); err != nil {
 			t.Errorf("PrepareLoad with no table = %v, want nil", err)
 		}
 	})
 	t.Run("a draft", func(t *testing.T) {
 		h, _ := unsupportedHarness(t)
-		wantCode(t, h.m.PrepareLoad(t.Context(), draftModel), apitypes.CodeModelIsDraft)
+		wantCode(t, h.m.PrepareLoad(t.Context(), Want{Model: draftModel}), apitypes.CodeModelIsDraft)
 	})
 	t.Run("an unknown model", func(t *testing.T) {
 		h, _ := unsupportedHarness(t)
-		wantCode(t, h.m.PrepareLoad(t.Context(), "no-such-model"), apitypes.CodeModelNotFound)
+		wantCode(t, h.m.PrepareLoad(t.Context(), Want{Model: "no-such-model"}), apitypes.CodeModelNotFound)
 	})
 }
 

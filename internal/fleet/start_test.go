@@ -786,7 +786,7 @@ func TestSwapRefusesADraftAndKeepsTheRunningModel(t *testing.T) {
 	h.untilState(started.ID, apitypes.InstanceReady)
 	seq, _ := h.reservation()
 
-	_, err := h.m.Swap(t.Context(), draftModel, started.ID)
+	_, err := h.m.Swap(t.Context(), Want{Model: draftModel}, started.ID)
 	wantCode(t, err, apitypes.CodeModelIsDraft)
 	if got := h.get(started.ID); got.State != apitypes.InstanceReady {
 		t.Errorf("the running instance is %s, want ready", got.State)
@@ -1282,7 +1282,7 @@ func TestOnDemandStartChecksThePath(t *testing.T) {
 	if _, err := h.m.SaveSettings(h.t.Context(), "disk-model-0", map[string]any{pathKey: l.shards}); err != nil {
 		t.Fatalf("SaveSettings: %v", err)
 	}
-	if _, err := h.m.Swap(h.t.Context(), "disk-model-0", ""); err != nil {
+	if _, err := h.m.Swap(h.t.Context(), Want{Model: "disk-model-0"}, ""); err != nil {
 		t.Fatalf("Swap: %v", err)
 	}
 	want := []string{resolvedDir(t, l.checkpoint)}

@@ -8,6 +8,19 @@ import (
 	"github.com/bambash/spork/internal/engine"
 )
 
+// Want is what a load on demand asks for: a model, and the recipe that it is
+// loaded with. An empty recipe takes the model as it is loaded. Want is the
+// key of the failed loads that the fleet remembers.
+type Want struct {
+	Model  string
+	Recipe string
+}
+
+// servedBy reports whether the instance is what w asks for.
+func (w Want) servedBy(in apitypes.Instance) bool {
+	return in.Model == w.Model && (w.Recipe == "" || in.Recipe == w.Recipe)
+}
+
 // Servable returns the models that the fleet can serve, in the order of the
 // model source, with their served names. The load on demand of the gateway
 // reads it.
@@ -19,10 +32,13 @@ func (m *Manager) Servable(ctx context.Context) ([]ModelEntry, error) {
 	return entries, nil
 }
 
-// Swap makes a model the one that runs, for a load on demand, and returns
-// its instance. It does not wait for the load: Ready tells when it is over.
+// Swap makes the model that want asks for the one that runs, for a load on
+// demand, and returns its instance. It does not wait for the load: Ready tells
+// when it is over. A request without a recipe takes the model as it is loaded,
+// whatever its recipe; a request with a recipe needs an instance with that
+// recipe (see Want).
 //
-// When an instance of the model has not ended and is not stopping, Swap
+// When an instance that want asks for has not ended and is not stopping, Swap
 // starts nothing and returns that instance. When the last load on demand of
 // the model failed a short time ago and nothing has changed since (see
 // CheckLoad), Swap starts and stops nothing and returns that *LoadError.
@@ -47,14 +63,14 @@ func (m *Manager) Servable(ctx context.Context) ([]ModelEntry, error) {
 // starts the evicted model again with the launch settings that it ran with
 // (see bringBack). A load on demand whose start the engine adapter refuses
 // before a process starts marks the model too.
-func (m *Manager) Swap(ctx context.Context, modelID, replace string) (apitypes.Instance, error) {
+func (m *Manager) Swap(ctx context.Context, want Want, replace string) (apitypes.Instance, error) {
 	m.mu.Lock()
 	// A queued load has the place: the same model gets its instance, and any
 	// other model gets busy with the queued ID.
 	if w := m.queuedLoadLocked(); w != nil {
 		snap := cloneSnapshot(w.snap)
 		m.mu.Unlock()
-		if snap.Model == modelID {
+		if want.servedBy(snap) {
 			return snap, nil
 		}
 		return apitypes.Instance{}, errBusy(snap.ID)
@@ -72,21 +88,25 @@ func (m *Manager) Swap(ctx context.Context, modelID, replace string) (apitypes.I
 	_, prepBusy := m.prepRunningLocked()
 	stuck := m.stuckLocked()
 	m.mu.Unlock()
-	if found && active.Model == modelID && active.State != apitypes.InstanceStopping {
+	if found && want.servedBy(active) && active.State != apitypes.InstanceStopping {
 		return active, nil
 	}
 	// An earlier engine that is not confirmed ended refuses the load before
 	// anything stops, whatever the model and the prep job.
 	if stuck {
-		return apitypes.Instance{}, unconfirmedLoadError(modelID)
+		return apitypes.Instance{}, unconfirmedLoadError(want.Model)
 	}
 	// A prep job refuses the load before anything stops. A job that starts
 	// after this check makes the reservation fail, and nothing stops then
 	// either.
 	if prepBusy {
-		return apitypes.Instance{}, prepLoadError(modelID, m.clock.Now())
+		return apitypes.Instance{}, prepLoadError(want.Model, m.clock.Now())
 	}
-	if err := m.checkMark(ctx, modelID); err != nil {
+	// A recipe that the model does not have stops nothing.
+	if _, err := m.recipeOptions(want.Model, want.Recipe); err != nil {
+		return apitypes.Instance{}, err
+	}
+	if err := m.checkMark(ctx, want); err != nil {
 		return apitypes.Instance{}, err
 	}
 	note := startNote{reason: apitypes.StartReasonOnDemand, onDemand: true}
@@ -99,25 +119,25 @@ func (m *Manager) Swap(ctx context.Context, modelID, replace string) (apitypes.I
 		case m.inFlight(active.ID) > 0:
 			return apitypes.Instance{}, errBusy(active.ID)
 		}
-		if err := m.checkDemandFit(ctx, modelID); err != nil {
+		if err := m.checkDemandFit(ctx, want); err != nil {
 			return apitypes.Instance{}, err
 		}
 		note.evict = active.ID
 		if active.ReadyAt != nil {
 			options, exact := comebackOptions(sent, active.Settings)
-			note.comeback = &comebackTarget{model: active.Model, options: options, exact: exact}
+			note.comeback = &comebackTarget{model: active.Model, recipe: active.Recipe, options: options, exact: exact}
 		}
 	}
-	snap, seq, err := m.start(ctx, StartRequest{Model: modelID}, note)
+	snap, seq, err := m.start(ctx, StartRequest{Model: want.Model, Recipe: want.Recipe}, note)
 	if err != nil {
 		if CodeOf(err) == apitypes.CodePrepJobRunning {
 			// The reservation failed, so nothing was stopped.
-			return apitypes.Instance{}, prepLoadError(modelID, m.clock.Now())
+			return apitypes.Instance{}, prepLoadError(want.Model, m.clock.Now())
 		}
 		if CodeOf(err) == apitypes.CodeModelNotSupported {
 			// The check failed before the place was reserved, so nothing was
 			// stopped and nothing is brought back.
-			return apitypes.Instance{}, unsupportedLoadError(modelID, m.clock.Now())
+			return apitypes.Instance{}, unsupportedLoadError(want.Model, m.clock.Now())
 		}
 		if seq != 0 && note.comeback != nil {
 			// The start took the place and failed before it had an instance,
@@ -127,7 +147,7 @@ func (m *Manager) Swap(ctx context.Context, modelID, replace string) (apitypes.I
 		if isUnconfirmed(err) {
 			// The refusal of the start names the instance of the stop that is
 			// not confirmed. The load on demand names the model instead.
-			return apitypes.Instance{}, unconfirmedLoadError(modelID)
+			return apitypes.Instance{}, unconfirmedLoadError(want.Model)
 		}
 	}
 	return snap, err
@@ -138,14 +158,14 @@ func (m *Manager) Swap(ctx context.Context, modelID, replace string) (apitypes.I
 // policy pins that model. It returns nil in every other case. While a queued
 // load has the place, and while the instance is not ready, Swap answers busy,
 // so checkPin says nothing then. It reads memory only.
-func (m *Manager) checkPin(modelID string) error {
+func (m *Manager) checkPin(want Want) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	in := m.activeLocked()
 	switch {
 	case in == nil, m.queuedLoadLocked() != nil:
 		return nil
-	case in.snap.State != apitypes.InstanceReady, in.snap.Model == modelID, !m.pinnedLocked(in.snap.Model):
+	case in.snap.State != apitypes.InstanceReady, want.servedBy(in.snap), !m.pinnedLocked(in.snap.Model):
 		return nil
 	}
 	return errPinned(in.snap.ID, in.snap.Model)
@@ -165,21 +185,21 @@ const wontFitLoadClass = apitypes.CodeModelWontFit
 // It returns nil in every other case: no instance to unload, a verdict with
 // another label, no verdict, and a fit check that fails, which goes to the
 // log. It starts and stops nothing. The caller holds no lock.
-func (m *Manager) checkDemandFit(ctx context.Context, modelID string) error {
+func (m *Manager) checkDemandFit(ctx context.Context, want Want) error {
 	if m.fitCoef == nil {
 		return nil
 	}
 	m.mu.Lock()
 	in := m.activeLocked()
-	unloads := in != nil && in.snap.State == apitypes.InstanceReady && in.snap.Model != modelID && m.queuedLoadLocked() == nil
+	unloads := in != nil && in.snap.State == apitypes.InstanceReady && !want.servedBy(in.snap) && m.queuedLoadLocked() == nil
 	m.mu.Unlock()
 	if !unloads {
 		return nil
 	}
-	answer, err := m.Fit(ctx, modelID, nil)
+	answer, err := m.fitLoad(ctx, want.Model, want.Recipe, nil)
 	if err != nil {
 		m.log.WarnContext(ctx, "the fleet could not check the fit of a load on demand; the load goes on without the check",
-			"model", modelID, "error", err.Error())
+			"model", want.Model, "error", err.Error())
 		return nil
 	}
 	v := answer.Verdict
@@ -187,7 +207,7 @@ func (m *Manager) checkDemandFit(ctx context.Context, modelID string) error {
 		return nil
 	}
 	return &LoadError{
-		Model:  modelID,
+		Model:  want.Model,
 		Class:  wontFitLoadClass,
 		Code:   apitypes.CodeModelWontFit,
 		Reason: wontFitReason(*v, answer.Shown),

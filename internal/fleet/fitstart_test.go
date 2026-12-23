@@ -283,7 +283,7 @@ func TestSwapKeepsTheReadingBeforeTheFirstLoad(t *testing.T) {
 	}
 	*samples = append(*samples, lowRAMSample(h.clock.Now().Add(time.Second)))
 
-	if _, err := h.m.Swap(t.Context(), fake.DemoModels()[1].Ref.ID, first.ID); err != nil {
+	if _, err := h.m.Swap(t.Context(), Want{Model: fake.DemoModels()[1].Ref.ID}, first.ID); err != nil {
 		t.Fatalf("Swap: %v", err)
 	}
 	if after := h.keptNow(); after == nil || *after.AvailableRAMBytes != 20*fitGiBTest {
@@ -351,7 +351,7 @@ func TestFailedSwapKeepsTheReadingOfTheRunningInstance(t *testing.T) {
 	first := h.start(nil)
 	h.untilState(first.ID, apitypes.InstanceReady)
 	*samples = append(*samples, lowRAMSample(h.clock.Now().Add(time.Second)))
-	if _, err := h.m.Swap(t.Context(), fake.DemoModels()[1].Ref.ID, first.ID); err == nil {
+	if _, err := h.m.Swap(t.Context(), Want{Model: fake.DemoModels()[1].Ref.ID}, first.ID); err == nil {
 		t.Fatal("a swap of an instance with a request in flight succeeded")
 	}
 	if after := h.keptNow(); after == nil || *after.AvailableRAMBytes != 20*fitGiBTest {
@@ -513,7 +513,7 @@ func TestComebackAfterAFailedSwapKeepsTheReadingBeforeTheFirstLoad(t *testing.T)
 			comebackGapSeen = true
 		}
 	}
-	if _, err := h.m.Swap(t.Context(), fake.DemoModels()[1].Ref.ID, first.ID); err == nil {
+	if _, err := h.m.Swap(t.Context(), Want{Model: fake.DemoModels()[1].Ref.ID}, first.ID); err == nil {
 		t.Fatal("the swap of a model that refuses to start succeeded")
 	}
 	h.m.fitGap = nil
