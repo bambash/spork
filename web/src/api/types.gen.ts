@@ -6519,7 +6519,8 @@ export interface LibraryNotes {
   /**
    * SlowFolders are the model folders that are on a Windows drive under
    * WSL2, as the settings name them. A load from such a folder is slow.
-   * Never null.
+   * On the wire it is never null. In the process, nil means that Spork
+   * cannot tell, because it cannot read the mount table under WSL2.
    */
   slow_folders: string[];
 }
