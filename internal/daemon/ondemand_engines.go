@@ -6,13 +6,16 @@ import (
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/config"
 	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/gateway"
 )
 
 // Loading returns the ID of an instance of the model that is queued,
 // starting or loading, or an empty text when there is none.
-func (d demandFleet) Loading(modelID string) string {
+func (d demandFleet) Loading(want gateway.Want) string {
 	for _, in := range d.fleet.List() {
-		if in.Model != modelID {
+		// An instance of the model with another recipe is not what the request
+		// asks for, so it is skipped when the request names a recipe.
+		if in.Model != want.ModelID || (want.Recipe != "" && in.Recipe != want.Recipe) {
 			continue
 		}
 		switch in.State {

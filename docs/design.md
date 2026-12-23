@@ -463,8 +463,12 @@ reads a good state file. When the file cannot be moved, the daemon does not star
   4. The same name of two or more ordinary models: 409 `model_ambiguous`. Nothing loads
      or stops.
   5. The served name of exactly one draft, and of no ordinary model: the draft refusal.
-  6. Nothing: `model_not_found`, or `no_model_running` when nothing is loaded. While the
+  6. The whole text names no model, and it has a colon: split it at the last colon, and
+     resolve the first part by items 1 to 5. The second part names a recipe (D1440-3).
+  7. Nothing: `model_not_found`, or `no_model_running` when nothing is loaded. While the
      file of the short names cannot be read, 503 `state_unreadable`.
+  A recipe is checked after the rules of load on demand that a model the model list does
+  not show gets. An unknown recipe of such a model gets the same answer as its plain name.
   The short name is a fact of the model that the owner sets, in the facts file (D47). The
   gateway writes the served name into a request that used a short name, because the
   engine knows only the served name (D1064-2). The rule lives in `internal/modelname`.

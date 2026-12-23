@@ -70,6 +70,11 @@ dots, with single dashes, at most 64 characters.
 - You can give a model a short name. The gateway accepts it beside the served name and the model ID.
 - A name that fits more than one model gets `model_ambiguous`. Send the model ID. A loaded model still
   answers to its served name, unless another listed model has that name as its short name.
+- Add a colon and the name of a recipe to choose the launch settings: `coder:long`. The gateway
+  tries the whole text as a model name first, and then splits it at the last colon.
+- A name without a recipe takes the model as it is loaded. When the model is not loaded, Spork loads
+  it with its saved settings.
+- The gateway removes no provider prefix. Configure a proxy to send the name without its prefix.
 - While a swap stops the loaded model, a request for it waits, and Spork loads the model again. You get
   503 `model_busy` with `Retry-After` instead in these cases:
   - Your key has the scope `inference`.
@@ -104,12 +109,31 @@ When Spork knows them,
 it adds `context_length`, `context_window`, `max_output_tokens`, `max_completion_tokens`,
 `architecture`, `top_provider`, and the reasoning keys. A fact that Spork does not know is left out.
 
+- `recipes` lists the names of the recipes of the model. It is absent when the model has none.
+- `recipe` is the recipe that the model is loaded with. It is absent for a load without one.
+
+The context keys describe the model as it is loaded, or its saved settings. They do not describe
+each recipe. A model that the list does not show gets no `recipes` and no `recipe` key, so a key
+never learns the recipes of that model from the list or from an answer.
+
 ### Load on demand
 
 A request for a model that is not loaded, of an engine in `gateway.on_demand_engines`, loads the
 model and waits. When another model is loaded, Spork swaps the models: it waits up to 30 seconds for
 the requests in flight, unloads the loaded model, and loads the requested one. If a
 reply still runs then, the request gets the error `model_busy`, and the loaded model stays.
+
+A request with a recipe follows the same rules. The table shows what Spork does:
+
+| Loaded now | Request | Result |
+|---|---|---|
+| `coder` with any settings | `coder` | The loaded model answers. |
+| `coder` with the recipe `long` | `coder:long` | The loaded model answers. |
+| `coder` with other settings | `coder:long` | Spork unloads `coder` and loads it with `long`. |
+| Another model | `coder:long` | Spork swaps the models. |
+
+The pin, the memory fit, and the wait for replies apply to each of these swaps. The fit check uses
+the settings of the recipe.
 
 A swap never unloads a pinned model.
 
@@ -202,6 +226,7 @@ Anthropic paths:
 | `model_not_found` | 404 | No loaded model has the name in the `model` field. |
 | `method_not_allowed` | 405 | The route takes another method. The `Allow` header names it. |
 | `request_timeout` | 408 | The body arrived too slowly, or no byte arrived for 30 seconds. A body gets 30 seconds, plus 1 second for each 64 KiB that arrived. |
+| `recipe_not_found` | 404 | The model has no recipe with the name after the last colon. Nothing loads or stops, and there is no `Retry-After`. |
 | `model_not_on_demand` | 409 | The model is not loaded, and its engine does not load on demand. |
 | `model_ambiguous` | 409 | More than one model has the name in the `model` field. The message lists up to five model IDs, unless the key has the scope `inference`. Send one of them. Nothing loads or stops, and there is no `Retry-After`. |
 | `body_too_large` | 413 | The body is larger than 64 MiB. |

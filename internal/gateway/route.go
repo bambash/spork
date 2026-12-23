@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/bambash/spork/internal/httpguard"
+	"github.com/bambash/spork/internal/modelname"
 )
 
 // kind says how the gateway answers a path of the allow-list.
@@ -392,7 +393,7 @@ func (g *Gateway) serveProxy(w http.ResponseWriter, r *http.Request, c *call, ro
 		refuse(w, r, c, *p)
 		return
 	}
-	m, found, lp := g.demand.lookup(r.Context(), name, c.scope)
+	m, recipe, found, lp := g.demand.lookup(r.Context(), name, c.scope)
 	// While a swap drains the loaded twin, the name answers as it does on
 	// main: 503 model_busy, which a retry gets past.
 	if lp != nil && !retiring {
@@ -412,18 +413,26 @@ func (g *Gateway) serveProxy(w http.ResponseWriter, r *http.Request, c *call, ro
 		return
 	}
 	// The engine knows only the served name, so a request that used a short
-	// name carries the served name. From here the model is named by its ID,
-	// which each target holds.
-	sendAs(body, facts, m)
-	name = m.ID
-	// A loaded model answers a short name too. This holds with load on demand
-	// off, and for an engine that does not load on demand.
+	// name or a recipe carries the served name. A model with no served name
+	// is named by its ID when a recipe was sent. From here the model is named
+	// by its ID, which each target holds.
+	served := m.Name
+	if served == "" && recipe != "" {
+		served = m.ID
+	}
+	sendAs(body, facts, served, m.ID)
+	want := Want{ModelID: m.ID, Recipe: recipe}
+	// A loaded model answers a name that takes it as it is loaded, or that
+	// names its recipe. This holds with load on demand off, and for an engine
+	// that does not load on demand.
 	if !retiring {
-		if t, p := g.pick(name, true); p == nil {
+		if t, ok := g.ready(want); ok {
 			if g.tryReady(w, r, c, route, body, t) {
 				return
 			}
-			retiring = true
+			// A swap is about to stop this instance. A request for a
+			// retiring model gets model_busy, as the docs promise.
+			p, retiring = &swapping, true
 		}
 	}
 	if !g.demand.enabled {
@@ -440,9 +449,9 @@ func (g *Gateway) serveProxy(w http.ResponseWriter, r *http.Request, c *call, ro
 			refuse(w, r, c, *p)
 			return
 		}
-		if loading = g.demand.fleet.Loading(m.ID); loading == "" {
+		if loading = g.demand.fleet.Loading(want); loading == "" {
 			// The load can have become ready between the first pick and this check.
-			if t, p := g.pick(name, named); p == nil && g.forwardReady(w, r, c, route, body, t) {
+			if t, ok := g.ready(want); ok && g.forwardReady(w, r, c, route, body, t) {
 				return
 			}
 			if g.demand.isStopping() {
@@ -450,6 +459,25 @@ func (g *Gateway) serveProxy(w http.ResponseWriter, r *http.Request, c *call, ro
 				return
 			}
 			refuse(w, r, c, g.demand.notOnDemand())
+			return
+		}
+	}
+	// An unknown recipe is answered after the checks above, so a key that the
+	// model list does not show learns nothing about the model's recipes.
+	// The list shows the recipes of a model it shows, so the answer here
+	// tells such a key nothing new. Nothing loads or stops.
+	if recipe != "" {
+		if modelname.CheckRecipe(recipe) != nil {
+			refuse(w, r, c, recipeNotFound)
+			return
+		}
+		known, err := g.demand.fleet.HasRecipe(m.ID, recipe)
+		switch {
+		case err != nil:
+			refuse(w, r, c, unreadLoad)
+			return
+		case !known:
+			refuse(w, r, c, recipeNotFound)
 			return
 		}
 	}
@@ -465,20 +493,32 @@ func (g *Gateway) serveProxy(w http.ResponseWriter, r *http.Request, c *call, ro
 		return
 	}
 	if loading != "" {
-		g.serveLoad(w, r, c, route, body, name, facts.stream, func(ctx context.Context) error {
-			return g.demand.awaitReady(ctx, m.ID, loading)
+		g.serveLoad(w, r, c, route, body, want, facts.stream, func(ctx context.Context) error {
+			return g.demand.awaitReady(ctx, want, loading)
 		})
 		return
 	}
 	// A load that the fleet does not try gets its answer at once, also for
 	// a stream: nothing waits.
-	if failed := g.demand.refusal(r.Context(), m.ID); failed != nil {
+	if failed := g.demand.refusal(r.Context(), want); failed != nil {
 		endFailedLoad(w, r, c, false, failed)
 		return
 	}
-	g.serveLoad(w, r, c, route, body, name, facts.stream, func(ctx context.Context) error {
-		return g.demand.await(ctx, m.ID)
+	g.serveLoad(w, r, c, route, body, want, facts.stream, func(ctx context.Context) error {
+		return g.demand.await(ctx, want)
 	})
+}
+
+// ready returns the ready target that want asks for: the model, and the
+// recipe when the request names one. A request without a recipe takes the
+// model with any recipe.
+func (g *Gateway) ready(want Want) (Target, bool) {
+	for _, t := range g.targets.Targets() {
+		if want.metBy(t.ModelID, t.Recipe) {
+			return t, true
+		}
+	}
+	return Target{}, false
 }
 
 // bodyTooSlow answers a body that did not arrive within its time limit.

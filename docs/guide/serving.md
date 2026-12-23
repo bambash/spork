@@ -190,6 +190,41 @@ The line **Name to use in requests** shows the name that a request sends. Select
 A short name must be 1 to 64 lower case letters, digits, dots or dashes. It must start and end with a
 letter or a digit. No other model can have the same name, and a draft model takes none.
 
+## Choose launch settings in a request
+
+A recipe is a named set of launch settings for one model. A request chooses it with a colon and the
+name of the recipe after the model name.
+
+| Request `model` | Result |
+|---|---|
+| `coder` | The model as it is loaded. When it is not loaded, Spork loads it with its saved settings. |
+| `coder:long` | The model with the recipe `long`. |
+| `coder:unknown` | 404 `recipe_not_found`. Nothing loads or stops. |
+
+A recipe replaces the saved settings of the model. It does not add to them. Put every setting that
+the model needs into the recipe.
+
+On an RTX Spark, that includes the RAM cap `resident-budget-gib`. A recipe without it starts the
+model with no RAM cap ([the API](../api.md) names the cap).
+
+To save a recipe, send `PUT /api/v1/models/{id}/recipes/{name}` with the body below. The name is 1
+to 32 lower case letters, digits, dots or dashes. The value 8 for the cap is the proposal for a
+split of 96 GB to the GPU (see [Proposed settings](#proposed-settings)).
+
+```
+PUT /api/v1/models/lib/coder-7b/recipes/long
+{"options": {"max-context": 1048576, "resident-budget-gib": 8}}
+```
+
+Then send the name in a request:
+
+```
+{"model": "coder:long", "messages": [{"role": "user", "content": "Hello"}]}
+```
+
+**Two clients that ask for two recipes of one model make Spork reload the model each time.** Use one
+recipe for both, or send the name without a recipe.
+
 ## Send a request
 
 These examples use `curl.exe`, which Windows 11 includes. They send the body from a file, which

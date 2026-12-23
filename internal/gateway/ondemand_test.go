@@ -30,6 +30,12 @@ var (
 	modelTwinB = gateway.Model{ID: "lib/same-b", Name: "same", Engine: "fake", Format: "gguf"}
 )
 
+// wantMet reports whether a model that is loaded with the recipe is what
+// want asks for. It repeats the rule of the gateway for the fake.
+func wantMet(want gateway.Want, modelID, recipe string) bool {
+	return modelID == want.ModelID && (want.Recipe == "" || recipe == want.Recipe)
+}
+
 // fakeFleet is a fleet with one place. Each model has a fake engine that
 // runs for the whole test; a swap changes which one is the target. A load
 // ends when the gate is open.
@@ -51,6 +57,12 @@ type fakeFleet struct {
 	// aliasErr is the answer of AliasOwners when it is set: the short names
 	// cannot be read.
 	aliasErr error
+	// recipes lists the names of the recipes of each model, by model ID, and
+	// recipesErr is the answer of HasRecipe when it is set.
+	recipes    map[string][]string
+	recipesErr error
+	// hasRecipeCalls counts the calls of HasRecipe.
+	hasRecipeCalls int
 	// kept holds the short names of the models that the list no longer has,
 	// by model ID: their facts stay in the file.
 	kept map[string]string
@@ -99,10 +111,14 @@ func (f *fakeFleet) Targets() []gateway.Target {
 func (f *fakeFleet) Models(context.Context) ([]gateway.Model, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return slices.Clone(f.models), nil
+	out := slices.Clone(f.models)
+	for i := range out {
+		out[i].Recipes = slices.Clone(f.recipes[out[i].ID])
+	}
+	return out, nil
 }
 
-func (f *fakeFleet) CheckLoad(context.Context, string) error {
+func (f *fakeFleet) CheckLoad(context.Context, gateway.Want) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.checkErr
@@ -136,7 +152,7 @@ func (f *fakeFleet) AliasOwners(name string) ([]string, error) {
 }
 
 // PrepareLoad counts the call, runs onPrepare and returns prepareErr.
-func (f *fakeFleet) PrepareLoad(context.Context, string) error {
+func (f *fakeFleet) PrepareLoad(context.Context, gateway.Want) error {
 	f.mu.Lock()
 	f.prepares++
 	hook, err := f.onPrepare, f.prepareErr
@@ -154,7 +170,7 @@ func (f *fakeFleet) prepared() int {
 	return f.prepares
 }
 
-func (f *fakeFleet) Swap(ctx context.Context, modelID, replace string) (string, error) {
+func (f *fakeFleet) Swap(ctx context.Context, want gateway.Want, replace string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.swaps++
@@ -162,7 +178,7 @@ func (f *fakeFleet) Swap(ctx context.Context, modelID, replace string) (string, 
 	if f.swapErr != nil {
 		return "", f.swapErr
 	}
-	if f.running != nil && f.running.ModelID == modelID {
+	if f.running != nil && wantMet(want, f.running.ModelID, f.running.Recipe) {
 		return f.running.InstanceID, nil
 	}
 	if f.running != nil {
@@ -173,12 +189,24 @@ func (f *fakeFleet) Swap(ctx context.Context, modelID, replace string) (string, 
 		f.running = nil
 	}
 	f.next++
-	target := f.targetLocked("inst-"+strconv.Itoa(f.next), modelID)
+	target := f.targetLocked("inst-"+strconv.Itoa(f.next), want.ModelID, want.Recipe)
 	f.loading = &target
 	return target.InstanceID, nil
 }
 
-func (f *fakeFleet) Loading(modelID string) string {
+// HasRecipe reports whether the fake model has the recipe. It returns
+// recipesErr when that is set.
+func (f *fakeFleet) HasRecipe(modelID, recipe string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.hasRecipeCalls++
+	if f.recipesErr != nil {
+		return false, f.recipesErr
+	}
+	return slices.Contains(f.recipes[modelID], recipe), nil
+}
+
+func (f *fakeFleet) Loading(want gateway.Want) string {
 	f.mu.Lock()
 	hook := f.onLoading
 	f.mu.Unlock()
@@ -187,7 +215,7 @@ func (f *fakeFleet) Loading(modelID string) string {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.loading != nil && f.loading.ModelID == modelID {
+	if f.loading != nil && wantMet(want, f.loading.ModelID, f.loading.Recipe) {
 		return f.loading.InstanceID
 	}
 	return ""
@@ -198,7 +226,7 @@ func (f *fakeFleet) Loading(modelID string) string {
 func (f *fakeFleet) startLoad(modelID, instanceID string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	target := f.targetLocked(instanceID, modelID)
+	target := f.targetLocked(instanceID, modelID, "")
 	f.loading = &target
 }
 
@@ -227,7 +255,7 @@ func (f *fakeFleet) Ready(id string) (bool, error) {
 }
 
 // targetLocked makes the target of a model. The caller holds the mutex.
-func (f *fakeFleet) targetLocked(instanceID, modelID string) gateway.Target {
+func (f *fakeFleet) targetLocked(instanceID, modelID, recipe string) gateway.Target {
 	var m gateway.Model
 	for _, candidate := range f.models {
 		if candidate.ID == modelID {
@@ -235,7 +263,7 @@ func (f *fakeFleet) targetLocked(instanceID, modelID string) gateway.Target {
 		}
 	}
 	return gateway.Target{
-		InstanceID: instanceID, ModelID: modelID, Names: []string{m.Name, m.ID},
+		InstanceID: instanceID, ModelID: modelID, Recipe: recipe, Names: []string{m.Name, m.ID},
 		Endpoint: engine.Endpoint{BaseURL: f.engines[modelID].Server.URL, Key: engine.NewSecret(gatewaytest.Key)},
 	}
 }
@@ -244,7 +272,7 @@ func (f *fakeFleet) targetLocked(instanceID, modelID string) gateway.Target {
 func (f *fakeFleet) run(modelID, instanceID string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	target := f.targetLocked(instanceID, modelID)
+	target := f.targetLocked(instanceID, modelID, "")
 	f.running = &target
 }
 
@@ -2077,4 +2105,12 @@ func TestTheDraftAnswerIsTheSameForEachScopeWithLoadOnDemandOff(t *testing.T) {
 	if ids := idsIn(t, list); !slices.Equal(ids, []string{"alpha-7b"}) {
 		t.Errorf("the model list = %v, want only the loaded alpha-7b", ids)
 	}
+}
+
+// runRecipe makes a model with the recipe the one that runs, with no swap.
+func (f *fakeFleet) runRecipe(modelID, recipe, instanceID string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	target := f.targetLocked(instanceID, modelID, recipe)
+	f.running = &target
 }

@@ -843,7 +843,7 @@ func (s servingTargets) Targets() []gateway.Target {
 			names = append(names, sv.ModelID)
 		}
 		out = append(out, gateway.Target{
-			InstanceID: sv.InstanceID, ModelID: sv.ModelID, Names: names, Endpoint: sv.Endpoint,
+			InstanceID: sv.InstanceID, ModelID: sv.ModelID, Recipe: sv.Recipe, Names: names, Endpoint: sv.Endpoint,
 		})
 	}
 	return out
@@ -867,13 +867,22 @@ func (d demandFleet) Models(ctx context.Context) ([]gateway.Model, error) {
 	return out, nil
 }
 
+// wantOf translates the want of the gateway into the want of the fleet.
+func wantOf(w gateway.Want) fleet.Want {
+	return fleet.Want{Model: w.ModelID, Recipe: w.Recipe}
+}
+
 // Swap has the fleet swap the models, and returns the ID of the instance.
-func (d demandFleet) Swap(ctx context.Context, modelID, replace string) (string, error) {
-	in, err := d.fleet.Swap(ctx, fleet.Want{Model: modelID}, replace)
+func (d demandFleet) Swap(ctx context.Context, want gateway.Want, replace string) (string, error) {
+	in, err := d.fleet.Swap(ctx, wantOf(want), replace)
 	// Another load has the place: the gateway answers that the model is busy,
 	// not that its load failed.
 	if fleet.CodeOf(err) == apitypes.CodeBusy {
 		err = fmt.Errorf("%w: %w", gateway.ErrFleetBusy, err)
+	}
+	// The recipe was deleted after the request named it.
+	if fleet.CodeOf(err) == apitypes.CodeRecipeNotFound {
+		err = fmt.Errorf("%w: %w", gateway.ErrRecipeNotFound, err)
 	}
 	return in.ID, loadFailureOf(err)
 }
@@ -884,16 +893,22 @@ func (d demandFleet) Ready(id string) (bool, error) {
 	return ready, loadFailureOf(err)
 }
 
-// CheckLoad asks the fleet whether a load on demand of the model is tried
-// now.
-func (d demandFleet) CheckLoad(ctx context.Context, modelID string) error {
-	return loadFailureOf(d.fleet.CheckLoad(ctx, fleet.Want{Model: modelID}))
+// CheckLoad asks the fleet whether a load on demand of the model and recipe is
+// tried now.
+func (d demandFleet) CheckLoad(ctx context.Context, want gateway.Want) error {
+	return loadFailureOf(d.fleet.CheckLoad(ctx, wantOf(want)))
 }
 
 // PrepareLoad has the fleet find the engine copy of a load on demand and check
 // that it can load the model.
-func (d demandFleet) PrepareLoad(ctx context.Context, modelID string) error {
-	return loadFailureOf(d.fleet.PrepareLoad(ctx, fleet.Want{Model: modelID}))
+func (d demandFleet) PrepareLoad(ctx context.Context, want gateway.Want) error {
+	return loadFailureOf(d.fleet.PrepareLoad(ctx, wantOf(want)))
+}
+
+// HasRecipe reports whether the model has the recipe, from the settings of the
+// fleet. The error of an unread file passes on as it is.
+func (d demandFleet) HasRecipe(modelID, recipe string) (bool, error) {
+	return d.fleet.HasRecipe(modelID, recipe)
 }
 
 // loadFailureOf turns the error of the fleet for a failed load into the
