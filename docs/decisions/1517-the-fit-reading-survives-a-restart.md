@@ -17,7 +17,7 @@ A daemon that took over a loaded engine had no reading for the whole life of tha
 model had a label. A reading taken while the model is loaded would hold the memory of that model.
 The reading from before the load is the right one, and it does not change with a restart.
 
-The search is for one engine, and it runs once. A list of every model still probes no engine.
+The search is for one engine. After a search finds a copy, the daemon keeps it. A list of every model still probes no engine.
 
 ## Rejected
 

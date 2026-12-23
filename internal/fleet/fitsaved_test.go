@@ -47,7 +47,8 @@ func TestFitLabelsStayAfterARestart(t *testing.T) {
 }
 
 // TestFitLabelsStayAfterTwoRestarts checks that the reading survives a second
-// restart too: the first restart saves it again.
+// restart too. The first restart changes nothing in the file, so the file keeps
+// the reading that the first close left.
 func TestFitLabelsStayAfterTwoRestarts(t *testing.T) {
 	change, samples := mixedChange(t, []ModelEntry{fitEntry(engine.Basalt, fitModelName)})
 	h := newHarness(t, change)
@@ -58,6 +59,41 @@ func TestFitLabelsStayAfterTwoRestarts(t *testing.T) {
 	got := h.keptNow()
 	if got == nil || *got.AvailableRAMBytes != 20*fitGiBTest {
 		t.Fatalf("after two restarts the reading is %+v, want the 20 GiB free of before the load", got)
+	}
+}
+
+// TestFitReadingSurvivesARestartThatSaves checks a restart that changes the
+// state file, so that restore saves it. The record with an empty ID is dropped,
+// and the save must still hold the reading. A later restart then keeps the labels.
+func TestFitReadingSurvivesARestartThatSaves(t *testing.T) {
+	change, samples := mixedChange(t, []ModelEntry{fitEntry(engine.Basalt, fitModelName)})
+	h := newHarness(t, change)
+	*samples = append(*samples, fitSample(h.clock.Now(), 16*fitGiBTest))
+	readyThenClosed(h)
+
+	data, err := os.ReadFile(h.statePath())
+	if err != nil {
+		t.Fatalf("read the state file: %v", err)
+	}
+	var state stateFile
+	if err := json.Unmarshal(data, &state); err != nil {
+		t.Fatalf("decode the state file: %v", err)
+	}
+	if state.FitReading == nil {
+		t.Fatal("the state file holds no reading, so the test has nothing to keep")
+	}
+	state.Instances = append(state.Instances, savedInstance{})
+	if err := store.WriteJSON(h.statePath(), state, 0o600); err != nil {
+		t.Fatalf("write the state file: %v", err)
+	}
+
+	h = h.restart(change)
+	if saved := h.savedState(); saved.FitReading == nil {
+		t.Fatal("the restart that saved the state file dropped the reading from it")
+	}
+	h = h.restart(change)
+	if got := h.keptNow(); got == nil || *got.AvailableRAMBytes != 20*fitGiBTest {
+		t.Fatalf("after the saving restart the reading is %+v, want the 20 GiB free of before the load", got)
 	}
 }
 
