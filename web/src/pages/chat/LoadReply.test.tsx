@@ -1,5 +1,6 @@
 import { render, screen } from "@testing-library/react";
-import { describe, expect, test } from "vitest";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, test, vi } from "vitest";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 
@@ -22,13 +23,26 @@ function waitOf(message: Outgoing = draft, instance: LoadWait["instance"] = null
 }
 
 /** Renders the place of the reply in a log, as the page does. */
-function renderReply(wait: LoadWait, view: WaitView, instances: ReturnType<typeof fakeInstance>[] = []) {
+function renderReply(
+  wait: LoadWait,
+  view: WaitView,
+  instances: ReturnType<typeof fakeInstance>[] = [],
+  onLoadAgain?: (() => void) | undefined,
+) {
   const { hook } = memoryLocation({ path: "/chat" });
   return render(
     <Router hook={hook}>
       <PrefsProvider>
         <ol>
-          <LoadReply wait={wait} view={view} instances={instances} cancelError={null} cancelled={null} cancelling={false} />
+          <LoadReply
+            wait={wait}
+            view={view}
+            instances={instances}
+            cancelError={null}
+            cancelled={null}
+            cancelling={false}
+            onLoadAgain={onLoadAgain}
+          />
         </ol>
       </PrefsProvider>
     </Router>,
@@ -74,7 +88,7 @@ describe("LoadReply while the model is not ready", () => {
 });
 
 describe("LoadReply after a failure", () => {
-  test("shows the advice of the failure, the note on the old model, the details, and Open Models, but no Load again", () => {
+  test("shows the advice of the failure, the note on the old model, the details, and Open Models, and no Load again without a way to load", () => {
     const old = fakeInstance({ id: "i-old", state: "ready", model: "demo-chat", model_name: "Demo Chat 1B", served_name: "demo-chat" });
     const failed = fakeInstance({
       id: "i-load",
@@ -101,5 +115,21 @@ describe("LoadReply after a failure", () => {
     unmount();
     renderReply(waitOf(exchange, failed), { kind: "failed", instance: failed }, [failed]);
     expect(screen.queryByText(kept)).not.toBeInTheDocument();
+  });
+
+  test("Load again calls back when the page can load", async () => {
+    const failed = fakeInstance({
+      id: "i-load",
+      state: "failed",
+      model: "demo-chat-2",
+      model_name: "Demo Chat 2B",
+      served_name: "demo-chat-2",
+      failure: { class: "crash", code: "crash", message: "Invented engine message.", log_tail: [], advice: null },
+    });
+    const onLoadAgain = vi.fn();
+    renderReply(waitOf(draft, failed), { kind: "failed", instance: failed }, [failed], onLoadAgain);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: t("action.loadAgain") }));
+    expect(onLoadAgain).toHaveBeenCalledTimes(1);
   });
 });

@@ -44,6 +44,8 @@ export interface LoadReplyProps {
   readonly cancelled: Instance | null;
   /** True while a cancel of this load is out. Until its answer the load is stopping: it does not keep loading. */
   readonly cancelling: boolean;
+  /** Loads the model again and sends the message when it is ready. Undefined when that cannot be done now. */
+  readonly onLoadAgain?: (() => void) | undefined;
 }
 
 /**
@@ -51,7 +53,7 @@ export interface LoadReplyProps {
  * state of the load, and why the load stopped or failed. It does not announce
  * the state: the hidden status of the page does that.
  */
-export function LoadReply({ wait, view, instances, cancelError, cancelled, cancelling }: LoadReplyProps) {
+export function LoadReply({ wait, view, instances, cancelError, cancelled, cancelling, onLoadAgain }: LoadReplyProps) {
   const t = useT();
   // The text is still in the box after a stop or a failure, unless it came from the log.
   const kept = wait.message.from === "draft" || wait.message.from === "edit";
@@ -117,6 +119,7 @@ export function LoadReply({ wait, view, instances, cancelError, cancelled, cance
             instance={instance}
             live
             primary={false}
+            onLoadAgain={onLoadAgain}
             log={
               <EngineLog
                 lines={instance.failure?.log_tail ?? []}

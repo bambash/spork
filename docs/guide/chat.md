@@ -37,7 +37,7 @@ The place of the reply shows the current step. Your message stays in the message
 
 - If the loaded model is pinned, Spork asks before it unloads the model.
 - If the load fails, the page shows the reason and the next step. Your message stays in the message box.
-- The choice stays on the new model. Select **Send** to load it again.
+- The choice stays on the new model. To load it again, select **Send**, or select **Load again** when the page shows it.
 
 ## Set the instructions and the limits
 

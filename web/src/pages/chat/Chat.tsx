@@ -743,6 +743,23 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
   // The last item of the log while the message waits, and the line above the box that says what a send does.
   // While the pinned question is open, nothing loads: the page says what a send will do, and no load runs.
   const pinAsking = load.pinned !== null && wait !== null && wait.started && !wait.stopped;
+  // Load again in the place of a failed load is the same send once more: the text of the box as it is now, or the
+  // message of the log. It shows only while that send loads the same model (D1470).
+  const fromLog = wait !== null && wait.message.from === "exchange";
+  const canLoadAgain =
+    wait !== null &&
+    canSend &&
+    !state.streaming &&
+    choice.kind === "load" &&
+    choice.model.id === wait.model.id &&
+    (fromLog ? edit === null : (edit?.text ?? draft).trim() !== "");
+  const loadAgainNow = (): void => {
+    if (wait !== null && fromLog) {
+      dispatch(wait.message);
+    } else {
+      sendDraft();
+    }
+  };
   const loadingItem =
     wait !== null && view !== null && !pinAsking ? (
       <LoadReply
@@ -752,6 +769,7 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
         cancelError={load.cancelFailed}
         cancelled={load.cancelled}
         cancelling={cancelOut}
+        onLoadAgain={canLoadAgain ? loadAgainNow : undefined}
       />
     ) : null;
   const readyLoaded = readyInstance(instances);
