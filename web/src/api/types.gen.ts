@@ -8756,7 +8756,8 @@ export interface VitalsGPU {
 }
 /**
  * VitalsMemory holds the memory counters of Windows. They do not hold the
- * share of the GPU. On Linux they hold the counters of the system.
+ * share of the GPU. On Linux they hold the counters of the system, or the
+ * memory limit of Spork when it is smaller.
  */
 export interface VitalsMemory {
   /**

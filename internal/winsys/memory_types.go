@@ -42,6 +42,16 @@ type LinuxMemory struct {
 	// system refuses memory above the commit limit. It is false when the
 	// mode could not be read.
 	CommitStrict bool
+	// LimitRead says that the limit of the control group could be read. It is
+	// false on cgroup v1.
+	LimitRead bool
+	// LimitBytes is the smallest memory.max of the control group and its
+	// parents. It is 0 without a limit.
+	LimitBytes uint64
+	// LimitAvailableBytes is the memory that the group can still take under
+	// its limits. Clean file cache counts as free. It means nothing when
+	// LimitBytes is 0.
+	LimitAvailableBytes uint64
 }
 
 // PageFileSetting is one entry of the page file settings of Windows.

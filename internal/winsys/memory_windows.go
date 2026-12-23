@@ -54,6 +54,12 @@ var (
 	_ [performanceInformationSize - unsafe.Sizeof(performanceInformation{})]struct{}
 )
 
+// MemoryFor is Memory on Windows. Windows has no memory limit of a process
+// that Spork reads, so the counters are those of the whole machine.
+func MemoryFor(int) (MemoryStatus, error) {
+	return Memory()
+}
+
 // Memory returns the memory counters of Windows: physical memory, and the
 // commit charge with its limit. The counters are for the whole machine.
 func Memory() (MemoryStatus, error) {

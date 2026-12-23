@@ -249,6 +249,12 @@ func (s *Sampler) diskSpace(path string) (winsys.DiskSpace, error) {
 // commit limit, because a limit that is not enforced says nothing about a
 // load.
 func memoryOf(status winsys.MemoryStatus) Memory {
+	// A memory limit of the control group of Spork holds for the engine, which
+	// is a child of Spork, so the smaller number is the RAM of a load.
+	if l := status.Linux; l != nil && l.LimitBytes > 0 {
+		status.PhysicalTotalBytes = min(status.PhysicalTotalBytes, l.LimitBytes)
+		status.PhysicalAvailableBytes = min(status.PhysicalAvailableBytes, l.LimitAvailableBytes)
+	}
 	memory := Memory{
 		AvailableBytes:    bytesOf(status.PhysicalAvailableBytes),
 		TotalBytes:        positiveBytes(status.PhysicalTotalBytes),

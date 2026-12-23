@@ -358,3 +358,56 @@ func TestLatestBeforeTheFirstSample(t *testing.T) {
 		t.Errorf("History = %#v, want an empty list that is not nil", h)
 	}
 }
+
+// TestMemoryOfTakesTheSmallerLimit checks that the memory limit of the control
+// group of Spork lowers the total and the available RAM, and that no limit, or
+// one above the RAM, changes nothing.
+func TestMemoryOfTakesTheSmallerLimit(t *testing.T) {
+	const gib = 1 << 30
+	tests := []struct {
+		name      string
+		status    winsys.MemoryStatus
+		wantTotal int64
+		wantAvail int64
+	}{
+		{
+			name:      "no limit",
+			status:    winsys.MemoryStatus{PhysicalTotalBytes: 32 * gib, PhysicalAvailableBytes: 12 * gib, Linux: &winsys.LinuxMemory{LimitRead: true}},
+			wantTotal: 32 * gib, wantAvail: 12 * gib,
+		},
+		{
+			name: "limit below the RAM",
+			status: winsys.MemoryStatus{PhysicalTotalBytes: 32 * gib, PhysicalAvailableBytes: 12 * gib,
+				Linux: &winsys.LinuxMemory{LimitRead: true, LimitBytes: 9 * gib, LimitAvailableBytes: 5 * gib}},
+			wantTotal: 9 * gib, wantAvail: 5 * gib,
+		},
+		{
+			name: "system available below the limit",
+			status: winsys.MemoryStatus{PhysicalTotalBytes: 32 * gib, PhysicalAvailableBytes: 3 * gib,
+				Linux: &winsys.LinuxMemory{LimitRead: true, LimitBytes: 9 * gib, LimitAvailableBytes: 5 * gib}},
+			wantTotal: 9 * gib, wantAvail: 3 * gib,
+		},
+		{
+			name: "limit at or above the RAM is no limit in the reader, and changes nothing here",
+			status: winsys.MemoryStatus{PhysicalTotalBytes: 32 * gib, PhysicalAvailableBytes: 12 * gib,
+				Linux: &winsys.LinuxMemory{LimitRead: true, LimitBytes: 40 * gib, LimitAvailableBytes: 20 * gib}},
+			wantTotal: 32 * gib, wantAvail: 12 * gib,
+		},
+		{
+			name:      "Windows has no limit",
+			status:    winsys.MemoryStatus{PhysicalTotalBytes: 32 * gib, PhysicalAvailableBytes: 12 * gib},
+			wantTotal: 32 * gib, wantAvail: 12 * gib,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := memoryOf(tt.status)
+			if got.TotalBytes == nil || *got.TotalBytes != tt.wantTotal {
+				t.Errorf("TotalBytes = %v, want %d", got.TotalBytes, tt.wantTotal)
+			}
+			if got.AvailableBytes == nil || *got.AvailableBytes != tt.wantAvail {
+				t.Errorf("AvailableBytes = %v, want %d", got.AvailableBytes, tt.wantAvail)
+			}
+		})
+	}
+}
