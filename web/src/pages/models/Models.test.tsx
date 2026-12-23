@@ -3259,3 +3259,17 @@ describe("an unload that is not confirmed, on the Models page", () => {
     await waitFor(() => expect(screen.queryByText("Demo Chat 1B is unloaded.")).not.toBeInTheDocument());
   });
 });
+
+describe("the notice of an engine that failed inside a request", () => {
+  test("shows on the Models page for a ready model with the fault", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [
+      fakeInstance({
+        state: "ready", id: "i-tern", model: tern.id, model_name: tern.name,
+        engine_fault: { phase: "stopped", count: 1, last_at: "2026-01-01T12:00:00Z", message: "" },
+      }),
+    ];
+    await renderModels(daemon);
+    expect(await screen.findByRole("group", { name: "The engine failed during a request" })).toBeInTheDocument();
+  });
+});

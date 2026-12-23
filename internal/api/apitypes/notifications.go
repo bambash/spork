@@ -13,6 +13,10 @@ const (
 	// NotifyKindLoadFailed: a model did not load. The engine ended before
 	// the model was ready. Parameters: model_name, class.
 	NotifyKindLoadFailed = "load_failed"
+	// NotifyKindEngineFault: the engine of a loaded model failed inside a
+	// request. The model stays loaded, and the next request starts the engine
+	// again. Parameters: model_name.
+	NotifyKindEngineFault = "engine_fault"
 	// NotifyKindDownloadFinished: a download of the Hub has every file, and
 	// the library lists its model. Parameters: repo, label.
 	NotifyKindDownloadFinished = "download_finished"

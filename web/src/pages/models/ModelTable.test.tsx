@@ -221,3 +221,21 @@ describe("UnloadDialog", () => {
     expect(onUnload).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("the word of a loaded row whose engine failed inside a request", () => {
+  test("has the caution tone for Engine stopped, and the good tone for Loaded", () => {
+    const fault = fakeInstance({
+      id: "i-tern", model: tern.id, model_name: tern.name, state: "ready",
+      engine_fault: { phase: "stopped", count: 1, last_at: "2026-01-01T12:00:00Z", message: "" },
+    });
+    setup({ instances: [fault] });
+    const icon = screen.getByText("Engine stopped").parentElement?.querySelector("svg");
+    expect(icon?.getAttribute("class") ?? "").toContain("cautionIcon");
+  });
+
+  test("keeps the good tone for a loaded row with no fault", () => {
+    setup({ instances: [fakeInstance({ id: "i-tern", model: tern.id, model_name: tern.name, state: "ready" })] });
+    const icon = screen.getByText("Loaded").parentElement?.querySelector("svg");
+    expect(icon?.getAttribute("class") ?? "").toContain("goodIcon");
+  });
+});

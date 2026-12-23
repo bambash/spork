@@ -14,6 +14,7 @@ import { canLoad, isActive, isDraft, isOther } from "../serve/fleet";
 import { stateView } from "../serve/InstanceTicket";
 import type { LoadInput, ModelLoad } from "../serve/swap";
 import { DownloadRow } from "./DownloadRow";
+import { faultWord } from "./engineFault";
 import { RowProgress } from "./RowProgress";
 import { rowFacts, rowStateOf, stateText, type RowState } from "./rows";
 import styles from "./ModelTable.module.css";
@@ -76,7 +77,7 @@ export function hasLoadFailure(instance: Instance | null): boolean {
 // The tone of the word of a row's state.
 function toneOf(state: RowState): StatusTone {
   if (state.kind === "loaded") {
-    return "good";
+    return faultWord(state.instance) === null ? "good" : "caution";
   }
   if (state.kind === "notConfirmed") {
     return "caution";

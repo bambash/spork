@@ -1726,6 +1726,15 @@ func stateText(in apitypes.Instance) string {
 		return string(in.State) + " (" + note + ")"
 	}
 	switch in.State {
+	case apitypes.InstanceReady:
+		if in.EngineFault != nil {
+			switch in.EngineFault.Phase {
+			case apitypes.EngineFaultStopped:
+				return "ready (engine stopped)"
+			case apitypes.EngineFaultStarting:
+				return "ready (engine starts again)"
+			}
+		}
 	case apitypes.InstanceStarting, apitypes.InstanceLoading:
 		if heldReason(in) != "" {
 			return string(in.State)

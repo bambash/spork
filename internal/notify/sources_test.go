@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -155,5 +156,75 @@ func TestADismissedFailureShowsAgainAfterARetry(t *testing.T) {
 	}
 	if list[0].ID == first[0].ID {
 		t.Error("the failure after the retry reused the dismissed notification")
+	}
+}
+
+// readyWithFault is a ready instance whose engine failed inside a request.
+func readyWithFault(id, model, name string, fault *apitypes.InstanceEngineFault) apitypes.Instance {
+	return apitypes.Instance{ID: id, Model: model, ModelName: name, State: apitypes.InstanceReady, EngineFault: fault}
+}
+
+func TestAnEngineFaultRaisesOneNoticePerLoad(t *testing.T) {
+	f := newFixture(t)
+	c := f.open()
+	fault := &apitypes.InstanceEngineFault{Phase: apitypes.EngineFaultStopped, Count: 1}
+	c.NoteInstance(t.Context(), readyWithFault("i-1", "gguf-tern-9b-0a1b2c3d", "Tern 9B", fault))
+	later := *fault
+	later.Count, later.Phase = 2, apitypes.EngineFaultStarting
+	c.NoteInstance(t.Context(), readyWithFault("i-1", "gguf-tern-9b-0a1b2c3d", "Tern 9B", &later))
+	list := c.List(t.Context()).Notifications
+	if len(list) != 1 {
+		t.Fatalf("list has %d entries, want 1", len(list))
+	}
+	e := list[0]
+	if e.Kind != apitypes.NotifyKindEngineFault || e.Target != apitypes.NotifyTargetServe || e.Severity != apitypes.NotifySeverityProblem {
+		t.Errorf("entry = kind %s, target %s, severity %s", e.Kind, e.Target, e.Severity)
+	}
+	c.NoteInstance(t.Context(), readyWithFault("i-2", "gguf-tern-9b-0a1b2c3d", "Tern 9B", fault))
+	if n := len(c.List(t.Context()).Notifications); n != 2 {
+		t.Errorf("a new load has %d entries, want 2", n)
+	}
+}
+
+func TestADismissedEngineFaultStaysAway(t *testing.T) {
+	f := newFixture(t)
+	c := f.open()
+	fault := &apitypes.InstanceEngineFault{Phase: apitypes.EngineFaultStopped, Count: 1}
+	in := readyWithFault("i-1", "gguf-tern-9b-0a1b2c3d", "Tern 9B", fault)
+	c.NoteInstance(t.Context(), in)
+	if _, err := c.Dismiss(t.Context(), c.List(t.Context()).Notifications[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	fault.Count = 2
+	c.NoteInstance(t.Context(), in)
+	if n := len(c.List(t.Context()).Notifications); n != 0 {
+		t.Errorf("the dismissed failure came back: %d entries", n)
+	}
+}
+
+func TestAnEngineFaultHoldsOnlyTheModelName(t *testing.T) {
+	const text = "prompt of Mirepoix at /data/x: an illegal memory access"
+	f := newFixture(t)
+	c := f.open()
+	fault := &apitypes.InstanceEngineFault{Phase: apitypes.EngineFaultStopped, Count: 1, Message: text}
+	c.NoteInstance(t.Context(), readyWithFault("i-1", "gguf-tern-9b-0a1b2c3d", "Tern 9B", fault))
+	list := c.List(t.Context()).Notifications
+	if len(list) != 1 {
+		t.Fatalf("list has %d entries, want 1", len(list))
+	}
+	if len(list[0].Params) != 1 || list[0].Params[apitypes.NotifyParamModelName] != "Tern 9B" {
+		t.Errorf("params = %v, want only model_name", list[0].Params)
+	}
+	if strings.Contains(f.logs.String(), "illegal memory") || strings.Contains(f.logs.String(), "/data/") {
+		t.Errorf("the log holds the text of the engine: %q", f.logs.String())
+	}
+}
+
+func TestAReadyInstanceWithoutAFaultRaisesNothing(t *testing.T) {
+	f := newFixture(t)
+	c := f.open()
+	c.NoteInstance(t.Context(), readyWithFault("i-1", "gguf-tern-9b-0a1b2c3d", "Tern 9B", nil))
+	if n := len(c.List(t.Context()).Notifications); n != 0 {
+		t.Errorf("list has %d entries, want 0", n)
 	}
 }

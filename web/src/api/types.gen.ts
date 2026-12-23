@@ -7310,6 +7310,12 @@ export const TopicNotification = "notification";
  */
 export const NotifyKindLoadFailed = "load_failed";
 /**
+ * NotifyKindEngineFault: the engine of a loaded model failed inside a
+ * request. The model stays loaded, and the next request starts the engine
+ * again. Parameters: model_name.
+ */
+export const NotifyKindEngineFault = "engine_fault";
+/**
  * NotifyKindDownloadFinished: a download of the Hub has every file, and
  * the library lists its model. Parameters: repo, label.
  */

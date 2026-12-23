@@ -2126,3 +2126,32 @@ func TestUnloadCompletesAnUnconfirmedUnload(t *testing.T) {
 		t.Errorf("completions = %v, want %v", ids, want)
 	}
 }
+
+// TestPsShowsAnEngineThatFailedInARequest: a ready instance whose engine failed
+// inside a request names whether the engine runs. Without a fault it stays
+// ready.
+func TestPsShowsAnEngineThatFailedInARequest(t *testing.T) {
+	const model = "demo-mirepoix-9b"
+	withPhase := func(phase apitypes.EngineFaultPhase) apitypes.Instance {
+		in := readyInst("i-1", model)
+		in.EngineFault = &apitypes.InstanceEngineFault{Phase: phase, Count: 1, LastAt: testNow}
+		return in
+	}
+	tests := []struct {
+		name string
+		in   apitypes.Instance
+		want string
+	}{
+		{"the engine stopped", withPhase(apitypes.EngineFaultStopped), "ready (engine stopped)"},
+		{"the engine starts again", withPhase(apitypes.EngineFaultStarting), "ready (engine starts again)"},
+		{"the engine serves again", withPhase(apitypes.EngineFaultServing), "ready"},
+		{"no fault", readyInst("i-1", model), "ready"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := stateText(tt.in); got != tt.want {
+				t.Errorf("stateText = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

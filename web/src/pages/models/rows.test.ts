@@ -248,3 +248,24 @@ describe("the downloads in the table", () => {
     expect(withoutDownloading([inside], [job])).toEqual([inside]);
   });
 });
+
+describe("a loaded model whose engine failed inside a request", () => {
+  const faultedWith = (phase: string | null): Instance =>
+    instance(tern, "ready", 0, phase === null ? {} : { engine_fault: { phase, count: 1, last_at: "2026-01-01T12:00:00Z", message: "" } });
+
+  it("says the engine stopped, and never Loaded while it stopped", () => {
+    const state = rowStateOf(tern, [faultedWith("stopped")], null);
+    expect(state.kind).toBe("loaded");
+    expect(stateText(t, state)).toBe(t("models.state.engineStopped"));
+    expect(stateText(t, state)).not.toBe(t("models.state.loaded"));
+  });
+
+  it("says the engine starts again while it loads", () => {
+    expect(stateText(t, rowStateOf(tern, [faultedWith("starting")], null))).toBe(t("models.state.engineStarting"));
+  });
+
+  it("says Loaded when the engine serves again, and when no fault is set", () => {
+    expect(stateText(t, rowStateOf(tern, [faultedWith("serving")], null))).toBe(t("models.state.loaded"));
+    expect(stateText(t, rowStateOf(tern, [faultedWith(null)], null))).toBe(t("models.state.loaded"));
+  });
+});
