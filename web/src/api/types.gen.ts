@@ -3882,6 +3882,12 @@ export interface Instance {
    */
   engine_name: string;
   /**
+   * EngineVersion is the version of the engine copy that the instance runs
+   * from, as the copy was found at the start. It is empty when it is not
+   * known, as for an instance of an earlier version of Spork.
+   */
+  engine_version: string;
+  /**
    * Model is the ID of the model, as Model.ID gives it.
    */
   model: string;

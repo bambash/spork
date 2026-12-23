@@ -1,10 +1,10 @@
-// The rules of the loaded-model card on Home: which instance it shows, the
-// version of its engine, and how long ago it was loaded. Pure functions,
-// except the hook that renews the time each minute.
+// The rules of the loaded-model card on Home: which instance it shows and how
+// long ago it was loaded. Pure functions, except the hook that renews the time
+// each minute.
 
 import { useEffect, useState } from "react";
 
-import type { Engine, Instance } from "../../api/types.gen";
+import type { Instance } from "../../api/types.gen";
 import type { Translate } from "../../strings";
 import { usePageVisible } from "../../vitals/vitalsData";
 import { currentInstance, readyInstance } from "../serve/fleet";
@@ -12,25 +12,6 @@ import { currentInstance, readyInstance } from "../serve/fleet";
 /** The instance that Home shows: the ready one, else the one that Serve shows. */
 export function shownInstance(instances: readonly Instance[]): Instance | null {
   return readyInstance(instances) ?? currentInstance(instances);
-}
-
-/**
- * The version of the engine copy whose program the command line starts with,
- * or "" when no copy matches. A copy matches when its program is the whole
- * command line, or starts it, followed by a space or a quote. A longer path
- * with the same start does not match, and no copy is guessed.
- */
-export function engineVersionOf(instance: Instance, engines: readonly Engine[]): string {
-  const copies = engines.find((engine) => engine.id === instance.engine)?.installations ?? [];
-  const line = instance.command_line;
-  const match = copies.find((copy) => {
-    const program = copy.program;
-    if (program === "" || line === "") {
-      return false;
-    }
-    return line === program || line.startsWith(`${program} `) || line.startsWith(`"${program}"`);
-  });
-  return match?.version ?? "";
 }
 
 const MINUTE_MS = 60_000;

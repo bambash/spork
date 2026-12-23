@@ -1,22 +1,8 @@
 import { describe, expect, test } from "vitest";
 
-import type { Engine, EngineInstallation, Instance } from "../../api/types.gen";
-import { fakeEngine, fakeInstance } from "../../test/fakeDaemon";
+import { fakeInstance } from "../../test/fakeDaemon";
 import { translate, type Translate } from "../../strings";
-import { engineVersionOf, shownInstance, sinceLoadText } from "./loadedModel";
-
-/** A copy of an engine, with invented values. */
-function copy(overrides: Partial<EngineInstallation>): EngineInstallation {
-  return {
-    id: "copy-1", folder: "/engines/sample", program: "/engines/sample/basalt", version: "0.9.0",
-    adopted: false, health: "working", problems: [], default: true, ...overrides,
-  };
-}
-
-/** The engine of the fake instances, with the copies given. */
-function engineWith(installations: EngineInstallation[]): Engine {
-  return { ...fakeEngine, installations };
-}
+import { shownInstance, sinceLoadText } from "./loadedModel";
 
 const T0 = Date.parse("2026-01-01T00:10:00Z");
 
@@ -40,39 +26,6 @@ describe("shownInstance", () => {
 
   test("shows nothing for an empty list", () => {
     expect(shownInstance([])).toBeNull();
-  });
-});
-
-describe("engineVersionOf", () => {
-  const instance: Instance = fakeInstance({ engine: "fake", command_line: "/engines/sample/basalt --port 41001" });
-
-  test("matches the program at the start of the command line", () => {
-    expect(engineVersionOf(instance, [engineWith([copy({})])])).toBe("0.9.0");
-  });
-
-  test("matches a quoted program with a space in its path", () => {
-    const spaced = copy({ program: "/engines/sample dir/basalt", version: "1.2.0" });
-    const quoted = fakeInstance({ engine: "fake", command_line: `"/engines/sample dir/basalt" --port 1` });
-    expect(engineVersionOf(quoted, [engineWith([spaced])])).toBe("1.2.0");
-  });
-
-  test("gives nothing without a command line", () => {
-    expect(engineVersionOf(fakeInstance({ engine: "fake", command_line: "" }), [engineWith([copy({})])])).toBe("");
-  });
-
-  test("picks the copy that the command line runs, not the default", () => {
-    const other = copy({ id: "copy-2", program: "/engines/other/basalt", version: "2.0.0", default: false });
-    const run = fakeInstance({ engine: "fake", command_line: "/engines/other/basalt --port 1" });
-    expect(engineVersionOf(run, [engineWith([copy({}), other])])).toBe("2.0.0");
-  });
-
-  test("gives nothing for an engine that is not in the list", () => {
-    expect(engineVersionOf(instance, [{ ...fakeEngine, id: "other", installations: [copy({})] }])).toBe("");
-  });
-
-  test("does not match a longer path with the same start", () => {
-    const longer = fakeInstance({ engine: "fake", command_line: "/engines/sample/basalt-2 --port 1" });
-    expect(engineVersionOf(longer, [engineWith([copy({})])])).toBe("");
   });
 });
 

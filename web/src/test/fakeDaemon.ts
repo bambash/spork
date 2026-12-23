@@ -301,7 +301,7 @@ export const fakeEngine: Engine = {
 /** Returns an instance of the fake daemon in the given state. Invented values. */
 export function fakeInstance(overrides: Partial<Instance> = {}): Instance {
   return {
-    id: "i-test0001", engine: "fake", engine_name: "Fake engine", model: "demo-chat",
+    id: "i-test0001", engine: "fake", engine_name: "Fake engine", engine_version: "", model: "demo-chat",
     model_name: "Demo Chat 1B", served_name: "demo-chat", state: "starting", progress: null,
     detail: "", port: 41001, pid: 4242, started_at: "2026-01-01T00:00:00Z", ready_at: null,
     stopped_at: null, load_seconds: null, ready_timeout_seconds: 300, context_length: 8192,

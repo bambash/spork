@@ -53,6 +53,10 @@ type Instance struct {
 	Engine string `json:"engine"`
 	// EngineName is the name of the engine that people read.
 	EngineName string `json:"engine_name"`
+	// EngineVersion is the version of the engine copy that the instance runs
+	// from, as the copy was found at the start. It is empty when it is not
+	// known, as for an instance of an earlier version of Spork.
+	EngineVersion string `json:"engine_version"`
 	// Model is the ID of the model, as Model.ID gives it.
 	Model string `json:"model"`
 	// ModelName is the name of the model that people read.
