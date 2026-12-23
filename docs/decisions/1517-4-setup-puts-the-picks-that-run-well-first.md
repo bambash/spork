@@ -28,6 +28,10 @@ The rows do not move after they have shown. While the fit read is pending on suc
 "Other models" rows do not show. The first answer sets their order, and a later answer changes the
 labels and the marks, not the places.
 
+The picks, with the primary Download button, show when the machine read has answered or failed, or the
+daemon has no machine route. On a GPU with memory of its own they also wait for the first fit answer, or
+its failure. Until then the step reads as it does while the catalog loads.
+
 On shared or unknown memory, Setup keeps the order, the labels and the words of the catalog, and no
 pick has a mark. The order of the cards on Discover does not change.
 

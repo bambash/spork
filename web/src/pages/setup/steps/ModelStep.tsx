@@ -137,6 +137,18 @@ export function ModelStep({
     );
   }
 
+  // The picks show when their order is settled: the machine read has answered or failed, or the daemon has no
+  // machine route, and on a GPU with memory of its own the first fit answer is in or the read failed (D1517-4).
+  // A disabled query never counts as pending: its fetch status is idle. Until then the step reads as it does while the catalog loads.
+  const machineSettled = !machineOn || machine.isFetched || machine.fetchStatus === "idle";
+  if (!machineSettled || (gpuBytes !== null && fit.isLoading)) {
+    return (
+      <p className={styles.quiet}>
+        <Spinner size={16} /> {t("setup.model.reading")}
+      </p>
+    );
+  }
+
   const picks = catalogPicks(catalog.data, engines, freeBytes);
   const jobs = new Map(picks.map((pick) => [pick.variant.id, jobOf(list.data, catalogRequest(pick.download))] as const));
   const started = new Set([...jobs].filter(([, job]) => job !== null).map(([id]) => id));
@@ -144,13 +156,12 @@ export function ModelStep({
   // On a GPU with memory of its own the picks run well first, and a mark says what runs slower or fails. See D1517-4.
   const dedicatedGpu = gpuBytes !== null;
   const markFor = (p: CatalogPick): PickMark | null => markOf(p, fitOf(p), dedicatedGpu);
-  // While the fit read is pending, the order is not known, so the rows do not show yet. Then the first answer sets the order.
-  const firstOrder = dedicatedGpu && fit.isLoading ? null : orderPicks(picks, fitOf, dedicatedGpu).map((p) => p.variant.id);
-  if (dedicatedGpu && kept === null && firstOrder !== null) {
+  // The order is settled here, so the first order is kept for as long as the step is mounted.
+  const firstOrder = orderPicks(picks, fitOf, dedicatedGpu).map((p) => p.variant.id);
+  if (dedicatedGpu && kept === null) {
     setKept(firstOrder);
   }
-  const rowsReady = !dedicatedGpu || kept !== null || firstOrder !== null;
-  const ordered = dedicatedGpu ? keepOrder(picks, kept ?? firstOrder ?? []) : picks;
+  const ordered = dedicatedGpu ? keepOrder(picks, kept ?? firstOrder) : picks;
   const view = pickView(ordered, labelsOf(fit.data), started, held);
   // A press on any Download keeps the current primary pick in its place.
   const download = (request: HubDownloadRequest): void => {
@@ -242,7 +253,7 @@ export function ModelStep({
       {addError}
       {actionError}
 
-      {view.others.length === 0 || !rowsReady ? null : (
+      {view.others.length === 0 ? null : (
         <Disclosure label={t("setup.model.other", { count: formatAmount(view.others.length) })} defaultOpen={otherJobs}>
           <OtherPicks
             picks={view.others}

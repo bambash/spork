@@ -1275,7 +1275,7 @@ describe("the setup page: the fit of a pick", () => {
     };
     await renderSetup(daemon);
     const model = stepOf("3. Download a model");
-    expect(await within(model).findByRole("button", { name: /^Download Heron 7B/ })).toBeEnabled();
+    expect(await within(model).findByText("Reading the catalog")).toBeInTheDocument();
     expect(within(model).queryByText(/^Measured on/)).not.toBeInTheDocument();
     release();
     expect(await within(model).findByText(/^Measured on A WSL2 machine with an RTX 5080: 239 to 244 tokens\/s/)).toBeInTheDocument();
@@ -1753,7 +1753,7 @@ describe("the setup page: the rows of the other models keep their places", () =>
     };
     await renderSetup(daemon);
     const model = stepOf("3. Download a model");
-    expect(await within(model).findByRole("button", { name: /^Download Alder 3B/ })).toBeEnabled();
+    expect(await within(model).findByText("Reading the catalog")).toBeInTheDocument();
     expect(within(model).queryByRole("button", { name: "Other models (3)" })).not.toBeInTheDocument();
     release();
     await user.click(await within(model).findByRole("button", { name: "Other models (3)" }));
@@ -1785,5 +1785,89 @@ describe("the setup page: the rows of the other models keep their places", () =>
     expect(within(model).getByText(longPrompt)).toBeInTheDocument();
     expect(within(model).getByText("Will not fit")).toBeInTheDocument();
     expect(rowNames(model)).toEqual(["Birch 14B", "Cedar 8B", "Dune 30B"]);
+  });
+});
+
+/** Holds the answers of one path until the returned function releases them. */
+function holdPath(daemon: FakeDaemon, path: string): () => void {
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const original = daemon.fetch;
+  (daemon as { fetch: FakeDaemon["fetch"] }).fetch = async (input, init) => {
+    if (new URL(input, "http://daemon.test").pathname === path) {
+      await gate;
+    }
+    return original(input, init);
+  };
+  return () => release();
+}
+
+describe("the setup page: the picks wait until their order is settled", () => {
+  const slow = "Slow: reads from the disk";
+  const longPrompt = "Fails on long prompts";
+  const reading = "Reading the catalog";
+
+  test("on a GPU of its own the picks wait for the machine read, then show sorted with the first pick first", async () => {
+    const user = userEvent.setup();
+    const daemon = picksDaemon("discrete");
+    const release = holdPath(daemon, "/api/v1/machine");
+    await renderSetup(daemon);
+    const model = stepOf("3. Download a model");
+    expect(await within(model).findByText(reading)).toBeInTheDocument();
+    expect(within(model).queryByRole("button", { name: /^Download/ })).not.toBeInTheDocument();
+    expect(within(model).queryByRole("button", { name: "Other models (3)" })).not.toBeInTheDocument();
+    release();
+    expect(await within(model).findByRole("button", { name: /^Download Alder 3B/ })).toBeEnabled();
+    await user.click(within(model).getByRole("button", { name: "Other models (3)" }));
+    expect(rowNames(model)).toEqual(["Cedar 8B", "Dune 30B", "Birch 14B"]);
+    expect(within(model).getByText(slow)).toBeInTheDocument();
+    expect(within(model).getByText(longPrompt)).toBeInTheDocument();
+  });
+
+  test("on a GPU of its own the picks wait for the fit answer, then show sorted with the first pick first", async () => {
+    const user = userEvent.setup();
+    const daemon = picksDaemon("discrete");
+    const release = holdPath(daemon, "/api/v1/catalog/fit");
+    await renderSetup(daemon);
+    const model = stepOf("3. Download a model");
+    expect(await within(model).findByText(reading)).toBeInTheDocument();
+    expect(within(model).queryByRole("button", { name: /^Download/ })).not.toBeInTheDocument();
+    expect(within(model).queryByRole("button", { name: "Other models (3)" })).not.toBeInTheDocument();
+    release();
+    expect(await within(model).findByRole("button", { name: /^Download Alder 3B/ })).toBeEnabled();
+    await user.click(within(model).getByRole("button", { name: "Other models (3)" }));
+    expect(rowNames(model)).toEqual(["Cedar 8B", "Dune 30B", "Birch 14B"]);
+  });
+
+  test("a machine read that fails settles the picks, in catalog order, with no mark", async () => {
+    const user = userEvent.setup();
+    const daemon = picksDaemon("discrete");
+    const original = daemon.fetch;
+    (daemon as { fetch: FakeDaemon["fetch"] }).fetch = async (input, init) =>
+      new URL(input, "http://daemon.test").pathname === "/api/v1/machine"
+        ? new Response(JSON.stringify({ error: { code: "internal", message: "The machine read failed." } }), {
+            status: 500,
+            headers: { "Content-Type": "application/json" },
+          })
+        : original(input, init);
+    await renderSetup(daemon);
+    const model = stepOf("3. Download a model");
+    expect(await within(model).findByRole("button", { name: /^Download Alder 3B/ })).toBeEnabled();
+    await user.click(within(model).getByRole("button", { name: "Other models (3)" }));
+    expect(rowNames(model)).toEqual(["Birch 14B", "Cedar 8B", "Dune 30B"]);
+    expect(within(model).queryByText(slow)).not.toBeInTheDocument();
+    expect(within(model).queryByText(longPrompt)).not.toBeInTheDocument();
+  });
+
+  test("a daemon without the machine route shows the picks without a wait, while the fit answer is held", async () => {
+    const daemon = picksDaemon("discrete");
+    daemon.meta = { ...daemon.meta, features: daemon.meta.features.filter((feature) => feature !== "machine") };
+    holdPath(daemon, "/api/v1/catalog/fit");
+    await renderSetup(daemon);
+    const model = stepOf("3. Download a model");
+    expect(await within(model).findByRole("button", { name: /^Download Alder 3B/ })).toBeEnabled();
+    expect(within(model).queryByText(reading)).not.toBeInTheDocument();
   });
 });
