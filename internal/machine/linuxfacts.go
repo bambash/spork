@@ -100,8 +100,9 @@ func (r *Reader) linuxDevice(wsl2 bool) (*Device, *Absent) {
 }
 
 // linuxProcessor reads the name of the processor and the counts of its
-// cores, from the file of the logical processors.
-func (r *Reader) linuxProcessor() (*Processor, *Absent) {
+// cores, from the file of the logical processors. wsl2 is the WSL2 mark of
+// the Linux part.
+func (r *Reader) linuxProcessor(wsl2 bool) (*Processor, *Absent) {
 	data, err := r.deps.Files.ReadFile(FileCPUInfo)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -112,7 +113,7 @@ func (r *Reader) linuxProcessor() (*Processor, *Absent) {
 			Message: fmt.Sprintf("Spork could not read the processor: %s.", cause(err)),
 		}
 	}
-	processor, err := parseCPUInfo(data)
+	processor, err := parseCPUInfo(data, wsl2)
 	if err != nil {
 		return nil, &Absent{Code: AbsentNotFound, Message: noProcessorMessage}
 	}
@@ -197,11 +198,12 @@ func isWSL2(release string) bool {
 // The name is the first "model name" that factText keeps.
 //
 // A file with no "model name" is an Arm64 file, and parseARMCores reads it.
-// A file with both keeps the x86-64 reading: its "model name" wins.
+// A file with both keeps the x86-64 reading: its "model name" wins. wsl2 is
+// the WSL2 mark of the Linux part; it matters only for an Arm64 file.
 //
 // Linux gives no efficiency class, so every core is in one class. The reader
 // never reads the key "Serial" that some Arm boards have.
-func parseCPUInfo(data []byte) (Processor, error) {
+func parseCPUInfo(data []byte, wsl2 bool) (Processor, error) {
 	var (
 		name    string
 		sawName bool
@@ -244,7 +246,7 @@ func parseCPUInfo(data []byte) (Processor, error) {
 	}
 	flush()
 	if !sawName {
-		return parseARMCores(data)
+		return parseARMCores(data, wsl2)
 	}
 
 	cores := len(pairs)
@@ -281,7 +283,8 @@ var armCores = map[[2]string]armCore{
 // part" in armCores. Each block that starts with "processor" and holds digits
 // is one core with one thread, because the file gives no thread count. A
 // block with no pair, or with a value that is not hex, gives errNoProcessor.
-func parseARMCores(data []byte) (Processor, error) {
+// wsl2 is the WSL2 mark: see armProcessor.
+func parseARMCores(data []byte, wsl2 bool) (Processor, error) {
 	var (
 		counts  = map[[2]string]int{}
 		total   int
@@ -326,7 +329,7 @@ func parseARMCores(data []byte) (Processor, error) {
 	if bad || total < 1 {
 		return Processor{}, errNoProcessor
 	}
-	return armProcessor(counts, total), nil
+	return armProcessor(counts, total, wsl2), nil
 }
 
 // armKey returns the pair of an implementer and a part, in the form of the
@@ -356,7 +359,20 @@ func hexValue(text string) (string, bool) {
 // "10x Cortex-X925 + 10x Cortex-A725". Otherwise the name says the count and
 // the pairs, and no core name. The classes hold the efficiency class of each
 // kind; a machine of one kind has the class 0 only.
-func armProcessor(counts map[[2]string]int, total int) Processor {
+//
+// Under WSL2 the name says the count of processors and no core name. The
+// virtual machine reports one part for every processor, even on a machine
+// with two kinds of cores, so the part does not name the hardware. The counts
+// are those of the virtual machine.
+func armProcessor(counts map[[2]string]int, total int, wsl2 bool) Processor {
+	if wsl2 {
+		return Processor{
+			Name:              fmt.Sprintf("Arm64, %d processors", total),
+			Cores:             total,
+			LogicalProcessors: total,
+			CoreClasses:       []CoreClass{{EfficiencyClass: 0, Cores: total}},
+		}
+	}
 	keys := make([][2]string, 0, len(counts))
 	known := true
 	for key := range counts {

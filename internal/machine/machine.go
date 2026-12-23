@@ -147,7 +147,7 @@ func (r *Reader) Read(ctx context.Context) (Profile, error) {
 		// files, and no read of a file fails Read.
 		profile.Linux = r.linux()
 		profile.Device, profile.DeviceAbsent = r.linuxDevice(profile.Linux.WSL2)
-		profile.Processor, profile.ProcessorAbsent = r.linuxProcessor()
+		profile.Processor, profile.ProcessorAbsent = r.linuxProcessor(profile.Linux.WSL2)
 	} else {
 		profile.Device, profile.DeviceAbsent = r.device()
 		profile.Processor, profile.ProcessorAbsent = r.processor()

@@ -284,7 +284,7 @@ func TestParseCPUInfo(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := parseCPUInfo([]byte(tt.data))
+			got, err := parseCPUInfo([]byte(tt.data), false)
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("parseCPUInfo error = %v, want an error: %t", err, tt.wantErr)
 			}
@@ -325,6 +325,10 @@ func TestParseARMCores(t *testing.T) {
 			Name: "20x Cortex-A725", Cores: 20, LogicalProcessors: 20,
 			CoreClasses: []CoreClass{{EfficiencyClass: 0, Cores: 20}},
 		}, false},
+		{"two kinds of ten: the faster kind is named first", armBlocks(0, 10, "0xd85") + armBlocks(10, 10, "0xd87"), Processor{
+			Name: "10x Cortex-X925 + 10x Cortex-A725", Cores: 20, LogicalProcessors: 20,
+			CoreClasses: []CoreClass{{EfficiencyClass: 0, Cores: 10}, {EfficiencyClass: 1, Cores: 10}},
+		}, false},
 		{"two kinds: the faster kind is named first", mixed, Processor{
 			Name: "12x Cortex-X925 + 8x Cortex-A725", Cores: 20, LogicalProcessors: 20,
 			CoreClasses: []CoreClass{{EfficiencyClass: 0, Cores: 8}, {EfficiencyClass: 1, Cores: 12}},
@@ -354,7 +358,7 @@ func TestParseARMCores(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := parseCPUInfo([]byte(tt.data))
+			got, err := parseCPUInfo([]byte(tt.data), false)
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("parseCPUInfo error = %v, want an error: %t", err, tt.wantErr)
 			}
@@ -377,5 +381,58 @@ func TestReadOnARM64NamesTheProcessor(t *testing.T) {
 	checkProfile(t, got)
 	if got.Processor == nil || got.Processor.Name != "20x Cortex-A725" || got.Processor.Cores != 20 {
 		t.Errorf("Processor = %+v with the reason %+v, want 20 cores named Cortex-A725", got.Processor, got.ProcessorAbsent)
+	}
+}
+
+// TestARMCoresUnderWSL2 checks that under WSL2 no core is named, and that the
+// same file without WSL2 names its cores. A WSL2 file has one part for every
+// processor, so the part does not name the hardware.
+func TestARMCoresUnderWSL2(t *testing.T) {
+	tests := []struct {
+		name string
+		data string
+		wsl2 bool
+		want Processor
+	}{
+		{"the recorded file under WSL2 names no core", armBlocks(0, 20, "0xd87"), true, Processor{
+			Name: "Arm64, 20 processors", Cores: 20, LogicalProcessors: 20,
+			CoreClasses: []CoreClass{{EfficiencyClass: 0, Cores: 20}},
+		}},
+		{"the recorded file without WSL2 names its core", armBlocks(0, 20, "0xd87"), false, Processor{
+			Name: "20x Cortex-A725", Cores: 20, LogicalProcessors: 20,
+			CoreClasses: []CoreClass{{EfficiencyClass: 0, Cores: 20}},
+		}},
+		{"two kinds under WSL2 name no core", armBlocks(0, 10, "0xd85") + armBlocks(10, 10, "0xd87"), true, Processor{
+			Name: "Arm64, 20 processors", Cores: 20, LogicalProcessors: 20,
+			CoreClasses: []CoreClass{{EfficiencyClass: 0, Cores: 20}},
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := parseCPUInfo([]byte(tt.data), tt.wsl2)
+			if err != nil {
+				t.Fatalf("parseCPUInfo error = %v", err)
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("parseCPUInfo = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestReadOnARM64UnderWSL2NamesNoCore reads the recorded file through the whole
+// path of the files, with the WSL2 kernel release, and checks that no core is
+// named.
+func TestReadOnARM64UnderWSL2NamesNoCore(t *testing.T) {
+	files := exampleFiles()
+	files.texts[FileKernelRelease] = "5.15.167.4-microsoft-standard-WSL2\n"
+	files.texts[FileCPUInfo] = armBlocks(0, 20, "0xd87")
+	got := mustRead(t, newLinuxReader(files, &fakeTool{}, ArchARM64))
+	checkProfile(t, got)
+	if got.Linux == nil || !got.Linux.WSL2 {
+		t.Fatalf("Linux = %+v, want the WSL2 mark", got.Linux)
+	}
+	if got.Processor == nil || got.Processor.Name != "Arm64, 20 processors" || got.Processor.Cores != 20 {
+		t.Errorf("Processor = %+v with the reason %+v, want 20 processors and no core name", got.Processor, got.ProcessorAbsent)
 	}
 }
