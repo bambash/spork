@@ -3,6 +3,7 @@ package basalt
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -293,6 +294,52 @@ func TestALibraryAnotherAccountCanChangeIsRefusedOnDisk(t *testing.T) {
 	}
 	if err := New(Options{GOOS: "linux", CublasDir: dir, Access: allowAll}).CheckCublasDir(); !engine.HasCode(err, CodeCublasDir) {
 		t.Errorf("a library with the mode 0666: CheckCublasDir = %v, want %s", err, CodeCublasDir)
+	}
+}
+
+// TestSafeOwnership is the policy of the owner check. It is a pure function,
+// so the table runs on every system, for a folder and for a library file.
+func TestSafeOwnership(t *testing.T) {
+	const me = 1000
+	for _, tc := range []struct {
+		kind  string
+		uid   int
+		known bool
+		mode  fs.FileMode
+		want  bool
+	}{
+		{"folder", me, true, fs.ModeDir | 0o755, true},
+		{"folder", 0, true, fs.ModeDir | 0o755, true},
+		{"folder", me, true, fs.ModeDir | 0o700, true},
+		{"folder", 1001, true, fs.ModeDir | 0o755, false},
+		{"folder", me, true, fs.ModeDir | 0o775, false},
+		{"folder", me, true, fs.ModeDir | 0o757, false},
+		{"folder", me, false, fs.ModeDir | 0o755, false},
+		{"file", me, true, 0o644, true},
+		{"file", 0, true, 0o644, true},
+		{"file", me, true, 0o600, true},
+		{"file", me, true, 0o666, false},
+		{"file", me, true, 0o664, false},
+		{"file", 1001, true, 0o644, false},
+		{"file", me, false, 0o644, false},
+	} {
+		if got := safeOwnership(tc.uid, tc.known, tc.mode, me); got != tc.want {
+			t.Errorf("%s owned by %d (known %v) with mode %v: safe = %v, want %v", tc.kind, tc.uid, tc.known, tc.mode, got, tc.want)
+		}
+	}
+}
+
+// TestAFolderOrFileThatAnotherAccountCanChangeIsRefusedOnDisk makes the
+// folder group-writable on a real file system, and sees the refusal.
+func TestAFolderThatTheGroupCanChangeIsRefusedOnDisk(t *testing.T) {
+	skipOnWindows(t)
+	dir := t.TempDir()
+	writeLibraries(t, dir)
+	if err := os.Chmod(dir, 0o775); err != nil {
+		t.Fatal(err)
+	}
+	if err := New(Options{GOOS: "linux", CublasDir: dir, Access: allowAll}).CheckCublasDir(); !engine.HasCode(err, CodeCublasDir) {
+		t.Errorf("a folder with the mode 0775: CheckCublasDir = %v, want %s", err, CodeCublasDir)
 	}
 }
 

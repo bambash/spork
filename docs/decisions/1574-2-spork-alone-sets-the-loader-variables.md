@@ -13,8 +13,9 @@ Basalt on Linux gets `LD_LIBRARY_PATH` in this way. The value is one folder: the
 person has. When neither folder is there, Spork sets no value, and the loader searches the system.
 
 Spork refuses the folder of `engines.cublas_dir` when a library is missing, or when another account
-can change the folder. The start, the check of the settings and the doctor of the engine get the same
-value.
+can change the folder. The folder and both library files must be owned by the user of Spork or by
+root, and have no group or world write bit. A library that is a link must point into the same folder.
+The start, the check of the settings and the doctor of the engine get the same value.
 
 ## Why
 

@@ -1,6 +1,8 @@
 package basalt
 
 import (
+	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -67,6 +69,24 @@ func (a *Adapter) cublasFolder(root string) (string, error) {
 	return own, nil
 }
 
+// ownerSafe reports whether the file or folder at path is owned by root or by
+// the user of the daemon, and has no group or world write bit. A path that
+// cannot be read is not safe.
+func ownerSafe(path string) bool {
+	uid, mode, known, err := ownerOf(path)
+	if err != nil {
+		return false
+	}
+	return safeOwnership(uid, known, mode, os.Getuid())
+}
+
+// safeOwnership is the policy of ownerSafe: the owner is root or me, the
+// owner is known, and no group or world write bit is set. It has no system
+// call, so a test can give it any owner and mode on any system.
+func safeOwnership(uid int, known bool, mode fs.FileMode, me int) bool {
+	return known && mode.Perm()&0o022 == 0 && (uid == 0 || uid == me)
+}
+
 // plainLoaderFolder reports whether the loader of Linux can take path as one
 // folder of its search list. The loader reads a colon and a semicolon as
 // separators, and a dollar sign as the start of a variable.
@@ -110,11 +130,14 @@ func (a *Adapter) CheckCublasDir() error {
 			return engine.NewError(CodeCublasDir, cublasDirKey,
 				"the file %s in the folder of %s is a link that leads out of the folder. Put a copy of the file into the folder.", name, cublasDirKey)
 		}
-		info, err := a.files.Stat(real)
-		if err != nil || info.Mode().Perm()&0o022 != 0 {
+		if !ownerSafe(real) {
 			return engine.NewError(CodeCublasDir, cublasDirKey,
-				"another account can change the file %s in the folder of %s, so Spork does not load libraries from it: run \"chmod go-w\" on the file.", name, cublasDirKey)
+				"another account can change the file %s in the folder of %s, so Spork does not load libraries from it: run \"chmod go-w\" on the file, and make sure that your account or root owns it.", name, cublasDirKey)
 		}
+	}
+	if !ownerSafe(folder) {
+		return engine.NewError(CodeCublasDir, cublasDirKey,
+			"another account can change the folder of %s, so Spork does not load libraries from it: run \"chmod go-w\" on the folder, and make sure that your account or root owns it.", cublasDirKey)
 	}
 	access := a.access(folder)
 	if access.Err != nil {
