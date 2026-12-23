@@ -59,7 +59,8 @@ func TestWindowsDriveFolders(t *testing.T) {
 		name    string
 		release string
 		table   string
-		missing bool // the mount table is missing
+		readErr error // the error of the mount table, when it cannot be read
+		unknown bool  // the answer is unknown: the table cannot be read
 		folders []string
 		resolve func(string) (string, error)
 		want    []string
@@ -176,9 +177,33 @@ func TestWindowsDriveFolders(t *testing.T) {
 			resolve: identity,
 		},
 		{
-			name:    "a missing mount table gives none",
+			name:    "a missing mount table gives none, and the answer is unknown",
 			release: wsl2Release,
-			missing: true,
+			readErr: fs.ErrNotExist,
+			folders: []string{"/mnt/c/models"},
+			resolve: identity,
+			unknown: true,
+		},
+		{
+			name:    "a mount table over its limit gives none, and the answer is unknown",
+			release: wsl2Release,
+			readErr: ErrFileTooLarge,
+			folders: []string{"/mnt/c/models"},
+			resolve: identity,
+			unknown: true,
+		},
+		{
+			name:    "a mount table that cannot be read gives none, and the answer is unknown",
+			release: wsl2Release,
+			readErr: errors.New("example failure"),
+			folders: []string{"/mnt/c/models"},
+			resolve: identity,
+			unknown: true,
+		},
+		{
+			name:    "a table with only damaged lines is known: none",
+			release: wsl2Release,
+			table:   "garbage\n - \n",
 			folders: []string{"/mnt/c/models"},
 			resolve: identity,
 		},
@@ -215,18 +240,24 @@ func TestWindowsDriveFolders(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			files := &countingFiles{
-				fakeFiles: fakeFiles{texts: map[SystemFile]string{
-					FileKernelRelease: tt.release,
-					FileMountInfo:     tt.table,
-				}},
+				fakeFiles: fakeFiles{
+					texts: map[SystemFile]string{
+						FileKernelRelease: tt.release,
+						FileMountInfo:     tt.table,
+					},
+					errs: map[SystemFile]error{},
+				},
 				reads: map[SystemFile]int{},
 			}
-			if tt.missing {
-				files.texts = map[SystemFile]string{FileKernelRelease: tt.release}
+			if tt.readErr != nil {
+				files.errs[FileMountInfo] = tt.readErr
 			}
-			got := windowsDriveFolders(files, tt.resolve, tt.folders)
+			got, known := windowsDriveFolders(files, tt.resolve, tt.folders)
 			if !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("windowsDriveFolders = %q, want %q", got, tt.want)
+			}
+			if known == tt.unknown {
+				t.Errorf("known = %v, want %v", known, !tt.unknown)
 			}
 		})
 	}
@@ -247,7 +278,7 @@ func TestWindowsDriveFoldersReadsNothingOffWSL2(t *testing.T) {
 		resolved++
 		return name, nil
 	}
-	if got := windowsDriveFolders(files, resolve, []string{"/mnt/c/models"}); got != nil {
+	if got, _ := windowsDriveFolders(files, resolve, []string{"/mnt/c/models"}); got != nil {
 		t.Errorf("windowsDriveFolders = %q, want none", got)
 	}
 	if files.reads[FileMountInfo] != 0 {
@@ -262,7 +293,7 @@ func TestWindowsDriveFoldersReadsNothingOffWSL2(t *testing.T) {
 // release gives none, and that no error reaches the caller.
 func TestWindowsDriveFoldersReadErrors(t *testing.T) {
 	files := fakeFiles{errs: map[SystemFile]error{FileKernelRelease: errors.New("example failure")}}
-	if got := windowsDriveFolders(files, linkResolver(nil), []string{"/mnt/c/models"}); got != nil {
+	if got, _ := windowsDriveFolders(files, linkResolver(nil), []string{"/mnt/c/models"}); got != nil {
 		t.Errorf("windowsDriveFolders = %q, want none", got)
 	}
 }

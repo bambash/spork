@@ -239,21 +239,27 @@ func TestStorageWSL2(t *testing.T) {
 			notes:   apitypes.LibraryNotes{SlowFolders: []string{wsl2Main}},
 			status:  apitypes.DoctorWarn,
 			summary: "A model folder is on a Windows drive. Loads from it are slow under WSL2.",
-			labels:  []string{"the main models folder"},
+			labels:  []string{"a model folder"},
 		},
 		{
 			name:    "another folder",
 			notes:   apitypes.LibraryNotes{SlowFolders: []string{wsl2Other}},
 			status:  apitypes.DoctorWarn,
 			summary: "A model folder is on a Windows drive. Loads from it are slow under WSL2.",
-			labels:  []string{"another model folder"},
+			labels:  []string{"a model folder"},
 		},
 		{
 			name:    "two folders",
 			notes:   apitypes.LibraryNotes{SlowFolders: []string{wsl2Main, wsl2Other}},
 			status:  apitypes.DoctorWarn,
 			summary: "2 model folders are on a Windows drive. Loads from them are slow under WSL2.",
-			labels:  []string{"the main models folder", "another model folder"},
+			labels:  []string{"a model folder", "a model folder"},
+		},
+		{
+			name:    "cannot read the mount table",
+			notes:   apitypes.LibraryNotes{SlowFolders: []string{}, SlowUnknown: true},
+			status:  apitypes.DoctorInfo,
+			summary: "Spork cannot tell whether a model folder is on a Windows drive under WSL2, because it cannot read the mount table.",
 		},
 		{
 			name:    "read fails",
@@ -266,7 +272,7 @@ func TestStorageWSL2(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			check := storageWSL2(func(context.Context) (apitypes.LibraryNotes, error) {
 				return tc.notes, tc.err
-			}, time.Second, wsl2Main)
+			}, time.Second)
 			if check.ID != "storage.wsl2" || check.Group != GroupStorage {
 				t.Fatalf("check = %s in %s, want storage.wsl2 in storage", check.ID, check.Group)
 			}
@@ -307,7 +313,7 @@ func TestStorageWSL2Waits(t *testing.T) {
 		<-release
 		return apitypes.LibraryNotes{}, nil
 	}
-	got := storageWSL2(slow, 10*time.Millisecond, wsl2Main).Run(context.Background())
+	got := storageWSL2(slow, 10*time.Millisecond).Run(context.Background())
 	if got.Status != apitypes.DoctorInfo || got.Summary != "Spork could not read the model folders, so it cannot tell." {
 		t.Errorf("result = %+v, want the information of a read that did not finish", got)
 	}

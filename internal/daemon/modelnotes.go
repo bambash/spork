@@ -29,8 +29,8 @@ type modelNotesDeps struct {
 	// means none.
 	Downloading func(ctx context.Context) ([]string, error)
 	// SlowFolders gives the model folders that are on a Windows drive under
-	// WSL2. Nil means machine.WindowsDriveFolders.
-	SlowFolders func(folders []string) []string
+	// WSL2, and false when it cannot tell. Nil means machine.WindowsDriveFolders.
+	SlowFolders func(folders []string) ([]string, bool)
 }
 
 // modelNotes answers what the model list leaves out (D1575).
@@ -92,11 +92,11 @@ func (n *modelNotes) Notes(ctx context.Context) (apitypes.LibraryNotes, error) {
 			Reason: it.reason,
 		})
 	}
-	slow := n.deps.SlowFolders(dirs)
+	slow, known := n.deps.SlowFolders(dirs)
 	if slow == nil {
 		slow = []string{}
 	}
-	out := apitypes.LibraryNotes{UnlistedCount: len(entries), Counts: counts, SlowFolders: slow}
+	out := apitypes.LibraryNotes{UnlistedCount: len(entries), Counts: counts, SlowFolders: slow, SlowUnknown: !known}
 	if len(entries) > apitypes.MaxUnlisted {
 		entries = entries[:apitypes.MaxUnlisted]
 	}

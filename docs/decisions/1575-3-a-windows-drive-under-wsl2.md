@@ -14,9 +14,13 @@ the folder or a folder above it, by path elements, with the longest mount point.
 count another mount type, such as `virtiofs`. Spork resolves a model folder that is a link to find
 its place. It reads nothing inside the folder.
 
-`GET /api/v1/library/notes` names these folders in `slow_folders`. `spork doctor` and the daemon's
-doctor give `storage.wsl2` a warning. Spork moves no model and blocks no load from such a folder.
-Off WSL2, Spork finds no folder and reads no mount table.
+`GET /api/v1/library/notes` names these folders in `slow_folders`. On Linux, `spork doctor` and the
+daemon's doctor give `storage.wsl2` a warning for them. Spork moves no model and blocks no load from
+such a folder. Off WSL2, Spork finds no folder and reads no mount table.
+
+When the system is WSL2 and Spork cannot read the mount table, because it is missing or over its
+limit, `storage.wsl2` gives information: Spork cannot tell. The route keeps an empty `slow_folders`
+then, and the unknown answer is not on the route.
 
 ## Why
 
@@ -26,8 +30,10 @@ Under WSL2 on an RTX Spark, Linux reads a Windows drive through 9p. Qwen4 35B-A3
 can act on the warning by keeping the model folder on the Linux disk.
 
 One machine was measured: an RTX Spark under WSL2. No other mount type was measured, so Spork does
-not count one as slow. WSL2 is found from the kernel release, as D1450-2 states, so a renamed
-kernel is not found.
+not count one as slow. WSL2 is found from the kernel release, as D1450-2 states. On a WSL2 system
+whose kernel was renamed, Spork finds no WSL2, reads no mount table, and `storage.wsl2` gives `ok`
+with the text that no model folder is on a Windows drive under WSL2. That text is then not known to
+be true.
 
 ## Rejected
 

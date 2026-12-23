@@ -3,7 +3,6 @@ package doctor
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -27,7 +26,7 @@ func modelChecks(deps Deps, linux bool) []Check {
 	shared := &sharedNotes{read: deps.ModelNotes}
 	checks := []Check{storageUnlisted(shared.get, unlistedWait)}
 	if linux {
-		checks = append(checks, storageWSL2(shared.get, unlistedWait, deps.Config.Models.Dir))
+		checks = append(checks, storageWSL2(shared.get, unlistedWait))
 	}
 	return checks
 }
@@ -167,43 +166,41 @@ func unlistedResult(n apitypes.LibraryNotes) Result {
 	return Result{Status: apitypes.DoctorInfo, Summary: summary, Explanation: strings.Join(why, " "), Evidence: evidence}
 }
 
-// wsl2Explanation is the explanation of storage.wsl2. It names no folder.
-const wsl2Explanation = "WSL2 reads a Windows drive much more slowly than the Linux disk. Keep the model folder on the Linux disk. A copy takes the disk space twice until you delete the first one. Spork still loads models from this folder."
+// wsl2Explanation is the explanation of storage.wsl2. It says first what to do,
+// and then the cost. It names no folder.
+const wsl2Explanation = "Copy the models to a folder on the Linux disk and set it as the model folder. A copy takes the disk space twice until you delete the first one. Under WSL2, Qwen4 35B-A3B NVFP4 loaded in 200.1 s and 220.7 s from a Windows drive, and in 29.1 s to 31.1 s from the Linux disk (FN-87). Spork still loads models from this folder."
 
-// storageWSL2 warns when a model folder is on a Windows drive under WSL2 (D1575-3).
-// It is a warning, because a person can move the folder. It names no folder:
-// the evidence says whether the folder is the main one or another.
-func storageWSL2(notes func(ctx context.Context) (apitypes.LibraryNotes, error), wait time.Duration, mainDir string) Check {
+// storageWSL2 warns when a model folder is on a Windows drive under WSL2
+// (D1575-3). It is a warning, not a failure. It names no folder: the evidence
+// gives one row for each folder, with the same label.
+func storageWSL2(notes func(ctx context.Context) (apitypes.LibraryNotes, error), wait time.Duration) Check {
 	return Check{
-		ID: "storage.wsl2", Title: "The model folders are on a fast disk", Group: GroupStorage,
+		ID: "storage.wsl2", Title: "No model folder is on a Windows drive under WSL2", Group: GroupStorage,
 		Run: func(ctx context.Context) Result {
 			a := readWithin(ctx, notes, wait)
 			if a.late || a.err != nil {
 				return Result{Status: apitypes.DoctorInfo,
 					Summary: "Spork could not read the model folders, so it cannot tell."}
 			}
-			return wsl2Result(a.notes, mainDir)
+			return wsl2Result(a.notes)
 		},
 	}
 }
 
 // wsl2Result builds the result of storage.wsl2 from the folders that the notes
-// name. The main folder is the one of the settings.
-func wsl2Result(n apitypes.LibraryNotes, mainDir string) Result {
+// name. When the mount table cannot be read, the result is information: Spork
+// cannot tell, and it does not say that no folder is slow.
+func wsl2Result(n apitypes.LibraryNotes) Result {
+	if n.SlowUnknown {
+		return Result{Status: apitypes.DoctorInfo,
+			Summary: "Spork cannot tell whether a model folder is on a Windows drive under WSL2, because it cannot read the mount table."}
+	}
 	if len(n.SlowFolders) == 0 {
 		return Result{Status: apitypes.DoctorOK, Summary: "No model folder is on a Windows drive under WSL2."}
 	}
-	mainFolder := ""
-	if mainDir != "" {
-		mainFolder = filepath.Clean(mainDir)
-	}
 	var evidence []apitypes.DoctorEvidence
-	for _, folder := range n.SlowFolders {
-		label := "another model folder"
-		if mainFolder != "" && filepath.Clean(folder) == mainFolder {
-			label = "the main models folder"
-		}
-		evidence = append(evidence, apitypes.DoctorEvidence{Label: label, Value: "on a Windows drive"})
+	for range n.SlowFolders {
+		evidence = append(evidence, apitypes.DoctorEvidence{Label: "a model folder", Value: "on a Windows drive"})
 	}
 	summary := "A model folder is on a Windows drive. Loads from it are slow under WSL2."
 	if len(n.SlowFolders) > 1 {

@@ -16,25 +16,28 @@ const drvfsOption = "aname=drvfs"
 
 // WindowsDriveFolders returns the folders that are on a Windows drive, when
 // the system is WSL2. On every other system it returns none, and it reads no
-// file. The folders are returned as they were given.
-func WindowsDriveFolders(folders []string) []string {
+// file. The folders are returned as they were given. The flag known is false
+// when the system is WSL2 and the mount table cannot be read: then Spork cannot
+// tell, and the folders are none.
+func WindowsDriveFolders(folders []string) (slow []string, known bool) {
 	return windowsDriveFolders(newSystemFiles(), filepath.EvalSymlinks, folders)
 }
 
 // windowsDriveFolders does the work of WindowsDriveFolders over a source of
 // files and a resolver of links. A folder that does not resolve is left out.
-// A missing or damaged mount table gives none.
-func windowsDriveFolders(files SystemFiles, resolve func(string) (string, error), folders []string) []string {
+// A damaged line of the table is skipped. A table that cannot be read, or is
+// over its limit, makes the answer unknown.
+func windowsDriveFolders(files SystemFiles, resolve func(string) (string, error), folders []string) (slow []string, known bool) {
 	if len(folders) == 0 {
-		return nil
+		return nil, true
 	}
 	release, err := files.ReadFile(FileKernelRelease)
 	if err != nil || !isWSL2(strings.TrimSpace(string(release))) {
-		return nil
+		return nil, true
 	}
 	table, err := files.ReadFile(FileMountInfo)
 	if err != nil {
-		return nil
+		return nil, false
 	}
 	mounts := parseMountInfo(table)
 	var out []string
@@ -48,7 +51,7 @@ func windowsDriveFolders(files SystemFiles, resolve func(string) (string, error)
 			out = append(out, folder)
 		}
 	}
-	return out
+	return out, true
 }
 
 // mount is one line of the mount table: where it is mounted, the file system

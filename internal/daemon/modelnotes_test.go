@@ -138,9 +138,9 @@ func TestReadModelNotesReadsTheSettings(t *testing.T) {
 func TestModelNotesNamesTheSlowFolders(t *testing.T) {
 	root := t.TempDir()
 	var asked []string
-	slow := func(folders []string) []string {
+	slow := func(folders []string) ([]string, bool) {
 		asked = slices.Clone(folders)
-		return folders
+		return folders, true
 	}
 	notes := newModelNotes(modelNotesDeps{
 		Library:     restedLibrary([]string{root}, testLogger(&syncBuffer{})),
@@ -159,7 +159,7 @@ func TestModelNotesNamesTheSlowFolders(t *testing.T) {
 
 	none := newModelNotes(modelNotesDeps{
 		Library:     restedLibrary([]string{root}, testLogger(&syncBuffer{})),
-		SlowFolders: func([]string) []string { return nil },
+		SlowFolders: func([]string) ([]string, bool) { return nil, true },
 	})
 	got, err = none.Notes(context.Background())
 	if err != nil {
@@ -167,5 +167,20 @@ func TestModelNotesNamesTheSlowFolders(t *testing.T) {
 	}
 	if got.SlowFolders == nil || len(got.SlowFolders) != 0 {
 		t.Errorf("slow_folders = %#v, want an empty list that is not null", got.SlowFolders)
+	}
+	if got.SlowUnknown {
+		t.Error("SlowUnknown is set when the check knows the answer")
+	}
+
+	unknown := newModelNotes(modelNotesDeps{
+		Library:     restedLibrary([]string{root}, testLogger(&syncBuffer{})),
+		SlowFolders: func([]string) ([]string, bool) { return nil, false },
+	})
+	got, err = unknown.Notes(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.SlowUnknown || got.SlowFolders == nil {
+		t.Errorf("notes = %+v, want SlowUnknown with an empty list", got)
 	}
 }
