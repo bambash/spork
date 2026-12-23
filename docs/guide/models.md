@@ -91,8 +91,11 @@ described in [Load a model](serving.md#load-a-model).
 
 ## Favorites
 
-To mark a model as a favorite, select its star. A favorite moves to the top of the table. To remove
-the favorite, select the star again.
+To mark a model as a favorite, select its star. A favorite moves to the top of the table.
+
+Draft models and files of an unknown type stay at the end of the table, also as favorites.
+
+To remove the favorite, select the star again.
 
 | Item | Behavior |
 |---|---|
