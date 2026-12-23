@@ -57,13 +57,13 @@ Spork has these requirements on each system:
 | NVIDIA driver | Branch R616 or newer | Branch R580 or newer |
 | System libraries | The Visual C++ runtime for Arm64, if Doctor reports that it is missing | glibc 2.38 or newer, `GLIBCXX_3.4.32`, and the CUDA 13 cuBLAS libraries |
 | Engines | Basalt, llama.cpp, and vLLM | Basalt |
-| Program | Release zip file | Source build |
+| Program | Release zip file | Release archive |
 | Tested on | ASUS ProArt P16 (H7607BA) | NVIDIA GeForce RTX 5080, under WSL2 |
 
 To add your device to the list of tested devices, see [Devices](docs/devices.md).
 
-No release of Spork is built for Linux. To build Spork there, see
-[Build from source](docs/guide/install.md#build-from-source). For the requirements, see
+Each release also has a program for Linux x86-64, which runs under WSL2 too. For the
+requirements and the install steps, see
 [Linux and WSL2](docs/guide/install.md#linux-and-wsl2).
 
 To install a release on RTX Spark:

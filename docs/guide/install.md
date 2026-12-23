@@ -10,7 +10,7 @@ This table is for RTX Spark. For Linux x86-64 with an RTX Blackwell GPU, see
 | Need | What |
 |---|---|
 | Device | A laptop with the NVIDIA RTX Spark chip. |
-| System | Windows 11 on Arm. |
+| System | Windows 11 on Arm. For a Linux machine, see [Linux and WSL2](#linux-and-wsl2). |
 | Driver | NVIDIA driver branch R616 or newer. Older drivers cannot run CUDA on Windows on Arm. |
 | Memory | The firmware gives the GPU a fixed share of the memory, and Windows sees only the rest. The page file needs an initial size of at least the GPU share, or loads fail while the GPU still has free memory. Doctor checks both. |
 | Disk | Doctor asks for 32 GB free on the disk of the models folder, and 10 GB free on the disk of the Spork home folder for engine installs. |
@@ -25,9 +25,12 @@ that are neither of these two targets, but makes no promise there.
 
 ### Download a release
 
-Each release is on the [Releases page](https://github.com/bambash/spork/releases). A release
-holds the program as the zip file `spork-windows-arm64.zip`, and a file named `SHA256SUMS` with
-the checksum of each file.
+Each release is on the [Releases page](https://github.com/bambash/spork/releases). The steps in
+this section are for Windows on Arm. For Linux, see [Download the program](#download-the-program).
+
+- `spork-windows-arm64.zip`: the program for Windows on Arm.
+- `spork-linux-amd64.tar.gz`: the program for Linux x86-64, also under WSL2.
+- `SHA256SUMS`: the checksum of each file.
 
 1. Download `spork-windows-arm64.zip` and `SHA256SUMS` from the
    [latest release](https://github.com/bambash/spork/releases/latest) into the same folder.
@@ -84,15 +87,13 @@ go build -o bin/ ./cmd/...
 
 ## Linux and WSL2
 
-A source build can install and run Basalt on Linux x86-64, also under WSL2. No release of Spork
-is built for Linux. On Linux, Spork runs only Basalt and proposes no launch settings.
+Each release has a program for Linux x86-64. It also runs under WSL2, and it can install and run
+Basalt there. The rest of Spork still targets RTX Spark.
 
-What is measured ([FN-49](../field-notes.md)):
+### Requirements
 
-- An install of Basalt 0.10.0 on WSL2 with an NVIDIA GeForce RTX 5080 and driver 610.88.
-- A start of the engine and a load of a model on the same machine.
-- A restart of Spork that takes a running engine back, on the same machine.
-- Not yet: Linux without WSL2.
+The program itself needs no system library. The other rows are for Basalt. On Linux, Spork runs
+only Basalt and proposes no launch settings.
 
 | Need | Requirement |
 |---|---|
@@ -106,6 +107,63 @@ What is measured ([FN-49](../field-notes.md)):
 The [upstream platform guide](https://github.com/jesdga95/basalt/blob/v0.10.0/docs/platforms.md#wsl2)
 lists the WSL2 driver-library and pinned-memory limitations. Spork does not change the driver,
 CUDA installation, or WSL configuration.
+
+### Download the program
+
+1. In a Linux shell, download the archive and the checksums of the latest release into one folder:
+
+   ```
+   curl -fLO https://github.com/bambash/spork/releases/latest/download/spork-linux-amd64.tar.gz
+   curl -fLO https://github.com/bambash/spork/releases/latest/download/SHA256SUMS
+   ```
+
+2. Check the archive:
+
+   ```
+   sha256sum -c --ignore-missing SHA256SUMS
+   ```
+
+   The command prints `spork-linux-amd64.tar.gz: OK`. If it prints `FAILED`, delete the download
+   and do not run it.
+3. Unpack the archive into a new folder:
+
+   ```
+   mkdir -p spork
+   tar -xzf spork-linux-amd64.tar.gz -C spork
+   ```
+
+4. Copy the program to a folder on your `PATH`:
+
+   ```
+   install -D -m 755 spork/spork "$HOME/.local/bin/spork"
+   ```
+
+   If the shell does not find `spork`, add `$HOME/.local/bin` to your `PATH`.
+5. Check the program and the machine:
+
+   ```
+   spork version
+   spork doctor
+   ```
+
+6. Start Spork and open the workbench:
+
+   ```
+   spork start
+   spork open
+   ```
+
+   If no browser opens, `spork open` prints an address. Open it within 60 seconds.
+
+The release workflow scans only the Windows program for malware. To check that the workflow of
+Spork built the Linux archive, run this command with the [GitHub CLI](https://cli.github.com):
+
+```
+gh attestation verify spork-linux-amd64.tar.gz --repo bambash/spork \
+  --signer-workflow bambash/spork/.github/workflows/release.yaml
+```
+
+To build the program yourself, use the plain commands in [Build from source](#build-from-source).
 
 ### Reach Spork under WSL2 from another device
 
@@ -176,6 +234,15 @@ Use this way when you want no forwarded port. Spork needs no further address in 
 5. Turn on the network for the [gateway](serving.md#use-the-gateway-from-another-machine), the
    [workbench](network.md#turn-on-network-mode), or both. Then run `spork restart`.
 
+### What is measured
+
+These results come from a source build ([FN-49](../field-notes.md)):
+
+- An install of Basalt 0.10.0 on WSL2 with an NVIDIA GeForce RTX 5080 and driver 610.88.
+- A start of the engine and a load of a model on the same machine.
+- A restart of Spork that takes a running engine back, on the same machine.
+- Not yet: Linux without WSL2.
+
 ## Where Spork keeps its files
 
 On Windows, Spork keeps its own files in `%LOCALAPPDATA%\Spork`. On Linux, it uses
@@ -220,14 +287,18 @@ When a newer release is out, Spork shows it in these places:
 
 Spork does not install the release. To install it:
 
-1. Download and check the zip file of the new release, as [Download a release](#download-a-release)
-   says.
+1. Download and check the archive of the new release, as [Download a release](#download-a-release)
+   says for Windows and [Download the program](#download-the-program) says for Linux.
 2. Stop Spork and its engines: `spork stop --engines`. Loaded models stop too.
-3. Unpack the zip file over the folder of the program:
+3. Replace the program:
+   - On Windows, unpack the zip file over the folder of the program:
 
-   ```
-   Expand-Archive .\spork-windows-arm64.zip -DestinationPath spork -Force
-   ```
+     ```
+     Expand-Archive .\spork-windows-arm64.zip -DestinationPath spork -Force
+     ```
+
+   - On Linux, unpack the archive and copy the program again, as steps 3 and 4 of
+     [Download the program](#download-the-program) say.
 
 4. Start Spork: `spork start`.
 
@@ -249,10 +320,11 @@ To turn the check off, clear **Check for updates once a day** on the **Settings*
    spork stop --engines
    ```
 
-4. Delete the home folder, `%LOCALAPPDATA%\Spork`, or the folder that `SPORK_HOME` names. This
-   deletes your settings, your API keys, the logs, the history, and the engine copies that Spork
-   installed.
-5. Delete the folder that holds `spork.exe`.
+4. Delete the home folder: `%LOCALAPPDATA%\Spork` on Windows, `$XDG_DATA_HOME/spork` on Linux when
+   `XDG_DATA_HOME` is a full path, otherwise `$HOME/.local/share/spork`. If `SPORK_HOME` is set,
+   delete the folder that it names instead. This deletes your settings, your API keys, the logs, the
+   history, and the engine copies that Spork installed.
+5. Delete the folder that holds `spork.exe`. On Linux, delete `$HOME/.local/bin/spork`.
 6. Optional: delete your model folders. Spork never deletes them for you.
 
 Spork changes no registry key, service, scheduled task, or firewall rule, so there is nothing more
