@@ -70,7 +70,7 @@ func (a *Adapter) cublasFolder(root string) (string, error) {
 // checkLoaderFolder, and the rule of the access list. It returns the resolved
 // path. Both folders go through it.
 func (a *Adapter) checkFolder(folder, label, key string) (string, error) {
-	resolved, err := checkLoaderFolder(a.system, folder, label, key, os.Getuid())
+	resolved, err := checkLoaderFolder(a.system, folder, label, key, os.Geteuid())
 	if err != nil {
 		return "", err
 	}

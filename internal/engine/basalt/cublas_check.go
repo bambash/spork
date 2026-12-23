@@ -18,9 +18,11 @@ const maxLinkHops = 16
 
 // loaderSubfolders are the subfolders that the loader of Linux searches inside
 // a folder of its search list, before the folder itself. A folder that holds
-// one is refused. The loader searches no other subfolder, so the check leaves
-// the other subfolders alone: a CUDA folder may hold a stubs folder, for
-// example.
+// one is refused. glibc added glibc-hwcaps in version 2.33, and stopped
+// searching tls in version 2.37. An older loader also searches the subfolders
+// that are named for the processor and its features, and the check cannot name
+// them all. So every subfolder must pass the owner rule, and the check does not
+// look inside a subfolder.
 var loaderSubfolders = []string{"glibc-hwcaps", "tls"}
 
 // entryKind is what an entry of a folder is, without its links followed.
@@ -135,7 +137,7 @@ func checkLoaderFolder(sys folderSystem, folder, label, key string, me int) (str
 }
 
 // checkEntry applies the rules to one entry of the folder at dir. A subfolder
-// is left alone, because the loader does not search it.
+// must pass the owner rule, and its files are not read.
 func checkEntry(sys folderSystem, dir, name, label, key string, me int) error {
 	fail := func(format string, args ...any) error {
 		return engine.NewError(CodeCublasDir, key, format, args...)
@@ -147,6 +149,9 @@ func checkEntry(sys folderSystem, dir, name, label, key string, me int) error {
 	}
 	switch info.Kind {
 	case kindDir:
+		if !safeOwnership(info.Owner, info.Known, info.Mode, me) {
+			return fail("another account can change the folder %s in %s. An older loader of Linux searches such a folder. Run \"chmod go-w\" on it, or remove it.", name, label)
+		}
 		return nil
 	case kindFile:
 		if !safeOwnership(info.Owner, info.Known, info.Mode, me) {
