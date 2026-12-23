@@ -116,6 +116,7 @@ func watchEnd(res *http.Response) error {
 	maps.DeleteFunc(res.Header, func(name string, _ []string) bool {
 		return strings.HasPrefix(name, "Access-Control-")
 	})
+	codeEngineReply(res)
 	if f, ok := res.Request.Context().Value(flowKey{}).(*flow); ok {
 		if f.started && res.StatusCode >= http.StatusBadRequest {
 			if err := frameEngineError(res); err != nil {
@@ -162,6 +163,10 @@ type eventWriter struct {
 	http.ResponseWriter
 	// wrote says that the head of the reply was sent.
 	wrote bool
+	// status is the status of the engine, as the proxy passed it on. A stream
+	// that was opened before the engine answered keeps the status 200 of its
+	// head, so the status of the engine is recorded here, not in the writer.
+	status int
 	// decided says that stream is set: at the first write of a body.
 	decided, stream bool
 	// held is the start of an event whose blank line has not come.
@@ -180,6 +185,7 @@ type eventWriter struct {
 // WriteHeader notes the head and sends it.
 func (e *eventWriter) WriteHeader(status int) {
 	e.wrote = true
+	e.status = status
 	e.ResponseWriter.WriteHeader(status)
 }
 
@@ -209,6 +215,11 @@ func (e *eventWriter) Write(b []byte) (int, error) {
 	whole := e.held[:end]
 	if e.isEnd != nil {
 		e.complete = e.isEnd(lastEventOf(whole))
+	}
+	// An error event of a status from 400 to 499 is a wrong request, not a
+	// failure of the engine, so it gets no code.
+	if e.status < http.StatusBadRequest || e.status >= http.StatusInternalServerError {
+		whole = codeEngineEvents(whole)
 	}
 	_, err := e.ResponseWriter.Write(whole)
 	e.held = append(e.held[:0], e.held[end:]...)
