@@ -77,6 +77,9 @@ const withheld = "(withheld)"
 // hold back: no source of the names of this machine gave one.
 const unreadNames = "Spork could not read the names of this machine. Read the report before you post it."
 
+// withheldNote explains the mark in a report that holds it.
+const withheldNote = withheld + " stands for a value that Spork left out, because it can hold a name of this machine or its user, a path, an address, or a key."
+
 // ReportRun is one saved run of a report, with the load time of its
 // instance as the fleet lists it now.
 type ReportRun struct {
@@ -128,7 +131,7 @@ func RenderReport(in ReportInput) apitypes.BenchReport {
 	}
 	memory := memoryText(in.Profile, osName)
 	driver := driverText(in.Profile, c)
-	spork := c.text(in.Version.String())
+	spork := sporkText(in.Version, c)
 	engines := enginesText(in.Engines, c)
 	facts := [][2]string{
 		{"Device", device},
@@ -155,20 +158,23 @@ func RenderReport(in ReportInput) apitypes.BenchReport {
 	intro := "Spork wrote this report on " + in.Now.UTC().Format("2006-01-02") +
 		" from what it knows of this machine. Spork sends it nowhere. " +
 		"It holds no user name, host name, serial number, or path."
-	parts := []string{
-		"## Spork device report",
-		intro,
+	head := c.guard("## Spork device report\n\n" + intro)
+	body := c.guard(strings.Join([]string{
 		table.String(),
 		"### Benchmark results\n\n" + benchBody,
 		"### Doctor\n\n" + doctorBody,
+	}, "\n\n"))
+	parts := []string{head}
+	if strings.Contains(head+body, withheld) {
+		parts = append(parts, withheldNote)
 	}
+	parts = append(parts, body)
 	// Without a word of this machine, the cleaner can miss a name: the owner
 	// is told to read the text, at its top.
 	if len(c.words) == 0 {
 		parts = append([]string{unreadNames}, parts...)
 	}
 	markdown := strings.Join(parts, "\n\n") + "\n"
-	markdown = c.guard(markdown)
 
 	fields := url.Values{}
 	fields.Set("template", DeviceFormTemplate)
@@ -316,6 +322,71 @@ var (
 	dottedQuadPattern = regexp.MustCompile(`(^|[^0-9.])([0-9]{1,3}\.){3}[0-9]{1,3}($|[^0-9.]|\.($|[^0-9]))`)
 )
 
+// The patterns that mark a value as a key. A key prefix counts only when at
+// least 16 letters and digits follow it without a separator, so a model name
+// that starts with the same letters passes.
+var (
+	// shellVarPattern matches a variable of a shell, such as $HOME, ${HOME},
+	// $env:HOME or $(pwd). A path often follows it.
+	shellVarPattern  = regexp.MustCompile(`\$[({]?[A-Za-z_]`)
+	keyPrefixPattern = regexp.MustCompile(`(^|[^A-Za-z0-9_-])` +
+		`(hf_|sk-|gh[oprsu]_|github_pat_|glpat-|nvapi-|spork_|xox[abprs]-|AKIA|AIza|eyJ)` +
+		`[A-Za-z0-9_-]*[A-Za-z0-9]{16}`)
+	alnumRunPattern = regexp.MustCompile(`[A-Za-z0-9]+`)
+	digitRunPattern = regexp.MustCompile(`[0-9]+`)
+	// nameWordPattern matches a word of a name. Random text rarely holds six
+	// small letters in a row.
+	nameWordPattern = regexp.MustCompile(`[a-z]{6}`)
+	// sporkKeyPattern matches a gateway key of Spork: its prefix and 43
+	// characters of unpadded base64url, the encoding of 32 random bytes (see
+	// KeyPrefix and Create in internal/gateway/keys.go). Its "-" and "_" can
+	// split the body into runs too short for keyPrefixPattern, so this exact
+	// form is matched too. The package does not import internal/gateway.
+	sporkKeyPattern = regexp.MustCompile(`(^|[^A-Za-z0-9_-])spork_[A-Za-z0-9_-]{43}`)
+)
+
+const (
+	digits       = "0123456789"
+	smallLetters = "abcdefghijklmnopqrstuvwxyz"
+	bigLetters   = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	// keyRunLength is the shortest run of letters and digits that counts as a
+	// key without a known prefix.
+	keyRunLength = 24
+	// settingKeyRunLength is that length for the value of a launch setting. No
+	// launch setting needs a checksum or a long name.
+	settingKeyRunLength = 16
+)
+
+// looksLikeKey reports whether a value holds a text that looks like a key: a
+// known key prefix, the exact form of a gateway key of Spork, or a long run of
+// small letters, big letters and at least three groups of digits with no word
+// in it. A checksum and a commit ID have letters of one case, so they pass. So
+// does a key of that form, which is a known limit.
+func looksLikeKey(s string) bool {
+	if keyPrefixPattern.MatchString(s) || sporkKeyPattern.MatchString(s) {
+		return true
+	}
+	for _, run := range alnumRunPattern.FindAllString(s, -1) {
+		if len(run) >= keyRunLength && strings.ContainsAny(run, smallLetters) && strings.ContainsAny(run, bigLetters) &&
+			len(digitRunPattern.FindAllString(run, -1)) >= 3 && !nameWordPattern.MatchString(run) {
+			return true
+		}
+	}
+	return false
+}
+
+// settingLooksLikeKey reports whether the value of a launch setting looks like
+// a key: a run of 16 or more letters and digits that holds both. The rule is
+// stricter than looksLikeKey. A shorter key passes, which is a known limit.
+func settingLooksLikeKey(s string) bool {
+	for _, run := range alnumRunPattern.FindAllString(s, -1) {
+		if len(run) >= settingKeyRunLength && strings.ContainsAny(run, digits) && strings.Trim(run, digits) != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // The strict forms of the fields that Spork reads from the system. A value
 // that has one of these forms, and holds no private word, is written as it is.
 // Any other value goes through text. A kernel release with four parts has a
@@ -412,13 +483,13 @@ func (c cleaner) text(s string) string {
 }
 
 // withholds reports whether a cleaned value looks private: a path, a MAC
-// address, an environment variable, a network address, a mail address, or a
-// private word.
+// address, an environment variable, a network address, a mail address, a key,
+// or a private word.
 func (c cleaner) withholds(s string) bool {
 	if strings.Contains(s, `\`) || drivePattern.MatchString(s) || rootedPattern.MatchString(s) ||
 		driveInPattern.MatchString(s) || doubleSlashPattern.MatchString(s) || rootedInPattern.MatchString(s) ||
-		envVarPattern.MatchString(s) || macPattern.MatchString(s) ||
-		emailPattern.MatchString(s) || holdsNetworkAddress(s) {
+		envVarPattern.MatchString(s) || shellVarPattern.MatchString(s) || macPattern.MatchString(s) ||
+		emailPattern.MatchString(s) || holdsNetworkAddress(s) || looksLikeKey(s) {
 		return true
 	}
 	for _, w := range c.words {
@@ -531,6 +602,17 @@ func systemRow(p *apitypes.MachineProfile, v version.Info, c cleaner) (label, te
 // profileWSL2 says whether the profile names Linux under WSL2.
 func profileWSL2(p *apitypes.MachineProfile) bool {
 	return p != nil && p.Linux != nil && p.Linux.WSL2
+}
+
+// sporkText names the build of Spork. On Linux it writes the system and the
+// processor in the words of the System row.
+func sporkText(v version.Info, c cleaner) string {
+	text := v.String()
+	if v.OS == apitypes.MachineOSLinux {
+		text = strings.TrimSuffix(text, v.OS+"/"+v.Arch+")") +
+			joinWith(", ", systemName(v.OS, false, c), archName(v.Arch, c)) + ")"
+	}
+	return c.text(text)
 }
 
 // linuxText writes the system of a machine on Linux: the system, the
@@ -846,11 +928,12 @@ func launchCell(t apitypes.BenchTarget, c cleaner) string {
 }
 
 // launchSetting writes one launch setting as key=value. Only the value is
-// judged: a value that is not a plain token is withheld, and its key stays.
+// judged: a value that is not a plain token, or that looks like a key, is
+// withheld, and its key stays.
 func launchSetting(key string, value any, c cleaner) string {
 	name := c.text(key)
 	val := fmt.Sprint(value)
-	if !plainTokenPattern.MatchString(val) {
+	if !plainTokenPattern.MatchString(val) || settingLooksLikeKey(val) {
 		return name + "=" + withheld
 	}
 	return name + "=" + c.text(val)

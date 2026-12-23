@@ -2,6 +2,7 @@ package bench
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"net/url"
 	"os"
@@ -273,7 +274,7 @@ func TestReportOnLinux(t *testing.T) {
 		Memory: &apitypes.MachineMemory{VisibleBytes: 68719476736},
 	}
 	// The words that a row with a device or a GPU must not hold.
-	withDevice := []string{"Laptop", "| Device | Not read |", "given to the GPU", "amd64 |", "Windows"}
+	withDevice := []string{"Laptop", "| Device | Not read |", "given to the GPU", "amd64 |", "Windows", "linux/amd64"}
 	tests := []struct {
 		name    string
 		profile *apitypes.MachineProfile
@@ -284,28 +285,28 @@ func TestReportOnLinux(t *testing.T) {
 	}{
 		{
 			name: "x86-64 with a device and a discrete GPU", profile: tower,
-			rows:    []string{"| Device | Example Maker Example Tower 1 |", "| Memory | 64 GB RAM, 16 GB GPU memory |", "| System | Linux, Ubuntu 24.04, kernel 6.8.0, x86-64 |"},
+			rows:    []string{"| Device | Example Maker Example Tower 1 |", "| Memory | 64 GB RAM, 16 GB GPU memory |", "| System | Linux, Ubuntu 24.04, kernel 6.8.0, x86-64 |", "| Spork | spork 0.4.0 (1a2b3c4, Linux, x86-64) |"},
 			title:   "Device report: Example Maker Example Tower 1",
 			windows: "Linux, Ubuntu 24.04, kernel 6.8.0, x86-64",
 			absent:  withDevice,
 		},
 		{
 			name: "WSL2 without a device", profile: wsl,
-			rows:    []string{"| Device | Example GPU 16 |", "| Memory | 24 GB RAM in WSL2, 16 GB GPU memory |", "| System | Linux under WSL2, Ubuntu 24.04, kernel 5.15.167, x86-64 |"},
+			rows:    []string{"| Device | Example GPU 16 |", "| Memory | 24 GB RAM in WSL2, 16 GB GPU memory |", "| System | Linux under WSL2, Ubuntu 24.04, kernel 5.15.167, x86-64 |", "| Spork | spork 0.4.0 (1a2b3c4, Linux, x86-64) |"},
 			title:   "Device report: Example GPU 16",
 			windows: "Linux under WSL2, Ubuntu 24.04, kernel 5.15.167, x86-64",
 			absent:  withDevice,
 		},
 		{
 			name: "a profile without Linux facts", profile: bare,
-			rows:    []string{"| Device | Example GPU 16 |", "| System | Linux, x86-64 |"},
+			rows:    []string{"| Device | Example GPU 16 |", "| System | Linux, x86-64 |", "| Spork | spork 0.4.0 (1a2b3c4, Linux, x86-64) |"},
 			title:   "Device report: Example GPU 16",
 			windows: "Linux, x86-64",
 			absent:  withDevice,
 		},
 		{
 			name: "no profile", profile: nil,
-			rows:    []string{"| Device | Not read |", "| Memory | Not read |", "| System | Linux, x86-64 |"},
+			rows:    []string{"| Device | Not read |", "| Memory | Not read |", "| System | Linux, x86-64 |", "| Spork | spork 0.4.0 (1a2b3c4, Linux, x86-64) |"},
 			title:   "Device report: Not read",
 			windows: "Linux, x86-64",
 		},
@@ -840,6 +841,7 @@ func TestCleanerWithholds(t *testing.T) {
 		{name: "a rooted path after a word", in: "model " + "/" + "data" + "/x.gguf", want: withheld},
 		{name: "a relative path with two dots", in: ".." + sep + "x", want: withheld},
 		{name: "a double slash at the start of a token", in: "/" + "/" + "server", want: withheld},
+		{name: "a price is no variable", in: "$" + "5", want: "$" + "5"},
 		{name: "a unit with a slash", in: "tokens/s", want: "tokens/s"},
 		{name: "a short unit with a slash", in: "n/a", want: "n/a"},
 		{name: "a version", in: "0.10.0", want: "0.10.0"},
@@ -884,8 +886,8 @@ func TestCleanerWithholds(t *testing.T) {
 	}
 }
 
-// pathRules names each rule that marks a value as a path, a MAC address or an
-// environment variable. The test checks each rule on its own.
+// pathRules names each rule that marks a value as a path, a MAC address, a
+// variable or a key. The test checks each rule on its own.
 func pathRules() map[string]func(string) bool {
 	return map[string]func(string) bool{
 		"separator":   func(s string) bool { return strings.Contains(s, `\`) },
@@ -895,9 +897,11 @@ func pathRules() map[string]func(string) bool {
 		"rootedIn":    rootedInPattern.MatchString,
 		"doubleSlash": doubleSlashPattern.MatchString,
 		"envVar":      envVarPattern.MatchString,
+		"shellVar":    shellVarPattern.MatchString,
 		"mac":         macPattern.MatchString,
 		"email":       emailPattern.MatchString,
 		"network":     holdsNetworkAddress,
+		"key":         looksLikeKey,
 	}
 }
 
@@ -928,6 +932,11 @@ func TestCleanerPathRulesWithoutAPrivateWord(t *testing.T) {
 		{name: "a mail address", in: "user@example.com", want: []string{"email"}},
 		{name: "an IPv4 address", in: "192.0.2.7", want: []string{"network"}},
 		{name: "an IPv4 address with a port", in: "192.0.2.7:8080", want: []string{"network"}},
+		{name: "a path after a variable", in: "$" + "HOME" + "/models/x", want: []string{"shellVar"}},
+		{name: "a path after a variable in braces", in: "$" + "{HOME}" + "/models/x", want: []string{"shellVar", "rootedIn"}},
+		{name: "a variable of PowerShell", in: "$" + "env:EXAMPLE", want: []string{"shellVar"}},
+		{name: "a path after a command", in: "$" + "(pwd)" + "/x", want: []string{"shellVar", "rootedIn"}},
+		{name: "a key without a prefix", in: mixedRun, want: []string{"key"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -950,6 +959,211 @@ func TestCleanerPathRulesWithoutAPrivateWord(t *testing.T) {
 			}
 			if got := c.text(tt.in); got != withheld {
 				t.Errorf("text(%q) = %q, want %q", tt.in, got, withheld)
+			}
+		})
+	}
+}
+
+// invented keys, built from pieces, so that no literal of a key form stands in
+// the source.
+var (
+	mixedRun = strings.Repeat("aB3d", 6)
+	hubKey   = "hf" + "_" + mixedRun
+	apiKey   = "sk" + "-proj-" + mixedRun
+	sporkKey = "spork" + "_" + strings.Repeat("aB3d", 5) + "-" + strings.Repeat("Zy9", 7)
+)
+
+// TestCleanerWithholdsAKey checks the rule for a text that looks like a key,
+// and the names, versions and checksums that must pass it.
+func TestCleanerWithholdsAKey(t *testing.T) {
+	c := newCleaner(privateTest)
+	tests := []struct {
+		name, in string
+		withheld bool
+	}{
+		{name: "a key of a model hub", in: hubKey, withheld: true},
+		{name: "a key of an API", in: apiKey, withheld: true},
+		{name: "a key of the gateway", in: sporkKey, withheld: true},
+		{name: "a key without a prefix", in: mixedRun, withheld: true},
+		{name: "a key in a model name", in: "Example 7B " + mixedRun, withheld: true},
+		{name: "a key after an equals sign", in: "token=" + hubKey, withheld: true},
+		{name: "a model name", in: "Qwen4-35B-A3B-NVFP4"},
+		{name: "a model name with spaces", in: "Muse Glimmer 1.5 30B NVFP4"},
+		{name: "a model name with a quantization", in: "Qwen4 35B-A3B Q4_K_M"},
+		{name: "a long model name of one case", in: "deepseekcoder33binstruct"},
+		{name: "a long model name of two cases", in: "DeepSeekR1DistillQwen32B"},
+		{name: "a long model name with many numbers", in: "Qwen3VL235BA22BInstructFP8"},
+		{name: "a short model name with many numbers", in: "Qwen3VL235BA22BFP8"},
+		{name: "a long model name with one number", in: "QwenNextCoderMoEFP8BaseGPU"},
+		{name: "a name of a model class", in: "Qwen2AudioForConditionalGeneration"},
+		{name: "a model name that starts like a key", in: "hf_example_model_7b"},
+		{name: "another model name that starts like a key", in: "sk-example-model-7b"},
+		{name: "a driver version", in: "621.12"},
+		{name: "a build of llama.cpp", in: "b13595"},
+		{name: "a development version of vLLM", in: "0.11.2.dev278+gdbc3d9991"},
+		{name: "the version of Spork", in: "spork 0.4.0 (1a2b3c4, windows/arm64)"},
+		{name: "a commit ID", in: strings.Repeat("1a2b3c4d5e", 4)},
+		{name: "a SHA-256 checksum", in: strings.Repeat("0123456789abcdef", 4)},
+		{name: "a SHA-256 checksum in big letters", in: strings.Repeat("0123456789ABCDEF", 4)},
+		{name: "a suite", in: "spork-bench-1"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			want := tt.in
+			if tt.withheld {
+				want = withheld
+			}
+			if got := c.text(tt.in); got != want {
+				t.Errorf("text(%q) = %q, want %q", tt.in, got, want)
+			}
+		})
+	}
+}
+
+// TestLaunchSettingWithholdsAShortKey checks the stricter rule for the value
+// of a launch setting.
+func TestLaunchSettingWithholdsAShortKey(t *testing.T) {
+	c := newCleaner(privateTest)
+	tests := []struct {
+		name     string
+		value    any
+		withheld bool
+	}{
+		{name: "16 small letters and digits", value: strings.Repeat("ab3d", 4), withheld: true},
+		{name: "16 letters of two cases and digits", value: strings.Repeat("aB3d", 4), withheld: true},
+		{name: "32 hexadecimal digits", value: strings.Repeat("0123456789abcdef", 2), withheld: true},
+		{name: "15 letters and digits", value: strings.Repeat("ab3", 5)},
+		{name: "a count", value: 1048576},
+		{name: "a long decimal number", value: "0.1234567890123456789"},
+		{name: "a model ID", value: "demo-mirepoix-9b"},
+		{name: "a cache type", value: "q8_0"},
+		{name: "a long word", value: "conversationalmode"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			want := fmt.Sprintf("example=%v", tt.value)
+			if tt.withheld {
+				want = "example=" + withheld
+			}
+			if got := launchSetting("example", tt.value, c); got != want {
+				t.Errorf("launchSetting = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// TestTheReportExplainsWithheld: a host name that is a common word withholds
+// that word everywhere, and the report then says what the mark means. A report
+// that withholds nothing has no such line.
+func TestTheReportExplainsWithheld(t *testing.T) {
+	linux := version.Info{Version: "0.4.0", Commit: "1a2b3c4d5e6f", OS: "linux", Arch: "amd64"}
+	profile := &apitypes.MachineProfile{
+		OS: apitypes.MachineOSLinux, Architecture: apitypes.MachineArchAMD64, MemoryKind: apitypes.MachineMemoryDiscrete,
+		Linux: &apitypes.MachineLinux{Distribution: "Ubuntu", Version: "24.04", Kernel: "6.8.0"},
+	}
+	src := Sources{Hostname: func() (string, error) { return "ubuntu", nil }}
+	got := RenderReport(ReportInput{Now: reportNow, Profile: profile, Version: linux, Private: PrivateWordsFrom(src)})
+	wantContains(t, got.Markdown, "| System | Linux, (withheld) 24.04, kernel 6.8.0, x86-64 |")
+	wantContains(t, got.Markdown, "or path.\n\n"+withheldNote+"\n\n| Fact | Value |")
+
+	clean := RenderReport(ReportInput{Now: reportNow, Profile: profile, Version: linux, Private: privateTest})
+	if strings.Contains(clean.Markdown, withheld) {
+		t.Errorf("a report that withholds nothing holds the mark:\n%s", clean.Markdown)
+	}
+}
+
+// TestTheReportShowsTheVersionsOfAMachine: the kernel, the driver and the
+// engine versions of a machine reach the report through every rule.
+func TestTheReportShowsTheVersionsOfAMachine(t *testing.T) {
+	profile := &apitypes.MachineProfile{
+		OS: apitypes.MachineOSLinux, Architecture: apitypes.MachineArchAMD64, MemoryKind: apitypes.MachineMemoryDiscrete,
+		GPU:   &apitypes.MachineGPU{Name: "Example GPU 16", DriverVersion: "621.12", MemoryShareBytes: 17179869184},
+		Linux: &apitypes.MachineLinux{Distribution: "Ubuntu", Version: "24.04", Kernel: "6.6.87.2-microsoft-standard-WSL2", WSL2: true},
+	}
+	engines := &apitypes.EnginesResponse{Engines: []apitypes.Engine{
+		{ID: "basalt", Name: "Basalt", State: apitypes.EngineStateWorking, Version: "0.10.0"},
+		{ID: "llamacpp", Name: "llama.cpp", State: apitypes.EngineStateWorking, Version: "b13595"},
+		{ID: "vllm", Name: "vLLM", State: apitypes.EngineStateWorking, Version: "0.11.2.dev278+gdbc3d9991"},
+	}}
+	linux := version.Info{Version: "0.4.0", Commit: "1a2b3c4d5e6f", OS: "linux", Arch: "amd64"}
+	got := RenderReport(ReportInput{Now: reportNow, Profile: profile, Version: linux, Engines: engines, Private: privateTest})
+	for _, row := range []string{
+		"| NVIDIA driver | 621.12 |",
+		"| System | Linux under WSL2, Ubuntu 24.04, kernel 6.6.87.2-microsoft-standard-WSL2, x86-64 |",
+		"| Spork | spork 0.4.0 (1a2b3c4, Linux, x86-64) |",
+		"| Engines | Basalt 0.10.0, llama.cpp b13595, vLLM 0.11.2.dev278+gdbc3d9991 |",
+	} {
+		wantContains(t, got.Markdown, row)
+	}
+}
+
+// gatewayKey is a gateway key of Spork, invented, in the form that the key rule
+// must withhold. Its body holds runs of 14, 14 and 13 letters and digits, so no
+// run reaches 16, and only the exact form of the gateway key catches it. It is
+// built from parts at run time.
+var gatewayKey = func() string {
+	run14 := "aB3dEf5gHi7jKl"
+	run13 := "Mn9pQr2sTu4vW"
+	return "spork" + "_" + run14 + "-" + run14 + "-" + run13
+}()
+
+// TestCleanerWithholdsAGatewayKey checks the exact form of a gateway key of
+// Spork: the prefix and 43 characters, alone and inside a longer text.
+func TestCleanerWithholdsAGatewayKey(t *testing.T) {
+	if got := len(gatewayKey) - len("spork_"); got != 43 {
+		t.Fatalf("the body of the invented key has %d characters, want 43", got)
+	}
+	c := newCleaner(privateTest)
+	tests := []struct{ name, in string }{
+		{name: "a gateway key alone", in: gatewayKey},
+		{name: "a gateway key in a model name", in: "Example 7B " + gatewayKey},
+		{name: "a gateway key after an equals sign", in: "token=" + gatewayKey},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := c.text(tt.in); got != withheld {
+				t.Errorf("text(%q) = %q, want %q", tt.in, got, withheld)
+			}
+		})
+	}
+}
+
+// TestCleanerWithholdsEachKeyPrefix gives each known prefix of the key rule its
+// own case. The body is 16 letters, so only the prefix rule can catch it: no run
+// reaches the 24 of the long-run rule, and no body has digits. Each value is
+// built from a prefix and the body at run time.
+func TestCleanerWithholdsEachKeyPrefix(t *testing.T) {
+	c := newCleaner(privateTest)
+	body := strings.Repeat("qWeR", 4)
+	tests := []struct{ name, prefix string }{
+		{"a key of a model hub", "hf" + "_"},
+		{"an API key", "sk" + "-"},
+		{"a key of GitHub, prefix ghp", "gh" + "p_"},
+		{"a key of GitHub, prefix gho", "gh" + "o_"},
+		{"a key of GitHub, prefix ghr", "gh" + "r_"},
+		{"a key of GitHub, prefix ghs", "gh" + "s_"},
+		{"a key of GitHub, prefix ghu", "gh" + "u_"},
+		{"a personal token of GitHub", "github" + "_pat" + "_"},
+		{"a token of GitLab", "glpat" + "-"},
+		{"a key of NVIDIA", "nvapi" + "-"},
+		{"a token of Slack, prefix xoxa", "xox" + "a-"},
+		{"a token of Slack, prefix xoxb", "xox" + "b-"},
+		{"a token of Slack, prefix xoxp", "xox" + "p-"},
+		{"a token of Slack, prefix xoxr", "xox" + "r-"},
+		{"a token of Slack, prefix xoxs", "xox" + "s-"},
+		{"an access key of AWS", "AK" + "IA"},
+		{"a key of Google", "AI" + "za"},
+		{"a token of a JSON web token", "ey" + "J"},
+		{"a key of Spork, short body", "spork" + "_"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			in := tt.prefix + body
+			if got := c.text(in); got != withheld {
+				t.Errorf("text(prefix %q + body) = %q, want %q", tt.prefix, got, withheld)
+			}
+			if got := c.text("Example 7B " + in); got != withheld {
+				t.Errorf("text(in a longer text) = %q, want %q", got, withheld)
 			}
 		})
 	}
