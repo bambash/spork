@@ -31,7 +31,7 @@ func excerpt(t *testing.T, code Code) []string {
 
 // allCodes lists the rules in the order of Rules. A test checks it.
 var allCodes = []Code{
-	"library_wrong_processor", "model_not_supported", "ready_timeout", "model_file",
+	"library_wrong_processor", "model_not_supported", "ready_timeout", "engine_fault", "model_file",
 	"architecture_unknown", "expert_cache_memory", "gpu_memory", "weights_over_gpu_memory", "vllm_host_memory", "locked_ram", "commit_limit",
 	"windows_ram", "python_module_missing", "cublas_missing", "driver_too_old",
 	"basalt_ram_tier", "out_of_memory", "cuda_runtime_missing", "library_missing",
@@ -52,6 +52,7 @@ func ruleCases() []ruleCase {
 		{"library_wrong_processor", Input{Engine: engine.LlamaCpp, Class: engine.ExitMissingLibrary, ExitCode: exitWrongProcessor, ExitKnown: true}, true},
 		{"model_not_supported", Input{Engine: engine.Basalt, Class: engine.ExitRefusedSetting, ExitCode: 2, ExitKnown: true}, false},
 		{"ready_timeout", Input{Engine: engine.Basalt, Failure: apitypes.FailureReadyTimeout, Class: engine.ExitUnknown}, true},
+		{"engine_fault", Input{Engine: engine.Basalt, Failure: FailureEngineFault, Class: engine.ExitUnknown}, false},
 		{"model_file", Input{Engine: engine.LlamaCpp, Class: engine.ExitRefusedSetting, ExitCode: 1, ExitKnown: true}, true},
 		{"architecture_unknown", Input{Engine: engine.LlamaCpp, Class: engine.ExitRefusedSetting, ExitCode: 1, ExitKnown: true}, true},
 		{"expert_cache_memory", Input{Engine: engine.LlamaCpp, Class: engine.ExitOutOfMemory, ExitCode: 1, ExitKnown: true, Settings: []string{"moe-cache-mib"}}, false},
@@ -970,5 +971,15 @@ func TestCrashAndOutOfMemoryTellANewOwnerWhatToDo(t *testing.T) {
 				t.Errorf("action = %q, want %q", r.Action, tt.wantAction)
 			}
 		})
+	}
+}
+
+// TestAnEmptyFailureGivesNoEngineFault checks that the rule of an engine that
+// failed inside a request needs its failure code. A log that holds the same
+// lines is no proof by itself.
+func TestAnEmptyFailureGivesNoEngineFault(t *testing.T) {
+	in := Input{GOOS: "linux", Engine: engine.Basalt, Class: engine.ExitUnknown, LogTail: excerpt(t, "engine_fault")}
+	if got := Advise(in); got.Code == "engine_fault" {
+		t.Errorf("code = %q for an empty failure, want no engine_fault", got.Code)
 	}
 }

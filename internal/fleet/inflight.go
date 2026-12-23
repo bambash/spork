@@ -22,6 +22,12 @@ func (m *Manager) InFlightChanged(instanceID string) {
 		m.mu.Unlock()
 		return
 	}
+	// The watcher of the engine looks at the log after each change, whether
+	// the count moved or not.
+	select {
+	case in.nudge <- struct{}{}:
+	default:
+	}
 	// The count is read under the mutex, so the last caller stores the last
 	// count.
 	n := m.inFlight(instanceID)

@@ -4055,6 +4055,13 @@ export interface Instance {
    * instance that failed on its own keeps its code.
    */
   stop_unconfirmed?: InstanceStopUnconfirmed;
+  /**
+   * EngineFault is set after the engine failed inside a request while the
+   * model was loaded. The state stays ready, because the next request is
+   * what starts the engine again. It is left out for an engine that did not
+   * fail since its load.
+   */
+  engine_fault?: InstanceEngineFault;
 }
 /**
  * InstanceReplaces is the loaded model that a load replaces.
@@ -4092,6 +4099,50 @@ export interface InstanceStopUnconfirmed {
    */
   message: string;
 }
+/**
+ * InstanceEngineFault says that the engine of a loaded model failed inside a
+ * request, and whether it serves now.
+ */
+export interface InstanceEngineFault {
+  /**
+   * Phase says whether the engine serves now.
+   */
+  phase: EngineFaultPhase;
+  /**
+   * Count is the number of failures that Spork noticed since the load.
+   */
+  count: number /* int */;
+  /**
+   * LastAt is when Spork noticed the last one.
+   */
+  last_at: string /* RFC 3339 */;
+  /**
+   * Message is the text of the engine. It is empty when the text could hold
+   * a path or a part of a request. The engine log then has the details.
+   */
+  message: string;
+  /**
+   * Advice is the next step. It is null until the second failure.
+   */
+  advice?: FailureAdvice;
+}
+/**
+ * EngineFaultPhase is one of the EngineFault constants.
+ */
+export type EngineFaultPhase = string;
+/**
+ * EngineFaultStopped is the phase of an engine that does not run. The next
+ * request starts it.
+ */
+export const EngineFaultStopped: EngineFaultPhase = "stopped";
+/**
+ * EngineFaultStarting is the phase of an engine that loads the model again.
+ */
+export const EngineFaultStarting: EngineFaultPhase = "starting";
+/**
+ * EngineFaultServing is the phase of an engine that answers requests again.
+ */
+export const EngineFaultServing: EngineFaultPhase = "serving";
 /**
  * BusyReasonStopUnconfirmed is the value of the detail "reason" of CodeBusy
  * when a load is refused because Spork could not confirm that the engine of

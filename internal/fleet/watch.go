@@ -74,6 +74,11 @@ func (m *Manager) watch(in *instance) {
 	}
 	switch why {
 	case causeReady:
+		if reader, ok := in.adapter.(engine.FaultReader); ok {
+			// The watcher holds a count of m.work, so Close still waits.
+			m.work.Add(1)
+			go m.followFaults(in, reader)
+		}
 		// After ready, the watcher waits: for the process to end, for a
 		// stop, for the end of the Manager, or for the idle time of the
 		// policy (see serve).
@@ -438,6 +443,13 @@ func (m *Manager) finish(in *instance, why cause, ended *exit, stopErr error) {
 	}
 	in.snap.State = state
 	in.snap.StoppedAt = &stoppedAt
+	if fault := in.snap.EngineFault; fault != nil {
+		// The engine does not run after the end. The other numbers stay, so a
+		// person can read them after the end.
+		stopped := *fault
+		stopped.Phase = apitypes.EngineFaultStopped
+		in.snap.EngineFault = &stopped
+	}
 	in.snap.Failure = failure
 	if state == apitypes.InstanceFailed && in.snap.Detail == "" && failure != nil {
 		// The engine said nothing about its end. Its log often does.

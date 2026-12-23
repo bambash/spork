@@ -167,6 +167,11 @@ type Instance struct {
 	// every other instance. It does not depend on the code of Failure: an
 	// instance that failed on its own keeps its code.
 	StopUnconfirmed *InstanceStopUnconfirmed `json:"stop_unconfirmed,omitempty"`
+	// EngineFault is set after the engine failed inside a request while the
+	// model was loaded. The state stays ready, because the next request is
+	// what starts the engine again. It is left out for an engine that did not
+	// fail since its load.
+	EngineFault *InstanceEngineFault `json:"engine_fault,omitempty"`
 }
 
 // InstanceReplaces is the loaded model that a load replaces.
@@ -190,6 +195,35 @@ type InstanceStopUnconfirmed struct {
 	// them, and the next step, for people to read.
 	Message string `json:"message"`
 }
+
+// InstanceEngineFault says that the engine of a loaded model failed inside a
+// request, and whether it serves now.
+type InstanceEngineFault struct {
+	// Phase says whether the engine serves now.
+	Phase EngineFaultPhase `json:"phase"`
+	// Count is the number of failures that Spork noticed since the load.
+	Count int `json:"count"`
+	// LastAt is when Spork noticed the last one.
+	LastAt time.Time `json:"last_at"`
+	// Message is the text of the engine. It is empty when the text could hold
+	// a path or a part of a request. The engine log then has the details.
+	Message string `json:"message"`
+	// Advice is the next step. It is null until the second failure.
+	Advice *FailureAdvice `json:"advice"`
+}
+
+// EngineFaultPhase is one of the EngineFault constants.
+type EngineFaultPhase string
+
+const (
+	// EngineFaultStopped is the phase of an engine that does not run. The next
+	// request starts it.
+	EngineFaultStopped EngineFaultPhase = "stopped"
+	// EngineFaultStarting is the phase of an engine that loads the model again.
+	EngineFaultStarting EngineFaultPhase = "starting"
+	// EngineFaultServing is the phase of an engine that answers requests again.
+	EngineFaultServing EngineFaultPhase = "serving"
+)
 
 // BusyReasonStopUnconfirmed is the value of the detail "reason" of CodeBusy
 // when a load is refused because Spork could not confirm that the engine of

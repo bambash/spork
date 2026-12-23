@@ -410,6 +410,7 @@ func (m *Manager) restored(saved savedInstance) *instance {
 		files:     slices.Clone(saved.Files),
 		restored:  true,
 		done:      make(chan struct{}),
+		nudge:     make(chan struct{}, 1),
 	}
 	// The flag of the state file decides. The message of the wire is kept when
 	// the record has one; a record of an earlier version has only the message
