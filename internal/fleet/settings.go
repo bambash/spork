@@ -43,6 +43,9 @@ type ModelSettings struct {
 	// cannot be read. Saved and Effective then show what is in memory, and
 	// a start of any model is refused until the file can be read.
 	SavedUnread error
+	// Recipes are the named sets of launch settings that were saved for the
+	// model, sorted by name. It is nil when the model has none.
+	Recipes []SavedRecipe
 }
 
 // Settings returns the launch settings of the engine of a model, with the
@@ -96,8 +99,8 @@ func (m *Manager) SaveSettings(ctx context.Context, modelID string, options map[
 
 // ClearSettings removes the saved launch settings of the model, and the
 // choice of the owner about the proposal, and returns the settings of the
-// model after that. Its errors are those of Settings, and a failed write of
-// the file.
+// model after that. The recipes of the model stay. Its errors are those of
+// Settings, and a failed write of the file.
 func (m *Manager) ClearSettings(ctx context.Context, modelID string) (ModelSettings, error) {
 	found, err := m.resolve(ctx, modelID)
 	if err != nil {
@@ -149,6 +152,7 @@ func (m *Manager) settingsOf(ctx context.Context, found launchTarget) ModelSetti
 		Effective:      launchOptions(nil, saved, proposal.applied(), schema, found.model.Ref.ContextLength),
 		Proposal:       proposal,
 		SavedUnread:    unread,
+		Recipes:        m.saved.recipes(found.model.Ref.ID),
 	}
 }
 

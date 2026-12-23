@@ -23,8 +23,16 @@ type ModelSettings interface {
 	// option_value_invalid and the key, and nothing changes.
 	SaveSettings(ctx context.Context, modelID string, options map[string]any) (fleet.ModelSettings, error)
 	// ClearSettings removes the saved settings of the model and returns the
-	// settings of the model after that.
+	// settings of the model after that. The recipes of the model stay.
 	ClearSettings(ctx context.Context, modelID string) (fleet.ModelSettings, error)
+	// SaveRecipe saves the options as the recipe of the model with the name,
+	// and returns the settings of the model after the save. A name that is
+	// not a recipe name is an error with the code recipe_invalid.
+	SaveRecipe(ctx context.Context, modelID, name string, options map[string]any) (fleet.ModelSettings, error)
+	// DeleteRecipe removes the recipe of the model with the name, and returns
+	// the settings of the model after that. A recipe that is not there is an
+	// error with the code recipe_not_found.
+	DeleteRecipe(ctx context.Context, modelID, name string) (fleet.ModelSettings, error)
 	// IgnoreProposal records whether the owner ignores the launch settings
 	// that Spork proposes for the model, and returns the settings of the
 	// model after that.
@@ -96,6 +104,69 @@ func (s *Server) handleModelSettingsDelete(w http.ResponseWriter, r *http.Reques
 	settings, err := service.ClearSettings(r.Context(), id)
 	if err != nil {
 		writeFleetError(w, err, "Spork could not clear the launch settings of the model.")
+		return
+	}
+	WriteJSON(w, http.StatusOK, settingsResponse(settings))
+}
+
+// handleModelRecipePut saves a recipe of a model under the name of the path.
+// The options pass the checks of a start first. The answer is the settings of
+// the model as the GET route gives them after the save.
+func (s *Server) handleModelRecipePut(w http.ResponseWriter, r *http.Request) {
+	service := s.services.ModelSettings
+	if service == nil {
+		writeNotAvailable(w, modelSettingsFeature)
+		return
+	}
+	id, ok := PathValue(w, r, "id")
+	if !ok {
+		return
+	}
+	name, ok := PathValue(w, r, "name")
+	if !ok {
+		return
+	}
+	var in apitypes.RecipeRequest
+	if !DecodeJSON(w, r, &in) {
+		return
+	}
+	if !checkStartOptions(w, in.Options) {
+		return
+	}
+	if len(in.Options) > 0 && s.services.Fleet != nil {
+		if !checkLaunchValues(r.Context(), w, s.services.Fleet, id, in.Options,
+			"Spork could not save the recipe.", "Nothing was saved.") {
+			return
+		}
+	}
+	settings, err := service.SaveRecipe(r.Context(), id, name, in.Options)
+	if err != nil {
+		writeFleetError(w, err, "Spork could not save the recipe.")
+		return
+	}
+	WriteJSON(w, http.StatusOK, settingsResponse(settings))
+}
+
+// handleModelRecipeDelete deletes a recipe of a model under the name of the
+// path. The answer is the settings of the model as the GET route gives them
+// after that.
+func (s *Server) handleModelRecipeDelete(w http.ResponseWriter, r *http.Request) {
+	service := s.services.ModelSettings
+	if service == nil {
+		writeNotAvailable(w, modelSettingsFeature)
+		return
+	}
+	id, ok := PathValue(w, r, "id")
+	if !ok {
+		return
+	}
+	name, ok := PathValue(w, r, "name")
+	if !ok {
+		return
+	}
+	settings, err := service.DeleteRecipe(r.Context(), id, name)
+	if err != nil {
+		writeFleetError(w, err, "Spork could not delete the recipe.")
 		return
 	}
 	WriteJSON(w, http.StatusOK, settingsResponse(settings))

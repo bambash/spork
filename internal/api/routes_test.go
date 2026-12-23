@@ -50,6 +50,8 @@ var openToLimited = []routeRule{
 	{"PUT /api/v1/models/{id}/settings", "sets the launch settings of a model"},
 	{"DELETE /api/v1/models/{id}/settings", "clears the launch settings of a model"},
 	{"PUT /api/v1/models/{id}/settings/proposal", "saves a proposal of launch settings for a model"},
+	{"PUT /api/v1/models/{id}/recipes/{name}", "saves a recipe of a model"},
+	{"DELETE /api/v1/models/{id}/recipes/{name}", "deletes a recipe of a model"},
 	{"PUT /api/v1/models/{id}/facts", "sets the facts of a model"},
 	{"DELETE /api/v1/models/{id}/facts", "clears the facts of a model"},
 	{"POST /api/v1/engines/{engine}/default", "sets the default engine copy"},

@@ -14,6 +14,7 @@ import (
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/engine"
 	"github.com/bambash/spork/internal/fleet"
+	"github.com/bambash/spork/internal/modelname"
 )
 
 // The real fleet is the service that the routes are written for.
@@ -39,6 +40,17 @@ type stubModelSettings struct {
 	factsClears []string
 	// ignores holds the calls of IgnoreProposal.
 	ignores []ignoreCall
+	// recipeSaves and recipeDeletes hold the calls of SaveRecipe and
+	// DeleteRecipe.
+	recipeSaves   []recipeCall
+	recipeDeletes []recipeCall
+}
+
+// recipeCall is one call of SaveRecipe or DeleteRecipe.
+type recipeCall struct {
+	model   string
+	name    string
+	options map[string]any
 }
 
 var _ ModelSettings = (*stubModelSettings)(nil)
@@ -94,6 +106,26 @@ func (s *stubModelSettings) ClearFacts(_ context.Context, modelID string) (fleet
 	defer s.mu.Unlock()
 	s.factsClears = append(s.factsClears, modelID)
 	return s.factsOut, s.factsErr
+}
+
+// SaveRecipe records the call. Like the fleet, it refuses a name that is not
+// a recipe name, before it saves anything.
+func (s *stubModelSettings) SaveRecipe(_ context.Context, modelID, name string, options map[string]any) (fleet.ModelSettings, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := modelname.CheckRecipe(name); err != nil {
+		return fleet.ModelSettings{}, &fleet.Error{Code: apitypes.CodeRecipeInvalid, Message: "no"}
+	}
+	s.recipeSaves = append(s.recipeSaves, recipeCall{model: modelID, name: name, options: options})
+	return s.out, s.err
+}
+
+// DeleteRecipe records the call.
+func (s *stubModelSettings) DeleteRecipe(_ context.Context, modelID, name string) (fleet.ModelSettings, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.recipeDeletes = append(s.recipeDeletes, recipeCall{model: modelID, name: name})
+	return s.out, s.err
 }
 
 // newModelSettingsHarness builds a server whose ModelSettings service is a
@@ -215,6 +247,100 @@ func TestModelSettingsDeleteClearsThem(t *testing.T) {
 }
 
 const proposalPath = settingsPath + "/proposal"
+
+const recipePath = "/api/v1/models/demo-mirepoix-9b/recipes/long"
+
+func TestModelRecipePutSavesTheRecipe(t *testing.T) {
+	h, stub := newModelSettingsHarness(t)
+	rec := h.serve(request(http.MethodPut, recipePath, withBearer(h.token), withJSON(`{"options":{"load-time":0.5}}`)))
+	wantStatus(t, rec, http.StatusOK)
+	want := []recipeCall{{model: "demo-mirepoix-9b", name: "long", options: map[string]any{"load-time": 0.5}}}
+	if !reflect.DeepEqual(stub.recipeSaves, want) {
+		t.Errorf("saves = %+v, want %+v", stub.recipeSaves, want)
+	}
+	if got := decode[apitypes.ModelSettingsResponse](t, rec); got.Model != "demo-mirepoix-9b" {
+		t.Errorf("model = %q, want the settings of the model", got.Model)
+	}
+}
+
+func TestModelSettingsAnswerListsTheRecipes(t *testing.T) {
+	h, stub := newModelSettingsHarness(t)
+	stub.out.Recipes = []fleet.SavedRecipe{{Name: "long", Options: engine.Options{"load-time": engine.Float(0.5)}}}
+	got := decode[apitypes.ModelSettingsResponse](t, h.serve(request(http.MethodPut, recipePath, withBearer(h.token), withJSON(`{"options":{"load-time":0.5}}`))))
+	want := []apitypes.LaunchRecipe{{Name: "long", Options: map[string]any{"load-time": 0.5}}}
+	if !reflect.DeepEqual(got.Recipes, want) {
+		t.Errorf("recipes = %+v, want %+v", got.Recipes, want)
+	}
+}
+
+func TestModelRecipePutRefusesAnEscapedSlashInTheName(t *testing.T) {
+	h, stub := newModelSettingsHarness(t)
+	rec := h.serve(request(http.MethodPut, "/api/v1/models/demo-mirepoix-9b/recipes/a%2Fb", withBearer(h.token), withJSON(`{"options":{"load-time":0.5}}`)))
+	wantError(t, rec, http.StatusBadRequest, apitypes.CodeRecipeInvalid)
+	if len(stub.recipeSaves) != 0 {
+		t.Errorf("the service saved %+v, want nothing", stub.recipeSaves)
+	}
+}
+
+func TestModelRecipeDeleteDeletesTheRecipe(t *testing.T) {
+	h, stub := newModelSettingsHarness(t)
+	rec := h.serve(request(http.MethodDelete, recipePath, withBearer(h.token)))
+	wantStatus(t, rec, http.StatusOK)
+	want := []recipeCall{{model: "demo-mirepoix-9b", name: "long"}}
+	if !reflect.DeepEqual(stub.recipeDeletes, want) {
+		t.Errorf("deletes = %+v, want %+v", stub.recipeDeletes, want)
+	}
+}
+
+func TestModelRecipeRoutesWithoutTheServiceOrASignIn(t *testing.T) {
+	h := newHarness(t)
+	for _, req := range []*http.Request{
+		request(http.MethodPut, recipePath, withBearer(h.token), withJSON(`{"options":{"load-time":0.5}}`)),
+		request(http.MethodDelete, recipePath, withBearer(h.token)),
+	} {
+		info := wantError(t, h.serve(req), http.StatusServiceUnavailable, apitypes.CodeNotAvailable)
+		if info.Detail["feature"] != "model_settings" {
+			t.Errorf("detail = %v, want the feature model_settings", info.Detail)
+		}
+	}
+
+	signedOut, stub := newModelSettingsHarness(t)
+	wantError(t, signedOut.serve(request(http.MethodPut, recipePath, withJSON(`{"options":{"load-time":0.5}}`))), http.StatusUnauthorized, apitypes.CodeUnauthorized)
+	wantError(t, signedOut.serve(request(http.MethodDelete, recipePath)), http.StatusUnauthorized, apitypes.CodeUnauthorized)
+	if len(stub.recipeSaves) != 0 || len(stub.recipeDeletes) != 0 {
+		t.Errorf("the service was called without a sign-in: %+v %+v", stub.recipeSaves, stub.recipeDeletes)
+	}
+}
+
+func TestModelRecipeRoutesPassTheErrorOfTheFleet(t *testing.T) {
+	tests := []struct {
+		name   string
+		method string
+		body   string
+		err    error
+		status int
+		code   string
+	}{
+		{"a recipe with no settings", http.MethodPut, `{"options":{}}`, &fleet.Error{Code: apitypes.CodeRecipeInvalid, Message: "no"}, http.StatusBadRequest, apitypes.CodeRecipeInvalid},
+		{"a value the engine does not take", http.MethodPut, `{"options":{"load-time":0.5}}`, &fleet.Error{Code: apitypes.CodeOptionValueInvalid, Message: "no"}, http.StatusBadRequest, apitypes.CodeOptionValueInvalid},
+		{"no model", http.MethodPut, `{"options":{"load-time":0.5}}`, &fleet.Error{Code: apitypes.CodeModelNotFound, Message: "no"}, http.StatusNotFound, apitypes.CodeModelNotFound},
+		{"no such recipe on a delete", http.MethodDelete, "", &fleet.Error{Code: apitypes.CodeRecipeNotFound, Message: "no"}, http.StatusNotFound, apitypes.CodeRecipeNotFound},
+		{"a failure", http.MethodPut, `{"options":{"load-time":0.5}}`, errors.New("disk"), http.StatusInternalServerError, apitypes.CodeInternalError},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h, stub := newModelSettingsHarness(t)
+			stub.err = tt.err
+			var req *http.Request
+			if tt.body == "" {
+				req = request(tt.method, recipePath, withBearer(h.token))
+			} else {
+				req = request(tt.method, recipePath, withBearer(h.token), withJSON(tt.body))
+			}
+			wantError(t, h.serve(req), tt.status, tt.code)
+		})
+	}
+}
 
 func TestModelProposalPutRecordsTheChoice(t *testing.T) {
 	for _, ignored := range []bool{true, false} {

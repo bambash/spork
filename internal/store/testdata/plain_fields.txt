@@ -285,6 +285,7 @@ internal/fleet.factsFileBody.Version int
 internal/fleet.savedEntry.Changed time.Time
 internal/fleet.savedEntry.IgnoreProposal bool
 internal/fleet.savedEntry.Options engine.Options
+internal/fleet.savedEntry.Recipes map[string]savedRecipe
 internal/fleet.savedFile.Models map[string]savedEntry
 internal/fleet.savedFile.Version int
 internal/fleet.savedInstance.Boot string
@@ -306,6 +307,7 @@ internal/fleet.savedReading.DiskFreeBytes *int64
 internal/fleet.savedReading.GPUShareBytes int64
 internal/fleet.savedReading.System fit.System
 internal/fleet.savedReading.WindowsRAMBytes int64
+internal/fleet.savedRecipe.Options engine.Options
 internal/fleet.stateFile.FitReading *savedReading
 internal/fleet.stateFile.Instances []savedInstance
 internal/fleet.stateFile.Policy *apitypes.FleetPolicy

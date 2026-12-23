@@ -1,6 +1,7 @@
 package modelname
 
 import (
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -118,6 +119,42 @@ func TestCheckAlias(t *testing.T) {
 		err := CheckAlias(tt.alias)
 		if (err == nil) != tt.ok {
 			t.Errorf("CheckAlias(%q) = %v, want ok %v", tt.alias, err, tt.ok)
+		}
+	}
+}
+
+func TestCheckRecipe(t *testing.T) {
+	long := strings.Repeat("a", MaxRecipe)
+	tests := []struct {
+		name string
+		ok   bool
+	}{
+		{"long", true},
+		{"ctx-32k", true},
+		{"v1.5", true},
+		{long, true},
+		{"", false},
+		{long + "a", false},
+		{"Long", false},
+		{"a:b", false},
+		{"a/b", false},
+		{`a\b`, false},
+		{"..", false},
+		{".a", false},
+		{"a-", false},
+		{"a=b", false},
+		{"a b", false},
+		{"café", false},
+		{"a\x01b", false},
+		{"a\nb", false},
+	}
+	for _, tt := range tests {
+		err := CheckRecipe(tt.name)
+		if (err == nil) != tt.ok {
+			t.Errorf("CheckRecipe(%q) = %v, want ok %v", tt.name, err, tt.ok)
+		}
+		if err != nil && !errors.Is(err, ErrRecipe) {
+			t.Errorf("CheckRecipe(%q) = %v, want ErrRecipe", tt.name, err)
 		}
 	}
 }
