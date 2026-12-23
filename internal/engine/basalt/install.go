@@ -161,10 +161,16 @@ func DoctorArgs(port int) []string {
 	return []string{"doctor", "--json", "--port", strconv.Itoa(port)}
 }
 
-// DoctorEnv returns the environment of the doctor of a copy: the scrubbed
-// environment that the probe gives the launcher.
-func DoctorEnv(environ []string) ([]string, error) {
-	return engine.BuildEnv(environ, engine.EnvSpec{Refuse: refusedEnv(), Set: engineEnv()})
+// DoctorEnv returns the environment of the doctor of the copy at root. The
+// doctor opens the cuBLAS libraries, so it gets the same loader folder as a
+// start: the install checks what a start uses. The probe does not (see
+// scrubbedEnv).
+func (a *Adapter) DoctorEnv(root string, environ []string) ([]string, error) {
+	set, err := a.ownEnv(root)
+	if err != nil {
+		return nil, err
+	}
+	return engine.BuildEnv(environ, engine.EnvSpec{Refuse: refusedEnv(), Set: set})
 }
 
 // assetURL returns the address of a file of a release.

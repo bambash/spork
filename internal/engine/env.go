@@ -36,7 +36,9 @@ type EnvSpec struct {
 	Refuse []string
 	// Set is the adapter's own environment: the key, when the engine takes
 	// it from the environment, and the switches the engine needs. It wins
-	// over everything else, and a recipe may not name its variables.
+	// over everything else, and a recipe may not name its variables. An
+	// adapter can set a loader variable here, to a value that Spork made
+	// (D1574-2).
 	Set map[string]string
 }
 
@@ -184,7 +186,8 @@ func isSystemEnv(upper string) bool {
 // loadsCode reports whether the variable makes a program load code: the
 // dynamic loader's variables, Python's, and the variables that name a
 // library for CUDA to load into every process that uses it
-// (CUDA_INJECTION64_PATH). An adapter sets the ones its engine needs itself.
+// (CUDA_INJECTION64_PATH). An adapter sets the ones its engine needs itself,
+// to a value that Spork made (D1574-2).
 func loadsCode(upper string) bool {
 	for _, prefix := range []string{"LD_", "DYLD_", "PYTHON", "CUDA_INJECTION"} {
 		if strings.HasPrefix(upper, prefix) {

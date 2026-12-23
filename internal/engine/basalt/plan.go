@@ -59,8 +59,12 @@ func (a *Adapter) Plan(_ context.Context, req engine.LaunchRequest) (engine.Laun
 	if err := a.checkLaunch(req); err != nil {
 		return engine.LaunchPlan{}, err
 	}
+	set, err := a.ownEnv(req.Installation.Root)
+	if err != nil {
+		return engine.LaunchPlan{}, err
+	}
 	env, err := engine.BuildEnv(req.BaseEnv, engine.EnvSpec{
-		Extra: req.Env, Refuse: refusedEnv(), Set: engineEnv(),
+		Extra: req.Env, Refuse: refusedEnv(), Set: set,
 	})
 	if err != nil {
 		return engine.LaunchPlan{}, err

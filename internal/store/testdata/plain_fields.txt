@@ -194,6 +194,7 @@ internal/config.EngineRepo.Repo string
 internal/config.EngineRepos.Basalt EngineRepo
 internal/config.EngineRepos.LlamaCpp EngineRepo
 internal/config.EngineRepos.VLLM EngineRepo
+internal/config.Engines.CublasDir string
 internal/config.Engines.Dirs []string
 internal/config.Engines.PortMax int
 internal/config.Engines.PortMin int
