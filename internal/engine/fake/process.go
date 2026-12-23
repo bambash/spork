@@ -183,6 +183,9 @@ func (c ProcessConfig) config() (Config, error) {
 		Fail:          fail,
 		CrashAfter:    seconds(c.CrashAfter),
 		Clock:         systemClock{},
+		// The adapter declares the feature for every build of the fake engine,
+		// so the process always has it. A stream gets reports only when it asks.
+		PromptProgress: true,
 	}, nil
 }
 
