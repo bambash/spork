@@ -125,6 +125,21 @@ describe("pickerRows", () => {
     expect(view.rows.find((row) => row.id === "bravo")).toMatchObject({ load: null, blocked: "Unload not confirmed" });
   });
 
+  test("a model whose unload is not confirmed comes before the other models", () => {
+    const stuck = fakeInstance({
+      id: "i-stuck",
+      state: "stopped",
+      model: "alpha",
+      served_name: "alpha",
+      model_name: "Alpha 1B",
+      failure: { class: "stop", code: FailureStopFailed, message: "Invented.", log_tail: [], advice: null },
+      stop_unconfirmed: { retrying: false, message: "The engine did not stop." },
+    });
+    // The daemon lists Bravo first: the row of the unconfirmed model still comes before it.
+    const view = pickerRows(t, input({ models: [modelB, modelA], instances: [stuck] }));
+    expect(view.rows.map((row) => row.id)).toEqual(["alpha", "bravo"]);
+  });
+
   test("an instance whose model the list lacks is still a row, with its own name", () => {
     const view = pickerRows(t, input({ models: undefined, instances: [alpha] }));
     expect(view.rows).toHaveLength(1);
@@ -318,6 +333,30 @@ describe("ModelPicker", () => {
       expect(button).toHaveFocus();
       await user.keyboard("{End}{Home}");
       expect(button).toHaveFocus();
+    });
+
+    test("while the stop is tried again, the list says so and sends no request", async () => {
+      const daemon = new FakeDaemon();
+      daemon.instances = [{ ...stuck, stop_unconfirmed: { retrying: true, message: "The engine did not stop." } }];
+      daemon.models = [modelA, modelB];
+      await renderPicker(daemon);
+      expect(await screen.findByText("Spork tries the unload again.")).toBeInTheDocument();
+      const button = screen.getByRole("menuitem", { name: "Unload Ghost 1B again" });
+      expect(button).toHaveAttribute("aria-busy", "true");
+      const user = userEvent.setup();
+      await user.click(button);
+      expect(daemon.stops).toEqual([]);
+    });
+
+    test("a refused stop shows the daemon's message", async () => {
+      const daemon = new FakeDaemon();
+      daemon.instances = [stuck];
+      daemon.models = [modelA, modelB];
+      daemon.refuseUnload = { status: 500, code: "internal", message: "Invented refusal." };
+      await renderPicker(daemon);
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole("menuitem", { name: "Unload Ghost 1B again" }));
+      expect(await screen.findByRole("status")).toHaveTextContent("Invented refusal.");
     });
 
     test("after the stop is confirmed, the focus stays in the list, on the first row", async () => {

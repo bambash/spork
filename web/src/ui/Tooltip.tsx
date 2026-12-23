@@ -114,7 +114,9 @@ export function Tooltip({
       // Rounded toward the control, so the strip always reaches it.
       const top = above >= EDGE ? Math.ceil(above) : Math.floor(at.bottom + GAP);
       const centred = at.left + at.width / 2 - size.width / 2;
-      const left = Math.max(EDGE, Math.min(centred, window.innerWidth - size.width - EDGE));
+      // The width without the scroll bar: a bubble that reaches under the bar wraps, grows and covers its control. A page without layout has no such width.
+      const width = document.documentElement.clientWidth || window.innerWidth;
+      const left = Math.max(EDGE, Math.min(centred, width - size.width - EDGE));
       own.style.left = `${Math.round(left)}px`;
       own.style.top = `${top}px`;
     };

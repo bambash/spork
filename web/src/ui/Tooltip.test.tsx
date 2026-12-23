@@ -168,6 +168,28 @@ describe("Tooltip", () => {
     expect(screen.getByRole("tooltip", { hidden: true })).toBeInTheDocument();
   });
 
+  test("keeps the bubble left of the scroll bar", () => {
+    // The window is 1280 px wide with a 15 px scroll bar: the page has 1265 px.
+    const innerWidth = window.innerWidth;
+    window.innerWidth = 1280;
+    Object.defineProperty(document.documentElement, "clientWidth", { configurable: true, value: 1265 });
+    const rect = (left: number, width: number, height: number): DOMRect =>
+      ({ left, top: 100, width, height, right: left + width, bottom: 100 + height, x: left, y: 100, toJSON: () => ({}) }) as DOMRect;
+    const measure = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return this.getAttribute("role") === "tooltip" ? rect(0, 200, 40) : rect(1230, 32, 32);
+    });
+    try {
+      render(<Sample />);
+      fireEvent.focus(screen.getByRole("button", { name: "Copy" }));
+      // The bubble ends 8 px before the edge of the page without the scroll bar: 1265 - 200 - 8.
+      expect(screen.getByRole("tooltip", { hidden: true }).style.left).toBe("1057px");
+    } finally {
+      measure.mockRestore();
+      delete (document.documentElement as { clientWidth?: number }).clientWidth;
+      window.innerWidth = innerWidth;
+    }
+  });
+
   test("describes the control for a screen reader, shown or not", () => {
     render(<Sample />);
     expect(screen.getByRole("button", { name: "Copy" })).toHaveAccessibleDescription(
