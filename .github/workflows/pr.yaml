@@ -178,11 +178,6 @@ jobs:
         run: go build ./...
       - name: Vet
         run: go vet ./...
-      - name: Temporary stress run
-        run: |
-          $env:SPORK_HOME = Join-Path $env:RUNNER_TEMP 'spork-home-stress'
-          New-Item -ItemType Directory -Force -Path $env:SPORK_HOME | Out-Null
-          go test -count=50 -timeout=15m -run '^(TestDemoReplaceCutsNoReply|TestDemoReplaceWaitsForAWorkbenchChat|TestDemoStopDuringAReplaceCancelsIt)$' ./internal/daemon/
       # The tests that read the real machine skip unless SPORK_TEST_HARDWARE
       # is 1. Only tools/preflight.ps1 (on an RTX Spark) and tools/preflight.sh
       # (on Linux x86-64 with an RTX GPU) set it. This job does not, so it runs
