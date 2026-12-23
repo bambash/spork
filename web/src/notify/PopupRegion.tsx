@@ -81,7 +81,15 @@ function PopupCard({ entry, onClose, onExpire, onOpenList }: PopupCardProps) {
           onOpenList();
         }}
       />
-      <IconButton label={t("action.close")} variant="quiet" size="small" className={styles.close} onClick={() => onClose(entry.id)}>
+      {/* No tooltip: an open one takes the Escape that closes the popup (D1431). */}
+      <IconButton
+        label={t("action.close")}
+        variant="quiet"
+        size="small"
+        hideTooltip
+        className={styles.close}
+        onClick={() => onClose(entry.id)}
+      >
         <IconClose size={16} />
       </IconButton>
     </article>

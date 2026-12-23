@@ -165,9 +165,6 @@ describe("PopupStack", () => {
       throw new Error("two cards need two Close buttons");
     }
     act(() => second.focus());
-    // The tooltip of Close takes the first Escape, as it does everywhere. The second closes the card that has the focus.
-    fireEvent.keyDown(second, { key: "Escape" });
-    expect(onClose).not.toHaveBeenCalled();
     fireEvent.keyDown(second, { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(onClose).toHaveBeenCalledWith("n-1a2b3c4d");
@@ -228,9 +225,6 @@ describe("PopupStack", () => {
     const outside = screen.getByRole("button", { name: "Outside" });
     act(() => outside.focus());
     act(() => screen.getByRole("button", { name: "Close" }).focus());
-    // The tooltip of Close takes the first Escape, as it does everywhere. The second closes the card.
-    await user.keyboard("{Escape}");
-    expect(screen.getByText("Mirepoix 9B did not load")).toBeInTheDocument();
     await user.keyboard("{Escape}");
     expect(outside).toHaveFocus();
   });
