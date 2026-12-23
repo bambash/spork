@@ -335,6 +335,29 @@ describe("the chat page with the store", () => {
     expect(await screen.findByRole("button", { name: "Model: Other Model" })).toBeInTheDocument();
   });
 
+  test("another conversation shows its own model while it is open, not the model chosen for a new one", async () => {
+    const { daemon, chats } = readyStore();
+    daemon.instances = [...daemon.instances, fakeInstance({ id: "i-two", state: "ready", progress: 1, model: "other-model", served_name: "other-model", model_name: "Other Model" })];
+    chats.add({
+      title: "Bravo",
+      model: "Demo Chat 1B",
+      messages: [
+        { role: "user", content: "Bravo question", thinking: "", ended: "" },
+        { role: "assistant", content: "Bravo answer", thinking: "", ended: "done" },
+      ],
+    });
+    await renderAt(daemon, chats, "/chat");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Model: Demo Chat 1B" }));
+    await user.click(within(screen.getByRole("menu", { name: "Model" })).getByRole("menuitemradio", { name: "Other Model" }));
+    await screen.findByRole("button", { name: "Model: Other Model" });
+    const list = await screen.findByRole("navigation", { name: "Conversations" });
+
+    await user.click(within(list).getByRole("link", { name: "Bravo" }));
+    expect(await screen.findByText("Bravo answer")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Model: Demo Chat 1B" })).toBeInTheDocument();
+  });
+
   test("Delete asks first, and removes the row and the file of another conversation", async () => {
     const { daemon, chats } = readyStore();
     chats.add({ title: "Keep me" });

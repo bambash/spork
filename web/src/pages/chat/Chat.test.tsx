@@ -2121,6 +2121,41 @@ describe("a model that is not loaded", () => {
     expect(daemon.chats[0]).toMatchObject({ model: "other-model", messages: [{ role: "user", content: "Hello" }] });
   });
 
+  test("Load again sends the message with the instructions and the limits that were kept", async () => {
+    const daemon = notLoadedDaemon();
+    const oldId = daemon.instances[0]?.id ?? "";
+    const user = userEvent.setup();
+    await renderChat(daemon);
+    await chooseOther(user);
+    await user.click(await screen.findByRole("button", { name: "Settings" }));
+    await user.type(screen.getByRole("textbox", { name: "Instructions for this conversation" }), "Answer in two sentences.");
+    await user.type(screen.getByRole("textbox", { name: "Temperature" }), "0.5");
+    await user.type(screen.getByRole("textbox", { name: "Longest reply" }), "64");
+    await user.click(await screen.findByRole("button", { name: "Settings" }));
+    await user.type(await message(), "Hello{Enter}");
+    await waitFor(() => expect(daemon.starts).toHaveLength(1));
+    const queued = queuedOf(daemon);
+    act(() => {
+      daemon.updateInstance(oldId, { state: "stopped", stop_reason: "swap" });
+      daemon.updateInstance(queued.id, { state: "failed", failure: { ...failedAdvice(), advice: againAdvice } });
+    });
+    await user.click(await screen.findByRole("button", { name: "Load again" }));
+
+    await waitFor(() => expect(daemon.starts).toHaveLength(2));
+    act(() => {
+      daemon.updateInstance(daemon.instances[0]?.id ?? "", becomesReady);
+    });
+    await waitFor(() => expect(daemon.chats).toHaveLength(1));
+    expect(daemon.chats[0]).toMatchObject({
+      temperature: 0.5,
+      max_tokens: 64,
+      messages: [
+        { role: "system", content: "Answer in two sentences." },
+        { role: "user", content: "Hello" },
+      ],
+    });
+  });
+
   test("Load again sends the text of the box as it is now", async () => {
     const daemon = notLoadedDaemon();
     const oldId = daemon.instances[0]?.id ?? "";

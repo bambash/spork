@@ -28,9 +28,9 @@ export type ChatChoice =
  *    another one loads.
  * 2. The chosen model, when it is ready. A chosen model that was not loaded at
  *    its choice starts a load.
- * 3. A ready model: the one with the name of the last reply, else the first.
+ * 3. A ready model: the one with the name of the model of the last message, else the first.
  *    A stored conversation of another model never starts a load by itself.
- * 4. Nothing is ready: the model of the last reply, else the newest model that
+ * 4. Nothing is ready: the model of the last message, else the newest model that
  *    answered before, else the only loadable model.
  */
 export function chooseTarget(
@@ -61,7 +61,7 @@ export function chooseTarget(
 
 /**
  * The ready model that gets a message when no load runs: the chosen model when
- * it is ready, else the model of the last reply, else the first ready model.
+ * it is ready, else the model of the last message, else the first ready model.
  * The page also names it while a load runs, so the box keeps its name.
  */
 export function readyTarget(instances: readonly Instance[], chosen: ChosenModel | null, lastModel: string): Instance | null {
@@ -76,7 +76,7 @@ export function readyTarget(instances: readonly Instance[], chosen: ChosenModel 
 
 /**
  * The model that a message loads when nothing is ready: the one whose name is
- * the name of the last reply, else the newest model that answered before and
+ * the name of the model of the last message, else the newest model that answered before and
  * is still in the library, else the only loadable model. Null for none.
  */
 function modelToLoad(instances: readonly Instance[], lastModel: string, models: readonly Model[] | undefined): Model | null {
