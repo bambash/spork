@@ -6,8 +6,11 @@ Date: 2026-12-23
 
 Adds to D1448 and changes one point of D1570. D1570 says that on 2026-12-23 "Spork did not
 recognize the RTX Spark. Doctor skipped the checks that need it, the check of the system libraries
-of Basalt among them." From now on Spork recognizes it, under WSL2, by the three signs below. The
-other limits of D1570 stay until a decision changes them. The fit and the proposal of launch
+of Basalt among them." From now on Spork recognizes it, under WSL2, by the three signs below.
+Doctor runs `machine.identity`, `driver.version`, the driver row of `engine.basalt`, `memory.share`
+and `memory.headroom` there. It still skips `runtime.basalt`, the check of the system libraries of
+Basalt, until a later change. The other limits of D1570 stay until a decision changes them.
+Spork changes no setting of Windows and no driver inside Linux. The fit and the proposal of launch
 settings under WSL2 are decided by later decisions. Until then Spork proposes no launch settings
 there, and D1570's "Spork proposed no launch settings." holds for that system.
 
@@ -32,9 +35,9 @@ there.
 
 ## Why
 
-WSL2 shows Linux no maker and no model of the device, so the rule of Windows cannot run. WSL2 on
-Arm64 runs only on Windows on Arm. The name of the GPU tells an RTX Spark from another NVIDIA GPU in
-such a machine.
+WSL2 shows Linux no maker and no model of the device, so the rule of Windows cannot run. Spork takes
+WSL2 on Arm64 to run on Windows on Arm, and the verdict relies on that. The name of the GPU tells
+an RTX Spark from another NVIDIA GPU in such a machine.
 
 The RAM of the profile is the RAM of the virtual machine. A verdict of its own keeps the checks and
 the rules for the RAM of Windows away from it.
