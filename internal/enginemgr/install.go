@@ -148,6 +148,10 @@ type InstallOptions struct {
 	// needs beside its program, by platform. The install downloads one only
 	// when no known copy has the libraries. Nil means DefaultLibraryPins().
 	LibraryPins map[string]LibraryPin
+	// SystemLibraries reports whether the loader of the system finds each of
+	// the names for the platform. Nil reads the loader cache of the system.
+	// A test sets it, so no test reads the real cache.
+	SystemLibraries func(names []string) bool
 	// FreeSpace returns the free bytes of the volume of a folder. Nil asks
 	// the system. An error skips the check.
 	FreeSpace func(dir string) (uint64, error)
@@ -196,13 +200,15 @@ type Installer struct {
 	platform      string
 	uvPins        map[string]UVPin
 	libraryPins   map[string]LibraryPin
-	freeSpace     func(string) (uint64, error)
-	freePort      func() (int, error)
-	environ       func() []string
-	events        events.Publisher
-	onEnd         func(apitypes.EngineInstall)
-	now           func() time.Time
-	log           *slog.Logger
+	// systemLibraries reports whether the loader of the system finds the names.
+	systemLibraries func(names []string) bool
+	freeSpace       func(string) (uint64, error)
+	freePort        func() (int, error)
+	environ         func() []string
+	events          events.Publisher
+	onEnd           func(apitypes.EngineInstall)
+	now             func() time.Time
+	log             *slog.Logger
 
 	// base is the parent of every job; Close ends it.
 	base context.Context
@@ -257,6 +263,10 @@ func NewInstaller(opts InstallOptions) (*Installer, error) {
 	}
 	if in.libraryPins == nil {
 		in.libraryPins = DefaultLibraryPins()
+	}
+	in.systemLibraries = opts.SystemLibraries
+	if in.systemLibraries == nil {
+		in.systemLibraries = func(names []string) bool { return systemHasLibraries(in.platform, names) }
 	}
 	if in.freeSpace == nil {
 		in.freeSpace = systemFreeSpace

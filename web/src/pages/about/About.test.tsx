@@ -60,7 +60,7 @@ describe("the About page", () => {
   test("says that the cuBLAS libraries are NVIDIA software and links their licence", () => {
     renderAbout(testApi());
     const section = screen.getByRole("region", { name: "Engines" });
-    expect(within(section).getByText(/Spork downloads them from NVIDIA/)).toBeInTheDocument();
+    expect(within(section).getByText(/Spork downloads NVIDIA's package of them/)).toBeInTheDocument();
     expect(within(section).getByRole("link", { name: /The NVIDIA CUDA Toolkit licence/ })).toHaveAttribute(
       "href",
       cublas.licence,

@@ -1,6 +1,7 @@
 package enginemgr
 
 import (
+	"path"
 	"slices"
 	"strings"
 	"testing"
@@ -8,33 +9,65 @@ import (
 	"github.com/bambash/spork/internal/engine/basalt"
 )
 
-// TestDefaultLibraryPinIsComplete checks the pinned cuBLAS of Windows on
-// Arm: NVIDIA's address, a size, a SHA-256, and a complete entry for each
-// library of Basalt and for the licence.
+// pinNames returns the names that the pin of a platform must give: the
+// libraries that the loader of Linux finds, or the Windows files of Basalt.
+func pinNames(platform string) []string {
+	if isLinuxPlatform(platform) {
+		return basalt.LoaderLibraries()
+	}
+	return basalt.InstallLibraries()
+}
+
+// TestDefaultLibraryPinIsComplete checks the pinned cuBLAS of each platform:
+// NVIDIA's address, a size, a SHA-256, and a complete entry for each library
+// of Basalt and for the licence. The Linux pins are the wheels of NVIDIA on
+// PyPI, which hold the files under the folder nvidia/cu13/lib.
 func TestDefaultLibraryPinIsComplete(t *testing.T) {
-	pin, ok := DefaultLibraryPins()["windows-arm64"]
-	if !ok {
-		t.Fatal("no pinned cuBLAS for windows-arm64")
+	pins := DefaultLibraryPins()
+	cases := []struct {
+		platform, pkg, version, file, host string
+		prefixes                           []string
+	}{
+		{"windows-arm64", "libcublas", "13.10.0.20", "libcublas-windows-arm64-13.10.0.20-archive.zip",
+			"https://developer.download.nvidia.com/compute/cuda/redist/libcublas/windows-arm64/",
+			[]string{"libcublas-windows-arm64-13.10.0.20-archive/"}},
+		{"linux-arm64", "nvidia-cublas", "13.11.0.59", "nvidia_cublas-13.11.0.59-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.whl",
+			"https://files.pythonhosted.org/packages/7d/ab/",
+			[]string{"nvidia/cu13/lib/", "nvidia_cublas-13.11.0.59.dist-info/licenses/"}},
+		{"linux-x64", "nvidia-cublas", "13.11.0.59", "nvidia_cublas-13.11.0.59-py3-none-manylinux1_x86_64.manylinux_2_5_x86_64.whl",
+			"https://files.pythonhosted.org/packages/04/00/",
+			[]string{"nvidia/cu13/lib/", "nvidia_cublas-13.11.0.59.dist-info/licenses/"}},
 	}
-	if err := checkLibraryPin(pin, basalt.InstallLibraries()); err != nil {
-		t.Fatal(err)
+	if len(pins) != len(cases) {
+		t.Errorf("the pins name %d platforms, want %d", len(pins), len(cases))
 	}
-	if pin.Source != "NVIDIA" || pin.Package != "libcublas" || pin.Version != "13.10.0.20" {
-		t.Errorf("pin = %s %s %s", pin.Source, pin.Package, pin.Version)
-	}
-	if !strings.HasPrefix(pin.URL, "https://developer.download.nvidia.com/compute/cuda/redist/libcublas/windows-arm64/") {
-		t.Errorf("the address %q is not NVIDIA's redist folder for windows-arm64", pin.URL)
-	}
-	if pin.Licence != "https://docs.nvidia.com/cuda/eula/index.html" {
-		t.Errorf("the licence = %q, want the CUDA EULA", pin.Licence)
-	}
-	for _, f := range pin.Files {
-		if !strings.HasPrefix(f.Entry, "libcublas-windows-arm64-"+pin.Version+"-archive/") {
-			t.Errorf("the entry %q is not in the top folder of the archive", f.Entry)
-		}
-	}
-	if !slices.ContainsFunc(pin.Files, func(f LibraryFile) bool { return f.Name == "LICENSE-cublas.txt" }) {
-		t.Error("the licence of NVIDIA is not pinned")
+	for _, c := range cases {
+		t.Run(c.platform, func(t *testing.T) {
+			pin, ok := pins[c.platform]
+			if !ok {
+				t.Fatalf("no pinned cuBLAS for %s", c.platform)
+			}
+			if err := checkLibraryPin(pin, pinNames(c.platform)); err != nil {
+				t.Fatal(err)
+			}
+			if pin.Source != "NVIDIA" || pin.Package != c.pkg || pin.Version != c.version {
+				t.Errorf("pin = %s %s %s", pin.Source, pin.Package, pin.Version)
+			}
+			if !strings.HasPrefix(pin.URL, c.host) || path.Base(pin.URL) != c.file {
+				t.Errorf("the address %q is not the pinned file %s under %s", pin.URL, c.file, c.host)
+			}
+			if pin.Licence != nvidiaLicence {
+				t.Errorf("the licence = %q, want the CUDA EULA", pin.Licence)
+			}
+			for _, f := range pin.Files {
+				if !slices.ContainsFunc(c.prefixes, func(p string) bool { return strings.HasPrefix(f.Entry, p) }) {
+					t.Errorf("the entry %q is not in a folder of the archive", f.Entry)
+				}
+			}
+			if !slices.ContainsFunc(pin.Files, func(f LibraryFile) bool { return f.Name == "LICENSE-cublas.txt" }) {
+				t.Error("the licence of NVIDIA is not pinned")
+			}
+		})
 	}
 }
 

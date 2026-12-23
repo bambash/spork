@@ -18,6 +18,9 @@ type Archive struct {
 	// MinDriver is the oldest NVIDIA driver branch that the release names, or
 	// 0.
 	MinDriver int
+	// CUDAVersion is the CUDA release that the archive was built with, as the
+	// release names it. Empty when the release names none.
+	CUDAVersion string
 	// Name is the plain file name of the archive, URL its address.
 	Name, URL string
 	Size      int64
@@ -235,7 +238,8 @@ func (c basaltChannel) Resolve(ctx context.Context, client *fetch.Client, repo R
 	}
 	out := Archive{
 		Version: a.Version, Tag: a.Tag, Commit: a.Commit, MinDriver: a.MinDriver,
-		Name: a.Name, URL: a.URL, Size: a.Size, SHA256: a.SHA256, Verified: a.Verified,
+		CUDAVersion: a.CUDAVersion,
+		Name:        a.Name, URL: a.URL, Size: a.Size, SHA256: a.SHA256, Verified: a.Verified,
 		Channel: c.SourceOf(repo),
 	}
 	out.ChecksumSource = apitypes.EngineChecksumPublisher
@@ -296,7 +300,10 @@ func (c basaltChannel) doctorFailure(res RunResult) error {
 	if exit.Cause != basalt.CauseCublasMissing {
 		return nil
 	}
-	return fail(apitypes.InstallFailureCublasNotFound, "%s", exit.Message)
+	// The text names the ways out on Linux. Spork sets the loader folder of a
+	// copy, so the text does not say that Spork passes no loader variable.
+	return fail(apitypes.InstallFailureCublasNotFound,
+		"Basalt cannot load the cuBLAS libraries. If they come from the system, repair the cuBLAS package of CUDA 13 and run \"sudo ldconfig\". Or set engines.cublas_dir to a folder that holds libcublas.so.13 and libcublasLt.so.13, restart Spork, and install again.")
 }
 
 // Probe describes the copy at root as the Basalt adapter does.
