@@ -441,6 +441,7 @@ export const fakeCatalog: Catalog = {
               device: "Testbook 14",
               engine: "llamacpp",
               engine_version: "b1234",
+              memory_kind: "unified",
               provenance: { field_note: "", source: "Test bench notes" },
               speeds: [
                 { workload: "prompt", tokens_per_second: 1500, tokens_per_second_high: 1800 },
@@ -466,6 +467,7 @@ export const fakeCatalog: Catalog = {
               device: "Testbook 14",
               engine: "basalt",
               engine_version: "",
+              memory_kind: "unified",
               provenance: { field_note: "FN-92", source: "" },
               speeds: [
                 { workload: "conversation", tokens_per_second: 61, tokens_per_second_high: 0 },

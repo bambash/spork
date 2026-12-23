@@ -50,6 +50,7 @@ func validCatalog() apitypes.Catalog {
 				},
 				Measurements: []apitypes.CatalogMeasurement{{
 					Device: "Example laptop", Engine: "llamacpp", EngineVersion: "b0001",
+					MemoryKind: apitypes.MachineMemoryUnified,
 					Provenance: apitypes.CatalogProvenance{FieldNote: "FN-52"},
 					Speeds: []apitypes.CatalogSpeed{
 						{Workload: apitypes.CatalogWorkloadConversation, TokensPerSecond: 40},
@@ -202,6 +203,11 @@ func TestParseRefuses(t *testing.T) {
 			measurementOf(c).Engine = "basalt"
 		}, "families[0].variants[0].measurements[0].engine"},
 		{"an engine version with a space", func(c *apitypes.Catalog) { measurementOf(c).EngineVersion = "0.8 beta" }, "families[0].variants[0].measurements[0].engine_version"},
+		{"a measurement without a kind of memory", func(c *apitypes.Catalog) { measurementOf(c).MemoryKind = "" }, "families[0].variants[0].measurements[0].memory_kind"},
+		{"a measurement with an unknown kind of memory", func(c *apitypes.Catalog) {
+			measurementOf(c).MemoryKind = apitypes.MachineMemoryUnknown
+		}, "families[0].variants[0].measurements[0].memory_kind"},
+		{"a measurement with another kind of memory", func(c *apitypes.Catalog) { measurementOf(c).MemoryKind = "shared" }, "families[0].variants[0].measurements[0].memory_kind"},
 		{"a measurement without a source", func(c *apitypes.Catalog) {
 			measurementOf(c).Provenance = apitypes.CatalogProvenance{}
 		}, "families[0].variants[0].measurements[0].provenance"},
