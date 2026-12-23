@@ -12,7 +12,7 @@ settings of the GitHub repository `bambash/spork` are set by hand.
 | GitHub Actions `security.yaml` (`Security`) | pull requests, pushes to `main`, every Monday, by hand | CodeQL for Go and for JavaScript and TypeScript (public repository only), the private-terms scan, and govulncheck and npm audit on `main` and on the schedule |
 | GitHub Actions `site.yaml` (`Site`) | a change of the site on a pull request or on `main`, by hand | build the site; deploy it to GitHub Pages and check the live site, when the variables below are set |
 | Your RTX Spark | before a merge that changes Windows-only code | `tools/preflight.ps1`: the tests that read the real machine |
-| Your Linux x86-64 machine with an RTX GPU | before a release that changes a Linux reading, and before the merge of an issue that is marked for hardware | `tools/preflight.sh`: the tests that read the real machine. See [Linux preflight](#linux-preflight). |
+| Your Linux x86-64 machine with an RTX GPU | before a release that changes a Linux reading, and before the merge of a pull request that changes a Linux reading for an issue marked for hardware | `tools/preflight.sh`: the tests that read the real machine. See [Linux preflight](#linux-preflight). |
 
 Varroa never builds a pull request from a fork. A hosted GitHub runner builds it, with no secret
 and a read-only token. A merge waits for GitHub Actions only: the `Required checks` job of `PR`
@@ -82,8 +82,8 @@ WSL2. Run it in these cases:
   git diff --stat v<last version> origin/main -- internal/machine internal/telemetry internal/doctor internal/winsys
   ```
 
-- Before the merge of a pull request whose issue is marked for hardware and changes a Linux
-  reading.
+- Before the merge of a pull request that changes a Linux reading for an issue marked for
+  hardware.
 
 ```
 bash tools/preflight.sh

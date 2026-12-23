@@ -179,8 +179,9 @@ jobs:
       - name: Vet
         run: go vet ./...
       # The tests that read the real machine skip unless SPORK_TEST_HARDWARE
-      # is 1. Only tools/preflight.ps1 sets it, on an RTX Spark. This job does
-      # not, so it runs every Windows test that needs no RTX Spark.
+      # is 1. Only tools/preflight.ps1 (on an RTX Spark) and tools/preflight.sh
+      # (on Linux x86-64 with an RTX GPU) set it. This job does not, so it runs
+      # every Windows test that needs no RTX Spark.
       - name: Test
         run: |
           $sporkHome = Join-Path $env:RUNNER_TEMP 'spork-home'
