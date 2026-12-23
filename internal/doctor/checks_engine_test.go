@@ -583,6 +583,21 @@ func TestEngineCheckDriverOnLinux(t *testing.T) {
 	})
 }
 
+// TestEngineCheckDriverOnSparkWSL2 checks the driver row of Basalt under WSL2:
+// the floor is R616, the branch of Windows on Arm (D1573).
+func TestEngineCheckDriverOnSparkWSL2(t *testing.T) {
+	healthy := engRecord(t, engine.Basalt, "basalt", engine.HealthOK, "0.10.0")
+	src := engSource(map[engine.ID][]enginemgr.Record{engine.Basalt: {healthy}}, nil)
+	for version, want := range map[string]string{"615.10": "615.10, R616 or newer needed", "621.12": "621.12, R616 or newer needed"} {
+		p := sparkWSL2Profile()
+		p.GPU.DriverVersion = version
+		r := engRunProfile(t, src, fixedProfile(p), engine.Basalt)
+		if v, _ := evidenceOf(r, "driver"); v != want {
+			t.Errorf("driver of %s = %q, want %q (%s)", version, v, want, r.Summary)
+		}
+	}
+}
+
 // TestInstallsEngine checks which engines Spork installs on each system. The
 // channels of llama.cpp and vLLM cover Windows on Arm64 only, and Basalt
 // covers every system.

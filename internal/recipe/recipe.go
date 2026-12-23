@@ -24,8 +24,11 @@ import (
 // Facts are what a rule reads about the machine and the model. A fact that
 // Spork does not know is 0 or empty.
 type Facts struct {
-	// WindowsRAMBytes is the memory that Windows sees, in bytes.
+	// WindowsRAMBytes is the memory that Windows sees, in bytes. Under WSL2 it
+	// is the RAM that Linux reports.
 	WindowsRAMBytes int64
+	// WSL2 says that the verdict is an RTX Spark under WSL2 (D1573).
+	WSL2 bool
 	// GPUShareBytes is the memory share of the GPU, in bytes.
 	GPUShareBytes int64
 	// Format is the format of the model files.
@@ -51,6 +54,10 @@ type Rule struct {
 	// Verified says that the value was measured on the reference machine of
 	// the field notes.
 	Verified bool
+	// WSL2 says that the rule is for an RTX Spark under WSL2. A rule without
+	// it is for Windows. The RAM of the facts is the RAM of the virtual
+	// machine under WSL2, so no rule serves both.
+	WSL2 bool
 	// Reason says why, in English, for people who read the API and the log.
 	Reason string
 	// Value returns the value for the facts, and false when the rule does
@@ -172,7 +179,7 @@ func (r Rules) Propose(in Input) Result {
 			"Spork could not read the profile of this machine, so it proposes no launch settings.")
 	}
 	switch verdict := in.Machine.Verdict; verdict.Kind {
-	case machine.VerdictSpark, machine.VerdictSparkUntested:
+	case machine.VerdictSpark, machine.VerdictSparkUntested, machine.VerdictSparkWSL2:
 	case machine.VerdictNotSpark, machine.VerdictRTXLinux:
 		return nothing(apitypes.ProposalNotSpark,
 			withCause("Spork proposes launch settings only on an RTX Spark.", verdict.Reason))
@@ -188,7 +195,7 @@ func (r Rules) Propose(in Input) Result {
 	out := Result{Status: apitypes.ProposalProposed, Proposals: []Proposal{}}
 	proposed := map[string]bool{}
 	for _, rule := range r.list {
-		if rule.Engine != in.Engine || rule.Key == in.Schema.ContextKey || proposed[rule.Key] {
+		if rule.Engine != in.Engine || rule.WSL2 != facts.WSL2 || rule.Key == in.Schema.ContextKey || proposed[rule.Key] {
 			continue
 		}
 		st, ok := in.Schema.Lookup(rule.Key)
@@ -233,7 +240,7 @@ func withCause(sentence, cause string) string {
 
 // factsOf returns the facts that the rules read.
 func factsOf(profile machine.Profile, in Input) Facts {
-	facts := Facts{Format: in.Model.Format, SizeBytes: in.SizeBytes}
+	facts := Facts{Format: in.Model.Format, SizeBytes: in.SizeBytes, WSL2: profile.Verdict.Kind == machine.VerdictSparkWSL2}
 	if profile.Memory != nil {
 		facts.WindowsRAMBytes = profile.Memory.VisibleBytes
 	}

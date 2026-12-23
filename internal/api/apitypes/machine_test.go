@@ -53,6 +53,7 @@ func TestMachineNames(t *testing.T) {
 		string(MachineVerdictSpark):         "spark",
 		string(MachineVerdictSparkUntested): "spark_untested",
 		string(MachineVerdictRTXLinux):      "rtx_linux",
+		string(MachineVerdictSparkWSL2):     "spark_wsl2",
 		string(MachineVerdictNotSpark):      "not_spark",
 		string(MachineVerdictUnknown):       "unknown",
 		MachineArchARM64:                    "arm64",

@@ -202,7 +202,7 @@ func TestJudgeOnLinux(t *testing.T) {
 				p.GPUAbsent = &Absent{Code: AbsentToolMissing, Message: "Example: no NVIDIA tool."}
 			}), reason: []string{"no NVIDIA RTX GPU", "Example: no NVIDIA tool."}},
 		{name: "arm64 with an RTX GPU", goarch: ArchARM64, want: VerdictNotSpark,
-			profile: linux(nil), reason: []string{"does not identify an RTX Spark on Linux"}},
+			profile: linux(nil), reason: []string{"Linux on Arm64 without WSL2"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -235,4 +235,117 @@ func TestJudgeReadsTheArchitectureOfTheProfile(t *testing.T) {
 	if got := judge("linux", profile); got.Kind != VerdictRTXLinux {
 		t.Errorf("Kind = %q, want %q (%s)", got.Kind, VerdictRTXLinux, got.Reason)
 	}
+}
+
+// TestJudgeOnLinuxARM gives the verdict of Linux on Arm64. Only WSL2 with a GPU
+// whose name says RTX Spark is an RTX Spark (D1573). Every other fact that
+// Spork cannot read gives VerdictUnknown, and a list with no GPU gives no.
+func TestJudgeOnLinuxARM(t *testing.T) {
+	const spark = "NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)"
+	armLinux := func(wsl2 bool, name string, change func(*Profile)) Profile {
+		profile := Profile{
+			Architecture:  ArchARM64,
+			OS:            OSLinux,
+			WindowsAbsent: &Absent{Code: AbsentNotSupported, Message: "Example."},
+			Linux:         &Linux{Distribution: "Example", Version: "1", Kernel: "6.6.0", WSL2: wsl2},
+			GPU:           &GPU{Index: 0, Name: name, DriverVersion: "621.12", MemoryShareBytes: 96 << 30},
+		}
+		if change != nil {
+			change(&profile)
+		}
+		return profile
+	}
+	noGPU := func(code AbsentCode) func(*Profile) {
+		return func(p *Profile) {
+			p.GPU = nil
+			p.GPUAbsent = &Absent{Code: code, Message: "Example: the tool did not give a GPU."}
+		}
+	}
+	tests := []struct {
+		name    string
+		profile Profile
+		want    VerdictKind
+		reason  []string
+	}{
+		{name: "WSL2 with the RTX Spark name", want: VerdictSparkWSL2, reason: []string{"under WSL2", spark},
+			profile: armLinux(true, spark, nil)},
+		{name: "WSL2 with the short name", want: VerdictSparkWSL2, reason: []string{"RTX Spark N1X"},
+			profile: armLinux(true, "RTX Spark N1X", nil)},
+		{name: "WSL2 with the name in other letters", want: VerdictSparkWSL2,
+			profile: armLinux(true, "nvidia rtx spark", nil)},
+		{name: "WSL2 with two GPUs, the Spark one used", want: VerdictSparkWSL2, reason: []string{"lists 2 GPUs", "largest memory share"},
+			profile: armLinux(true, spark, func(p *Profile) {
+				p.OtherGPUs = []GPU{{Index: 1, Name: "NVIDIA GeForce RTX 5080", DriverVersion: "621.12", MemoryShareBytes: 16 << 30}}
+			})},
+		{name: "WSL2 with an RTX Spark only in the other GPUs", want: VerdictUnknown, reason: []string{"does not say RTX Spark"},
+			profile: armLinux(true, "NVIDIA GeForce RTX 5080", func(p *Profile) {
+				p.OtherGPUs = []GPU{{Index: 1, Name: spark, DriverVersion: "621.12", MemoryShareBytes: 8 << 30}}
+			})},
+		{name: "WSL2 with an RTX 5080", want: VerdictUnknown, reason: []string{"does not say RTX Spark"},
+			profile: armLinux(true, "NVIDIA GeForce RTX 5080", nil)},
+		{name: "WSL2 with another NVIDIA GPU", want: VerdictUnknown, reason: []string{"does not say RTX Spark"},
+			profile: armLinux(true, "NVIDIA Example Card", nil)},
+		{name: "WSL2 with a name that holds RTX Spark inside a word", want: VerdictUnknown, reason: []string{"does not say RTX Spark"},
+			profile: armLinux(true, "RTX Sparkle", nil)},
+		{name: "WSL2 with an empty name", want: VerdictUnknown, reason: []string{"does not say RTX Spark"},
+			profile: armLinux(true, "", nil)},
+		{name: "WSL2 and the tool timed out", want: VerdictUnknown, reason: []string{"could not find out which GPU"},
+			profile: armLinux(true, "", noGPU(AbsentTimedOut))},
+		{name: "WSL2 and the tool is missing", want: VerdictUnknown, reason: []string{"could not find out which GPU"},
+			profile: armLinux(true, "", noGPU(AbsentToolMissing))},
+		{name: "WSL2 and the list has no GPU", want: VerdictNotSpark, reason: []string{"under WSL2", "no NVIDIA GPU"},
+			profile: armLinux(true, "", noGPU(AbsentNotFound))},
+		{name: "no WSL2 with the RTX Spark name", want: VerdictUnknown, reason: []string{"without WSL2", "Nobody has tried"},
+			profile: armLinux(false, spark, nil)},
+		{name: "no WSL2 with another GPU", want: VerdictNotSpark, reason: []string{"without WSL2", "Nobody has tried"},
+			profile: armLinux(false, "NVIDIA GeForce RTX 5080", nil)},
+		{name: "no WSL2 and no GPU", want: VerdictNotSpark, reason: []string{"without WSL2"},
+			profile: armLinux(false, "", noGPU(AbsentToolMissing))},
+		{name: "no Linux part", want: VerdictUnknown, reason: []string{"without WSL2"},
+			profile: func() Profile {
+				p := armLinux(false, spark, nil)
+				p.Linux = nil
+				return p
+			}()},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := judge("linux", tt.profile)
+			if got.Kind != tt.want {
+				t.Errorf("Kind = %q, want %q (%s)", got.Kind, tt.want, got.Reason)
+			}
+			for _, part := range tt.reason {
+				if !strings.Contains(got.Reason, part) {
+					t.Errorf("Reason = %q, want it to hold %q", got.Reason, part)
+				}
+			}
+			if strings.Contains(got.Reason, "Windows") || strings.Contains(got.Reason, "laptop") {
+				t.Errorf("Reason = %q, want no word about Windows or a laptop", got.Reason)
+			}
+			checkMessage(t, got.Reason)
+		})
+	}
+}
+
+// TestReadUnderWSL2OnAnRTXSpark checks the whole path from the recorded files
+// and the NVIDIA tool to the verdict, on an invented RTX Spark under WSL2.
+// The memory kind is unified, as it is on Windows on Arm.
+func TestReadUnderWSL2OnAnRTXSpark(t *testing.T) {
+	files := exampleFiles()
+	files.texts[FileKernelRelease] = "6.6.87.2-microsoft-standard-WSL2\n"
+	tool := &fakeTool{output: "0, 98304, 621.12, NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)\n"}
+	profile := mustRead(t, newLinuxReader(files, tool, ArchARM64))
+	if profile.Verdict.Kind != VerdictSparkWSL2 {
+		t.Fatalf("Kind = %q, want %q (%s)", profile.Verdict.Kind, VerdictSparkWSL2, profile.Verdict.Reason)
+	}
+	if profile.Linux == nil || !profile.Linux.WSL2 {
+		t.Errorf("Linux = %+v, want the WSL2 mark", profile.Linux)
+	}
+	if profile.MemoryKind != MemoryUnified {
+		t.Errorf("MemoryKind = %q, want %q", profile.MemoryKind, MemoryUnified)
+	}
+	if profile.GPU == nil || profile.GPU.MemoryShareBytes != 103079215104 {
+		t.Errorf("GPU = %+v, want the share of 96 GiB", profile.GPU)
+	}
+	checkMessage(t, profile.Verdict.Reason)
 }

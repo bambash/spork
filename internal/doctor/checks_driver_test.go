@@ -73,6 +73,41 @@ func TestDriverVersion(t *testing.T) {
 	})
 }
 
+// TestDriverVersionOnSparkWSL2 checks the driver of an RTX Spark under WSL2.
+// The oldest branch is R616, because the driver is the one of Windows on Arm,
+// and the words name Windows: Spork changes no driver inside Linux (D1573).
+func TestDriverVersionOnSparkWSL2(t *testing.T) {
+	tests := []struct {
+		name    string
+		version string
+		status  apitypes.DoctorStatus
+	}{
+		{"branch below the oldest", "615.10", apitypes.DoctorFail},
+		{"branch R580 would pass", "612.00", apitypes.DoctorFail},
+		{"newest tested driver", "621.12", apitypes.DoctorOK},
+		{"unreadable version", "junk", apitypes.DoctorWarn},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := sparkWSL2Profile()
+			p.GPU.DriverVersion = tt.version
+			r := driverVersion(fixedProfile(p)).Run(context.Background())
+			if r.Status != tt.status {
+				t.Fatalf("status = %s, want %s (%s)", r.Status, tt.status, r.Summary)
+			}
+			if r.FieldNote != "FN-32" {
+				t.Errorf("field note = %q, want FN-32", r.FieldNote)
+			}
+			if tt.status == apitypes.DoctorFail && (!strings.Contains(r.Explanation, "On Windows") || !strings.Contains(r.Explanation, "inside WSL2")) {
+				t.Errorf("explanation = %q, want the steps on Windows and no driver inside WSL2", r.Explanation)
+			}
+			if tt.status == apitypes.DoctorWarn && !strings.Contains(r.Explanation, "Under WSL2 the driver is the one of Windows") {
+				t.Errorf("explanation = %q, want the steps under WSL2", r.Explanation)
+			}
+		})
+	}
+}
+
 func TestParseLinuxDriver(t *testing.T) {
 	tests := []struct {
 		text string

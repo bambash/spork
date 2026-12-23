@@ -11,6 +11,9 @@ import (
 // VerdictRTXLinux is apitypes.MachineVerdictRTXLinux.
 const VerdictRTXLinux = apitypes.MachineVerdictRTXLinux
 
+// VerdictSparkWSL2 is apitypes.MachineVerdictSparkWSL2.
+const VerdictSparkWSL2 = apitypes.MachineVerdictSparkWSL2
+
 // confirmedDevice names a device on which the field notes were confirmed.
 type confirmedDevice struct {
 	// maker and model are the texts that the firmware of the device gives
@@ -64,8 +67,8 @@ const sparkReason = "This machine runs Windows on Arm and has an NVIDIA GPU with
 // memory size.
 //
 // goos is the name of the system. On Linux the reason names Linux and never
-// Windows. Spork reads no RTX Spark on Linux; a Linux machine with an RTX GPU
-// gets VerdictRTXLinux instead.
+// Windows, and the verdict comes from judgeLinux: an RTX Spark under WSL2 gets
+// VerdictSparkWSL2 (D1573).
 func judge(goos string, profile Profile) Verdict { return judgeOn(goos, profile.Architecture, profile) }
 
 // judgeOn is judge with the processor architecture given. The architecture
@@ -111,6 +114,13 @@ func judgeOn(goos, goarch string, profile Profile) Verdict {
 			Reason: fmt.Sprintf("%s Spork is not tested on this device, the %s, so a check or a rule of Spork may not fit it.", sparkReason, deviceName(*profile.Device)),
 		}
 	}
+	return withOtherGPUs(verdict, profile)
+}
+
+// withOtherGPUs adds to the reason of a verdict that the NVIDIA tool lists
+// more than one GPU, and which one Spork uses. The reason is unchanged on a
+// machine with one GPU.
+func withOtherGPUs(verdict Verdict, profile Profile) Verdict {
 	if others := len(profile.OtherGPUs); others > 0 {
 		verdict.Reason += fmt.Sprintf(" The NVIDIA tool lists %d GPUs. Spork uses the one with the largest memory share: %s.",
 			others+1, gpuName(*profile.GPU))
@@ -119,13 +129,15 @@ func judgeOn(goos, goarch string, profile Profile) Verdict {
 }
 
 // judgeLinux gives the verdict of a Linux system. Linux on x86-64 with an
-// NVIDIA GPU that has RTX in its name is VerdictRTXLinux. Every other Linux
-// system is VerdictNotSpark.
+// NVIDIA GPU that has RTX in its name is VerdictRTXLinux. Linux on Arm64 is
+// judged by judgeLinuxARM. Every other Linux system is VerdictNotSpark.
 func judgeLinux(goarch string, profile Profile) Verdict {
-	const notSpark = "This system is Linux. Spork does not identify an RTX Spark on Linux."
 	switch {
+	case goarch == ArchARM64:
+		return judgeLinuxARM(profile)
 	case goarch != ArchAMD64:
-		return Verdict{Kind: VerdictNotSpark, Reason: notSpark}
+		return Verdict{Kind: VerdictNotSpark, Reason: fmt.Sprintf(
+			"This system is Linux on a processor of the architecture %s. An RTX Spark has an Arm processor (%s).", goarch, ArchARM64)}
 	case profile.GPU == nil:
 		return Verdict{Kind: VerdictNotSpark, Reason: fmt.Sprintf("This system is Linux. Spork found no NVIDIA RTX GPU. %s", absentMessage(profile.GPUAbsent))}
 	}
@@ -135,11 +147,46 @@ func judgeLinux(goarch string, profile Profile) Verdict {
 	}
 	verdict := Verdict{Kind: VerdictRTXLinux,
 		Reason: fmt.Sprintf("This system is Linux x86-64 with an NVIDIA RTX GPU: %s.", gpuName(rtx))}
-	if others := len(profile.OtherGPUs); others > 0 {
-		verdict.Reason += fmt.Sprintf(" The NVIDIA tool lists %d GPUs. Spork uses the one with the largest memory share: %s.",
-			others+1, gpuName(*profile.GPU))
+	return withOtherGPUs(verdict, profile)
+}
+
+// judgeLinuxARM gives the verdict of Linux on Arm64 (D1573). WSL2 on Arm64
+// runs on Windows on Arm, and the name of the GPU says RTX Spark. Both are
+// needed: WSL2 shows Linux no name of the device, and another NVIDIA GPU can
+// be in an Arm64 machine. A fact that could not be read gives VerdictUnknown,
+// never a no.
+func judgeLinuxARM(profile Profile) Verdict {
+	result := func(kind VerdictKind, format string, args ...any) Verdict {
+		return Verdict{Kind: kind, Reason: fmt.Sprintf(format, args...)}
 	}
-	return verdict
+	wsl2 := profile.Linux != nil && profile.Linux.WSL2
+	named := profile.GPU != nil && isRTXSparkName(profile.GPU.Name)
+	switch {
+	case !wsl2 && named:
+		return result(VerdictUnknown, "This system is Linux on Arm64 without WSL2, and its GPU is %s. Nobody has tried Spork on such a system.", gpuName(*profile.GPU))
+	case !wsl2:
+		return result(VerdictNotSpark, "This system is Linux on Arm64 without WSL2. Nobody has tried Spork on such a system.")
+	case profile.GPU == nil && profile.GPUAbsent != nil && profile.GPUAbsent.Code == AbsentNotFound:
+		return result(VerdictNotSpark, "This system is Linux on Arm64 under WSL2, and it has no NVIDIA GPU. %s", profile.GPUAbsent.Message)
+	case profile.GPU == nil:
+		return result(VerdictUnknown, "This system is Linux on Arm64 under WSL2. Spork could not find out which GPU it has. %s", absentMessage(profile.GPUAbsent))
+	case !named:
+		return result(VerdictUnknown, "This system is Linux on Arm64 under WSL2. Its GPU is %s, and that name does not say RTX Spark.", gpuName(*profile.GPU))
+	}
+	return withOtherGPUs(result(VerdictSparkWSL2, "This system is Linux on Arm64 under WSL2, and its GPU is %s.", gpuName(*profile.GPU)), profile)
+}
+
+// isRTXSparkName reports whether a GPU name holds the words "RTX Spark" next
+// to each other. Letters count without regard to case. A name such as
+// "RTX Sparkle" does not count.
+func isRTXSparkName(name string) bool {
+	words := strings.FieldsFunc(name, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+	for i := 0; i+1 < len(words); i++ {
+		if strings.EqualFold(words[i], "RTX") && strings.EqualFold(words[i+1], "Spark") {
+			return true
+		}
+	}
+	return false
 }
 
 // rtxGPU returns the GPU of the profile whose name has the word RTX: the GPU

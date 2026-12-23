@@ -27,6 +27,9 @@ func memoryShare(profile *profileSource) Check {
 			if skip, skipped := onlyOnSpark(p, err); skipped {
 				return skip
 			}
+			if p.Verdict.Kind == machine.VerdictSparkWSL2 {
+				return memoryShareWSL2(p)
+			}
 			share := p.GPU.MemoryShareBytes
 			evidence := []apitypes.DoctorEvidence{{Label: "GPU share", Value: sizeText(share)}}
 			summary := fmt.Sprintf("The GPU has a share of %s.", sizeText(share))
@@ -40,6 +43,24 @@ func memoryShare(profile *profileSource) Check {
 					"A change of the share needs a restart. Change it in " + shareTool(p.Device) + "."}
 		},
 	}
+}
+
+// memoryShareWSL2 explains the memory share of an RTX Spark under WSL2. The
+// RAM of the profile is the RAM that Linux sees, so no word names Windows
+// as the system that sees it. The words name the tools of Windows, because
+// Spork changes no setting of Windows from WSL (D1573).
+func memoryShareWSL2(p machine.Profile) Result {
+	share := p.GPU.MemoryShareBytes
+	evidence := []apitypes.DoctorEvidence{{Label: "GPU share", Value: sizeText(share)}}
+	summary := fmt.Sprintf("The GPU has a share of %s.", sizeText(share))
+	if p.Memory != nil {
+		evidence = append(evidence, apitypes.DoctorEvidence{Label: "Linux sees", Value: sizeText(p.Memory.VisibleBytes)})
+		summary = fmt.Sprintf("The GPU has a share of %s, and Linux sees %s.", sizeText(share), sizeText(p.Memory.VisibleBytes))
+	}
+	return Result{Status: apitypes.DoctorInfo, Summary: summary, Evidence: evidence, FieldNote: "FN-06",
+		Explanation: "The firmware gives the GPU a fixed share of the memory. Windows sees only the rest, and Linux gets a part of what Windows sees. " +
+			"A larger share holds larger models on the GPU and leaves Windows and Linux less RAM. " +
+			"A change of the share needs a restart of Windows. Change it on Windows in the tool of the maker of the device, or in the NVIDIA app."}
 }
 
 // shareTool names the tool that changes the memory share on a device. The
