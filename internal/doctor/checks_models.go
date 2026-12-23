@@ -3,7 +3,9 @@ package doctor
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/bambash/spork/internal/api/apitypes"
@@ -15,12 +17,87 @@ import (
 const unlistedWait = 8 * time.Second
 
 // modelChecks returns the checks of the model folders. The list is empty when
-// the deps give no notes, as in tests and demo mode.
-func modelChecks(deps Deps) []Check {
+// the deps give no notes, as in tests and demo mode. The drive check is only
+// on Linux, where WSL2 can mount a Windows drive. Both checks share one read
+// of the folders, so one run scans them once.
+func modelChecks(deps Deps, linux bool) []Check {
 	if deps.ModelNotes == nil {
 		return nil
 	}
-	return []Check{storageUnlisted(deps.ModelNotes, unlistedWait)}
+	shared := &sharedNotes{read: deps.ModelNotes}
+	checks := []Check{storageUnlisted(shared.get, unlistedWait)}
+	if linux {
+		checks = append(checks, storageWSL2(shared.get, unlistedWait, deps.Config.Models.Dir))
+	}
+	return checks
+}
+
+// sharedNotes runs one read of the notes at a time. A check that starts while a
+// read runs waits for that read, so two checks of one run scan once. A read
+// that nobody waits for is not cancelled: its answer goes to the next check.
+type sharedNotes struct {
+	read func(ctx context.Context) (apitypes.LibraryNotes, error)
+	mu   sync.Mutex
+	cur  *notesRead
+}
+
+// notesRead is one read in progress. done closes when notes and err are set.
+type notesRead struct {
+	done  chan struct{}
+	notes apitypes.LibraryNotes
+	err   error
+}
+
+// get returns the notes. It starts a read when none runs, and waits for the
+// read that runs. It does not stop when ctx ends: the caller stops waiting.
+func (s *sharedNotes) get(ctx context.Context) (apitypes.LibraryNotes, error) {
+	s.mu.Lock()
+	r := s.cur
+	if r == nil {
+		r = &notesRead{done: make(chan struct{})}
+		s.cur = r
+		go s.run(context.WithoutCancel(ctx), r)
+	}
+	s.mu.Unlock()
+	<-r.done
+	return r.notes, r.err
+}
+
+// run does one read and ends it. A later get starts a new read.
+func (s *sharedNotes) run(ctx context.Context, r *notesRead) {
+	r.notes, r.err = s.read(ctx)
+	s.mu.Lock()
+	if s.cur == r {
+		s.cur = nil
+	}
+	s.mu.Unlock()
+	close(r.done)
+}
+
+// notesAnswer is what a check gets from the read within its wait.
+type notesAnswer struct {
+	notes apitypes.LibraryNotes
+	err   error
+	// late is true when the wait ended before the read did.
+	late bool
+}
+
+// readWithin waits at most wait for the notes. The read goes on when the wait
+// ends, so the next run of the check gets its answer at once.
+func readWithin(ctx context.Context, notes func(context.Context) (apitypes.LibraryNotes, error), wait time.Duration) notesAnswer {
+	done := make(chan notesAnswer, 1)
+	go func() {
+		n, err := notes(ctx)
+		done <- notesAnswer{notes: n, err: err}
+	}()
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case a := <-done:
+		return a
+	case <-timer.C:
+		return notesAnswer{late: true}
+	}
 }
 
 // unlistedNames gives the label of each reason of an item that the list leaves
@@ -45,23 +122,10 @@ func storageUnlisted(notes func(ctx context.Context) (apitypes.LibraryNotes, err
 	return Check{
 		ID: "storage.unlisted", Title: "The model folders hold only models that Spork lists", Group: GroupStorage,
 		Run: func(ctx context.Context) Result {
-			type answer struct {
-				notes apitypes.LibraryNotes
-				err   error
-			}
 			// The read is not cancelled when the wait ends: a first scan of a large
 			// folder can be slow, and the next run of the check reads again.
-			done := make(chan answer, 1)
-			go func() {
-				n, err := notes(context.WithoutCancel(ctx))
-				done <- answer{n, err}
-			}()
-			timer := time.NewTimer(wait)
-			defer timer.Stop()
-			var a answer
-			select {
-			case a = <-done:
-			case <-timer.C:
+			a := readWithin(ctx, notes, wait)
+			if a.late {
 				return Result{Status: apitypes.DoctorInfo,
 					Summary: "Spork did not finish reading the model folders, so it cannot tell. Run Doctor again."}
 			}
@@ -101,4 +165,50 @@ func unlistedResult(n apitypes.LibraryNotes) Result {
 	}
 	why = append(why, "`GET /api/v1/library/notes` names each item with its reason.")
 	return Result{Status: apitypes.DoctorInfo, Summary: summary, Explanation: strings.Join(why, " "), Evidence: evidence}
+}
+
+// wsl2Explanation is the explanation of storage.wsl2. It names no folder.
+const wsl2Explanation = "WSL2 reads a Windows drive much more slowly than the Linux disk. Keep the model folder on the Linux disk. A copy takes the disk space twice until you delete the first one. Spork still loads models from this folder."
+
+// storageWSL2 warns when a model folder is on a Windows drive under WSL2 (D1575-3).
+// It is a warning, because a person can move the folder. It names no folder:
+// the evidence says whether the folder is the main one or another.
+func storageWSL2(notes func(ctx context.Context) (apitypes.LibraryNotes, error), wait time.Duration, mainDir string) Check {
+	return Check{
+		ID: "storage.wsl2", Title: "The model folders are on a fast disk", Group: GroupStorage,
+		Run: func(ctx context.Context) Result {
+			a := readWithin(ctx, notes, wait)
+			if a.late || a.err != nil {
+				return Result{Status: apitypes.DoctorInfo,
+					Summary: "Spork could not read the model folders, so it cannot tell."}
+			}
+			return wsl2Result(a.notes, mainDir)
+		},
+	}
+}
+
+// wsl2Result builds the result of storage.wsl2 from the folders that the notes
+// name. The main folder is the one of the settings.
+func wsl2Result(n apitypes.LibraryNotes, mainDir string) Result {
+	if len(n.SlowFolders) == 0 {
+		return Result{Status: apitypes.DoctorOK, Summary: "No model folder is on a Windows drive under WSL2."}
+	}
+	mainFolder := ""
+	if mainDir != "" {
+		mainFolder = filepath.Clean(mainDir)
+	}
+	var evidence []apitypes.DoctorEvidence
+	for _, folder := range n.SlowFolders {
+		label := "another model folder"
+		if mainFolder != "" && filepath.Clean(folder) == mainFolder {
+			label = "the main models folder"
+		}
+		evidence = append(evidence, apitypes.DoctorEvidence{Label: label, Value: "on a Windows drive"})
+	}
+	summary := "A model folder is on a Windows drive. Loads from it are slow under WSL2."
+	if len(n.SlowFolders) > 1 {
+		summary = fmt.Sprintf("%d model folders are on a Windows drive. Loads from them are slow under WSL2.", len(n.SlowFolders))
+	}
+	return Result{Status: apitypes.DoctorWarn, Summary: summary, Explanation: wsl2Explanation,
+		Evidence: evidence, FieldNote: "FN-87"}
 }

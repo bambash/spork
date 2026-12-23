@@ -6516,6 +6516,12 @@ export interface LibraryNotes {
    * occurs only after the cut of Unlisted is counted too. Never null.
    */
   counts: { [key: UnlistedReason]: number /* int */};
+  /**
+   * SlowFolders are the model folders that are on a Windows drive under
+   * WSL2, as the settings name them. A load from such a folder is slow.
+   * Never null.
+   */
+  slow_folders: string[];
 }
 /**
  * MaxUnlisted is the most items that LibraryNotes names.

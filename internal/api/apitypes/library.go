@@ -222,6 +222,10 @@ type LibraryNotes struct {
 	// Counts is the number of all of them for each reason, so a reason that
 	// occurs only after the cut of Unlisted is counted too. Never null.
 	Counts map[UnlistedReason]int `json:"counts"`
+	// SlowFolders are the model folders that are on a Windows drive under
+	// WSL2, as the settings name them. A load from such a folder is slow.
+	// Never null.
+	SlowFolders []string `json:"slow_folders"`
 }
 
 // MaxUnlisted is the most items that LibraryNotes names.

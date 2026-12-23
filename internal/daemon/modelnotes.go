@@ -10,6 +10,7 @@ import (
 
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/machine"
 )
 
 const (
@@ -27,6 +28,9 @@ type modelNotesDeps struct {
 	// Downloading gives the folders of the downloads that have not ended. Nil
 	// means none.
 	Downloading func(ctx context.Context) ([]string, error)
+	// SlowFolders gives the model folders that are on a Windows drive under
+	// WSL2. Nil means machine.WindowsDriveFolders.
+	SlowFolders func(folders []string) []string
 }
 
 // modelNotes answers what the model list leaves out (D1575).
@@ -36,6 +40,9 @@ type modelNotes struct {
 
 // newModelNotes returns the notes over the library and the downloads.
 func newModelNotes(deps modelNotesDeps) *modelNotes {
+	if deps.SlowFolders == nil {
+		deps.SlowFolders = machine.WindowsDriveFolders
+	}
 	return &modelNotes{deps: deps}
 }
 
@@ -50,7 +57,8 @@ func ReadModelNotes(m config.Models) func(context.Context) (apitypes.LibraryNote
 // Notes returns the items of the model folders that the list leaves out. A
 // part of a download that has not ended is left out: the page shows the
 // download as a row. Names are relative to their model folder. At most
-// apitypes.MaxUnlisted items are named, with the count of all of them.
+// apitypes.MaxUnlisted items are named, with the count of all of them. It also
+// names the model folders that are on a Windows drive under WSL2 (D1575-3).
 func (n *modelNotes) Notes(ctx context.Context) (apitypes.LibraryNotes, error) {
 	items, dirs, err := n.deps.Library.Unlisted(ctx)
 	if err != nil {
@@ -84,7 +92,11 @@ func (n *modelNotes) Notes(ctx context.Context) (apitypes.LibraryNotes, error) {
 			Reason: it.reason,
 		})
 	}
-	out := apitypes.LibraryNotes{UnlistedCount: len(entries), Counts: counts}
+	slow := n.deps.SlowFolders(dirs)
+	if slow == nil {
+		slow = []string{}
+	}
+	out := apitypes.LibraryNotes{UnlistedCount: len(entries), Counts: counts, SlowFolders: slow}
 	if len(entries) > apitypes.MaxUnlisted {
 		entries = entries[:apitypes.MaxUnlisted]
 	}
