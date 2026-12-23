@@ -120,6 +120,9 @@ type Model struct {
 	// of the model, so a load of it fails. The gateway leaves it out of the
 	// model list unless an instance of it is loaded.
 	Unsupported bool
+	// Recipes are the names of the recipes of the model. The model list
+	// states them for a model that it shows.
+	Recipes []string
 }
 
 // Fleet is what load on demand asks of the fleet. The daemon adapts the
@@ -128,28 +131,31 @@ type Fleet interface {
 	Targets
 	// Models returns every model that the fleet can serve.
 	Models(ctx context.Context) ([]Model, error)
-	// Swap makes the model with the ID the one that runs, and returns the ID
-	// of its instance. It does not wait for the load. When an instance of
-	// this model has not ended, Swap starts nothing and returns it. When an
-	// instance of another model has not ended, Swap stops it and waits for
-	// its end first, but only when its ID is replace. For any other
-	// instance it fails.
-	Swap(ctx context.Context, modelID, replace string) (string, error)
-	// Loading returns the ID of an instance of the model that is queued,
-	// starting or loading, or an empty text when there is none: a load that
-	// somebody started, such as in the workbench. It starts and stops
-	// nothing.
-	Loading(modelID string) string
+	// Swap makes the model and recipe of want the ones that run, and returns
+	// the ID of its instance. It does not wait for the load. When an instance
+	// that want asks for has not ended, Swap starts nothing and returns it.
+	// When an instance that want does not ask for has not ended, Swap stops
+	// it and waits for its end first, but only when its ID is replace. For
+	// any other instance it fails.
+	Swap(ctx context.Context, want Want, replace string) (string, error)
+	// Loading returns the ID of an instance that want asks for that is
+	// queued, starting or loading, or an empty text when there is none: a
+	// load that somebody started, such as in the workbench. It starts and
+	// stops nothing.
+	Loading(want Want) string
+	// HasRecipe reports whether the model has a recipe with the name. The
+	// error is a *store.NotReadError while the settings are unknown.
+	HasRecipe(modelID, recipe string) (bool, error)
 	// Ready reports whether the instance is ready. It returns an error when
 	// the instance has ended or is not known: its load failed. The error
 	// is a *LoadFailure when the fleet can name the failure.
 	Ready(id string) (bool, error)
 	// CheckLoad returns a *LoadFailure with Marked set when the fleet does
-	// not try a load on demand of the model now: the same load failed a
-	// short time before, and nothing has changed since. It returns nil when
-	// the load is tried, and another error when the fleet cannot tell. It
-	// starts and stops nothing.
-	CheckLoad(ctx context.Context, modelID string) error
+	// not try a load on demand of the model and recipe now: the same load
+	// failed a short time before, and nothing has changed since. It returns
+	// nil when the load is tried, and another error when the fleet cannot
+	// tell. It starts and stops nothing.
+	CheckLoad(ctx context.Context, want Want) error
 	// PrepareLoad checks that a load of the model may unload the model that
 	// runs, finds the engine copy that the load takes, and checks that the copy
 	// can load the model and that the model can fit. It can take seconds, and it
@@ -157,7 +163,7 @@ type Fleet interface {
 	// load the model or when the model will not fit, another error when the
 	// load cannot start or a pin refuses it, and nil when the fleet cannot
 	// tell. Swap checks again.
-	PrepareLoad(ctx context.Context, modelID string) error
+	PrepareLoad(ctx context.Context, want Want) error
 	// AliasOwners returns the IDs of every model whose facts hold the short name
 	// name. The facts of a removed model can be among them, so the gateway
 	// checks which are listed. It must be cheap: the gateway asks it for each
@@ -165,6 +171,10 @@ type Fleet interface {
 	// aliases are unknown.
 	AliasOwners(name string) ([]string, error)
 }
+
+// ErrRecipeNotFound is the error of a load whose recipe was deleted after the
+// request named it. The daemon wraps the error of the fleet with it.
+var ErrRecipeNotFound = errors.New("the model has no such recipe")
 
 // DemandOptions is what NewDemand needs.
 type DemandOptions struct {
@@ -247,7 +257,7 @@ type Demand struct {
 
 // load is one load under way.
 type load struct {
-	model string
+	want Want
 	// done closes when the load is over. err is set before.
 	done chan struct{}
 	err  error
@@ -408,9 +418,9 @@ func (d *Demand) release(instanceID string) {
 
 // refusal returns the failure of the last load on demand of the model when
 // the fleet does not try the load now, or nil.
-func (d *Demand) refusal(ctx context.Context, modelID string) *LoadFailure {
+func (d *Demand) refusal(ctx context.Context, want Want) *LoadFailure {
 	var failed *LoadFailure
-	if errors.As(d.fleet.CheckLoad(ctx, modelID), &failed) {
+	if errors.As(d.fleet.CheckLoad(ctx, want), &failed) {
 		return failed
 	}
 	return nil
@@ -491,9 +501,10 @@ func (d *Demand) list(ctx context.Context, targets []Target, created int64) []ma
 		d.log.Warn("the gateway could not list the models", "error", err.Error())
 		models = nil
 	}
-	loaded := map[string]bool{}
+	// loaded maps the ID of each loaded model to the recipe it was loaded with.
+	loaded := map[string]string{}
 	for _, t := range targets {
-		loaded[t.ModelID] = true
+		loaded[t.ModelID] = t.Recipe
 	}
 	// The ID of a model is the name that a request sends for it (see
 	// modelname.Public). It does not change when the model loads or stops.
@@ -505,20 +516,25 @@ func (d *Demand) list(ctx context.Context, targets []Target, created int64) []ma
 	data := []map[string]any{}
 	for _, m := range models {
 		known[m.ID] = true
-		if m.Draft && !loaded[m.ID] {
+		recipe, isLoaded := loaded[m.ID]
+		if m.Draft && !isLoaded {
 			continue
 		}
-		if m.Unsupported && !loaded[m.ID] {
+		if m.Unsupported && !isLoaded {
 			continue
 		}
-		if !loaded[m.ID] && !d.onDemand(m) {
+		if !isLoaded && !d.onDemand(m) {
 			continue
 		}
 		state := stateNotLoaded
-		if loaded[m.ID] {
+		if isLoaded {
 			state = stateLoaded
 		}
-		data = append(data, listEntry(m, ids[m.ID], state, created))
+		entry := listEntry(m, ids[m.ID], state, created)
+		if isLoaded && recipe != "" {
+			entry["recipe"] = recipe
+		}
+		data = append(data, entry)
 	}
 	var others []Target
 	for _, t := range targets {
@@ -536,9 +552,9 @@ func (d *Demand) list(ctx context.Context, targets []Target, created int64) []ma
 // await waits until the model is loaded, or until ctx ends. A load of
 // another model that runs first is waited for, and then this model loads.
 // The load goes on when ctx ends: other requests may wait for it.
-func (d *Demand) await(ctx context.Context, modelID string) error {
+func (d *Demand) await(ctx context.Context, want Want) error {
 	for {
-		l := d.begin(modelID)
+		l := d.begin(want)
 		select {
 		case <-l.done:
 		case <-ctx.Done():
@@ -546,7 +562,10 @@ func (d *Demand) await(ctx context.Context, modelID string) error {
 			return ctx.Err()
 		}
 		d.leave(l)
-		if l.model == modelID {
+		// The end of this load is the answer when it is the same load, or when it
+		// left the model ready for a request that takes it as it is loaded. The
+		// failure of a recipe is no answer for a request without one.
+		if l.want == want || (l.err == nil && want.metBy(l.want.ModelID, l.want.Recipe)) {
 			return l.err
 		}
 	}
@@ -561,14 +580,14 @@ const maxFollowedInstances = 3
 // fails and the model loads again at once, the wait follows the new instance,
 // up to maxFollowedInstances instances. A load that runs past loadLimit ends
 // the wait with errLoadTooLong, as a load on demand does.
-func (d *Demand) awaitReady(ctx context.Context, modelID, instanceID string) error {
+func (d *Demand) awaitReady(ctx context.Context, want Want, instanceID string) error {
 	start := d.clock.Now()
 	instances := 1
 	for {
 		ready, err := d.fleet.Ready(instanceID)
 		switch {
 		case err != nil:
-			next := d.fleet.Loading(modelID)
+			next := d.fleet.Loading(want)
 			if next == "" || next == instanceID || instances >= maxFollowedInstances {
 				return fmt.Errorf("wait for the load: %w", &endedInstance{instanceID, err})
 			}
@@ -588,12 +607,12 @@ func (d *Demand) awaitReady(ctx context.Context, modelID, instanceID string) err
 
 // begin returns the load under way, or starts a load of the model when
 // none runs. The caller waits for the load and calls leave after.
-func (d *Demand) begin(modelID string) *load {
+func (d *Demand) begin(want Want) *load {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	l := d.current
 	if l == nil {
-		l = &load{model: modelID, done: make(chan struct{})}
+		l = &load{want: want, done: make(chan struct{})}
 		if d.stopped {
 			// A gateway that stops starts no load.
 			l.err = errStopping
@@ -617,22 +636,28 @@ func (d *Demand) leave(l *load) {
 // run does one load and ends it. No request owns it, so a client that goes
 // away cancels nothing.
 func (d *Demand) run(l *load) {
-	d.log.Info("the gateway loads a model on demand", "model", l.model)
-	err := d.swap(l.model)
+	// The log names the model, and the recipe when the request names one. It
+	// never holds a setting, a prompt or a reply.
+	attrs := []any{"model", l.want.ModelID}
+	if l.want.Recipe != "" {
+		attrs = append(attrs, "recipe", l.want.Recipe)
+	}
+	d.log.Info("the gateway loads a model on demand", attrs...)
+	err := d.swap(l.want)
 	if err != nil {
 		var failed *LoadFailure
 		switch {
 		case errors.As(err, &failed) && failed.Class == pinnedClass:
 			// No load ran and nothing was unloaded, so this is no failure.
-			d.log.Info("a load on demand was refused: the loaded model is pinned", "model", l.model, "error", err.Error())
+			d.log.Info("a load on demand was refused: the loaded model is pinned", append(attrs, "error", err.Error())...)
 		case errors.As(err, &failed) && failed.Class == wontFitClass:
 			// No load ran and nothing was unloaded, so this is no failure.
-			d.log.Info("a load on demand was refused: the model does not fit", "model", l.model, "reason", failed.Reason)
+			d.log.Info("a load on demand was refused: the model does not fit", append(attrs, "reason", failed.Reason)...)
 		case errors.As(err, &failed) && failed.Class == unconfirmedClass:
 			// No load ran. The same answer comes until an unload works.
-			d.log.Info("a load on demand was refused: the end of an earlier engine is not confirmed", "model", l.model, "error", err.Error())
+			d.log.Info("a load on demand was refused: the end of an earlier engine is not confirmed", append(attrs, "error", err.Error())...)
 		default:
-			d.log.Warn("a load on demand failed", "model", l.model, "error", err.Error())
+			d.log.Warn("a load on demand failed", append(attrs, "error", err.Error())...)
 		}
 	}
 	d.mu.Lock()
@@ -646,38 +671,38 @@ func (d *Demand) run(l *load) {
 // can load the model, waits until the requests in flight of the model that
 // runs have ended, has the fleet swap the models, and waits until the new
 // instance is ready.
-func (d *Demand) swap(modelID string) error {
+func (d *Demand) swap(want Want) error {
 	ctx := context.Background()
 	if d.isStopping() {
 		return errStopping
 	}
 	// A load of the model that is queued or loading has the place: the
 	// request waits for it. Nothing is drained for it.
-	if id := d.fleet.Loading(modelID); id != "" {
-		return d.awaitReady(ctx, modelID, id)
+	if id := d.fleet.Loading(want); id != "" {
+		return d.awaitReady(ctx, want, id)
 	}
 	// A replacement holds the loaded model. No other swap starts meanwhile.
 	if d.anyHeld() {
 		return errSwapping
 	}
 	// A load that the fleet does not try must not drain the model that runs.
-	if err := d.fleet.CheckLoad(ctx, modelID); err != nil {
+	if err := d.fleet.CheckLoad(ctx, want); err != nil {
 		return err
 	}
 	// Only a load beside a ready model drains. The pin, the engine copy, the
 	// architecture and the fit are checked before the drain, so a load that
 	// they refuse drains nothing.
-	replace := d.otherReady(modelID)
+	replace := d.otherReady(want)
 	if replace != "" {
-		if err := d.fleet.PrepareLoad(ctx, modelID); err != nil {
+		if err := d.fleet.PrepareLoad(ctx, want); err != nil {
 			return fmt.Errorf("prepare the load: %w", err)
 		}
 		// The search for a copy can take seconds, so the place is read again.
 		if d.isStopping() {
 			return errStopping
 		}
-		if id := d.fleet.Loading(modelID); id != "" {
-			return d.awaitReady(ctx, modelID, id)
+		if id := d.fleet.Loading(want); id != "" {
+			return d.awaitReady(ctx, want, id)
 		}
 		if d.anyHeld() {
 			return errSwapping
@@ -685,7 +710,7 @@ func (d *Demand) swap(modelID string) error {
 		// The running model can be gone, or be replaced by another one, during
 		// the search. A new instance was not checked, so the swap does not drain
 		// it: the client tries again.
-		again := d.otherReady(modelID)
+		again := d.otherReady(want)
 		if again != "" && again != replace {
 			return errSwapping
 		}
@@ -702,7 +727,7 @@ func (d *Demand) swap(modelID string) error {
 	if d.isStopping() {
 		return errStopping
 	}
-	id, err := d.fleet.Swap(ctx, modelID, replace)
+	id, err := d.fleet.Swap(ctx, want, replace)
 	if err != nil {
 		return fmt.Errorf("swap the models: %w", err)
 	}
@@ -723,11 +748,12 @@ func (d *Demand) swap(modelID string) error {
 	}
 }
 
-// otherReady returns the ID of a ready instance of another model, or an empty
-// text when there is none.
-func (d *Demand) otherReady(modelID string) string {
+// otherReady returns the ID of a ready instance that does not meet want: of
+// another model, or of the same model with another recipe. It returns an
+// empty text when there is none.
+func (d *Demand) otherReady(want Want) string {
 	for _, t := range d.fleet.Targets() {
-		if t.ModelID != modelID {
+		if !want.metBy(t.ModelID, t.Recipe) {
 			return t.InstanceID
 		}
 	}
@@ -801,7 +827,7 @@ func (d *Demand) anyHeld() bool {
 // and one more every KeepAlive until the model is ready. Any other request
 // waits up to LoadWait, then gets the retry answer. wait returns when the
 // model is ready, when its load failed, or when its context ends.
-func (g *Gateway) serveLoad(w http.ResponseWriter, r *http.Request, c *call, route string, body *heldBody, name string, stream bool, wait func(ctx context.Context) error) {
+func (g *Gateway) serveLoad(w http.ResponseWriter, r *http.Request, c *call, route string, body *heldBody, want Want, stream bool, wait func(ctx context.Context) error) {
 	d := g.demand
 	g.loadBegins(w)
 	ctx, cancel := context.WithCancel(r.Context())
@@ -845,6 +871,9 @@ func (g *Gateway) serveLoad(w http.ResponseWriter, r *http.Request, c *call, rou
 				case errors.Is(err, errStopping):
 					g.logCut(c, route)
 					endLoad(w, r, c, stream, gatewayStopping)
+				case errors.Is(err, ErrRecipeNotFound):
+					// The recipe was deleted after the request named it.
+					endLoad(w, r, c, stream, recipeNotFound)
 				case isNotRead(err):
 					endLoad(w, r, c, stream, unreadLoad)
 				default:
@@ -852,7 +881,7 @@ func (g *Gateway) serveLoad(w http.ResponseWriter, r *http.Request, c *call, rou
 				}
 				return
 			}
-			g.forwardLoaded(w, r, c, route, body, name, stream)
+			g.forwardLoaded(w, r, c, route, body, want, stream)
 			return
 		case <-limit:
 			if r.Context().Err() != nil {
@@ -881,10 +910,10 @@ func (g *Gateway) serveLoad(w http.ResponseWriter, r *http.Request, c *call, rou
 
 // forwardLoaded sends the request to the instance that the load made
 // ready.
-func (g *Gateway) forwardLoaded(w http.ResponseWriter, r *http.Request, c *call, route string, body *heldBody, name string, stream bool) {
+func (g *Gateway) forwardLoaded(w http.ResponseWriter, r *http.Request, c *call, route string, body *heldBody, want Want, stream bool) {
 	g.loadEnds(w)
-	t, p := g.pick(name, true)
-	if p != nil || !g.demand.acquire(t.InstanceID) {
+	t, ok := g.ready(want)
+	if !ok || !g.demand.acquire(t.InstanceID) {
 		if g.demand.isStopping() {
 			g.logCut(c, route)
 			endLoad(w, r, c, stream, gatewayStopping)

@@ -32,35 +32,43 @@ var unreadName = problem{http.StatusServiceUnavailable, codeStateUnreadable,
 	"Spork cannot read the file with the short names of the models, and no model has the name in the model field. " +
 		"Wait a minute and send the request again. The Spork workbench shows the log."}
 
-// lookup returns the model that a name in the model field names, when the
-// name is not the name of a loaded instance. The answer for a name that two
-// or more models have is the problem model_ambiguous, and nothing loads or
-// stops. found is false when no model fits, and p is nil then, unless the
-// short names cannot be read.
-func (d *Demand) lookup(ctx context.Context, name string, scope Scope) (m Model, found bool, p *problem) {
+// lookup returns the model that a name in the model field names, and the
+// recipe after the last colon when the whole name names no model. The whole
+// text is tried first, so a model whose ID holds a colon keeps its name. The
+// answer for a name that two or more models have is the problem
+// model_ambiguous, and nothing loads or stops. found is false when no model
+// fits, and p is nil then, unless the short names cannot be read.
+func (d *Demand) lookup(ctx context.Context, name string, scope Scope) (m Model, recipe string, found bool, p *problem) {
 	models, err := d.fleet.Models(ctx)
 	if err != nil {
 		d.log.Warn("the gateway could not list the models", "error", err.Error())
-		return Model{}, false, nil
+		return Model{}, "", false, nil
 	}
-	hits := modelname.Resolve(nameEntries(models), name)
+	entries := nameEntries(models)
+	hits, base := modelname.Resolve(entries, name), name
+	if len(hits) == 0 {
+		if b, r, ok := modelname.Split(name); ok {
+			hits, base, recipe = modelname.Resolve(entries, b), b, r
+		}
+	}
 	switch {
 	case len(hits) == 1:
-		return models[hits[0]], true, nil
+		return models[hits[0]], recipe, true, nil
 	case len(hits) > 1:
 		ids := make([]string, 0, len(hits))
 		for _, i := range hits {
 			ids = append(ids, models[i].ID)
 		}
 		refusal := ambiguousName(ids, scope)
-		return Model{}, false, &refusal
+		return Model{}, "", false, &refusal
 	}
 	// A short name can be in a file that was not read. Then a name that
-	// fits nothing may still belong to a model.
-	if _, err := d.fleet.AliasOwners(name); name != "" && isNotRead(err) {
-		return Model{}, false, &unreadName
+	// fits nothing may still belong to a model. The short names hold no
+	// colon, so the base is the name to ask for.
+	if _, err := d.fleet.AliasOwners(base); base != "" && isNotRead(err) {
+		return Model{}, "", false, &unreadName
 	}
-	return Model{}, false, nil
+	return Model{}, "", false, nil
 }
 
 // aliasConflict returns the refusal for a served name of the loaded target t
@@ -113,15 +121,15 @@ func ambiguousName(ids []string, scope Scope) problem {
 }
 
 // sendAs puts the served name of the model into the body, when the request
-// used another name for it: a short name. The engine knows only the served
-// name, so the request must carry that one. A request that already uses the
-// served name or the model ID is not changed, and neither is one whose model
-// has no served name.
-func sendAs(body *heldBody, f bodyFacts, m Model) {
-	if !f.named || m.Name == "" || f.model == m.Name || f.model == m.ID {
+// used another name for it: a short name, or a name with a recipe. The engine
+// knows only the served name, so the request must carry that one. A request
+// that already uses the served name or the model ID is not changed, and
+// neither is one that names no served name. The model ID is never replaced.
+func sendAs(body *heldBody, f bodyFacts, served, id string) {
+	if !f.named || served == "" || f.model == served || f.model == id {
 		return
 	}
-	text, err := json.Marshal(m.Name)
+	text, err := json.Marshal(served)
 	if err != nil {
 		return
 	}

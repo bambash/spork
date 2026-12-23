@@ -62,6 +62,7 @@ func (e *Error) Unwrap() error { return e.Err }
 const (
 	codeNoModelRunning     = "no_model_running"
 	codeModelNotFound      = "model_not_found"
+	codeRecipeNotFound     = "recipe_not_found"
 	codeModelAmbiguous     = "model_ambiguous"
 	codeUpstreamUnreach    = "upstream_unreachable"
 	codeEngineError        = "engine_error"
@@ -272,3 +273,12 @@ func anthropicType(status int) string {
 	}
 	return "invalid_request_error"
 }
+
+// recipeNotFound is the answer for a recipe name that the model has no recipe
+// for. It is the same for a key of every scope: it names no recipe and no
+// model beyond what the model list shows that key. Nothing loads or stops, and
+// it has no Retry-After.
+var recipeNotFound = problem{http.StatusNotFound, codeRecipeNotFound,
+	"The model has no recipe with the name after the last colon of the model field. " +
+		"GET /v1/models lists the recipes of each model. " +
+		"To use the model as it is loaded, send its name without the colon and the recipe."}

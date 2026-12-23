@@ -190,6 +190,50 @@ The line **Name to use in requests** shows the name that a request sends. Select
 A short name must be 1 to 64 lower case letters, digits, dots or dashes. It must start and end with a
 letter or a digit. No other model can have the same name, and a draft model takes none.
 
+## Choose launch settings in a request
+
+From version 0.7.0, a recipe is a named set of launch settings for one model. A request chooses it
+with a colon and the name of the recipe after the model name.
+
+| Request `model` | Result |
+|---|---|
+| `example-model-7b` | The model as it is loaded. When it is not loaded, Spork loads it with its saved settings. |
+| `example-model-7b:long` | The model with the recipe `long`. |
+| `example-model-7b:unknown` | 404 `recipe_not_found`, when the model is loaded or loads on demand. Nothing loads or stops. |
+
+A recipe replaces the saved settings of the model. It does not add to them.
+
+Put every setting that the model needs into the recipe.
+
+On an RTX Spark, the recipe needs the RAM cap `resident-budget-gib`. A recipe without it starts the
+model with no RAM cap ([the API](../api.md) names the cap).
+
+To save a recipe, send `PUT /api/v1/models/{id}/recipes/{name}` with the body below. The name is 1
+to 32 lower case letters, digits, dots or dashes.
+
+Replace `basalt-example-7b-4f2a9c1d` with the ID of your model. The ID has no slash.
+
+```
+PUT /api/v1/models/basalt-example-7b-4f2a9c1d/recipes/long
+{"options": {"max-context": 32768, "resident-budget-gib": 8}}
+```
+
+The cap `8` is the proposal in [Proposed settings](#proposed-settings) for a split of 96 GB to the
+GPU on an RTX Spark. The context `32768` is an example value, not a proposal.
+
+On another machine, use the values that Spork proposes for that machine. Use the context that your
+model needs.
+
+Then send the name with the recipe in a request. Replace `example-model-7b` with the name of your
+model:
+
+```
+{"model": "example-model-7b:long", "messages": [{"role": "user", "content": "Hello"}]}
+```
+
+**Two clients that ask for two recipes of one model make Spork reload the model each time.** Use one
+recipe for both, or send the name without a recipe.
+
 ## Send a request
 
 These examples use `curl.exe`, which Windows 11 includes. They send the body from a file, which
