@@ -1,7 +1,7 @@
 // The model list of the Chat page. It reads the models, the fit, the engines
 // and the downloads only while it is mounted, so a closed list costs no request.
 
-import { useEffect, useMemo, useRef, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef } from "react";
 
 import { useQuery } from "@tanstack/react-query";
 
@@ -320,14 +320,6 @@ export function ModelPicker({ instances, pending, chosenId, onChoose }: ModelPic
   };
   const stuckButton = useRef<HTMLButtonElement>(null);
   const stuckLine = stuck === null ? "" : t("serve.unconfirmed.body", { model: stuck.model_name });
-  // Down from the stuck button reaches the first row; the rows keep the arrows among themselves.
-  const onStuckKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
-    if (event.key !== "ArrowDown" || event.target !== stuckButton.current) {
-      return;
-    }
-    event.preventDefault();
-    wrap.current?.querySelector<HTMLElement>('[role="menuitemradio"]')?.focus();
-  };
   const prep = usePrep();
   const converting = useMemo(
     () => new Set((prep.data?.jobs ?? []).filter((job) => job.state === PrepJobRunning).map((job) => job.model_id)),
@@ -354,12 +346,13 @@ export function ModelPicker({ instances, pending, chosenId, onChoose }: ModelPic
     first?.focus({ preventScroll: true });
   }, [view.rows, stuck]);
 
-  // The stuck line stands as the line of the list, so every row is tied to it. The button stands before the list:
-  // it is the first item, above the rows, and it has the focus when the list opens in this state.
-  return (
-    <div ref={wrap} onKeyDown={onStuckKeyDown}>
-      {stuck === null ? null : (
-        <div>
+  // The stuck line stands as the line of the list, so every row is tied to it. The button stands under the line and
+  // above the rows: it is the first item of the list, so the arrows reach it from the rows, and it has the focus
+  // when the list opens in this state.
+  const stuckItem =
+    stuck === null ? null : (
+      <>
+        <p className={styles.line}>
           <Button
             ref={stuckButton}
             size="small"
@@ -371,15 +364,18 @@ export function ModelPicker({ instances, pending, chosenId, onChoose }: ModelPic
           >
             {t("serve.unconfirmed.retry")}
           </Button>
-          {stuck.stop_unconfirmed?.retrying === true ? <p className={styles.line}>{t("serve.unconfirmed.trying")}</p> : null}
-          {unload.isError ? (
-            <p className={styles.line} role="status">
-              {messageOf(t, unload.error)}
-            </p>
-          ) : null}
-        </div>
-      )}
-      <ModelList rows={view.rows} line={stuck === null ? view.line : stuckLine} onChoose={onChoose}>
+        </p>
+        {stuck.stop_unconfirmed?.retrying === true ? <p className={styles.line}>{t("serve.unconfirmed.trying")}</p> : null}
+        {unload.isError ? (
+          <p className={styles.line} role="status">
+            {messageOf(t, unload.error)}
+          </p>
+        ) : null}
+      </>
+    );
+  return (
+    <div ref={wrap}>
+      <ModelList rows={view.rows} line={stuck === null ? view.line : stuckLine} onChoose={onChoose} before={stuckItem}>
         {models.isPending ? <p className={styles.line}>{t("chat.model.reading")}</p> : null}
         {models.isError ? (
           <p className={styles.line} role="status">

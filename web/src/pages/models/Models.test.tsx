@@ -3140,4 +3140,17 @@ describe("an unload that is not confirmed, on the Models page", () => {
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Demo Chat 1B is unloaded."));
     expect(search).toHaveFocus();
   });
+
+  test("the status line goes when the model loads again", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [stuckInstance("stopped")];
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    await user.click(await screen.findByRole("button", { name: retry }));
+    await waitFor(() => expect(daemon.stops).toEqual(["i-stuck"]));
+    act(() => confirmStop(daemon, "i-stuck"));
+    expect(await screen.findByText("Demo Chat 1B is unloaded.")).toBeInTheDocument();
+    await user.click(within(await rowOf("Demo Chat 1B")).getByRole("button", { name: "Load Demo Chat 1B" }));
+    await waitFor(() => expect(screen.queryByText("Demo Chat 1B is unloaded.")).not.toBeInTheDocument());
+  });
 });

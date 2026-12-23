@@ -644,7 +644,8 @@ export function Models() {
   // focus. The focus then goes to the row action of the model, and a status line says that the model is unloaded.
   // The focus stays where the person put it: only a focus in the notice, or one that fell to the page, moves.
   // The effect does not run after the page is left, so a page that is closed says nothing.
-  const [unloadedNote, setUnloadedNote] = useState<string | null>(null);
+  // The line is true only until the model loads again: a new load of the model takes the line away for good.
+  const [unloadedNote, setUnloadedNote] = useState<{ readonly model: string; readonly name: string } | null>(null);
   const noticeFocus = useRef(false);
   const lastStuck = useRef<{ readonly model: string; readonly name: string } | null>(null);
   useEffect(() => {
@@ -661,16 +662,21 @@ export function Models() {
     if (noticeFocus.current || active === null || active === document.body) {
       focusRow(was.model);
     }
-    setUnloadedNote(t("models.unloaded.status", { model: was.name }));
+    setUnloadedNote(was);
     noticeFocus.current = false;
-  }, [stuck, t]);
+  }, [stuck]);
+  const unloadedModel = unloadedNote?.model;
+  const loadsAgain = unloadedModel !== undefined && instances.some((instance) => instance.model === unloadedModel && isActive(instance));
+  if (loadsAgain) {
+    setUnloadedNote(null);
+  }
   const failedId = load.failed?.model;
   const failedTarget = failedId === undefined ? undefined : all.find((model) => model.id === failedId)?.name;
   const instanceNotices = (
     <>
-      {stuck === null && unloadedNote !== null ? (
+      {stuck === null && unloadedNote !== null && !loadsAgain ? (
         <p role="status" className={styles.wrapText}>
-          {unloadedNote}
+          {t("models.unloaded.status", { model: unloadedNote.name })}
         </p>
       ) : null}
       {stuck !== null ? (

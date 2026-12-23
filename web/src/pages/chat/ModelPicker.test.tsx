@@ -274,9 +274,9 @@ describe("ModelPicker", () => {
       const button = await screen.findByRole("menuitem", { name: "Unload Ghost 1B again" });
       const line = screen.getByText("Spork could not confirm that the engine of Ghost 1B has ended, so it loads no model.");
       const alpha = await screen.findByRole("menuitemradio", { name: "Alpha 1B" });
-      // The button precedes the line, the line precedes every row: the rows are tied to it.
-      expect(button.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-      expect(line.compareDocumentPosition(alpha) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      // The line precedes the button, the button precedes every row: the reason and the way out stand first.
+      expect(line.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(button.compareDocumentPosition(alpha) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(alpha).toHaveAttribute("aria-describedby", expect.stringContaining(line.id));
     });
 
@@ -304,6 +304,20 @@ describe("ModelPicker", () => {
       await waitFor(() => expect(button).toHaveFocus());
       await user.keyboard("{ArrowDown}");
       expect(screen.getByRole("menuitemradio", { name: "Alpha 1B" })).toHaveFocus();
+    });
+
+    test("Up from the first row goes back to the button, and Home reaches it", async () => {
+      const daemon = new FakeDaemon();
+      daemon.instances = [stuck];
+      daemon.models = [modelA, modelB];
+      await renderPicker(daemon);
+      const user = userEvent.setup();
+      const button = await screen.findByRole("menuitem", { name: "Unload Ghost 1B again" });
+      await waitFor(() => expect(button).toHaveFocus());
+      await user.keyboard("{ArrowDown}{ArrowUp}");
+      expect(button).toHaveFocus();
+      await user.keyboard("{End}{Home}");
+      expect(button).toHaveFocus();
     });
 
     test("after the stop is confirmed, the focus stays in the list, on the first row", async () => {
