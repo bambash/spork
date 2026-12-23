@@ -852,6 +852,24 @@ export const table = {
   "models.folders.removeFolder": "Remove {folder}",
   "models.folders.saved": "Saved. Spork reads the new folders now.",
   "models.folders.saveFailed": "The model folders were not saved.",
+  "models.unlisted.one": "1 item in the model folders is not listed",
+  "models.unlisted.other": "{count} items in the model folders are not listed",
+  "models.unlisted.caption": "Items that are not listed",
+  "models.unlisted.folder": "In {folder}",
+  "models.unlisted.more": "{count} more items are not shown.",
+  "models.unlisted.link":
+    "This is a link. Copy the model into the folder, or add the folder that holds it under Model folders.",
+  "models.unlisted.redirect":
+    "This is a junction or an item of a cloud drive. Copy the model into the folder, or add the folder that holds it under Model folders.",
+  "models.unlisted.changing": "A program is still writing this file. Spork lists the model when the file is complete.",
+  "models.unlisted.incomplete": "A part of this model is missing or cut short. Copy or download the model again.",
+  "models.unlisted.unreadable":
+    "Spork cannot read this file. It is damaged, or its format is not known. Copy or download the model again.",
+  "models.unlisted.unknown": "Spork does not list this item.",
+  "models.slowFolder.line":
+    "A model folder is on a Windows drive. Loads from it are slow under WSL2. Keep the model folder on the Linux disk.",
+  "models.slowFolder.title": "Loads from a Windows drive are slow under WSL2",
+  "models.slowFolder.body": "Keep the model folder on the Linux disk. On a Windows drive now:",
 
   // The Prep section of the Models page.
   "prep.title": "Prep",
@@ -2275,6 +2293,12 @@ export type StringKey = keyof typeof table;
  * `{name}` marks as the entry of the table.
  */
 export const linuxTable: Readonly<Partial<Record<StringKey, string>>> = {
+  "models.unlisted.redirect":
+    "This is an item that another program manages. Copy the model into the folder, or add the folder that holds it under Model folders.",
+  "models.slowFolder.line":
+    "A model folder is on another disk. Loads from it are slow under WSL2. Keep the model folder on the Linux disk.",
+  "models.slowFolder.title": "Loads from another disk are slow under WSL2",
+  "models.slowFolder.body": "Keep the model folder on the Linux disk. On another disk now:",
   "settings.workbench.addresses.hint":
     "For a forwarded port, such as a port that the host of WSL2 or a router forwards to this machine. Separate addresses with a comma.",
   "machine.ram": "RAM",

@@ -45,6 +45,7 @@ import {
   type HubRepo,
   type HubRepoSummary,
   type Instance,
+  type LibraryNotes,
   type LibraryStorage,
   type Meta,
   type Model,
@@ -744,6 +745,12 @@ export class FakeDaemon {
   storageService: "on" | "off" = "on";
   /** The number of reads of the storage route. */
   storageReads = 0;
+  /** The answer of the notes route. Empty by default, so the page shows no note. Invented values. */
+  libraryNotes: LibraryNotes = { unlisted: [], unlisted_count: 0, counts: {}, slow_folders: [] };
+  /** "off" answers the notes route with 503 not_available, as a daemon without the service. */
+  notesService: "on" | "off" = "on";
+  /** The number of reads of the notes route. */
+  notesReads = 0;
   /** The model folders that the folder routes send. Invented paths. */
   modelFolders: ModelFolders = { dir: "/models/main", extra_dirs: ["/models/more"] };
   /** "off" answers the folder routes with 503 not_available, as a daemon without a model library. */
@@ -1302,6 +1309,11 @@ export class FakeDaemon {
         return this.#service(this.storageService, "model_storage", () => {
           this.storageReads += 1;
           return json(200, this.libraryStorage);
+        });
+      case "GET /api/v1/library/notes":
+        return this.#service(this.notesService, "model_notes", () => {
+          this.notesReads += 1;
+          return json(200, this.libraryNotes);
         });
       case "GET /api/v1/engines":
         this.engineReads += 1;

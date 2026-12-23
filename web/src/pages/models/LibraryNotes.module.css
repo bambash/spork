@@ -1,0 +1,48 @@
+.notes {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.quiet {
+  margin: 0;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+/* One column at every width, so a long name wraps at 360 px instead of
+   widening the page. */
+.list {
+  list-style: none;
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-3);
+}
+
+.item {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+  padding-bottom: var(--space-2);
+  border-bottom: var(--line) solid var(--rule);
+}
+
+.name {
+  font-family: var(--font-mono);
+  font-size: var(--text-small);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.folder {
+  color: var(--ink-2);
+  font-size: var(--text-small);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.reason {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
