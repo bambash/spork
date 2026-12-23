@@ -126,6 +126,25 @@ describe("Disclosure", () => {
     expect(screen.getByText("Field")).toBeVisible();
   });
 
+  test("is open in the same commit as the problem", () => {
+    // The hidden state of the content, read after each commit of the parent: a hidden field takes no focus.
+    const seen: unknown[] = [];
+    function Host({ problems }: { readonly problems: number }) {
+      useEffect(() => {
+        seen.push(document.querySelector<HTMLElement>('[role="group"]')?.hidden);
+      });
+      return (
+        <Disclosure label="Advanced settings" problems={problems}>
+          <p>Field</p>
+        </Disclosure>
+      );
+    }
+    const { rerender } = render(<Host problems={0} />);
+    rerender(<Host problems={1} />);
+    expect(seen.length).toBeGreaterThanOrEqual(2);
+    expect(seen.slice(1).every((hidden) => hidden === false)).toBe(true);
+  });
+
   test("can be closed with a problem, and keeps the count on its button", async () => {
     const user = userEvent.setup();
     render(

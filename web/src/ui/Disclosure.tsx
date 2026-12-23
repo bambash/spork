@@ -71,14 +71,21 @@ export function Disclosure({
     setEverOpen(true);
   }
 
-  // A count that goes from zero to more opens the section, once.
-  const previous = useRef(problems);
+  // A count that goes from zero to more opens the section, once, in the same commit as the problem.
+  // The change is seen during the render: an effect would open it one commit later, and a hidden field takes no focus.
+  const [counted, setCounted] = useState(problems);
+  if (counted !== problems) {
+    setCounted(problems);
+    if (problems > 0 && counted === 0) {
+      setOwnOpen(true);
+    }
+  }
   // Running again with the same count does nothing, so the callback may change.
+  const previous = useRef(problems);
   useEffect(() => {
     const before = previous.current;
     previous.current = problems;
     if (problems > 0 && before === 0) {
-      setOwnOpen(true);
       onOpenChange?.(true);
     }
   }, [problems, onOpenChange]);
