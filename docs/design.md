@@ -1176,8 +1176,9 @@ adapters (D1451). It withholds a whole value that looks like a path, an address,
 or a key (D1515), or holds the user name, the full name, the host name, its short form, the rest of
 a dotted host name when that rest has a dot itself, the domain part of a Windows user name, or the
 name of the home folder.
-The kernel, the driver version and the engine version are the exception: Spork checks each against its own strict form first, and shows a value that has that form and holds no private word. A report that withholds a value says what the mark means. Any other value of these fields goes through the general rule (D1451).
+The kernel, the driver version and the engine version are the exception: Spork checks each against its own strict form first, and shows a value that has that form and holds no private word. Any other value of these fields goes through the general rule (D1451).
 The load time comes from the fleet while the fleet still lists the instance of a result.
+A report that withholds a value says what the mark means.
 
 ## 9. Build, test and release
 

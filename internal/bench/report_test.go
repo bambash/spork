@@ -1097,6 +1097,78 @@ func TestTheReportShowsTheVersionsOfAMachine(t *testing.T) {
 	}
 }
 
+// gatewayKey is a gateway key of Spork, invented, in the form that the key rule
+// must withhold. Its body holds runs of 14, 14 and 13 letters and digits, so no
+// run reaches 16, and only the exact form of the gateway key catches it. It is
+// built from parts at run time.
+var gatewayKey = func() string {
+	run14 := "aB3dEf5gHi7jKl"
+	run13 := "Mn9pQr2sTu4vW"
+	return "spork" + "_" + run14 + "-" + run14 + "-" + run13
+}()
+
+// TestCleanerWithholdsAGatewayKey checks the exact form of a gateway key of
+// Spork: the prefix and 43 characters, alone and inside a longer text.
+func TestCleanerWithholdsAGatewayKey(t *testing.T) {
+	if got := len(gatewayKey) - len("spork_"); got != 43 {
+		t.Fatalf("the body of the invented key has %d characters, want 43", got)
+	}
+	c := newCleaner(privateTest)
+	tests := []struct{ name, in string }{
+		{name: "a gateway key alone", in: gatewayKey},
+		{name: "a gateway key in a model name", in: "Example 7B " + gatewayKey},
+		{name: "a gateway key after an equals sign", in: "token=" + gatewayKey},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := c.text(tt.in); got != withheld {
+				t.Errorf("text(%q) = %q, want %q", tt.in, got, withheld)
+			}
+		})
+	}
+}
+
+// TestCleanerWithholdsEachKeyPrefix gives each known prefix of the key rule its
+// own case. The body is 16 letters, so only the prefix rule can catch it: no run
+// reaches the 24 of the long-run rule, and no body has digits. Each value is
+// built from a prefix and the body at run time.
+func TestCleanerWithholdsEachKeyPrefix(t *testing.T) {
+	c := newCleaner(privateTest)
+	body := strings.Repeat("qWeR", 4)
+	tests := []struct{ name, prefix string }{
+		{"a key of a model hub", "hf" + "_"},
+		{"an API key", "sk" + "-"},
+		{"a key of GitHub, prefix ghp", "gh" + "p_"},
+		{"a key of GitHub, prefix gho", "gh" + "o_"},
+		{"a key of GitHub, prefix ghr", "gh" + "r_"},
+		{"a key of GitHub, prefix ghs", "gh" + "s_"},
+		{"a key of GitHub, prefix ghu", "gh" + "u_"},
+		{"a personal token of GitHub", "github" + "_pat" + "_"},
+		{"a token of GitLab", "glpat" + "-"},
+		{"a key of NVIDIA", "nvapi" + "-"},
+		{"a token of Slack, prefix xoxa", "xox" + "a-"},
+		{"a token of Slack, prefix xoxb", "xox" + "b-"},
+		{"a token of Slack, prefix xoxp", "xox" + "p-"},
+		{"a token of Slack, prefix xoxr", "xox" + "r-"},
+		{"a token of Slack, prefix xoxs", "xox" + "s-"},
+		{"an access key of AWS", "AK" + "IA"},
+		{"a key of Google", "AI" + "za"},
+		{"a token of a JSON web token", "ey" + "J"},
+		{"a key of Spork, short body", "spork" + "_"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			in := tt.prefix + body
+			if got := c.text(in); got != withheld {
+				t.Errorf("text(prefix %q + body) = %q, want %q", tt.prefix, got, withheld)
+			}
+			if got := c.text("Example 7B " + in); got != withheld {
+				t.Errorf("text(in a longer text) = %q, want %q", got, withheld)
+			}
+		})
+	}
+}
+
 // TestUsableSeconds checks which load times are real durations.
 func TestUsableSeconds(t *testing.T) {
 	tests := []struct {

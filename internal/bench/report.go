@@ -337,6 +337,12 @@ var (
 	// nameWordPattern matches a word of a name. Random text rarely holds six
 	// small letters in a row.
 	nameWordPattern = regexp.MustCompile(`[a-z]{6}`)
+	// sporkKeyPattern matches a gateway key of Spork: its prefix and 43
+	// characters of unpadded base64url, the encoding of 32 random bytes (see
+	// KeyPrefix and Create in internal/gateway/keys.go). Its "-" and "_" can
+	// split the body into runs too short for keyPrefixPattern, so this exact
+	// form is matched too. The package does not import internal/gateway.
+	sporkKeyPattern = regexp.MustCompile(`(^|[^A-Za-z0-9_-])spork_[A-Za-z0-9_-]{43}`)
 )
 
 const (
@@ -352,12 +358,12 @@ const (
 )
 
 // looksLikeKey reports whether a value holds a text that looks like a key: a
-// known key prefix, or a long run of small letters, big letters and at least
-// three groups of digits with no word in it. A checksum and a commit ID have
-// letters of one case, so they pass. So does a key of that form, which is a
-// known limit.
+// known key prefix, the exact form of a gateway key of Spork, or a long run of
+// small letters, big letters and at least three groups of digits with no word
+// in it. A checksum and a commit ID have letters of one case, so they pass. So
+// does a key of that form, which is a known limit.
 func looksLikeKey(s string) bool {
-	if keyPrefixPattern.MatchString(s) {
+	if keyPrefixPattern.MatchString(s) || sporkKeyPattern.MatchString(s) {
 		return true
 	}
 	for _, run := range alnumRunPattern.FindAllString(s, -1) {

@@ -9,7 +9,8 @@ shell, such as `$HOME`, or a text that looks like a key. A text looks like a key
 prefix starts it and at least 16 letters and digits follow in a row. It also does when a run of 24
 or more letters and digits holds small letters, big letters, and three groups of digits, and no
 word. The value of a launch setting is withheld from 16 letters and digits in a row, when it holds
-both.
+both. The cleaner also knows the exact form of a gateway key of Spork: the prefix and 43 characters,
+which its runs of letters and digits may split.
 
 The strict forms of the kernel, the driver version and the engine version do not change. A
 checksum, a commit ID and a model name still show.
