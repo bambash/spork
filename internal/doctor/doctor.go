@@ -283,7 +283,7 @@ func Registry(deps Deps) []Check {
 		checks = append(checks, engineDirsAccess(deps.Config.Engines.Dirs, config.CheckFolderAccess))
 	}
 	checks = append(checks, storageSpace(profile))
-	checks = append(checks, modelChecks(deps)...)
+	checks = append(checks, modelChecks(deps, linux)...)
 	if !linux {
 		checks = append(checks, envWSL(deps.Env, deps.Memory), envPorts(deps.Env, deps.Config, deps.DaemonPorts, deps.EnginePorts))
 	}

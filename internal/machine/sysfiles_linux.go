@@ -47,6 +47,8 @@ func (f SystemFile) paths() []string {
 		return []string{"sys/class/dmi/id/sys_vendor"}
 	case FileKernelRelease:
 		return []string{"proc/sys/kernel/osrelease"}
+	case FileMountInfo:
+		return []string{"proc/self/mountinfo"}
 	}
 	return nil
 }
@@ -59,6 +61,8 @@ func (f SystemFile) limit() int64 {
 		return 64 << 10
 	case FileCPUInfo:
 		return 4 << 20
+	case FileMountInfo:
+		return 1 << 20
 	}
 	return 4 << 10
 }
