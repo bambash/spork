@@ -28,6 +28,8 @@ that are neither of these two targets, but makes no promise there.
 Each release is on the [Releases page](https://github.com/bambash/spork/releases). The steps in
 this section are for Windows on Arm. For Linux, see [Download the program](#download-the-program).
 
+Each release holds these files:
+
 - `spork-windows-arm64.zip`: the program for Windows on Arm.
 - `spork-linux-amd64.tar.gz`: the program for Linux x86-64, also under WSL2.
 - `SHA256SUMS`: the checksum of each file.
@@ -87,8 +89,8 @@ go build -o bin/ ./cmd/...
 
 ## Linux and WSL2
 
-Each release has a program for Linux x86-64. It also runs under WSL2, and it can install and run
-Basalt there. The rest of Spork still targets RTX Spark.
+Each release has a program for Linux x86-64, which also runs under WSL2. On both, it can install
+and run Basalt. The rest of Spork still targets RTX Spark.
 
 ### Requirements
 
@@ -324,7 +326,8 @@ To turn the check off, clear **Check for updates once a day** on the **Settings*
    `XDG_DATA_HOME` is a full path, otherwise `$HOME/.local/share/spork`. If `SPORK_HOME` is set,
    delete the folder that it names instead. This deletes your settings, your API keys, the logs, the
    history, and the engine copies that Spork installed.
-5. Delete the folder that holds `spork.exe`. On Linux, delete `$HOME/.local/bin/spork`.
+5. Delete the folder that holds `spork.exe`. On Linux, delete `$HOME/.local/bin/spork` and the
+   `spork` folder that you unpacked in step 3 of [Download the program](#download-the-program).
 6. Optional: delete your model folders. Spork never deletes them for you.
 
 Spork changes no registry key, service, scheduled task, or firewall rule, so there is nothing more
