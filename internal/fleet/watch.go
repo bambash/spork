@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/bambash/spork/internal/api/apitypes"
@@ -421,7 +420,7 @@ func (m *Manager) finish(in *instance, why cause, ended *exit, stopErr error) {
 		failure = m.failure(in, apitypes.FailureEngineExited, ended, exitedMessage(ended, wasReady))
 	}
 	if stopErr != nil && state == apitypes.InstanceFailed {
-		failure.Message = strings.TrimSpace(failure.Message + " " + note)
+		failure.Message = joinSentences(failure.Message, note)
 	}
 	if stopErr == nil {
 		// The engine can read its key file at any time while it runs, so
