@@ -64,6 +64,7 @@ func (n *modelNotes) Notes(ctx context.Context) (apitypes.LibraryNotes, error) {
 		}
 	}
 	entries := []apitypes.UnlistedEntry{}
+	counts := map[apitypes.UnlistedReason]int{}
 	for _, it := range items {
 		if inAny(it.path, downloading) {
 			continue
@@ -76,13 +77,14 @@ func (n *modelNotes) Notes(ctx context.Context) (apitypes.LibraryNotes, error) {
 		if err != nil {
 			continue
 		}
+		counts[it.reason]++
 		entries = append(entries, apitypes.UnlistedEntry{
 			Folder: dirs[i],
 			Name:   shortName(filepath.ToSlash(rel)),
 			Reason: it.reason,
 		})
 	}
-	out := apitypes.LibraryNotes{UnlistedCount: len(entries)}
+	out := apitypes.LibraryNotes{UnlistedCount: len(entries), Counts: counts}
 	if len(entries) > apitypes.MaxUnlisted {
 		entries = entries[:apitypes.MaxUnlisted]
 	}

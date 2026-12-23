@@ -211,14 +211,17 @@ type StorageDuplicate struct {
 
 // LibraryNotes is the answer of GET /api/v1/library/notes: what a person
 // should know of the files of the model folders that the model list does not
-// show. The route reads what the last scan of the models found, and changes
-// nothing.
+// show. The route scans the model folders as a list of the models does, and
+// changes nothing.
 type LibraryNotes struct {
 	// Unlisted are the items of the model folders that the list leaves out,
 	// at most MaxUnlisted. Never null.
 	Unlisted []UnlistedEntry `json:"unlisted"`
 	// UnlistedCount is the number of all of them.
 	UnlistedCount int `json:"unlisted_count"`
+	// Counts is the number of all of them for each reason, so a reason that
+	// occurs only after the cut of Unlisted is counted too. Never null.
+	Counts map[UnlistedReason]int `json:"counts"`
 }
 
 // MaxUnlisted is the most items that LibraryNotes names.

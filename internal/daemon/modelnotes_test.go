@@ -39,6 +39,9 @@ func TestModelNotesBounds(t *testing.T) {
 	if got.UnlistedCount != 60 {
 		t.Errorf("unlisted_count = %d, want 60", got.UnlistedCount)
 	}
+	if n := got.Counts[apitypes.UnlistedLink]; n != 60 {
+		t.Errorf("counts of links = %d, want all 60 of them", n)
+	}
 	if len(got.Unlisted) != apitypes.MaxUnlisted {
 		t.Errorf("named %d items, want %d", len(got.Unlisted), apitypes.MaxUnlisted)
 	}

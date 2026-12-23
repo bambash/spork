@@ -85,13 +85,9 @@ type modelLibrary struct {
 	mu sync.Mutex
 	// files holds what the last scan read, by path.
 	files map[string]record
-	// scanned is true once a scan has run since the folders were set. unlisted
-	// holds the items of the model folders that the last scan left out (D1575).
-	scanned  bool
+	// unlisted holds the items of the model folders that the last scan left
+	// out (D1575).
 	unlisted []skipped
-	// scans counts the scans that ran. Tests read it to tell a call that scans
-	// from one that reads the last scan.
-	scans int
 	// problems holds the problem that the last scan logged, by folder, so
 	// a problem is logged once and not at every list.
 	problems map[string]string
@@ -218,8 +214,6 @@ func (l *modelLibrary) setDirs(dirs []string) {
 	defer l.mu.Unlock()
 	l.dirs = cleanFolders(dirs)
 	l.problems = make(map[string]string)
-	l.scanned = false
-	l.unlisted = nil
 }
 
 // List returns the models that an engine can be given, in the order to show
@@ -273,7 +267,6 @@ func (l *modelLibrary) ResolveAny(ctx context.Context, id string) (fleet.ModelEn
 func (l *modelLibrary) scan(ctx context.Context) (*fleet.StaticModels, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.scans++
 
 	budget := l.limit
 	limitHit := false
@@ -359,7 +352,6 @@ func (l *modelLibrary) scan(ctx context.Context) (*fleet.StaticModels, error) {
 	l.report(ctx, problems)
 	checkpoints := checkpointFolders(usable)
 	l.unlisted = unlistedOf(links, seen, checkpoints, l.dirs)
-	l.scanned = true
 	for _, it := range l.unlisted {
 		if it.reason == apitypes.UnlistedLink || it.reason == apitypes.UnlistedRedirect {
 			l.log.DebugContext(ctx, "a link or a junction in a model folder is left out, and Spork does not follow it",
@@ -562,19 +554,13 @@ func inHiddenFolder(path string, dirs []string) bool {
 	return false
 }
 
-// Unlisted returns the items of the model folders that the list leaves out, as
-// the last scan found them, and the model folders that the scan read. The
-// first call scans when no scan has run since the folders were set. Later
-// calls read the result of the last scan, so they cost no disk read. The
-// returned slices are copies.
+// Unlisted scans the model folders, as a list does, and returns the items that
+// the list leaves out, and the model folders that the scan read. A file is read
+// again only when its size or its time changed, so a call costs a walk of the
+// folders and a stat for each model. The returned slices are copies.
 func (l *modelLibrary) Unlisted(ctx context.Context) (items []skipped, dirs []string, err error) {
-	l.mu.Lock()
-	scanned := l.scanned
-	l.mu.Unlock()
-	if !scanned {
-		if _, err := l.scan(ctx); err != nil {
-			return nil, nil, err
-		}
+	if _, err := l.scan(ctx); err != nil {
+		return nil, nil, err
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()

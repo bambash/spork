@@ -1098,34 +1098,62 @@ func TestUnlistedReasons(t *testing.T) {
 	}
 }
 
-// TestUnlistedAsksOnlyWhenNoScanRan checks that two calls read the last scan:
-// the second makes no extra scan, and a change of the folders makes the next
-// call scan again.
-func TestUnlistedAsksOnlyWhenNoScanRan(t *testing.T) {
+// TestUnlistedFollowsTheFolder checks that each call reads the folder again: a
+// link that is replaced by a model is no longer named at the next call.
+func TestUnlistedFollowsTheFolder(t *testing.T) {
 	root := t.TempDir()
-	writeTestPack(t, filepath.Join(root, "tern.basalt"), testMeta("Tern", "tern", 4096))
+	outside := t.TempDir()
+	target := filepath.Join(outside, "tern.basalt")
+	writeTestPack(t, target, testMeta("Tern", "tern", 4096))
+	link := filepath.Join(root, "tern.basalt")
+	makeLink(t, target, link)
 	l := restedLibrary([]string{root}, testLogger(&syncBuffer{}))
-	if _, _, err := l.Unlisted(context.Background()); err != nil {
+
+	want := map[string]apitypes.UnlistedReason{"tern.basalt": apitypes.UnlistedLink}
+	if got := unlistedByName(t, l, root); !maps.Equal(got, want) {
+		t.Fatalf("with the link: unlisted = %v, want %v", got, want)
+	}
+	if err := os.Remove(link); err != nil {
 		t.Fatal(err)
 	}
-	if l.scans != 1 {
-		t.Fatalf("the first call ran %d scans, want 1", l.scans)
+	writeTestPack(t, link, testMeta("Tern", "tern", 4096))
+	if got := unlistedByName(t, l, root); len(got) != 0 {
+		t.Errorf("after the model replaced the link: unlisted = %v, want none", got)
 	}
-	if _, _, err := l.Unlisted(context.Background()); err != nil {
+	got, err := l.List(context.Background())
+	if err != nil {
 		t.Fatal(err)
 	}
-	if l.scans != 1 {
-		t.Errorf("the second call ran a scan: %d scans in all, want 1", l.scans)
+	if len(got) != 1 {
+		t.Errorf("after the model replaced the link: listed %d models, want 1", len(got))
 	}
-	l.setDirs([]string{root})
-	if l.scanned {
-		t.Fatal("setDirs kept the result of the last scan")
+}
+
+// TestUnlistedStillWrittenClearsWhenTheWriterCloses checks that an item that
+// a program still writes is named at one call and gone at the next call after
+// the writer closed the file.
+func TestUnlistedStillWrittenClearsWhenTheWriterCloses(t *testing.T) {
+	root := t.TempDir()
+	writing := filepath.Join(root, "writing.basalt")
+	writeTestPack(t, writing, testMeta("Writing", "tern", 4096))
+	l := restedLibrary([]string{root}, testLogger(&syncBuffer{}))
+	held := true
+	l.held = func(p string) (bool, error) { return held && p == writing, nil }
+
+	want := map[string]apitypes.UnlistedReason{"writing.basalt": apitypes.UnlistedChanging}
+	if got := unlistedByName(t, l, root); !maps.Equal(got, want) {
+		t.Fatalf("while written: unlisted = %v, want %v", got, want)
 	}
-	if _, _, err := l.Unlisted(context.Background()); err != nil {
+	held = false
+	if got := unlistedByName(t, l, root); len(got) != 0 {
+		t.Errorf("after the writer closed the file: unlisted = %v, want none", got)
+	}
+	got, err := l.List(context.Background())
+	if err != nil {
 		t.Fatal(err)
 	}
-	if l.scans != 2 {
-		t.Errorf("a call after the folders were set ran %d scans in all, want 2", l.scans)
+	if len(got) != 1 {
+		t.Errorf("after the writer closed the file: listed %d models, want 1", len(got))
 	}
 }
 
