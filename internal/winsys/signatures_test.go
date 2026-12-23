@@ -35,6 +35,8 @@ var (
 	_ func(*Process) (PowerThrottling, error)                              = (*Process).PowerThrottling
 	_ func(*Process, PowerThrottling) error                                = (*Process).SetPowerThrottling
 	_ func(*Process) (PriorityClass, error)                                = (*Process).PriorityClass
+	_ func() ([]GPUProcessMemory, error)                                   = GPUProcessMemories
+	_ func(*Process) (uint64, error)                                       = (*Process).WorkingSetBytes
 	_ func() (MemoryStatus, error)                                         = Memory
 	_ func() ([]PageFileSetting, error)                                    = PageFileSettings
 	_ func() ([]string, error)                                             = ExistingPageFiles
