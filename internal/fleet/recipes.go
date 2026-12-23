@@ -107,3 +107,27 @@ func (m *Manager) launchFor(ctx context.Context, found launchTarget, schema engi
 	}
 	return launchChoice(nil, named, saved, proposed, schema, found.model.Ref.ContextLength), nil
 }
+
+// HasRecipe reports whether the model has a recipe with the name. It reads
+// memory only. The error is a *store.NotReadError while the settings file
+// cannot be read, so the answer is not known.
+func (m *Manager) HasRecipe(modelID, name string) (bool, error) {
+	if err := m.saved.known(); err != nil {
+		return false, err
+	}
+	_, ok := m.saved.recipe(modelID, name)
+	return ok, nil
+}
+
+// recipeNames returns the names of the recipes of the model, sorted. It
+// returns nil when the settings cannot be read or the model has none.
+func (m *Manager) recipeNames(modelID string) []string {
+	if m.saved.known() != nil {
+		return nil
+	}
+	var names []string
+	for _, r := range m.saved.recipes(modelID) {
+		names = append(names, r.Name)
+	}
+	return names
+}

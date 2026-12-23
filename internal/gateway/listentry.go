@@ -37,6 +37,11 @@ func listEntry(m Model, id, state string, created int64) map[string]any {
 	if len(top) > 0 {
 		entry["top_provider"] = top
 	}
+	// The names of the recipes are listed only with the model. The context
+	// keys describe the model as it is loaded, or its saved settings.
+	if len(m.Recipes) > 0 {
+		entry["recipes"] = slices.Clone(m.Recipes)
+	}
 	if m.Reasoning != nil {
 		entry["reasoning"] = *m.Reasoning
 		if *m.Reasoning {

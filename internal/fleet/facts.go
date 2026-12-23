@@ -107,6 +107,9 @@ type Advertised struct {
 	// of the model, so a load of it fails. It is false when the copy knows
 	// it, and when Spork cannot tell.
 	Unsupported bool
+	// Recipes are the names of the recipes of the model, sorted. It is empty
+	// when the model has none, or when the settings cannot be read.
+	Recipes []string
 }
 
 // reasoningLevels returns the reasoning levels that the owner can set, in
@@ -138,7 +141,10 @@ func (m *Manager) Advertised(ctx context.Context) ([]Advertised, error) {
 	unsupported := m.unsupportedAmong(ctx, entries)
 	out := make([]Advertised, 0, len(entries))
 	for _, e := range entries {
-		out = append(out, Advertised{Entry: e, Facts: m.factsOf(e, contexts), Unsupported: unsupported[e.Ref.ID] != nil})
+		out = append(out, Advertised{
+			Entry: e, Facts: m.factsOf(e, contexts), Unsupported: unsupported[e.Ref.ID] != nil,
+			Recipes: m.recipeNames(e.Ref.ID),
+		})
 	}
 	return out, nil
 }

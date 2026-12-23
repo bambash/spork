@@ -4,7 +4,10 @@
 // three cannot disagree. The package imports only the standard library.
 package modelname
 
-import "errors"
+import (
+	"errors"
+	"strings"
+)
 
 // MaxAlias is the longest short name, in bytes.
 const MaxAlias = 64
@@ -58,6 +61,19 @@ func Resolve(entries []Entry, name string) []int {
 		return hits
 	}
 	return nil
+}
+
+// Split cuts a name at its last colon into the name of a model and the name
+// of a recipe. ok is false when either part is empty. The caller tries the
+// whole text first, so a model whose ID holds a colon keeps its name. Split
+// does not check the shape of the recipe: a text that is no valid name is in
+// no store.
+func Split(name string) (base, recipe string, ok bool) {
+	i := strings.LastIndexByte(name, ':')
+	if i <= 0 || i == len(name)-1 {
+		return "", "", false
+	}
+	return name[:i], name[i+1:], true
 }
 
 // Public returns the name to send for each entry, in the order of entries.

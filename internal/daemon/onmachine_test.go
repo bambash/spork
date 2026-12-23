@@ -21,6 +21,7 @@ import (
 	"github.com/bambash/spork/internal/engine/llamacpp"
 	"github.com/bambash/spork/internal/engine/vllm"
 	"github.com/bambash/spork/internal/fleet"
+	gw "github.com/bambash/spork/internal/gateway"
 	"github.com/bambash/spork/internal/proc"
 )
 
@@ -708,7 +709,7 @@ func TestDemandFleetPreparesALoadWithASearch(t *testing.T) {
 		t.Fatal("a copy is kept before the preparation")
 	}
 
-	if err := (demandFleet{servingTargets{mgr}}).PrepareLoad(ctx, servable[0].Ref.ID); err != nil {
+	if err := (demandFleet{servingTargets{mgr}}).PrepareLoad(ctx, gw.Want{ModelID: servable[0].Ref.ID}); err != nil {
 		t.Fatalf("PrepareLoad = %v, want nil: the copy holds no table, so the fleet cannot tell", err)
 	}
 	if _, kept := src.installs.Kept(engine.LlamaCpp); !kept {
