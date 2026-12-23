@@ -102,6 +102,13 @@ func settingsResponse(in fleet.ModelSettings) apitypes.ModelSettingsResponse {
 			ReplacesSource: p.ReplacesSource,
 		})
 	}
+	for _, recipe := range in.Recipes {
+		options := make(map[string]any, len(recipe.Options))
+		for key, value := range recipe.Options {
+			options[key] = value.Any()
+		}
+		out.Recipes = append(out.Recipes, apitypes.LaunchRecipe{Name: recipe.Name, Options: options})
+	}
 	return out
 }
 

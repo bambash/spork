@@ -820,6 +820,8 @@ func TestEveryRouteHasItsAccessLevel(t *testing.T) {
 		"PUT /api/v1/models/{id}/settings":                       session,
 		"DELETE /api/v1/models/{id}/settings":                    session,
 		"PUT /api/v1/models/{id}/settings/proposal":              session,
+		"PUT /api/v1/models/{id}/recipes/{name}":                 session,
+		"DELETE /api/v1/models/{id}/recipes/{name}":              session,
 		"GET /api/v1/models/{id}/facts":                          session,
 		"PUT /api/v1/models/{id}/facts":                          session,
 		"DELETE /api/v1/models/{id}/facts":                       session,

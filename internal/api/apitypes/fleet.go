@@ -693,6 +693,9 @@ type ModelSettingsResponse struct {
 	// Proposal is what Spork proposes for the launch settings of the model
 	// on this machine, with the choice of the owner about it.
 	Proposal LaunchProposal `json:"proposal"`
+	// Recipes are the named sets of launch settings that were saved for the
+	// model, sorted by name. It is absent when the model has none.
+	Recipes []LaunchRecipe `json:"recipes,omitempty"`
 }
 
 // EffectiveSetting is one launch setting that a start with no settings
@@ -805,6 +808,28 @@ const (
 	ProposalRuleResidentBudget46 = "basalt-resident-budget-ram46"
 )
 
+// RecipesMax is the most recipes that a model has.
+const RecipesMax = 16
+
+// LaunchRecipe is one named set of launch settings of a model. The name is
+// the key of the recipe; a request names it after a colon, as in coder:long.
+type LaunchRecipe struct {
+	// Name is the name of the recipe: 1 to 32 lower case letters, digits,
+	// dots and dashes.
+	Name string `json:"name"`
+	// Options are the launch settings of the recipe, by option name.
+	Options map[string]any `json:"options" tstype:"{ [key: string]: string | number | boolean },required"`
+}
+
+// RecipeRequest is the body of PUT /api/v1/models/{id}/recipes/{name}. The
+// options are the launch settings of the recipe. A recipe needs at least one.
+// The answer is the ModelSettingsResponse after the change.
+type RecipeRequest struct {
+	// Options are the launch settings by option name. A value is a string,
+	// a number or a boolean.
+	Options map[string]any `json:"options" tstype:"{ [key: string]: string | number | boolean },required"`
+}
+
 // ModelSettingsRequest is the body of PUT /api/v1/models/{id}/settings. The
 // options replace the saved launch settings of the model after the checks
 // of a start: the limits of StartInstanceRequest give CodeInvalidRequest,
@@ -888,6 +913,15 @@ const (
 	// replace_pinned does not stop it either. The detail names the instance
 	// as "instance" and its model as "model". The status is 409.
 	CodeModelPinned = "model_pinned"
+	// CodeRecipeInvalid: a recipe that is saved has a name that is not a
+	// recipe name, has no launch settings, or the model has the most recipes
+	// already. The detail "field" names the part at fault: "name" or
+	// "options". The status is 400.
+	CodeRecipeInvalid = "recipe_invalid"
+	// CodeRecipeNotFound: the model has no recipe with the name. The detail
+	// names the model as "model" and the recipe as "recipe". Nothing loads or
+	// stops. The status is 404.
+	CodeRecipeNotFound = "recipe_not_found"
 	// CodeModelWontFit: the fit verdict of the model with these launch
 	// settings is will_not_fit, so Spork does not unload the loaded model for
 	// it. The detail holds "model", and "limit" when the verdict names one.

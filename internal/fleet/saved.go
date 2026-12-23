@@ -8,12 +8,15 @@ import (
 	"log/slog"
 	"maps"
 	"os"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/modelname"
 	"github.com/bambash/spork/internal/store"
 )
 
@@ -41,6 +44,19 @@ type savedEntry struct {
 	// IgnoreProposal says that the owner ignores the launch settings that
 	// Spork proposes for the model. An entry can hold it with no options.
 	IgnoreProposal bool `json:"ignore_proposal,omitempty"`
+	// Recipes are the named sets of launch settings of the model, by name.
+	Recipes map[string]savedRecipe `json:"recipes,omitempty"`
+}
+
+// savedRecipe is one named set of launch settings of a model.
+type savedRecipe struct {
+	Options engine.Options `json:"options"`
+}
+
+// empty reports whether the entry holds nothing that a start can use. An
+// empty entry is removed from the file.
+func (e savedEntry) empty() bool {
+	return len(e.Options) == 0 && !e.IgnoreProposal && len(e.Recipes) == 0
 }
 
 // savedFile is the content of the file.
@@ -104,11 +120,12 @@ func openSavedSettings(path string, now func() time.Time, log *slog.Logger) *sav
 // settings. A damaged file is moved aside, and Spork starts with no saved
 // settings. A file that cannot be read keeps the settings unknown: a change
 // is refused, and a start is refused, until a read settles the file (known).
-// An entry with no model ID, with neither options nor an ignored proposal, or
-// with options over the limits of a start is dropped, and so is every entry
-// beyond savedSettingsMax, the oldest first. An entry whose key or value the
-// engine does not take is kept: a start leaves that value out, and the
-// settings route reports it.
+// An entry with no model ID, with nothing that a start can use, or with
+// options over the limits of a start is dropped, and so is every entry
+// beyond savedSettingsMax, the oldest first. A recipe with a bad name, with
+// no options, or with options over the limits is dropped alone. An entry
+// whose key or value the engine does not take is kept: a start leaves that
+// value out, and the settings route reports it.
 func openSavedSettingsWith(file *store.File, now func() time.Time, log *slog.Logger) *savedSettings {
 	s := &savedSettings{file: file, now: now, log: log, models: make(map[string]savedEntry)}
 	err := file.Read(s.adopt)
@@ -165,7 +182,16 @@ func loadSaved(f savedFile) (map[string]savedEntry, int) {
 	models := make(map[string]savedEntry, len(f.Models))
 	dropped := 0
 	for id, entry := range f.Models {
-		if id == "" || (len(entry.Options) == 0 && !entry.IgnoreProposal) || checkLimits(entry.Options) != nil {
+		for name, recipe := range entry.Recipes {
+			if modelname.CheckRecipe(name) != nil || len(recipe.Options) == 0 || checkLimits(recipe.Options) != nil {
+				delete(entry.Recipes, name)
+				dropped++
+			}
+		}
+		if len(entry.Recipes) == 0 {
+			entry.Recipes = nil
+		}
+		if id == "" || entry.empty() || checkLimits(entry.Options) != nil {
 			dropped++
 			continue
 		}
@@ -222,33 +248,104 @@ func (s *savedSettings) get(modelID string) engine.Options {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	entry, ok := s.models[modelID]
-	if !ok {
+	if !ok || len(entry.Options) == 0 {
 		return nil
 	}
 	return entry.Options.Clone()
 }
 
 // set replaces the saved settings of the model and writes the file. No
-// options remove the entry of the model, with the choice about the
-// proposal. Options keep that choice. The caller has checked the options
-// with checkLimits. See change for the limits of the file and the write.
+// options clear them, with the choice about the proposal; the recipes of the
+// model stay. Options keep the choice about the proposal. The caller has
+// checked the options with checkLimits. See change for the limits of the
+// file and the write.
 func (s *savedSettings) set(modelID string, options engine.Options) error {
-	return s.change(modelID, func(entry savedEntry) (savedEntry, bool) {
+	return s.change(modelID, func(entry savedEntry) (savedEntry, error) {
 		if len(options) == 0 {
-			return savedEntry{}, false
+			entry.Options = nil
+			entry.IgnoreProposal = false
+			return entry, nil
 		}
 		entry.Options = options.Clone()
-		return entry, true
+		return entry, nil
 	})
 }
 
 // setIgnored records whether the owner ignores the proposed launch settings
-// of the model, and writes the file. The saved options stay.
+// of the model, and writes the file. The saved options and the recipes stay.
 func (s *savedSettings) setIgnored(modelID string, ignored bool) error {
-	return s.change(modelID, func(entry savedEntry) (savedEntry, bool) {
+	return s.change(modelID, func(entry savedEntry) (savedEntry, error) {
 		entry.IgnoreProposal = ignored
-		return entry, len(entry.Options) > 0 || ignored
+		return entry, nil
 	})
+}
+
+// setRecipe saves the named set of launch settings of the model, and writes
+// the file. A recipe with the same name is replaced. The caller has checked
+// the name and the options. A new recipe past the limit of a model fails with
+// no change.
+func (s *savedSettings) setRecipe(modelID, name string, options engine.Options) error {
+	return s.change(modelID, func(entry savedEntry) (savedEntry, error) {
+		if _, replaces := entry.Recipes[name]; !replaces && len(entry.Recipes) >= apitypes.RecipesMax {
+			return savedEntry{}, errRecipesFull()
+		}
+		// The map of the entry is shared with the models that readers see, so a
+		// change copies it first.
+		recipes := maps.Clone(entry.Recipes)
+		if recipes == nil {
+			recipes = make(map[string]savedRecipe, 1)
+		}
+		recipes[name] = savedRecipe{Options: options.Clone()}
+		entry.Recipes = recipes
+		return entry, nil
+	})
+}
+
+// deleteRecipe removes the named set of launch settings of the model, and
+// writes the file. A name that the model has no recipe for fails with no
+// change.
+func (s *savedSettings) deleteRecipe(modelID, name string) error {
+	return s.change(modelID, func(entry savedEntry) (savedEntry, error) {
+		if _, ok := entry.Recipes[name]; !ok {
+			return savedEntry{}, errRecipeNotFound(modelID, name)
+		}
+		recipes := maps.Clone(entry.Recipes)
+		delete(recipes, name)
+		if len(recipes) == 0 {
+			recipes = nil
+		}
+		entry.Recipes = recipes
+		return entry, nil
+	})
+}
+
+// recipe returns a copy of the options of the named recipe of the model. It
+// reads memory only, as get does.
+func (s *savedSettings) recipe(modelID, name string) (engine.Options, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	recipe, ok := s.models[modelID].Recipes[name]
+	if !ok {
+		return nil, false
+	}
+	return recipe.Options.Clone(), true
+}
+
+// recipes returns copies of the recipes of the model, sorted by name. It is
+// nil when the model has none.
+func (s *savedSettings) recipes(modelID string) []SavedRecipe {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	entry := s.models[modelID]
+	if len(entry.Recipes) == 0 {
+		return nil
+	}
+	out := make([]SavedRecipe, 0, len(entry.Recipes))
+	for name, recipe := range entry.Recipes {
+		out = append(out, SavedRecipe{Name: name, Options: recipe.Options.Clone()})
+	}
+	slices.SortFunc(out, func(a, b SavedRecipe) int { return strings.Compare(a.Name, b.Name) })
+	return out
 }
 
 // proposalIgnored reports whether the owner ignores the proposed launch
@@ -260,14 +357,15 @@ func (s *savedSettings) proposalIgnored(modelID string) bool {
 }
 
 // change gives edit the entry of the model, or the zero entry when there is
-// none. It keeps the entry that edit returns, or removes the entry when
-// edit returns false, and writes the file. When the file would hold more
+// none. It keeps the entry that edit returns, or removes the entry when it
+// is empty, and writes the file. When edit returns an error, nothing is
+// written and that error comes back. When the file would hold more
 // than savedSettingsMax models, or more than savedSettingsMaxBytes, the
 // entries of the other models that changed longest ago leave first. When
 // the write fails, nothing changes and the error comes back. The new map is
 // built first and swapped in only after the write has succeeded, so a
 // reader sees the old entries or the new ones.
-func (s *savedSettings) change(modelID string, edit func(savedEntry) (savedEntry, bool)) error {
+func (s *savedSettings) change(modelID string, edit func(savedEntry) (savedEntry, error)) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	// A file that was not read is not changed: the change is refused first.
@@ -277,11 +375,15 @@ func (s *savedSettings) change(modelID string, edit func(savedEntry) (savedEntry
 	s.mu.RLock()
 	next := maps.Clone(s.models)
 	s.mu.RUnlock()
-	if entry, keep := edit(next[modelID]); keep {
+	entry, err := edit(next[modelID])
+	if err != nil {
+		return err
+	}
+	if entry.empty() {
+		delete(next, modelID)
+	} else {
 		entry.Changed = s.now().UTC()
 		next[modelID] = entry
-	} else {
-		delete(next, modelID)
 	}
 	for len(next) > savedSettingsMax {
 		delete(next, oldestSaved(next, modelID))

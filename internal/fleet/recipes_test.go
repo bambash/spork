@@ -1,0 +1,274 @@
+package fleet
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/engine/fake"
+	"github.com/bambash/spork/internal/store"
+)
+
+// recipeNames returns the names of the recipes of a model, in their order.
+func recipeNames(recipes []SavedRecipe) []string {
+	names := make([]string, 0, len(recipes))
+	for _, r := range recipes {
+		names = append(names, r.Name)
+	}
+	return names
+}
+
+func TestRecipesRoundTrip(t *testing.T) {
+	h := newHarness(t)
+	ctx := t.Context()
+	if _, err := h.m.SaveRecipe(ctx, demoModel, "short", map[string]any{"context": 2048}); err != nil {
+		t.Fatalf("SaveRecipe short: %v", err)
+	}
+	got, err := h.m.SaveRecipe(ctx, demoModel, "long", map[string]any{"load-time": 0.5})
+	if err != nil {
+		t.Fatalf("SaveRecipe long: %v", err)
+	}
+	if want := []string{"long", "short"}; !slices.Equal(recipeNames(got.Recipes), want) {
+		t.Fatalf("recipes = %v, want %v, sorted by name", recipeNames(got.Recipes), want)
+	}
+	// A save with the same name replaces the recipe and adds none.
+	got, err = h.m.SaveRecipe(ctx, demoModel, "long", map[string]any{"load-time": 0.75})
+	if err != nil {
+		t.Fatalf("replace long: %v", err)
+	}
+	if len(got.Recipes) != 2 || got.Recipes[0].Options["load-time"] != engine.Float(0.75) {
+		t.Fatalf("after a replace = %+v, want two recipes and long at 0.75", got.Recipes)
+	}
+	got, err = h.m.DeleteRecipe(ctx, demoModel, "short")
+	if err != nil {
+		t.Fatalf("DeleteRecipe short: %v", err)
+	}
+	if want := []string{"long"}; !slices.Equal(recipeNames(got.Recipes), want) {
+		t.Fatalf("after a delete = %v, want %v", recipeNames(got.Recipes), want)
+	}
+
+	again := h.restart()
+	settings, err := again.m.Settings(ctx, demoModel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(settings.Recipes) != 1 || settings.Recipes[0].Name != "long" || settings.Recipes[0].Options["load-time"] != engine.Float(0.75) {
+		t.Errorf("recipes after a restart = %+v, want long at 0.75", settings.Recipes)
+	}
+}
+
+func TestAClearKeepsTheRecipes(t *testing.T) {
+	h := newHarness(t)
+	ctx := t.Context()
+	if _, err := h.m.SaveRecipe(ctx, demoModel, "long", map[string]any{"load-time": 0.5}); err != nil {
+		t.Fatal(err)
+	}
+	h.save(map[string]any{"context": 4096})
+	got, err := h.m.ClearSettings(ctx, demoModel)
+	if err != nil {
+		t.Fatalf("ClearSettings: %v", err)
+	}
+	if got.Saved != nil || !slices.Equal(recipeNames(got.Recipes), []string{"long"}) {
+		t.Errorf("after the clear = saved %v, recipes %+v; want no saved settings and the recipe", got.Saved, got.Recipes)
+	}
+
+	dir := t.TempDir()
+	s, _ := openSavedIn(t, dir)
+	if err := s.setRecipe("demo-alder-3b", "long", engine.Options{"load-time": engine.Float(0.5)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.setIgnored("demo-alder-3b", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.setIgnored("demo-alder-3b", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s.recipe("demo-alder-3b", "long"); !ok {
+		t.Error("the recipe is gone after the proposal was set and unset")
+	}
+}
+
+func TestAFailedSaveOfARecipeChangesNothing(t *testing.T) {
+	dir := t.TempDir()
+	s, _ := openSavedIn(t, dir)
+	const id = "demo-alder-3b"
+	if err := s.setRecipe(id, "long", engine.Options{"load-time": engine.Float(0.5)}); err != nil {
+		t.Fatal(err)
+	}
+	live := s.models[id].Recipes
+	s.write = func(string, []byte, os.FileMode) error { return errors.New("the disk is full") }
+
+	if err := s.setRecipe(id, "long", engine.Options{"load-time": engine.Float(0.75)}); err == nil {
+		t.Fatal("setRecipe with a failed write succeeded")
+	}
+	if err := s.deleteRecipe(id, "long"); err == nil {
+		t.Fatal("deleteRecipe with a failed write succeeded")
+	}
+	if got, ok := s.recipe(id, "long"); !ok || got["load-time"] != engine.Float(0.5) {
+		t.Errorf("recipe after a failed write = %v, %v; want the old value", got, ok)
+	}
+	if live["long"].Options["load-time"] != engine.Float(0.5) {
+		t.Error("the map that the readers see was changed by a failed write")
+	}
+}
+
+func TestAFileOfAnEarlierVersionLoads(t *testing.T) {
+	dir := t.TempDir()
+	writeSavedJSON(t, dir, map[string]any{"version": savedSettingsVersion, "models": map[string]any{
+		"demo-alder-3b": savedJSONEntry(map[string]any{"context": 4096}),
+	}})
+	s, logs := openSavedIn(t, dir)
+	if got := s.get("demo-alder-3b"); !reflect.DeepEqual(got, engine.Options{"context": engine.Int(4096)}) {
+		t.Errorf("get = %v, want the saved settings", got)
+	}
+	if got := s.recipes("demo-alder-3b"); got != nil {
+		t.Errorf("recipes = %+v, want none", got)
+	}
+	if logs.Len() != 0 {
+		t.Errorf("log = %q, want nothing", logs.String())
+	}
+}
+
+func TestBadRecipesInTheFileAreDropped(t *testing.T) {
+	dir := t.TempDir()
+	tooLong := strings.Repeat("x", apitypes.StartOptionTextMaxBytes+1)
+	writeSavedJSON(t, dir, map[string]any{"version": savedSettingsVersion, "models": map[string]any{
+		"demo-alder-3b": map[string]any{
+			"options": map[string]any{"context": 4096},
+			"changed": "2031-03-04T05:06:07Z",
+			"recipes": map[string]any{
+				"long":  map[string]any{"options": map[string]any{"load-time": 0.5}},
+				"Bad":   map[string]any{"options": map[string]any{"load-time": 0.5}},
+				"empty": map[string]any{"options": map[string]any{}},
+				"over":  map[string]any{"options": map[string]any{"chat-template": tooLong}},
+			},
+		},
+		"demo-brook-1b": map[string]any{
+			"changed": "2031-03-04T05:06:07Z",
+			"recipes": map[string]any{"Bad": map[string]any{"options": map[string]any{"load-time": 0.5}}},
+		},
+	}})
+	s, logs := openSavedIn(t, dir)
+	if got := s.get("demo-alder-3b"); !reflect.DeepEqual(got, engine.Options{"context": engine.Int(4096)}) {
+		t.Errorf("saved settings = %v, want the saved ones to stay", got)
+	}
+	if got := recipeNames(s.recipes("demo-alder-3b")); !slices.Equal(got, []string{"long"}) {
+		t.Errorf("recipes = %v, want only long", got)
+	}
+	if got := s.recipes("demo-brook-1b"); got != nil {
+		t.Errorf("the entry with only a bad recipe has %+v, want it dropped", got)
+	}
+	if !strings.Contains(logs.String(), "dropped=5") {
+		t.Errorf("log = %q, want dropped=5: four recipes and one entry", logs.String())
+	}
+}
+
+func TestSaveRecipeRefuses(t *testing.T) {
+	long := strings.Repeat("a", 33)
+	tests := []struct {
+		name    string
+		recipe  string
+		options map[string]any
+		code    string
+		field   string
+	}{
+		{"an empty name", "", map[string]any{"load-time": 0.5}, apitypes.CodeRecipeInvalid, "name"},
+		{"33 characters", long, map[string]any{"load-time": 0.5}, apitypes.CodeRecipeInvalid, "name"},
+		{"a slash", "a/b", map[string]any{"load-time": 0.5}, apitypes.CodeRecipeInvalid, "name"},
+		{"a backslash", `a\b`, map[string]any{"load-time": 0.5}, apitypes.CodeRecipeInvalid, "name"},
+		{"a dot-dot", "..", map[string]any{"load-time": 0.5}, apitypes.CodeRecipeInvalid, "name"},
+		{"a colon", "a:b", map[string]any{"load-time": 0.5}, apitypes.CodeRecipeInvalid, "name"},
+		{"a space", "a b", map[string]any{"load-time": 0.5}, apitypes.CodeRecipeInvalid, "name"},
+		{"an upper-case letter", "Long", map[string]any{"load-time": 0.5}, apitypes.CodeRecipeInvalid, "name"},
+		{"a control character", "a\x01b", map[string]any{"load-time": 0.5}, apitypes.CodeRecipeInvalid, "name"},
+		{"no settings", "long", map[string]any{}, apitypes.CodeRecipeInvalid, "options"},
+		{"a value that the engine does not take", "long", map[string]any{"no-such-key": 1}, apitypes.CodeOptionValueInvalid, ""},
+		{"a text over the limit", "long", map[string]any{"chat-template": strings.Repeat("x", apitypes.StartOptionTextMaxBytes+1)}, apitypes.CodeInvalidRequest, "options"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHarness(t)
+			_, err := h.m.SaveRecipe(t.Context(), demoModel, tt.recipe, tt.options)
+			coded := wantCode(t, err, tt.code)
+			if tt.field != "" && coded.Detail["field"] != tt.field {
+				t.Errorf("detail = %v, want the field %q", coded.Detail, tt.field)
+			}
+			if _, err := os.Stat(filepath.Join(h.layout.StateDir(), savedSettingsFile)); !os.IsNotExist(err) {
+				t.Errorf("a refused save wrote the file: %v", err)
+			}
+		})
+	}
+
+	t.Run("an unknown model", func(t *testing.T) {
+		h := newHarness(t)
+		_, err := h.m.SaveRecipe(t.Context(), "demo-not-here", "long", map[string]any{"load-time": 0.5})
+		wantCode(t, err, apitypes.CodeModelNotFound)
+	})
+
+	t.Run("a draft model", func(t *testing.T) {
+		draft := fake.DemoModels()[0]
+		models, err := NewStaticModels([]ModelEntry{{Engine: engine.Fake, Ref: draft.Ref, Title: draft.Title, Kind: KindDraft}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		h := newHarness(t, func(d *Deps) { d.Models = models })
+		_, err = h.m.SaveRecipe(t.Context(), draft.Ref.ID, "long", map[string]any{"load-time": 0.5})
+		wantCode(t, err, apitypes.CodeModelIsDraft)
+	})
+}
+
+func TestAModelHasSixteenRecipesAtMost(t *testing.T) {
+	h := newHarness(t)
+	ctx := t.Context()
+	for i := range apitypes.RecipesMax {
+		if _, err := h.m.SaveRecipe(ctx, demoModel, fmt.Sprintf("r%02d", i), map[string]any{"load-time": 0.5}); err != nil {
+			t.Fatalf("recipe %d: %v", i, err)
+		}
+	}
+	_, err := h.m.SaveRecipe(ctx, demoModel, "one-more", map[string]any{"load-time": 0.5})
+	wantCode(t, err, apitypes.CodeRecipeInvalid)
+	// A save with the name of a recipe that exists is no new recipe.
+	if _, err := h.m.SaveRecipe(ctx, demoModel, "r00", map[string]any{"load-time": 0.75}); err != nil {
+		t.Errorf("replace at the limit: %v", err)
+	}
+}
+
+func TestDeleteOfAnUnknownRecipeChangesNothing(t *testing.T) {
+	h := newHarness(t)
+	_, err := h.m.DeleteRecipe(t.Context(), demoModel, "long")
+	coded := wantCode(t, err, apitypes.CodeRecipeNotFound)
+	if coded.Detail["recipe"] != "long" || coded.Detail["model"] != demoModel {
+		t.Errorf("detail = %v, want the model and the recipe", coded.Detail)
+	}
+	if _, err := os.Stat(filepath.Join(h.layout.StateDir(), savedSettingsFile)); !os.IsNotExist(err) {
+		t.Errorf("a refused delete wrote the file: %v", err)
+	}
+}
+
+func TestARecipeNeedsASettledFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), savedSettingsFile)
+	var held atomic.Bool
+	held.Store(true)
+	file := store.NewFile(path, store.FileOptions{Damaged: store.MoveDamagedAside, MaxBytes: savedSettingsMaxBytes, Now: tickingNow(), ReadFile: heldReader(&held)})
+	var logs bytes.Buffer
+	s := openSavedSettingsWith(file, tickingNow(), slog.New(slog.NewTextHandler(&logs, nil)))
+	if err := s.setRecipe("demo-alder-3b", "long", engine.Options{"load-time": engine.Float(0.5)}); !refusedUnread(err) {
+		t.Fatalf("setRecipe = %v, want the refusal of a file that cannot be read", err)
+	}
+	if err := s.deleteRecipe("demo-alder-3b", "long"); !refusedUnread(err) {
+		t.Fatalf("deleteRecipe = %v, want the refusal of a file that cannot be read", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("a refused save wrote the file: %v", err)
+	}
+}

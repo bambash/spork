@@ -47,6 +47,8 @@ func (s *Server) routes() {
 	s.route("PUT /api/v1/models/{id}/settings", session, s.handleModelSettingsPut)
 	s.route("DELETE /api/v1/models/{id}/settings", session, s.handleModelSettingsDelete)
 	s.route("PUT /api/v1/models/{id}/settings/proposal", session, s.handleModelProposalPut)
+	s.route("PUT /api/v1/models/{id}/recipes/{name}", session, s.handleModelRecipePut)
+	s.route("DELETE /api/v1/models/{id}/recipes/{name}", session, s.handleModelRecipeDelete)
 	s.route("GET /api/v1/models/{id}/facts", session, s.handleModelFacts)
 	s.route("PUT /api/v1/models/{id}/facts", session, s.handleModelFactsPut)
 	s.route("DELETE /api/v1/models/{id}/facts", session, s.handleModelFactsDelete)

@@ -323,6 +323,47 @@ func errSettingsInvalid(err error) error {
 	}
 }
 
+// errRecipeName is the error of a save of a recipe whose name is not a
+// recipe name. The name is in no message: it is a text that a client sent.
+func errRecipeName() *Error {
+	return &Error{
+		Code: apitypes.CodeRecipeInvalid,
+		Message: "The name of a recipe must have 1 to 32 lower case letters, digits, dots or dashes, " +
+			"and must start and end with a letter or a digit.",
+		Detail: map[string]any{"field": "name"},
+	}
+}
+
+// errRecipeNoOptions is the error of a save of a recipe with no launch
+// settings.
+func errRecipeNoOptions() *Error {
+	return &Error{
+		Code:    apitypes.CodeRecipeInvalid,
+		Message: "A recipe needs at least one launch setting.",
+		Detail:  map[string]any{"field": "options"},
+	}
+}
+
+// errRecipesFull is the error of a save of a new recipe to a model that has
+// the most recipes already.
+func errRecipesFull() *Error {
+	return &Error{
+		Code:    apitypes.CodeRecipeInvalid,
+		Message: fmt.Sprintf("A model has %d recipes at most. Delete one first.", apitypes.RecipesMax),
+		Detail:  map[string]any{"field": "name"},
+	}
+}
+
+// errRecipeNotFound is the error of a use or a delete of a recipe that the
+// model does not have.
+func errRecipeNotFound(modelID, name string) *Error {
+	return &Error{
+		Code:    apitypes.CodeRecipeNotFound,
+		Message: "The model has no recipe with this name.",
+		Detail:  map[string]any{"model": modelID, "recipe": name},
+	}
+}
+
 // errSettingsOverLimits is the error of a save of launch settings over the
 // limits of a start.
 func errSettingsOverLimits(err error) *Error {

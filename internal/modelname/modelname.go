@@ -12,6 +12,12 @@ const MaxAlias = 64
 // ErrAlias is the error of a text that cannot be a short name.
 var ErrAlias = errors.New("the short name is not valid")
 
+// MaxRecipe is the longest name of a recipe, in bytes.
+const MaxRecipe = 32
+
+// ErrRecipe is the error of a text that cannot be the name of a recipe.
+var ErrRecipe = errors.New("the name of the recipe is not valid")
+
 // Entry is one model with the names that a request can use.
 type Entry struct {
 	ID     string // the model ID
@@ -103,19 +109,38 @@ func Public(entries []Entry) []string {
 // digit. It holds no colon and no slash, so a request can still split at a
 // colon (see the names of a request).
 func CheckAlias(alias string) error {
-	if alias == "" || len(alias) > MaxAlias {
+	if !plainName(alias, MaxAlias) {
 		return ErrAlias
 	}
-	for i := 0; i < len(alias); i++ {
-		c := alias[i]
-		switch {
-		case c >= 'a' && c <= 'z', c >= '0' && c <= '9':
-		case (c == '.' || c == '-') && i > 0 && i < len(alias)-1:
-		default:
-			return ErrAlias
-		}
+	return nil
+}
+
+// CheckRecipe says why a text cannot be the name of a recipe, or returns
+// nil. The characters are those of a short name, so the name holds no colon,
+// no path and no setting.
+func CheckRecipe(name string) error {
+	if !plainName(name, MaxRecipe) {
+		return ErrRecipe
 	}
 	return nil
+}
+
+// plainName reports whether text has 1 to most bytes of lower case letters,
+// digits, dots and dashes, and starts and ends with a letter or a digit.
+func plainName(text string, most int) bool {
+	if text == "" || len(text) > most {
+		return false
+	}
+	for i := 0; i < len(text); i++ {
+		c := text[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= '0' && c <= '9':
+		case (c == '.' || c == '-') && i > 0 && i < len(text)-1:
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // Taken returns the index of another entry whose ID, served name or alias is

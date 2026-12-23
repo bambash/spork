@@ -255,7 +255,7 @@ where the table says otherwise. The wire types are in
 | Daemon | `GET /api/v1/ping` (no token), `GET /api/v1/meta`, `GET /api/v1/events`, `POST /api/v1/daemon/stop` |
 | Sign-in | `POST /api/v1/auth/nonce` (admin token only), `POST /api/v1/auth/session` (no token: the one-time code is the secret), `POST /api/v1/auth/logout`, `POST /api/v1/auth/password` (no token: the password is the secret), `PUT`, and `DELETE /api/v1/auth/password` |
 | Machine | `GET /api/v1/machine`, `GET /api/v1/vitals`, `GET /api/v1/vitals/history` |
-| Models | `GET /api/v1/models`, `GET`, `PUT`, and `DELETE /api/v1/models/{id}/settings`, `GET`, `PUT`, and `DELETE /api/v1/models/{id}/facts` |
+| Models | `GET /api/v1/models`, `GET`, `PUT`, and `DELETE /api/v1/models/{id}/settings`, `PUT` and `DELETE /api/v1/models/{id}/recipes/{name}`, `GET`, `PUT`, and `DELETE /api/v1/models/{id}/facts` |
 | Library | `POST /api/v1/library/{id}/delete/preview`, `POST /api/v1/library/{id}/delete`, `GET /api/v1/library/storage` |
 | Engines | `GET /api/v1/engines`, `POST /api/v1/engines/{engine}/default`, `POST /api/v1/engines/{engine}/installations/{id}/check`, `DELETE /api/v1/engines/{engine}/installations/{id}`, `GET /api/v1/engines/{engine}/releases`, `GET` and `POST /api/v1/engines/{engine}/installs`, `DELETE /api/v1/engines/{engine}/installs/{job}`, `GET` and `PUT /api/v1/engines/{engine}/repository` |
 | Fleet | `GET /api/v1/fleet`, `POST /api/v1/fleet/instances`, `DELETE /api/v1/fleet/instances/{id}`, `GET /api/v1/fleet/instances/{id}/log`, `GET` and `PUT /api/v1/fleet/policy` |
@@ -282,6 +282,23 @@ The facts of a model (`/api/v1/models/{id}/facts`) hold two names for the reques
   - A draft takes no short name, and no other model can have the name.
 - `request_name` is the name that a request sends for the model: the short name, else the served
   name, else the model ID. The answer of each route holds it.
+
+The recipes of a model (`/api/v1/models/{id}/recipes/{name}`) are named sets of launch settings.
+A recipe is saved with the settings of the model, and a clear of the saved settings keeps it. The
+name has these rules:
+
+- 1 to 32 lower case letters, digits, dots or dashes.
+- It starts and ends with a letter or a digit.
+
+A model has 16 recipes at most, and a recipe needs at least one launch setting. A `PUT` replaces
+the recipe with that name, and a `DELETE` removes it. Both answer the settings of the model.
+
+Nothing uses a recipe yet. A start and a load on demand take the saved settings of the model.
+
+| Code | Status | Meaning |
+|---|---|---|
+| `recipe_invalid` | 400 | The name is not a recipe name, the recipe has no launch settings, or the model has 16 recipes already. The detail `field` is `name` or `options`. Nothing is saved. |
+| `recipe_not_found` | 404 | The model has no recipe with this name. The detail `recipe` names it. Nothing is deleted. |
 
 A change that needs the prep state, the engine records, the saved launch settings, the facts, the setup choices or the download list while Spork cannot read that file answers 503 with the code `state_unreadable`. `detail.file` names the file. Nothing changes.
 

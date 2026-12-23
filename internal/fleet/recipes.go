@@ -1,0 +1,71 @@
+package fleet
+
+import (
+	"context"
+
+	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/modelname"
+)
+
+// SavedRecipe is one named set of launch settings of a model.
+type SavedRecipe struct {
+	// Name is the name of the recipe. A request names it after a colon.
+	Name string
+	// Options are the launch settings of the recipe, by option name.
+	Options engine.Options
+}
+
+// SaveRecipe checks the name and the options, and saves them as the recipe
+// of the model with that name. A recipe with the same name is replaced. A
+// new recipe past the limit of a model fails. The options are checked as
+// SaveSettings checks them, and a recipe needs at least one. It returns the
+// settings of the model after the save.
+//
+// A name that is not a recipe name fails with the code recipe_invalid and
+// the field "name", and nothing is checked further. The errors of the model
+// and the engine are those of Settings. Nothing changes on a failure.
+func (m *Manager) SaveRecipe(ctx context.Context, modelID, name string, options map[string]any) (ModelSettings, error) {
+	if err := modelname.CheckRecipe(name); err != nil {
+		return ModelSettings{}, errRecipeName()
+	}
+	found, err := m.resolve(ctx, modelID)
+	if err != nil {
+		return ModelSettings{}, err
+	}
+	if found.model.Kind.IsDraft() {
+		return ModelSettings{}, errModelIsDraft(modelID)
+	}
+	parsed, err := engine.OptionsFrom(options)
+	if err != nil {
+		return ModelSettings{}, errSettingsInvalid(err)
+	}
+	if len(parsed) == 0 {
+		return ModelSettings{}, errRecipeNoOptions()
+	}
+	if err := checkLimits(parsed); err != nil {
+		return ModelSettings{}, errSettingsOverLimits(err)
+	}
+	if err := found.adapter.Schema(found.capabilities).Validate(parsed); err != nil {
+		return ModelSettings{}, errSettingsInvalid(err)
+	}
+	if err := m.saved.setRecipe(found.model.Ref.ID, name, parsed); err != nil {
+		return ModelSettings{}, err
+	}
+	return m.settingsOf(ctx, found), nil
+}
+
+// DeleteRecipe removes the recipe of the model with that name, and returns
+// the settings of the model after that. A model with no such recipe fails
+// with the code recipe_not_found, and nothing changes. The saved launch
+// settings of the model do not change. Its errors are those of Settings,
+// and a failed write of the file.
+func (m *Manager) DeleteRecipe(ctx context.Context, modelID, name string) (ModelSettings, error) {
+	found, err := m.resolve(ctx, modelID)
+	if err != nil {
+		return ModelSettings{}, err
+	}
+	if err := m.saved.deleteRecipe(found.model.Ref.ID, name); err != nil {
+		return ModelSettings{}, err
+	}
+	return m.settingsOf(ctx, found), nil
+}

@@ -202,7 +202,7 @@ run\instances\<id>\    files of one engine start: its key files (owner only), a 
 state\*.json           fleet, the saved launch settings of each model (model-settings.json, readable by the user only), the facts that the owner sets for the model list of the gateway (model-facts.json, readable by the user only), installations, jobs, doctor journal, integrations journal (integrations-journal.json: one entry for each applied change, with the SHA-256 of what Spork wrote; no key value), API keys as salted hashes (keys.json, readable by the user only) and their last use (keys-used.json), notifications (notifications.json, readable by the user only: at most 200 notifications, and the key of each dismissed one for 30 days)
 state\setup.json       the choices of the first-run setup: the steps skipped, the invite dismissed, the first reply, finished (setup.json, readable by the user only: at most six step names and the save time; a change is refused while the file cannot be read)
 <file>.spork-backup-<UTC time>   a copy beside a settings file of another program, made before Spork changes that file on an applied integration (owner only); Undo puts it back and removes it
-recipes\*.toml         launch settings per model
+recipes\                an empty folder; the recipes are in state\model-settings.json
 engines\<engine>\<version>\   managed engine installs
 engines\.staging\<job>\   the download and the unpack of an install that runs
 tools\uv\<version>\    the pinned uv that Spork manages, with the SHA-256 of its program
@@ -872,9 +872,10 @@ the values the user changed, and the reason for each. Spork renders a recipe to 
 engine's own form (arguments, a config file, environment) and shows that form before the
 start.
 
-Until recipes exist, Spork keeps the launch settings that are saved for each model in
+Spork keeps the launch settings that are saved for each model, and its named recipes, in
 `state\model-settings.json`: at most 512 models and 1 MiB, and the model whose settings
-changed longest ago leaves first. A save is checked against the schema of the engine, as a
+changed longest ago leaves first. A model has 16 recipes at most. A clear of the saved settings
+keeps the recipes (D1440). A save is checked against the schema of the engine, as a
 start is. When the daemon reads the file, a saved value that the engine no longer takes
 stays in the file, a start leaves it out, and the settings route reports it. An entry that
 holds only the ignore flag of the proposal counts toward these caps, like any other entry.

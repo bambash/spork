@@ -4814,6 +4814,11 @@ export interface ModelSettingsResponse {
    * on this machine, with the choice of the owner about it.
    */
   proposal: LaunchProposal;
+  /**
+   * Recipes are the named sets of launch settings that were saved for the
+   * model, sorted by name. It is absent when the model has none.
+   */
+  recipes?: LaunchRecipe[];
 }
 /**
  * EffectiveSetting is one launch setting that a start with no settings
@@ -4971,6 +4976,37 @@ export const ProposalRuleResidentBudget30 = "basalt-resident-budget-ram30";
  */
 export const ProposalRuleResidentBudget46 = "basalt-resident-budget-ram46";
 /**
+ * RecipesMax is the most recipes that a model has.
+ */
+export const RecipesMax = 16;
+/**
+ * LaunchRecipe is one named set of launch settings of a model. The name is
+ * the key of the recipe; a request names it after a colon, as in coder:long.
+ */
+export interface LaunchRecipe {
+  /**
+   * Name is the name of the recipe: 1 to 32 lower case letters, digits,
+   * dots and dashes.
+   */
+  name: string;
+  /**
+   * Options are the launch settings of the recipe, by option name.
+   */
+  options: { [key: string]: string | number | boolean };
+}
+/**
+ * RecipeRequest is the body of PUT /api/v1/models/{id}/recipes/{name}. The
+ * options are the launch settings of the recipe. A recipe needs at least one.
+ * The answer is the ModelSettingsResponse after the change.
+ */
+export interface RecipeRequest {
+  /**
+   * Options are the launch settings by option name. A value is a string,
+   * a number or a boolean.
+   */
+  options: { [key: string]: string | number | boolean };
+}
+/**
  * ModelSettingsRequest is the body of PUT /api/v1/models/{id}/settings. The
  * options replace the saved launch settings of the model after the checks
  * of a start: the limits of StartInstanceRequest give CodeInvalidRequest,
@@ -5082,6 +5118,19 @@ export const CodeOptionPathRefused = "option_path_refused";
  * as "instance" and its model as "model". The status is 409.
  */
 export const CodeModelPinned = "model_pinned";
+/**
+ * CodeRecipeInvalid: a recipe that is saved has a name that is not a
+ * recipe name, has no launch settings, or the model has the most recipes
+ * already. The detail "field" names the part at fault: "name" or
+ * "options". The status is 400.
+ */
+export const CodeRecipeInvalid = "recipe_invalid";
+/**
+ * CodeRecipeNotFound: the model has no recipe with the name. The detail
+ * names the model as "model" and the recipe as "recipe". Nothing loads or
+ * stops. The status is 404.
+ */
+export const CodeRecipeNotFound = "recipe_not_found";
 /**
  * CodeModelWontFit: the fit verdict of the model with these launch
  * settings is will_not_fit, so Spork does not unload the loaded model for
