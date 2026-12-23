@@ -200,8 +200,9 @@ func (m *Manager) runCopySearch(ctx context.Context, copies *copyCache, id engin
 	}
 }
 
-// searchCopy is the goroutine of one search. It keeps a miss for copyMissHold
-// only when the search says that no copy is installed and ctx is still open.
+// searchCopy is the goroutine of one search. It takes a copy that is kept by now,
+// and searches only when there is none. It keeps a miss for copyMissHold only
+// when the search says that no copy is installed and ctx is still open.
 // Then it clears running, closes done and sends the result, in that order, so
 // a waiter that wakes sees the miss. The send never blocks: res has room for
 // one result. It is the only writer of copySearch while it runs.
@@ -233,6 +234,14 @@ func (m *Manager) searchCopy(ctx context.Context, id engine.ID, done chan struct
 		s.mu.Unlock()
 		res <- out
 	}()
+	// The caller read no kept copy, but a search that ended after that read can
+	// have kept one. No other search runs now, so this look is not too early.
+	if k, ok := m.installs.(KeptInstalls); ok {
+		if in, found := k.Kept(id); found {
+			out.installation, out.capabilities = in.Installation, in.Capabilities
+			return
+		}
+	}
 	out.installation, out.capabilities, out.err = m.installs.Installation(ctx, id)
 }
 
