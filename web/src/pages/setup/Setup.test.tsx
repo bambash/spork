@@ -872,6 +872,59 @@ describe("the setup page: the engine install", () => {
     expect(await within(step).findByRole("link", { name: "Install llama.cpp." })).toHaveAttribute("href", "/models/engines");
   });
 
+  /** Sets the problem that the repository of an engine reports. Invented values. */
+  function setProblem(daemon: FakeDaemon, engineId: string, problem: string): void {
+    const saved = daemon.engineRepositories[engineId];
+    if (saved === undefined) {
+      throw new Error(`the fake daemon has no repository for ${engineId}`);
+    }
+    daemon.engineRepositories[engineId] = { ...saved, problem };
+  }
+
+  test("an engine whose repository read fails is not named", async () => {
+    const user = userEvent.setup();
+    const daemon = withOthers(installDaemon(), [llamaCpp(), vLlm()]);
+    delete daemon.engineRepositories.llamacpp;
+    await renderSetup(daemon);
+    const step = stepOf("1. Install an engine");
+    await user.click(await within(step).findByRole("button", { name: "Other engines and copies" }));
+    await waitFor(() => {
+      expect(current?.api.queries.getQueryState([...queryKeys.engineRepository, "llamacpp"])?.status).toBe("error");
+      expect(current?.api.queries.getQueryState([...queryKeys.engineRepository, "vllm"])?.status).toBe("success");
+    });
+    expect(await within(step).findByRole("link", { name: "Install vLLM." })).toHaveAttribute("href", "/models/engines");
+    expect(within(step).queryByRole("link", { name: /llama\.cpp/ })).not.toBeInTheDocument();
+  });
+
+  test("an engine whose repository has a problem is not named", async () => {
+    const user = userEvent.setup();
+    const daemon = withOthers(installDaemon(), [llamaCpp(), vLlm()]);
+    setProblem(daemon, "llamacpp", "Invented problem.");
+    await renderSetup(daemon);
+    const step = stepOf("1. Install an engine");
+    await user.click(await within(step).findByRole("button", { name: "Other engines and copies" }));
+    await waitForRepositories(["llamacpp", "vllm"]);
+    expect(await within(step).findByRole("link", { name: "Install vLLM." })).toHaveAttribute("href", "/models/engines");
+    expect(within(step).queryByRole("link", { name: /llama\.cpp/ })).not.toBeInTheDocument();
+  });
+
+  test("an engine whose answer changes to no leaves the line", async () => {
+    const user = userEvent.setup();
+    const daemon = withOthers(installDaemon(), [llamaCpp(), vLlm()]);
+    await renderSetup(daemon);
+    const step = stepOf("1. Install an engine");
+    await user.click(await within(step).findByRole("button", { name: "Other engines and copies" }));
+    expect(await within(step).findByRole("link", { name: "Install llama.cpp or vLLM." })).toBeInTheDocument();
+    setChannel(daemon, "llamacpp", false);
+    const api = current?.api;
+    if (api === undefined) {
+      throw new Error("the page has no API");
+    }
+    await act(() => api.queries.invalidateQueries({ queryKey: queryKeys.engineRepository }));
+    expect(await within(step).findByRole("link", { name: "Install vLLM." })).toHaveAttribute("href", "/models/engines");
+    expect(within(step).queryByRole("link", { name: /llama\.cpp/ })).not.toBeInTheDocument();
+  });
+
   test("on Linux the folder link names the machine, not the laptop", async () => {
     const user = userEvent.setup();
     await renderSetup(installDaemon(), true);
@@ -1079,9 +1132,35 @@ function readyToDownload(list: FitListResponse | null): FakeDaemon {
   return daemon;
 }
 
-/** The words of a tight pick larger than the GPU memory, for a 16 GB GPU as the profile reports it. */
+/** The words of a tight pick larger than the GPU memory, for a 16 GB GPU as the card is sold: it reports 16,303 MiB. */
 const largerText =
-  "This download is larger than the 15.9 GB of GPU memory. If the model loads, a part of it stays outside the GPU memory. Spork cannot tell before the load whether it fits.";
+  "This download is larger than the 16 GB of GPU memory. If the model loads, a part of it stays outside the GPU memory. Spork cannot tell before the load whether it fits.";
+
+/** Two measurements of the first variant: a machine with shared memory listed first, and the 16 GB GPU second. Invented values. */
+function twoMeasurements(daemon: FakeDaemon): void {
+  const variant = daemon.catalog.families[0]?.variants[0];
+  if (variant === undefined) {
+    throw new Error("the catalog has no variant");
+  }
+  variant.measurements = [
+    {
+      device: "Shared box",
+      engine: "basalt",
+      engine_version: "0.10.0",
+      memory_kind: "unified",
+      provenance: { field_note: "", source: "Test bench notes" },
+      speeds: [{ workload: "conversation", tokens_per_second: 124, tokens_per_second_high: 0 }],
+    },
+    {
+      device: "A WSL2 machine with an RTX 5080",
+      engine: "basalt",
+      engine_version: "0.10.0",
+      memory_kind: "discrete",
+      provenance: { field_note: "FN-85", source: "" },
+      speeds: [{ workload: "conversation", tokens_per_second: 239, tokens_per_second_high: 244 }],
+    },
+  ];
+}
 
 /** A tight primary pick of 32 GB, and a machine whose GPU has 16 GB with the given kind of memory. Invented values. */
 function largerThanGpuDaemon(kind: string): FakeDaemon {
@@ -1146,35 +1225,72 @@ describe("the setup page: the fit of a pick", () => {
     expect(within(model).queryByText(largerText)).not.toBeInTheDocument();
   });
 
+  test("a tight pick that reads the same as the GPU memory keeps the words of a tight pick", async () => {
+    const daemon = largerThanGpuDaemon("discrete");
+    const download = daemon.catalog.families[0]?.variants[0]?.download;
+    if (download === undefined || download === null) {
+      throw new Error("the catalog has no download");
+    }
+    // Invented: 16.04 GB is a little larger than the card, and reads "16 GB", as the 16 GB card does.
+    download.size_bytes = Math.round(16.04 * 2 ** 30);
+    await renderSetup(daemon);
+    const model = stepOf("3. Download a model");
+    expect(await within(model).findByText("Memory is close to the limit for this model on this machine.")).toBeInTheDocument();
+    expect(within(model).queryByText(/larger than the 16 GB/)).not.toBeInTheDocument();
+  });
+
+  test("a tight pick between the reported and the sold size keeps the words of a tight pick", async () => {
+    const daemon = largerThanGpuDaemon("discrete");
+    const download = daemon.catalog.families[0]?.variants[0]?.download;
+    if (download === undefined || download === null) {
+      throw new Error("the catalog has no download");
+    }
+    // Invented: the card reports 16,303 MiB and reads "16 GB". A pick of 15.94 GB reads "15.9 GB", smaller than the card as sold.
+    download.size_bytes = Math.round(15.94 * 2 ** 30);
+    await renderSetup(daemon);
+    const model = stepOf("3. Download a model");
+    expect(await within(model).findByText("Memory is close to the limit for this model on this machine.")).toBeInTheDocument();
+    expect(within(model).queryByText(/larger than the/)).not.toBeInTheDocument();
+  });
+
+  test("no measured speed shows until the machine read answers", async () => {
+    const daemon = largerThanGpuDaemon("discrete");
+    twoMeasurements(daemon);
+    // Holds the machine read until the test releases it.
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const original = daemon.fetch;
+    (daemon as { fetch: FakeDaemon["fetch"] }).fetch = async (input, init) => {
+      if (new URL(input, "http://daemon.test").pathname === "/api/v1/machine") {
+        await gate;
+      }
+      return original(input, init);
+    };
+    await renderSetup(daemon);
+    const model = stepOf("3. Download a model");
+    expect(await within(model).findByRole("button", { name: /^Download Heron 7B/ })).toBeEnabled();
+    expect(within(model).queryByText(/^Measured on/)).not.toBeInTheDocument();
+    release();
+    expect(await within(model).findByText(/^Measured on A WSL2 machine with an RTX 5080: 239 to 244 tokens\/s/)).toBeInTheDocument();
+  });
+
+  test("a daemon without the machine route shows the first measurement", async () => {
+    const daemon = readyToDownload(null);
+    twoMeasurements(daemon);
+    await renderSetup(daemon);
+    const model = stepOf("3. Download a model");
+    expect(await within(model).findByText(/^Measured on Shared box: 124 tokens\/s\./)).toBeInTheDocument();
+  });
+
   test.each<[string, string]>([
     ["discrete", "Measured on A WSL2 machine with an RTX 5080: 239 to 244 tokens/s."],
     ["unified", "Measured on Shared box: 124 tokens/s."],
     ["unknown", "Measured on Shared box: 124 tokens/s."],
   ])("a %s machine shows the measured speed of its kind of memory", async (kind, line) => {
     const daemon = largerThanGpuDaemon(kind);
-    const variant = daemon.catalog.families[0]?.variants[0];
-    if (variant === undefined) {
-      throw new Error("the catalog has no variant");
-    }
-    // Invented values: a machine with shared memory is listed first, and the 16 GB GPU second.
-    variant.measurements = [
-      {
-        device: "Shared box",
-        engine: "basalt",
-        engine_version: "0.10.0",
-        memory_kind: "unified",
-        provenance: { field_note: "", source: "Test bench notes" },
-        speeds: [{ workload: "conversation", tokens_per_second: 124, tokens_per_second_high: 0 }],
-      },
-      {
-        device: "A WSL2 machine with an RTX 5080",
-        engine: "basalt",
-        engine_version: "0.10.0",
-        memory_kind: "discrete",
-        provenance: { field_note: "FN-85", source: "" },
-        speeds: [{ workload: "conversation", tokens_per_second: 239, tokens_per_second_high: 244 }],
-      },
-    ];
+    twoMeasurements(daemon);
     await renderSetup(daemon);
     const model = stepOf("3. Download a model");
     expect(await within(model).findByText(new RegExp(`^${line.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`))).toBeInTheDocument();

@@ -63,6 +63,18 @@ describe("the text of the catalog", () => {
     expect(measuredOnText(literal, measured)).toBe("Testbook 14, llamacpp b1234");
     expect(measuredOnText(literal, unversioned)).toBe("Testbook 14, basalt, version not recorded");
   });
+
+  test("a header starts with a capital, and a product name keeps its letters", () => {
+    const [measured] = variantAt(0).measurements;
+    if (!measured) {
+      throw new Error("the fake catalog has no measurement");
+    }
+    const named = (device: string) => measuredOnText(literal, { ...measured, device });
+    expect(named("a WSL2 machine with an RTX 5080")).toBe("A WSL2 machine with an RTX 5080, llamacpp b1234");
+    expect(named("an example box")).toBe("An example box, llamacpp b1234");
+    expect(named("iBox 3")).toBe("iBox 3, llamacpp b1234");
+    expect(named("arc box")).toBe("arc box, llamacpp b1234");
+  });
 });
 
 describe("the download of a catalog variant", () => {
