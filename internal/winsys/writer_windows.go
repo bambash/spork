@@ -12,9 +12,10 @@ import (
 // changes nothing, and holds the file for the length of the call. The error
 // holds no path.
 //
-// The open shares reading and deleting, but not writing. Another program can
-// therefore keep its own handles while the call runs, and a handle that
-// Spork holds is closed at once.
+// The open shares reading and deleting, not writing. A program that opens the
+// file for writing, or for reading without sharing reads, is refused while the
+// call runs, so the window is a few microseconds. Handles that are already open
+// are not affected. Spork closes its handle at once.
 func HeldForWriting(path string) (bool, error) {
 	name, err := windows.UTF16PtrFromString(longFilePath(path))
 	if err != nil {
