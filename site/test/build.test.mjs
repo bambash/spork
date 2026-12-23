@@ -37,6 +37,9 @@ test("the build shows a release", { skip }, (t) => {
   const out = buildSite({ outDir: tempOut(t), release: loadRelease(fixture) });
   const html = readFileSync(join(out, "index.html"), "utf8");
   assert.match(html, /Download spork-windows-arm64\.zip/);
+  assert.match(html, /<dt>Linux<\/dt><dd>x86-64 and WSL2, separate download<\/dd>/);
+  assert.doesNotMatch(html, /source build only/);
+  assert.doesNotMatch(html, /Download spork-linux/);
   assert.deepEqual(checkSite(out), []);
 });
 
