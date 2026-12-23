@@ -366,3 +366,87 @@ func TestTheRulesFitTheBasaltAdapter(t *testing.T) {
 		}
 	}
 }
+
+// TestProposeUnderWSL2 checks that no rule of Windows proposes a value under
+// WSL2. A measured load took 8.77 GiB of RAM under WSL2 with the RAM that
+// Linux reports, and it left Windows too little (D1573). This pull request
+// adds no rule for WSL2, so every pack of the test catalog gets no proposal
+// there, at both RAM sizes of the rules of Windows.
+func TestProposeUnderWSL2(t *testing.T) {
+	gguf := samplePack()
+	gguf.Format = engine.FormatGGUF
+	catalog := []struct {
+		name  string
+		model engine.ModelRef
+		size  int64
+	}{
+		{"a Basalt pack that fits the share", samplePack(), 58 << 30},
+		{"a Basalt pack larger than the share", samplePack(), 200 << 30},
+		{"a GGUF file", gguf, 58 << 30},
+	}
+	bands := []struct {
+		name  string
+		ram   int64
+		share int64
+	}{
+		{"29 to 32 GiB, 96 GB given to the GPU", 30 << 30, share96},
+		{"45 to 48 GiB, 80 GB given to the GPU", 46 << 30, share80},
+	}
+	for _, band := range bands {
+		for _, pack := range catalog {
+			t.Run(band.name+", "+pack.name, func(t *testing.T) {
+				p := profile(machine.VerdictSparkWSL2, band.ram, band.share)
+				got := Builtin().Propose(Input{Machine: p, Engine: engine.Basalt, Model: pack.model, SizeBytes: pack.size, Schema: basaltSchema(1 << 20)})
+				if got.Status != apitypes.ProposalNoRule || len(got.Proposals) != 0 {
+					t.Errorf("result = %s %+v, want no rule and no proposal", got.Status, got.Proposals)
+				}
+				if got.Reason != "No rule of Spork applies to this model on this machine." {
+					t.Errorf("reason = %q", got.Reason)
+				}
+			})
+		}
+	}
+	// The same RAM under Windows gets its value, so the check above is not
+	// empty by accident.
+	windows := Builtin().Propose(Input{Machine: spark(30<<30, share96), Engine: engine.Basalt, Model: samplePack(), SizeBytes: 58 << 30, Schema: basaltSchema(1 << 20)})
+	if windows.Status != apitypes.ProposalProposed || len(windows.Proposals) != 1 {
+		t.Errorf("the same RAM under Windows: %s %+v, want one proposal", windows.Status, windows.Proposals)
+	}
+}
+
+// TestARuleIsForOneSystem checks that a rule with WSL2 set runs only for an
+// RTX Spark under WSL2, and a rule without it only elsewhere. The two rules
+// share one setting, and the first one in the order must not take both.
+func TestARuleIsForOneSystem(t *testing.T) {
+	const key = "resident-budget-gib"
+	underWSL2 := Rule{ID: "test-wsl2", Engine: engine.Basalt, Key: key, Note: "FN-92", WSL2: true,
+		Value: func(Facts) (engine.Value, bool) { return engine.Int(2), true }}
+	onWindows := Rule{ID: "test-windows", Engine: engine.Basalt, Key: key, Note: "FN-46",
+		Value: func(Facts) (engine.Value, bool) { return engine.Int(8), true }}
+	rules, err := NewRules(underWSL2, onWindows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wsl := profile(machine.VerdictSparkWSL2, 15<<30, share96)
+	windows := spark(ram96, share96)
+	tests := []struct {
+		name    string
+		profile *machine.Profile
+		rule    string
+		value   int64
+	}{
+		{"under WSL2", wsl, "test-wsl2", 2},
+		{"on Windows", windows, "test-windows", 8},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := rules.Propose(Input{Machine: tt.profile, Engine: engine.Basalt, Model: samplePack(), SizeBytes: 58 << 30, Schema: basaltSchema(1 << 20)})
+			if len(got.Proposals) != 1 {
+				t.Fatalf("proposals = %+v, want one", got.Proposals)
+			}
+			if p := got.Proposals[0]; p.Rule != tt.rule || p.Value != engine.Int(tt.value) {
+				t.Errorf("proposal = %+v, want the rule %s with %d", p, tt.rule, tt.value)
+			}
+		})
+	}
+}

@@ -57,6 +57,27 @@ func TestMemoryShare(t *testing.T) {
 	}
 }
 
+// TestMemoryShareOnSparkWSL2 checks that the memory share under WSL2 names the
+// RAM that Linux sees, and never the RAM that Windows sees (D1573).
+func TestMemoryShareOnSparkWSL2(t *testing.T) {
+	r := memoryShare(fixedProfile(sparkWSL2Profile())).Run(context.Background())
+	if r.Status != apitypes.DoctorInfo || r.FieldNote != "FN-06" {
+		t.Fatalf("status %s, field note %q; want info and FN-06", r.Status, r.FieldNote)
+	}
+	if v, _ := evidenceOf(r, "Linux sees"); v != sizeText(12<<30) {
+		t.Errorf("Linux sees = %q, want %q", v, sizeText(12<<30))
+	}
+	if _, ok := evidenceOf(r, "Windows sees"); ok {
+		t.Errorf("evidence holds Windows sees under WSL2: %+v", r.Evidence)
+	}
+	if strings.Contains(r.Summary, "Windows sees") || strings.Contains(r.Explanation, "MyASUS") {
+		t.Errorf("summary %q or explanation %q names Windows sees or MyASUS", r.Summary, r.Explanation)
+	}
+	if !strings.Contains(r.Explanation, "Change it on Windows") {
+		t.Errorf("explanation = %q, want the change on Windows", r.Explanation)
+	}
+}
+
 func TestMemoryPagefile(t *testing.T) {
 	const share = 96 << 30
 	fixedSetting := func(initial int64) machine.PageFileSetting {

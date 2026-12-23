@@ -16,12 +16,12 @@ ones.
 
 | Check | Finding | What to do |
 |---|---|---|
-| `driver.version` | The driver is older than the branch R616. | Install the newest driver for your device from the NVIDIA app or from the maker of the device, then restart Windows. CUDA does not work on Windows on Arm with an older driver. |
+| `driver.version` | The driver is older than the branch R616. | Install the newest driver for your device from the NVIDIA app or from the maker of the device, then restart Windows. CUDA does not work on Windows on Arm with an older driver. Under WSL2 on an RTX Spark, do this on Windows. |
 | `driver.version` | On Linux, the driver is older than the branch R580 or than 580.95.05. | Install a newer driver from your distribution or from NVIDIA, then restart the machine. Under WSL2, update the driver on Windows. |
 | `driver.version` | On Linux, the driver is a 615 driver before 615.71.09. | Update the driver. The [platform guide of Basalt](https://github.com/jesdga95/basalt/blob/v0.10.0/docs/platforms.md#release-archives) says that replies loop with these drivers. |
 | `memory.pagefile` | The page file starts smaller than the GPU share, or Windows chooses its size. | Set the page file. See the steps under the table. |
 | `memory.headroom` | Windows cannot commit more memory now, or Linux cannot with `vm.overcommit_memory` set to 2. | Close programs that use much memory before you load a model. On Windows, check the page file. |
-| `memory.share` | Information: the share of the GPU, and what Windows sees. | A larger share holds larger models and leaves Windows less RAM. Change it in the tool of the maker of the device or in the NVIDIA app, then restart. |
+| `memory.share` | Information: the share of the GPU, and what Windows or Linux sees. | A larger share holds larger models and leaves Windows less RAM. Change it in the tool of the maker of the device or in the NVIDIA app, then restart. |
 | `env.wsl` | The memory limit of WSL leaves Windows little RAM. | Set `memory` in the `[wsl2]` section of `.wslconfig` in your user folder, then run `wsl --shutdown`. |
 | `runtime.vcredist` | The Visual C++ runtime for Arm64 is not installed. | Install it from Microsoft, at the address that the finding names, and run Doctor again. |
 | `ports-free` | Another program holds a port of Spork. | See [The port is in use](#the-port-is-in-use). |
@@ -37,7 +37,8 @@ ones.
 | `engine-dirs-access` | Another account can change files in a folder of `engines.dirs`. | Change the access rights of the folder, or remove it from `engines.dirs`. Spork does not change it. |
 | `device.wifi` | A network adapter reports a problem. | Restart Windows. On the reference machine the Wi-Fi adapter can stop after many standby cycles. |
 | `machine.identity` | Information: a Linux x86-64 machine with an NVIDIA RTX GPU. | Nothing. Basalt needs a Blackwell GPU on this machine. The checks for an RTX Spark are skipped. |
-| `machine.identity` | Warning: the machine is not an RTX Spark, or Spork cannot tell. | On Linux x86-64, check that `nvidia-smi` lists your RTX GPU. On another machine, the checks for an RTX Spark are skipped. |
+| `machine.identity` | Information: an RTX Spark under WSL2. | Nothing. WSL2 does not show the model of the device. |
+| `machine.identity` | Warning: the machine is not an RTX Spark, or Spork cannot tell. | On Linux x86-64, check that `nvidia-smi` lists your RTX GPU. Under WSL2 on an RTX Spark, check that `nvidia-smi` lists the GPU. On another machine, the checks for an RTX Spark are skipped. |
 | `runtime.basalt` | On Linux, the system lacks something that Basalt needs: a cuBLAS library, glibc 2.38, `GLIBCXX_3.4.32`, or a Blackwell GPU. | Install the cuBLAS package of CUDA 13 and run `sudo ldconfig`. For glibc or `GLIBCXX`, use a newer release of your distribution. For the GPU, `Basalt for Linux x86-64 runs on Blackwell GPUs only.` Use a machine with a Blackwell GPU. See [Linux and WSL2](guide/install.md#linux-and-wsl2). |
 | `runtime.basalt` | `Spork could not read everything that Basalt needs from this system.` | Check that `/etc/ld.so.cache` exists and that you can read it. Run `sudo ldconfig`, then run Doctor again. If the warning stays, compare the output of `ldconfig -p` with the needs in [Linux and WSL2](guide/install.md#linux-and-wsl2). |
 | `runtime.basalt` | Information: WSL2 limits the RAM that CUDA can pin. | Nothing, unless a load fails. See the [platform guide of Basalt](https://github.com/jesdga95/basalt/blob/v0.10.0/docs/platforms.md#wsl2). |
@@ -161,7 +162,7 @@ Other facts for the rows above:
 - On Windows, the page file finding is `memory.pagefile` in Doctor. The steps to set the page file are under [Doctor reports a problem](#doctor-reports-a-problem).
 - On Linux, the memory finding is `memory.headroom` in Doctor. It shows the commit limit only when the system enforces it.
 - For `out_of_memory` and `gpu_memory`, you can also close programs that use much RAM, check `memory.pagefile` in Doctor on Windows, or choose a smaller variant of the model.
-- The driver check in Doctor is `driver.version`. The oldest branch is R616 on Windows on Arm, and R580 on Linux.
+- The driver check in Doctor is `driver.version`. The oldest branch is R616 on Windows on Arm, also for WSL2 there, and R580 on other Linux systems.
 - For llama.cpp, the CUDA runtime libraries must sit beside `llama-server.exe` ([FN-50](field-notes.md)).
 - On Windows on Arm, the two Basalt libraries are `cublas64_13.dll` and `cublasLt64_13.dll`. For a copy that Spork did not install, copy the two files beside its program yourself.
 - On Linux, the two Basalt libraries are `libcublas.so.13` and `libcublasLt.so.13`. Spork does not download them. The command `ldconfig -p` must list both, because Spork does not pass `LD_LIBRARY_PATH` to Basalt.

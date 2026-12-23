@@ -84,7 +84,7 @@ func linuxProfile() machine.Profile {
 		GPUAbsent:     &machine.Absent{Code: machine.AbsentToolMissing, Message: "Example: no NVIDIA tool."},
 		Disks: []machine.Disk{{Name: "/", FreeBytes: 1 << 40, TotalBytes: 2 << 40,
 			Folders: []machine.DiskFolder{{Role: machine.FolderHome, Path: "/example/home/spork"}}}},
-		Verdict: machine.Verdict{Kind: machine.VerdictNotSpark, Reason: "This system is Linux. Spork does not identify an RTX Spark on Linux."},
+		Verdict: machine.Verdict{Kind: machine.VerdictNotSpark, Reason: "This system is Linux. Spork found no NVIDIA RTX GPU. Example: no NVIDIA tool."},
 	}
 }
 
@@ -244,6 +244,7 @@ func TestOnlyOnSpark(t *testing.T) {
 	}{
 		{"spark", sparkProfile(), nil, false},
 		{"untested spark", untested, nil, false},
+		{"spark under WSL2", sparkWSL2Profile(), nil, false},
 		{"not spark", notSparkProfile(), nil, true},
 		{"Linux with an RTX GPU", rtxLinuxProfile(), nil, true},
 		{"unknown", unknown, nil, true},
@@ -337,6 +338,37 @@ func rtxLinuxProfile() machine.Profile {
 	p.Verdict = machine.Verdict{Kind: machine.VerdictRTXLinux,
 		Reason: "This system is Linux x86-64 with an NVIDIA RTX GPU: NVIDIA GeForce RTX 5080, the device number 0."}
 	return p
+}
+
+// sparkWSL2Profile returns the profile of an invented RTX Spark under WSL2, as
+// Spork reads it there: the RAM of the virtual machine, and no device.
+func sparkWSL2Profile() machine.Profile {
+	p := linuxProfile()
+	p.Architecture, p.OS = machine.ArchARM64, machine.OSLinux
+	p.GPUAbsent = nil
+	p.GPU = &machine.GPU{Name: "RTX Spark N1X", DriverVersion: "621.12", MemoryShareBytes: 96 << 30}
+	p.Memory = &machine.Memory{VisibleBytes: 12 << 30}
+	p.Linux = &machine.Linux{Distribution: "Example", Version: "1", Kernel: "6.6.0", WSL2: true}
+	p.Verdict = machine.Verdict{Kind: machine.VerdictSparkWSL2, Reason: "Example reason."}
+	return p
+}
+
+// TestMachineIdentityOnSparkWSL2 checks the finding for an RTX Spark under
+// WSL2: information, the words of WSL2, and no row about Windows.
+func TestMachineIdentityOnSparkWSL2(t *testing.T) {
+	r := machineIdentity(fixedProfile(sparkWSL2Profile()), true).Run(context.Background())
+	if r.Status != apitypes.DoctorInfo || r.Summary != "This is an RTX Spark under WSL2." {
+		t.Errorf("result = %s %q, want info that says it is an RTX Spark under WSL2", r.Status, r.Summary)
+	}
+	if !strings.Contains(r.Explanation, "WSL2 does not show Linux the model of the device") {
+		t.Errorf("explanation = %q, want the reason why Spork cannot tell the tests", r.Explanation)
+	}
+	if len(r.Evidence) != 2 || r.Evidence[0].Label != "device" || r.Evidence[1].Label != "gpu" {
+		t.Errorf("evidence = %+v, want device and gpu only", r.Evidence)
+	}
+	if strings.Contains(r.Summary+r.Explanation, "Windows") {
+		t.Errorf("result = %q, want no word about Windows", r.Summary+" "+r.Explanation)
+	}
 }
 
 // TestMachineIdentityOnRTXLinux checks the finding for Linux with an RTX GPU:
