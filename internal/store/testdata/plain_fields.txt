@@ -298,6 +298,14 @@ internal/fleet.savedInstance.Root string
 internal/fleet.savedInstance.Stop engine.StopRule
 internal/fleet.savedInstance.StopUnconfirmed bool
 internal/fleet.savedInstance.Tree []proc.Identity
+internal/fleet.savedReading.AvailableRAMBytes *int64
+internal/fleet.savedReading.CommitChargeBytes *int64
+internal/fleet.savedReading.CommitLimitBytes *int64
+internal/fleet.savedReading.DiskFreeBytes *int64
+internal/fleet.savedReading.GPUShareBytes int64
+internal/fleet.savedReading.System fit.System
+internal/fleet.savedReading.WindowsRAMBytes int64
+internal/fleet.stateFile.FitReading *savedReading
 internal/fleet.stateFile.Instances []savedInstance
 internal/fleet.stateFile.Policy *apitypes.FleetPolicy
 internal/fleet.stateFile.Version int
