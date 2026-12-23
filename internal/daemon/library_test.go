@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -125,6 +126,14 @@ func warnLines(buf *syncBuffer) []string {
 
 func testLogger(buf *syncBuffer) *slog.Logger {
 	return slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+}
+
+// restedLibrary returns a library whose clock is an hour ahead, so every file
+// of the test is at rest.
+func restedLibrary(dirs []string, log *slog.Logger) *modelLibrary {
+	l := newModelLibrary(dirs, log)
+	l.now = func() time.Time { return time.Now().Add(time.Hour) }
+	return l
 }
 
 func TestPackLibraryListsThePacksOfTheModelFolders(t *testing.T) {
@@ -263,7 +272,7 @@ func TestPackLibraryLeavesOutWhatItCannotServe(t *testing.T) {
 	writeLaterPart(t, filepath.Join(root, "gull-02.basalt"))
 	writeIncompletePack(t, filepath.Join(root, "tern-01.basalt"))
 
-	got, err := newModelLibrary([]string{root}, testLogger(buf)).List(context.Background())
+	got, err := restedLibrary([]string{root}, testLogger(buf)).List(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -628,5 +637,247 @@ func TestPackEntryFitFactsWithoutMeta(t *testing.T) {
 	want := fit.Model{Format: string(engine.FormatBasaltPack), SizeBytes: size, OnDisk: true}
 	if got[0].Fit != want {
 		t.Errorf("Fit = %+v, want %+v: no geometry and no context without meta", got[0].Fit, want)
+	}
+}
+
+// writeFirstPartOfTwo writes the first part of a two-part pack. The second part
+// states 64 bytes and shares the pack ID of this part, as writeSecondPart does.
+func writeFirstPartOfTwo(t *testing.T, path string) {
+	t.Helper()
+	b := make([]byte, 104)
+	copy(b[0:8], "BASALTMF")
+	binary.LittleEndian.PutUint32(b[8:12], 3)
+	binary.LittleEndian.PutUint64(b[16:24], 104)
+	b[25] = 1
+	for i := 32; i < 64; i++ {
+		b[i] = 0x01
+	}
+	binary.LittleEndian.PutUint64(b[64:72], 64)
+	for i := 72; i < 104; i++ {
+		b[i] = 0x01
+	}
+	writeFile(t, path, b)
+}
+
+// writeSecondPart writes the whole second part of the pair that
+// writeFirstPartOfTwo starts.
+func writeSecondPart(t *testing.T, path string) {
+	t.Helper()
+	b := make([]byte, 64)
+	copy(b[0:8], "BASALTMF")
+	binary.LittleEndian.PutUint32(b[8:12], 3)
+	binary.LittleEndian.PutUint64(b[16:24], 64)
+	b[24] = 1
+	b[25] = 1
+	for i := 32; i < 64; i++ {
+		b[i] = 0x01
+	}
+	writeFile(t, path, b)
+}
+
+// fixedWriter returns a probe that answers held for the path and nothing for
+// any other, and counts its calls in calls.
+func fixedWriter(held bool, calls *int) func(string) (bool, error) {
+	return func(string) (bool, error) {
+		*calls++
+		return held, nil
+	}
+}
+
+func TestLibraryLeavesOutAPackThatIsStillWritten(t *testing.T) {
+	buf := &syncBuffer{}
+	root := t.TempDir()
+	path := filepath.Join(root, "tern-9b.basalt")
+	writeTestPack(t, path, testMeta("Tern 9B", "tern", 32768))
+	st, ok := fileStamp(path)
+	if !ok {
+		t.Fatal("the test pack is not a regular file")
+	}
+
+	l := newModelLibrary([]string{root}, testLogger(buf))
+	writing := true
+	l.held = func(string) (bool, error) { return writing, nil }
+	got, err := l.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("List while a program writes the pack = %d models, want 0", len(got))
+	}
+	if w := warnLines(buf); len(w) != 0 {
+		t.Errorf("WARN lines for a pack that is still written: %q", w)
+	}
+
+	writing = false
+	got, err = l.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("List after the writer closed the pack = %d models, want 1", len(got))
+	}
+	if got[0].Stamp != st.text() {
+		t.Errorf("stamp = %q, want the stamp of the file %q: the list must not change the file", got[0].Stamp, st.text())
+	}
+}
+
+func TestLibraryWritesAPackInSteps(t *testing.T) {
+	buf := &syncBuffer{}
+	root := t.TempDir()
+	full := filepath.Join(t.TempDir(), "full.basalt")
+	writeTestPack(t, full, testMeta("Tern 9B", "tern", 32768))
+	whole, err := os.ReadFile(full)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "tern-9b.basalt")
+	l := newModelLibrary([]string{root}, testLogger(buf))
+	l.held = func(string) (bool, error) { return false, errors.New("no answer") }
+
+	steps := map[string][]byte{
+		"header only": whole[:64],
+		"half":        whole[:len(whole)/2],
+		"whole":       whole,
+	}
+	for _, name := range []string{"header only", "half", "whole"} {
+		writeFile(t, path, steps[name])
+		got, err := l.List(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if name != "whole" && len(got) != 0 {
+			t.Errorf("%s: listed %d models, want none", name, len(got))
+		}
+		if w := warnLines(buf); len(w) != 0 {
+			t.Errorf("%s: WARN lines while the pack is written: %q", name, w)
+		}
+		if name == "whole" && len(got) != 1 {
+			t.Errorf("whole: listed %d models, want 1", len(got))
+		}
+	}
+}
+
+func TestLibraryReportsADamagedPackAtRest(t *testing.T) {
+	buf := &syncBuffer{}
+	root := t.TempDir()
+	writeIncompletePack(t, filepath.Join(root, "tern-01.basalt"))
+	l := newModelLibrary([]string{root}, testLogger(buf))
+	l.now = func() time.Time { return time.Now().Add(31 * time.Second) }
+	l.held = func(string) (bool, error) { return false, nil }
+	for range 2 {
+		if _, err := l.List(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if w := warnLines(buf); len(w) != 1 {
+		t.Errorf("WARN lines for a damaged pack at rest = %d, want 1: %q", len(w), w)
+	}
+}
+
+func TestLibraryListsAFreshCompletePack(t *testing.T) {
+	buf := &syncBuffer{}
+	root := t.TempDir()
+	writeTestPack(t, filepath.Join(root, "tern-9b.basalt"), testMeta("Tern 9B", "tern", 32768))
+	l := newModelLibrary([]string{root}, testLogger(buf))
+	l.held = func(string) (bool, error) { return false, nil }
+	got, err := l.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("a fresh complete pack: listed %d models, want 1", len(got))
+	}
+}
+
+func TestLibraryLaterPartStillWritten(t *testing.T) {
+	buf := &syncBuffer{}
+	root := t.TempDir()
+	first := filepath.Join(root, "gull-01.basalt")
+	second := filepath.Join(root, "gull-02.basalt")
+	writeFirstPartOfTwo(t, first)
+	writeSecondPart(t, second)
+	l := newModelLibrary([]string{root}, testLogger(buf))
+	writing := true
+	l.held = func(p string) (bool, error) { return writing && p == second, nil }
+
+	got, err := l.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("a pack whose later part is written: listed %d models, want 0", len(got))
+	}
+	if w := warnLines(buf); len(w) != 0 {
+		t.Errorf("WARN lines for a later part that is written: %q", w)
+	}
+
+	writing = false
+	got, err = l.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("after the later part is closed: listed %d models, want 1", len(got))
+	}
+}
+
+func TestLibraryUnknownWriterListsTheModel(t *testing.T) {
+	root := t.TempDir()
+	writeTestPack(t, filepath.Join(root, "tern-9b.basalt"), testMeta("Tern 9B", "tern", 32768))
+	l := newModelLibrary([]string{root}, testLogger(&syncBuffer{}))
+	l.held = func(string) (bool, error) { return false, errors.New("the file system gives no answer") }
+	got, err := l.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("with no answer about the writer: listed %d models, want 1", len(got))
+	}
+}
+
+func TestLibraryAsksOnlyWhenAFileChanges(t *testing.T) {
+	root := t.TempDir()
+	writeTestPack(t, filepath.Join(root, "tern-9b.basalt"), testMeta("Tern 9B", "tern", 32768))
+	l := newModelLibrary([]string{root}, testLogger(&syncBuffer{}))
+	var calls int
+	l.held = fixedWriter(false, &calls)
+	for range 2 {
+		if _, err := l.List(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if calls != 1 {
+		t.Errorf("the writer was asked %d times for a file at rest across two lists, want 1", calls)
+	}
+}
+
+func TestLibraryWithARealWriter(t *testing.T) {
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
+		t.Skip("this system cannot tell whether a program writes a file")
+	}
+	root := t.TempDir()
+	path := filepath.Join(root, "tern-9b.basalt")
+	writeTestPack(t, path, testMeta("Tern 9B", "tern", 32768))
+	w, err := os.OpenFile(path, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := newModelLibrary([]string{root}, testLogger(&syncBuffer{}))
+	got, err := l.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 0 {
+		t.Errorf("with a real writer open: listed %d models, want 0", len(got))
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	got, err = l.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 {
+		t.Errorf("after the writer closed: listed %d models, want 1", len(got))
 	}
 }
