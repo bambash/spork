@@ -32,6 +32,7 @@ import {
   freeBytesOf,
   largerThanGpu,
   loadOrder,
+  keepOrder,
   markOf,
   measuredSpeed,
   orderPicks,
@@ -670,5 +671,21 @@ describe("pickView after orderPicks", () => {
 
   test("a started marked pick stays primary", () => {
     expect(pickView(ordered, new Map(), new Set(["disk"])).primary?.variant.id).toBe("disk");
+  });
+});
+
+describe("keepOrder", () => {
+  const a = markPick(variant("a", "basalt", 1));
+  const b = markPick(variant("b", "basalt", 2));
+  const c = markPick(variant("c", "basalt", 3));
+  const ids = (picks: readonly CatalogPick[]) => picks.map((pick) => pick.variant.id);
+
+  test("gives the picks in the order of the kept IDs", () => {
+    expect(ids(keepOrder([a, b, c], ["c", "a", "b"]))).toEqual(["c", "a", "b"]);
+  });
+
+  test("a pick that is not kept goes last, in the order it came", () => {
+    expect(ids(keepOrder([a, b, c], ["b"]))).toEqual(["b", "a", "c"]);
+    expect(ids(keepOrder([a, b, c], []))).toEqual(["a", "b", "c"]);
   });
 });

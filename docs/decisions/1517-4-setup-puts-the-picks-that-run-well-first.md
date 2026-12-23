@@ -19,8 +19,14 @@ GPU memory (D1517-2). A pick shows one mark. The failure wins over the disk. The
 - "Fails on long prompts", for a pick with a known failure.
 
 A pick that will not fit shows its label and no mark. No pick is hidden, and each keeps its download.
-A pick whose download is held or started keeps the first place. A mark stays until a measurement of a
-later Basalt shows the fault gone. A newer installed engine alone does not remove it.
+A pick whose download is held or started keeps the first place. The mark of a known failure stays
+until a measurement of a later Basalt shows the fault gone. A newer installed engine alone does not
+remove it. The mark "Slow: reads from the disk" comes from the fit reading of the moment. It goes when
+the pack fits in the GPU memory and the available RAM.
+
+The rows do not move after they have shown. While the fit read is pending on such a GPU, the
+"Other models" rows do not show. The first answer sets their order, and a later answer changes the
+labels and the marks, not the places.
 
 On shared or unknown memory, Setup keeps the order, the labels and the words of the catalog, and no
 pick has a mark. The order of the cards on Discover does not change.

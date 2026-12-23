@@ -283,6 +283,20 @@ export function orderPicks(
 }
 
 /**
+ * The picks in the order of the IDs that the page kept. A pick whose ID is not
+ * in the list goes last, in the order it came. The page keeps the order of the
+ * first answer, so a later answer changes the labels and the marks, not the
+ * places (D1517-4).
+ */
+export function keepOrder(picks: readonly CatalogPick[], ids: readonly string[]): readonly CatalogPick[] {
+  const rank = (pick: CatalogPick): number => {
+    const index = ids.indexOf(pick.variant.id);
+    return index === -1 ? ids.length : index;
+  };
+  return [...picks].sort((a, b) => rank(a) - rank(b));
+}
+
+/**
  * The picks of the first model: one for each family. A family's pick is its
  * first variant with a download source, whose engine works or is Basalt. The
  * picks keep the order of the catalog, and there are at most MAX_PICKS. A

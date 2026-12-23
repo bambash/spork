@@ -1731,3 +1731,59 @@ describe("the setup page: the order and the marks of the picks", () => {
     expect(within(model).queryByText(longPrompt)).not.toBeInTheDocument();
   });
 });
+
+describe("the setup page: the rows of the other models keep their places", () => {
+  const slow = "Slow: reads from the disk";
+  const longPrompt = "Fails on long prompts";
+
+  test("on a GPU with memory of its own the rows wait for the fit answer, then show in the sorted order", async () => {
+    const user = userEvent.setup();
+    const daemon = picksDaemon("discrete");
+    // Holds the fit answer until the test releases it.
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const original = daemon.fetch;
+    (daemon as { fetch: FakeDaemon["fetch"] }).fetch = async (input, init) => {
+      if (new URL(input, "http://daemon.test").pathname === "/api/v1/catalog/fit") {
+        await gate;
+      }
+      return original(input, init);
+    };
+    await renderSetup(daemon);
+    const model = stepOf("3. Download a model");
+    expect(await within(model).findByRole("button", { name: /^Download Alder 3B/ })).toBeEnabled();
+    expect(within(model).queryByRole("button", { name: "Other models (3)" })).not.toBeInTheDocument();
+    release();
+    await user.click(await within(model).findByRole("button", { name: "Other models (3)" }));
+    expect(rowNames(model)).toEqual(["Cedar 8B", "Dune 30B", "Birch 14B"]);
+  });
+
+  test("a later answer with labels changes the marks, and the rows keep the places of the first answer", async () => {
+    const user = userEvent.setup();
+    const daemon = picksDaemon("discrete");
+    const labelled = picksDaemon("discrete").catalogFit;
+    // The first answer has no labels, so the order is the catalog order without marks.
+    daemon.catalogFit = catalogFitOf(
+      { model: "alder", label: null, unavailable: "engine_not_checked" },
+      { model: "birch", label: null, unavailable: "engine_not_checked" },
+      { model: "cedar", label: null, unavailable: "engine_not_checked" },
+      { model: "dune", label: null, unavailable: "engine_not_checked" },
+    );
+    await renderSetup(daemon);
+    const model = stepOf("3. Download a model");
+    await user.click(await within(model).findByRole("button", { name: "Other models (3)" }));
+    expect(rowNames(model)).toEqual(["Birch 14B", "Cedar 8B", "Dune 30B"]);
+    expect(within(model).queryByText(slow)).not.toBeInTheDocument();
+
+    // A new load reads the labels again. The answer now has labels and marks.
+    daemon.catalogFit = labelled;
+    daemon.instances = [fakeInstance({ id: "i-a", state: "ready" })];
+    act(() => daemon.publish(TopicFleetInstance, daemon.instances[0]));
+    expect(await within(model).findByText(slow)).toBeInTheDocument();
+    expect(within(model).getByText(longPrompt)).toBeInTheDocument();
+    expect(within(model).getByText("Will not fit")).toBeInTheDocument();
+    expect(rowNames(model)).toEqual(["Birch 14B", "Cedar 8B", "Dune 30B"]);
+  });
+});

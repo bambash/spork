@@ -41,6 +41,7 @@ import {
   catalogPicks,
   isActiveJob,
   jobOf,
+  keepOrder,
   largerThanGpu,
   markOf,
   measuredSpeed,
@@ -86,6 +87,8 @@ export function ModelStep({
   const machine = useMachineProfile(machineOn);
   // The primary pick when the person last pressed Download. It stays primary, so a press never moves a row.
   const [held, setHeld] = useState<string | null>(null);
+  // The order of the rows on a GPU with memory of its own, as they first showed. It stays for as long as the step is mounted (D1517-4).
+  const [kept, setKept] = useState<readonly string[] | null>(null);
   const catalogOn = features.includes(CATALOG_FEATURE);
   const downloadsOn = features.includes(DOWNLOADS_FEATURE);
   const catalog = useCatalog(catalogOn);
@@ -141,7 +144,14 @@ export function ModelStep({
   // On a GPU with memory of its own the picks run well first, and a mark says what runs slower or fails. See D1517-4.
   const dedicatedGpu = gpuBytes !== null;
   const markFor = (p: CatalogPick): PickMark | null => markOf(p, fitOf(p), dedicatedGpu);
-  const view = pickView(orderPicks(picks, fitOf, dedicatedGpu), labelsOf(fit.data), started, held);
+  // While the fit read is pending, the order is not known, so the rows do not show yet. Then the first answer sets the order.
+  const firstOrder = dedicatedGpu && fit.isLoading ? null : orderPicks(picks, fitOf, dedicatedGpu).map((p) => p.variant.id);
+  if (dedicatedGpu && kept === null && firstOrder !== null) {
+    setKept(firstOrder);
+  }
+  const rowsReady = !dedicatedGpu || kept !== null || firstOrder !== null;
+  const ordered = dedicatedGpu ? keepOrder(picks, kept ?? firstOrder ?? []) : picks;
+  const view = pickView(ordered, labelsOf(fit.data), started, held);
   // A press on any Download keeps the current primary pick in its place.
   const download = (request: HubDownloadRequest): void => {
     setHeld(view.primary?.variant.id ?? null);
@@ -232,7 +242,7 @@ export function ModelStep({
       {addError}
       {actionError}
 
-      {view.others.length === 0 ? null : (
+      {view.others.length === 0 || !rowsReady ? null : (
         <Disclosure label={t("setup.model.other", { count: formatAmount(view.others.length) })} defaultOpen={otherJobs}>
           <OtherPicks
             picks={view.others}
