@@ -94,7 +94,7 @@ func TestModelLibraryLeavesOutCheckpointsWithoutWholeWeights(t *testing.T) {
 	writeCheckpointConfig(t, missing, 4096)
 	writeFile(t, filepath.Join(missing, "model-00001-of-00002.safetensors"), safetensorsBytes(4))
 
-	got, err := newModelLibrary([]string{root}, testLogger(buf)).List(context.Background())
+	got, err := restedLibrary([]string{root}, testLogger(buf)).List(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +175,7 @@ func TestModelLibraryLogsABrokenCheckpointOnce(t *testing.T) {
 	writeFile(t, weights, safetensorsBytes(1))
 	ctx := context.Background()
 
-	l := newModelLibrary([]string{root}, testLogger(buf))
+	l := restedLibrary([]string{root}, testLogger(buf))
 	calls := 0
 	l.readCheckpoint = func(ctx context.Context, d string) (*checkpoint.Info, error) {
 		calls++
@@ -225,7 +225,7 @@ func TestModelLibraryListsACheckpointWithItsShardsInASubfolder(t *testing.T) {
 		writeFile(t, filepath.Join(dir, "model.safetensors.index.json"), []byte(`{"weight_map":{"w":"`+path+`"}}`))
 	}
 
-	got, err := newModelLibrary([]string{root}, testLogger(buf)).List(context.Background())
+	got, err := restedLibrary([]string{root}, testLogger(buf)).List(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}

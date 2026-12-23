@@ -25,6 +25,7 @@ import (
 	"github.com/bambash/spork/internal/models/basaltpack"
 	"github.com/bambash/spork/internal/models/checkpoint"
 	"github.com/bambash/spork/internal/models/gguf"
+	"github.com/bambash/spork/internal/winsys"
 )
 
 const (
@@ -73,6 +74,10 @@ type modelLibrary struct {
 	readPack       func(ctx context.Context, path string) (*basaltpack.Info, error)
 	readGGUF       func(ctx context.Context, path string) (*gguf.Info, error)
 	readCheckpoint func(ctx context.Context, dir string) (*checkpoint.Info, error)
+	// held asks whether a program has a file open for writing, and now gives
+	// the time. Tests replace them.
+	held func(path string) (bool, error)
+	now  func() time.Time
 
 	// mu is held during a scan.
 	mu sync.Mutex
@@ -131,6 +136,16 @@ type record struct {
 	// set holds the other files of a GGUF split set, as the read saw them.
 	// The scan reads the first file again when one of them changes.
 	set []setFile
+	// others holds the later parts of a pack, as the read saw them. The scan
+	// reads the first part again when one of them changes.
+	others []setFile
+	// reason says why the model is left out. It is empty for a model that is
+	// listed and for a file that is no model of its own.
+	reason skipReason
+	// changing is true when a program writes a file of the model, or when a
+	// file with a problem changed a moment ago. The scan reads such a model
+	// again at each list.
+	changing bool
 	// partial is true when the scan ran out of its allowance of later-file
 	// names before it could read or check the model. The model is left out
 	// for this scan, and the scan reads it again at the next list.
@@ -176,6 +191,8 @@ func newModelLibrary(dirs []string, log *slog.Logger) *modelLibrary {
 		readPack:       basaltpack.Read,
 		readGGUF:       gguf.Read,
 		readCheckpoint: checkpoint.Read,
+		held:           winsys.HeldForWriting,
+		now:            time.Now,
 		files:          make(map[string]record),
 		problems:       make(map[string]string),
 	}
@@ -299,11 +316,12 @@ func (l *modelLibrary) scan(ctx context.Context) (*fleet.StaticModels, error) {
 	setLimitHit := false
 	seen := make(map[string]record, len(found))
 	var usable []candidate
+	writerWait := maxWriterWait
 	for _, c := range found {
 		if _, dup := seen[c.path]; dup {
 			continue // a folder that is a root and a subfolder of another root
 		}
-		rec, ok, err := l.readOne(ctx, c, &setBudget)
+		rec, ok, err := l.readOne(ctx, c, &setBudget, &writerWait)
 		if err != nil {
 			return nil, fmt.Errorf("scan the model folders: %w", err)
 		}
@@ -446,15 +464,15 @@ func sortedKeys(m map[string]string) []string {
 // differs from the problem of the read before. setBudget is the scan's
 // allowance of later-file names of GGUF sets. ok is false when the path is no
 // longer what the scan found. The error is only a context error.
-func (l *modelLibrary) readOne(ctx context.Context, c candidate, setBudget *int) (record, bool, error) {
+func (l *modelLibrary) readOne(ctx context.Context, c candidate, setBudget *int, writerWait *time.Duration) (record, bool, error) {
 	st, ok := stampOf(c)
 	if !ok {
 		l.log.DebugContext(ctx, "a model file or folder is gone or has changed its kind, so it is skipped", "path", c.path)
 		return record{}, false, nil
 	}
 	prev, known := l.files[c.path]
-	if known && prev.format == c.format && prev.stamp.same(st) && !prev.partial {
-		changed, complete := checkSet(prev.set, setBudget)
+	if known && prev.format == c.format && prev.stamp.same(st) && !prev.partial && !prev.changing {
+		changed, complete := checkSet(slices.Concat(prev.others, prev.set), setBudget)
 		switch {
 		case !changed && complete:
 			return prev, true, nil
@@ -464,20 +482,31 @@ func (l *modelLibrary) readOne(ctx context.Context, c candidate, setBudget *int)
 		}
 	}
 	var rec record
-	switch c.format {
-	case engine.FormatBasaltPack:
-		rec = l.packRecord(ctx, c.path)
-	case engine.FormatGGUF:
-		rec = l.ggufRecord(ctx, c.path, setBudget)
-	case engine.FormatSafetensors:
-		rec = l.checkpointRecord(ctx, c.path)
-	default:
-		return record{}, false, nil
+	if c.format != engine.FormatSafetensors && l.stillWritten(ctx, c.path, writerWait) {
+		// A program writes the file, so the reader does not run on a part
+		// of it: the scan asks again at the next list.
+		rec = record{reason: reasonChanging, changing: true}
+	} else {
+		switch c.format {
+		case engine.FormatBasaltPack:
+			rec = l.packRecord(ctx, c.path)
+		case engine.FormatGGUF:
+			rec = l.ggufRecord(ctx, c.path, setBudget)
+		case engine.FormatSafetensors:
+			rec = l.checkpointRecord(ctx, c.path)
+		default:
+			return record{}, false, nil
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return record{}, false, err
 	}
 	rec.format, rec.stamp = c.format, st
+	rec = l.settle(ctx, rec, st, writerWait)
+	if rec.changing {
+		l.log.DebugContext(ctx, "a model file is still being written, so it is left out for now", "path", c.path)
+		return rec, true, nil
+	}
 	if rec.problem != "" && (rec.problem != prev.problem || rec.detail != prev.detail) {
 		args := []any{"path", c.path}
 		args = append(args, rec.attrs...)
@@ -530,11 +559,29 @@ func (l *modelLibrary) packRecord(ctx context.Context, path string) record {
 		l.log.DebugContext(ctx, "a later part of a pack is not a model of its own", "file", path)
 		return record{}
 	case err != nil:
-		return record{problem: "a pack file cannot be read, so it is left out", detail: err.Error()}
+		return record{problem: "a pack file cannot be read, so it is left out", detail: err.Error(), reason: reasonUnreadable}
 	case !info.Complete():
-		return record{problem: "a part of a pack is missing or has the wrong size, so the pack is left out"}
+		return record{problem: "a part of a pack is missing or has the wrong size, so the pack is left out",
+			reason: reasonIncomplete, others: packOthers(info)}
 	}
-	return record{entry: packEntry(path, info), usable: true}
+	return record{entry: packEntry(path, info), usable: true, others: packOthers(info)}
+}
+
+// packOthers returns the later parts of a pack with the stamp that the read
+// saw. A part that is not on disk has no stamp and is not present.
+func packOthers(info *basaltpack.Info) []setFile {
+	if len(info.Parts) < 2 {
+		return nil
+	}
+	others := make([]setFile, 0, len(info.Parts)-1)
+	for _, p := range info.Parts[1:] {
+		if p.Path == "" {
+			continue
+		}
+		st, ok := setFileStamp(p.Path)
+		others = append(others, setFile{path: p.Path, stamp: st, present: ok})
+	}
+	return others
 }
 
 // packEntry returns the model that a pack file gives: its ID, its served name

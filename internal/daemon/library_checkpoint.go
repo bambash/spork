@@ -101,9 +101,9 @@ func (l *modelLibrary) checkpointRecord(ctx context.Context, dir string) record 
 		l.log.DebugContext(ctx, "a folder with a config.json is not a safetensors checkpoint", "folder", dir, "reason", err.Error())
 		return record{}
 	case err != nil:
-		return record{problem: "a checkpoint folder cannot be read, so it is left out", detail: err.Error()}
+		return record{problem: "a checkpoint folder cannot be read, so it is left out", detail: err.Error(), reason: reasonUnreadable}
 	case !info.Complete():
-		return record{problem: "a weight file of a checkpoint is missing or cut short, so the checkpoint is left out"}
+		return record{problem: "a weight file of a checkpoint is missing or cut short, so the checkpoint is left out", reason: reasonIncomplete}
 	}
 	return record{entry: checkpointEntry(dir, info), usable: true}
 }
