@@ -40,5 +40,5 @@ be true.
 - The path `/mnt/<letter>`: a person can change the drive letter or the mount point.
 - The number of the file system from `statfs`: it does not tell a Windows drive from another 9p
   mount.
-- An information finding instead of a warning: the owner decided on a warning.
+- An information finding instead of a warning: a load that takes about seven times as long is something a person should act on, and Doctor shows a warning for that.
 - A `virtiofs` mount: it was not measured.
