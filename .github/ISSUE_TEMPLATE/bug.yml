@@ -51,6 +51,7 @@ body:
         - An RTX Spark laptop
         - Linux x86-64 with an NVIDIA RTX GPU
         - Linux x86-64 under WSL2 with an NVIDIA RTX GPU
+        - Linux on Arm64 under WSL2 on an RTX Spark
         - Another Windows on Arm machine
         - Another system
     validations:
