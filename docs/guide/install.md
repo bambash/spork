@@ -108,7 +108,7 @@ only Basalt and proposes no launch settings.
 | System | Linux x86-64, also under WSL2, or Linux on Arm64 under WSL2. Under WSL2, the NVIDIA driver for WSL. |
 | Driver | NVIDIA driver branch R580 or newer. Use a current driver for WSL2. On an RTX Spark, the driver of Windows, branch R616 or newer. |
 | System libraries | glibc 2.38 or newer, and a libstdc++ that provides `GLIBCXX_3.4.32`. |
-| CUDA | The CUDA 13 cuBLAS libraries, `libcublas.so.13` and `libcublasLt.so.13`, in the `ldconfig` cache. Spork does not download them and does not pass `LD_LIBRARY_PATH` to Basalt. |
+| CUDA | The CUDA 13 cuBLAS libraries, `libcublas.so.13` and `libcublasLt.so.13`, in the `ldconfig` cache, or in the folder that `engines.cublas_dir` names from version 0.7.0. Spork does not download them. It never passes the `LD_LIBRARY_PATH` of the person on to Basalt. |
 | GPU | An NVIDIA Blackwell GPU. The upstream platform guide names `sm_120` for Linux x86-64 and `sm_121` for Arm64. |
 | Python | None to install. Spork downloads `uv`, and `uv` installs a Python from 3.12 through 3.14 for the engine. |
 
@@ -195,8 +195,11 @@ In the trials, these parts worked with Basalt 0.10.0:
 
 A swap from Mistral to Qwen4 failed under a memory limit of 4,741 MiB on the systemd unit.
 
-The first trial used a build of Spork with changes. That build also passed `LD_LIBRARY_PATH` to
-Basalt and followed links to model files. A release does neither.
+The first trial used a build of Spork with changes. That build passed the `LD_LIBRARY_PATH` of the
+daemon on to Basalt and followed links to model files. A release never passes that variable on.
+
+From version 0.7.0, it sets its own value to one folder: the folder of `engines.cublas_dir`, or the
+folder of the engine copy. A release does not follow links to model files.
 
 These parts do not work, or work with a limit:
 
@@ -204,7 +207,7 @@ These parts do not work, or work with a limit:
 |---|---|---|
 | RTX Spark | Versions 0.6.0 and older do not recognize an RTX Spark under WSL2. From version 0.7.0, Spork does, and Doctor runs its checks of the machine, the driver, and the memory there. Doctor skips the check of the system libraries of Basalt. | Read the Doctor result with this limit. Issue [#573](https://github.com/bambash/spork/issues/573) adds the check. |
 | Launch settings | Spork proposes no launch settings on this system. Basalt starts with its own defaults. | Enter the settings that you want. Issue [#573](https://github.com/bambash/spork/issues/573) covers a proposal. |
-| cuBLAS | Spork does not download cuBLAS and does not pass `LD_LIBRARY_PATH` to Basalt. An install of Basalt stops at the check of cuBLAS when the system has none. | Make the CUDA 13 cuBLAS libraries reachable through the `ldconfig` cache. That needs root. This way was not tried on Arm64. Issue [#574](https://github.com/bambash/spork/issues/574) adds a download. |
+| cuBLAS | Spork does not download cuBLAS. An install of Basalt stops at the check of cuBLAS when the system has none. | Make the CUDA 13 cuBLAS libraries reachable through the `ldconfig` cache, which needs root. Or, from version 0.7.0, put both libraries into a folder that no other account can change, and name it with `spork config set engines.cublas_dir <folder>`. See [`engines.cublas_dir`](cli.md#settings). Neither way was tried on Arm64 with a release. Issue [#574](https://github.com/bambash/spork/issues/574) adds a download. |
 | Engines | Spork installs Basalt only. It refuses an install of llama.cpp and vLLM. | Install Basalt. |
 | Models on a Windows drive | A load is slow. See [Loads and speeds](#loads-and-speeds). | Keep the models folder on the Linux disk. |
 | Linked model files | Spork skips a model file that is a symbolic link, and shows no message. | Copy the file into the models folder. Issue [#575](https://github.com/bambash/spork/issues/575) adds a message. |
