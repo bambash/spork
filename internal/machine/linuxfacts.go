@@ -201,8 +201,9 @@ func isWSL2(release string) bool {
 // A file with both keeps the x86-64 reading: its "model name" wins. wsl2 is
 // the WSL2 mark of the Linux part; it matters only for an Arm64 file.
 //
-// Linux gives no efficiency class, so every core is in one class. The reader
-// never reads the key "Serial" that some Arm boards have.
+// A file with a model name is x86-64, and Linux gives it no efficiency class,
+// so every core is in one class. The reader never reads the key "Serial" that
+// some Arm boards have.
 func parseCPUInfo(data []byte, wsl2 bool) (Processor, error) {
 	var (
 		name    string
@@ -356,14 +357,16 @@ func hexValue(text string) (string, bool) {
 
 // armProcessor builds the processor of the counted pairs. When every pair is in
 // armCores, the name lists the kinds of the faster kind first, such as
-// "10x Cortex-X925 + 10x Cortex-A725". Otherwise the name says the count and
-// the pairs, and no core name. The classes hold the efficiency class of each
-// kind; a machine of one kind has the class 0 only.
+// "10x Cortex-X925 + 10x Cortex-A725", and the classes come in the same order.
+// Otherwise the name says the count and the pairs, and no core name. A machine
+// of one kind has the class 0 only.
 //
-// Under WSL2 the name says the count of processors and no core name. The
-// virtual machine reports one part for every processor, even on a machine
-// with two kinds of cores, so the part does not name the hardware. The counts
-// are those of the virtual machine.
+// Under WSL2 the name says the count of processors and no core name. On one
+// RTX Spark, Linux under WSL2 reported one part for all twenty processors,
+// while Windows reported two kinds of ten. So under WSL2 the part does not
+// name the hardware. The counts are those of the virtual machine. The rule
+// depends on the WSL2 mark of the kernel release: when that release cannot be
+// read, or a custom WSL2 kernel has no mark, the core name is shown.
 func armProcessor(counts map[[2]string]int, total int, wsl2 bool) Processor {
 	if wsl2 {
 		return Processor{
@@ -392,15 +395,20 @@ func armProcessor(counts map[[2]string]int, total int, wsl2 bool) Processor {
 			CoreClasses:       []CoreClass{{EfficiencyClass: 0, Cores: total}},
 		}
 	}
+	// The keys are sorted from the slowest kind to the fastest. The name and the
+	// classes list the fastest kind first.
 	var (
 		names   []string
 		classes []CoreClass
 	)
-	for _, key := range keys {
-		classes = append(classes, CoreClass{EfficiencyClass: armCores[key].fast, Cores: counts[key]})
-	}
 	for i := len(keys) - 1; i >= 0; i-- {
-		names = append(names, fmt.Sprintf("%dx %s", counts[keys[i]], armCores[keys[i]].name))
+		key := keys[i]
+		class := armCores[key].fast
+		if len(keys) == 1 {
+			class = 0
+		}
+		classes = append(classes, CoreClass{EfficiencyClass: class, Cores: counts[key]})
+		names = append(names, fmt.Sprintf("%dx %s", counts[key], armCores[key].name))
 	}
 	return Processor{
 		Name:              strings.Join(names, " + "),
@@ -410,16 +418,28 @@ func armProcessor(counts map[[2]string]int, total int, wsl2 bool) Processor {
 	}
 }
 
+// maxNamedPairs is the number of pairs that an unknown name lists. A file can
+// hold more kinds of processor, and the text stays short without them.
+const maxNamedPairs = 4
+
 // unknownArmName says the count and the pairs of a processor that Spork does
-// not name. It is the text for a pair that is not in armCores.
+// not name. It is the text for a pair that is not in armCores. It lists at
+// most maxNamedPairs pairs, and then the number of the others.
 func unknownArmName(keys [][2]string, counts map[[2]string]int, total int) string {
-	entries := make([]string, 0, len(keys))
-	for _, key := range keys {
+	shown := keys
+	if len(shown) > maxNamedPairs {
+		shown = shown[:maxNamedPairs]
+	}
+	entries := make([]string, 0, len(shown)+1)
+	for _, key := range shown {
 		entry := fmt.Sprintf("implementer %s, part %s", key[0], key[1])
 		if len(keys) > 1 {
 			entry += fmt.Sprintf(": %d", counts[key])
 		}
 		entries = append(entries, entry)
+	}
+	if extra := len(keys) - len(shown); extra > 0 {
+		entries = append(entries, fmt.Sprintf("and %d more kinds", extra))
 	}
 	return fmt.Sprintf("Arm64, %d cores (%s)", total, strings.Join(entries, "; "))
 }

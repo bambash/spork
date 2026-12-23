@@ -325,13 +325,22 @@ func TestParseARMCores(t *testing.T) {
 			Name: "20x Cortex-A725", Cores: 20, LogicalProcessors: 20,
 			CoreClasses: []CoreClass{{EfficiencyClass: 0, Cores: 20}},
 		}, false},
+		{"one kind of the faster part is class 0", armBlocks(0, 10, "0xd85"), Processor{
+			Name: "10x Cortex-X925", Cores: 10, LogicalProcessors: 10,
+			CoreClasses: []CoreClass{{EfficiencyClass: 0, Cores: 10}},
+		}, false},
+		{"many unknown parts: the name lists four and the number of the others", armBlocks(0, 1, "0xf01") + armBlocks(1, 1, "0xf02") + armBlocks(2, 1, "0xf03") + armBlocks(3, 1, "0xf04") + armBlocks(4, 1, "0xf05") + armBlocks(5, 1, "0xf06"), Processor{
+			Name:  "Arm64, 6 cores (implementer 0x41, part 0xf01: 1; implementer 0x41, part 0xf02: 1; implementer 0x41, part 0xf03: 1; implementer 0x41, part 0xf04: 1; and 2 more kinds)",
+			Cores: 6, LogicalProcessors: 6,
+			CoreClasses: []CoreClass{{EfficiencyClass: 0, Cores: 6}},
+		}, false},
 		{"two kinds of ten: the faster kind is named first", armBlocks(0, 10, "0xd85") + armBlocks(10, 10, "0xd87"), Processor{
 			Name: "10x Cortex-X925 + 10x Cortex-A725", Cores: 20, LogicalProcessors: 20,
-			CoreClasses: []CoreClass{{EfficiencyClass: 0, Cores: 10}, {EfficiencyClass: 1, Cores: 10}},
+			CoreClasses: []CoreClass{{EfficiencyClass: 1, Cores: 10}, {EfficiencyClass: 0, Cores: 10}},
 		}, false},
 		{"two kinds: the faster kind is named first", mixed, Processor{
 			Name: "12x Cortex-X925 + 8x Cortex-A725", Cores: 20, LogicalProcessors: 20,
-			CoreClasses: []CoreClass{{EfficiencyClass: 0, Cores: 8}, {EfficiencyClass: 1, Cores: 12}},
+			CoreClasses: []CoreClass{{EfficiencyClass: 1, Cores: 12}, {EfficiencyClass: 0, Cores: 8}},
 		}, false},
 		{"a part that is not in the table gives no core name", armBlocks(0, 2, "0xfff"), Processor{
 			Name: "Arm64, 2 cores (implementer 0x41, part 0xfff)", Cores: 2, LogicalProcessors: 2,
