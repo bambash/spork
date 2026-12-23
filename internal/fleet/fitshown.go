@@ -16,6 +16,9 @@ type fitLaunch struct {
 	// that grows with the conversations fits beside the rest of each limit
 	// (fit.SoftCacheContext). It is 0 when there is none.
 	softTokens int64
+	// roomTokens is the longest conversation that fits, or 0 when the whole
+	// context fits (fit.ConversationRoom).
+	roomTokens int64
 }
 
 // reasonSteps gives the next step of each reason that a verdict can show when no
@@ -72,10 +75,12 @@ func shownOf(v fit.Verdict, ctxs []fit.ContextFit, eng fit.Engine, launch fitLau
 	}
 	switch v.Label {
 	case fit.LabelFits:
+		setRoom(&out, launch)
 		return out
 	case fit.LabelStreams:
 		step := apitypes.FitNextStepExpectSlower
 		out.NextStep = &step
+		setRoom(&out, launch)
 		return out
 	}
 	if hasFitReason(v.Reasons, fit.ReasonWeightsGPUOnly) {
@@ -152,6 +157,15 @@ func shownOf(v fit.Verdict, ctxs []fit.ContextFit, eng fit.Engine, launch fitLau
 		return out
 	}
 	return out
+}
+
+// setRoom sets the longest conversation that fits on a verdict that fits or
+// streams. It leaves the field null when the whole context fits.
+func setRoom(out *apitypes.FitShown, launch fitLaunch) {
+	if launch.roomTokens > 0 {
+		tokens := launch.roomTokens
+		out.Tokens = &tokens
+	}
 }
 
 // streamedStep reports whether a streaming Basalt pack whose commit limit binds

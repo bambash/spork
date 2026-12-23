@@ -155,6 +155,31 @@ jobs:
       - name: Test with the race detector
         run: bash tools/ci.sh go-test
 
+  # The build, the vet and the tests on an Arm64 processor. The
+  # formatting, the generated files, the licences, the lint and govulncheck
+  # give the same answer on each processor, so only the x86-64 jobs run them.
+  go-linux-arm64:
+    name: Go on Linux on Arm64
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-go
+      - name: Download the modules
+        run: bash tools/ci.sh go-prepare
+      - name: Build
+        run: go build ./...
+      - name: Vet
+        run: go vet ./...
+      - name: Test with the race detector
+        run: bash tools/ci.sh go-test
+
   go-windows-arm64:
     name: Go on Windows on Arm64
     needs: changes
@@ -379,7 +404,7 @@ jobs:
   required:
     name: Required checks
     if: always()
-    needs: [changes, go-linux, go-windows-arm64, web, linux-archive, site, docs, workflow-lint, vulncheck, npm-audit]
+    needs: [changes, go-linux, go-linux-arm64, go-windows-arm64, web, linux-archive, site, docs, workflow-lint, vulncheck, npm-audit]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

@@ -176,13 +176,24 @@ export function FitPanel({ model, answer, busy, checking = false }: FitPanelProp
   const basis = answer.basis === null ? null : basisWord(t, answer.basis);
   const longest = verdict.largest_context.filter((entry) => entry.tokens !== null);
 
+  // The longest conversation that fits beside the model. The page shows it only when the
+  // whole launch context does not fit, so a null value shows no line.
+  const roomLine: ReactNode =
+    shown?.tokens == null ? null : <p className={styles.quiet}>{t("serve.fit.line.room", { tokens: formatAmount(shown.tokens) })}</p>;
+
   let body: ReactNode;
   if (label === "fits") {
-    body = <p className={styles.quiet}>{t("serve.fit.line.fits")}</p>;
+    body = (
+      <>
+        <p className={styles.quiet}>{t("serve.fit.line.fits")}</p>
+        {roomLine}
+      </>
+    );
   } else if (label === "streams_from_disk") {
     body = (
       <>
         <p className={styles.quiet}>{t("serve.fit.line.streams", { size: sized(t, verdict.streamed_bytes) })}</p>
+        {roomLine}
         {nextLine}
       </>
     );
