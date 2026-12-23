@@ -46,27 +46,16 @@ type health struct {
 // the port.
 func (a *Adapter) Ready(ctx context.Context, ep engine.Endpoint) (engine.Readiness, error) {
 	keyed := ep
-	ep.Key = engine.Secret{}
-	_, body, err := engine.Get(ctx, a.http, ep, "/health", maxHealthBytes)
+	h, err := a.readHealth(ctx, ep)
 	switch {
 	case errors.Is(err, engine.ErrNoAnswer):
 		return engine.Readiness{State: engine.StateStarting}, nil
 	case err != nil:
-		return engine.Readiness{}, fmt.Errorf("ask Basalt for its health: %w", err)
-	}
-	var h health
-	if err := json.Unmarshal(body, &h); err != nil {
-		return engine.Readiness{}, engine.NewError(engine.CodeEngineReply, "",
-			"the answer on the port of the engine is not the JSON of Basalt: another program may hold the port")
-	}
-	if h.Service != "basalt" {
-		return engine.Readiness{}, engine.NewError(engine.CodeEngineReply, "",
-			"the answer on the port of the engine is not from Basalt: another program holds the port")
+		return engine.Readiness{}, err
 	}
 
-	loaded, loading := h.Loaded != nil && *h.Loaded, h.Loading != nil && *h.Loading
-	switch {
-	case loaded && !loading:
+	switch h.state() {
+	case engine.StateReady:
 		out := engine.Readiness{State: engine.StateReady, Progress: engine.Known(1.0)}
 		if h.MaxContext != nil && *h.MaxContext > 0 {
 			out.ContextLength = *h.MaxContext
@@ -74,7 +63,7 @@ func (a *Adapter) Ready(ctx context.Context, ep engine.Endpoint) (engine.Readine
 		// The check cannot change the state: it answers false on every failure.
 		out.ThinkingOff = engine.TakesThinkingOff(ctx, a.http, keyed)
 		return out, nil
-	case loading:
+	case engine.StateLoading:
 		progress, err := h.progress()
 		if err != nil {
 			return engine.Readiness{}, err
@@ -84,6 +73,40 @@ func (a *Adapter) Ready(ctx context.Context, ep engine.Endpoint) (engine.Readine
 		// The server listens and the load has not begun: it registers its
 		// models, or the checks of the engine flags run.
 		return engine.Readiness{State: engine.StateStarting}, nil
+	}
+}
+
+// readHealth asks for GET /health with no key and checks that Basalt answers.
+// An engine that gives no answer is an error that wraps engine.ErrNoAnswer.
+func (a *Adapter) readHealth(ctx context.Context, ep engine.Endpoint) (health, error) {
+	ep.Key = engine.Secret{}
+	_, body, err := engine.Get(ctx, a.http, ep, "/health", maxHealthBytes)
+	if err != nil {
+		return health{}, fmt.Errorf("ask Basalt for its health: %w", err)
+	}
+	var h health
+	if err := json.Unmarshal(body, &h); err != nil {
+		return health{}, engine.NewError(engine.CodeEngineReply, "",
+			"the answer on the port of the engine is not the JSON of Basalt: another program may hold the port")
+	}
+	if h.Service != "basalt" {
+		return health{}, engine.NewError(engine.CodeEngineReply, "",
+			"the answer on the port of the engine is not from Basalt: another program holds the port")
+	}
+	return h, nil
+}
+
+// state is StateReady when the model is loaded and no load runs, StateLoading
+// while a load runs, and StateStarting otherwise: the server has no model yet.
+func (h health) state() engine.State {
+	loaded, loading := h.Loaded != nil && *h.Loaded, h.Loading != nil && *h.Loading
+	switch {
+	case loaded && !loading:
+		return engine.StateReady
+	case loading:
+		return engine.StateLoading
+	default:
+		return engine.StateStarting
 	}
 }
 

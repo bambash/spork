@@ -44,11 +44,15 @@ const (
 	// FailLoadStop makes the load fail as FailLoad does, and the demo reports
 	// the stop after it as failed.
 	FailLoadStop Failure = "load-stop"
+	// FailRequest makes every second request for text fail, the first one
+	// included. The process stays. The engine behind it ends, and the next
+	// request loads it again and is answered.
+	FailRequest Failure = "request"
 )
 
 // Failures returns every value of Failure, with FailNone first.
 func Failures() []Failure {
-	return []Failure{FailNone, FailLoad, FailCrash, FailRefuse, FailSlow, FailStop, FailLoadStop}
+	return []Failure{FailNone, FailLoad, FailCrash, FailRefuse, FailSlow, FailStop, FailLoadStop, FailRequest}
 }
 
 // The exit codes of the fake engine process.
@@ -134,6 +138,8 @@ type Config struct {
 	// Logger gets a line for each request, with counts and never with text.
 	// Nil means no log.
 	Logger *slog.Logger
+	// Print gets a line of the log as the engine writes it. Nil means no line.
+	Print func(line string)
 }
 
 // Stats are the counters of a fake engine. The totals count from its start.
@@ -176,6 +182,12 @@ type Server struct {
 	stats      Stats
 	lastPrompt []uint64
 	ids        int64
+	// asked counts the requests for text so far, with FailRequest.
+	asked int64
+	// broken says that the engine ended in a request and has not started
+	// again. back is the end of the load that the next request starts.
+	broken bool
+	back   time.Time
 }
 
 // NewServer returns a fake engine that starts its pretend load now.
@@ -220,7 +232,7 @@ func NewServer(cfg Config) (*Server, error) {
 		cfg.Fail = FailNone
 	case FailLoadStop:
 		cfg.Fail = FailLoad
-	case FailNone, FailLoad, FailCrash, FailSlow:
+	case FailNone, FailLoad, FailCrash, FailSlow, FailRequest:
 	case FailRefuse:
 		return nil, ErrRefused
 	default:
@@ -231,6 +243,9 @@ func NewServer(cfg Config) (*Server, error) {
 	}
 	if cfg.Logger == nil {
 		cfg.Logger = slog.New(slog.DiscardHandler)
+	}
+	if cfg.Print == nil {
+		cfg.Print = func(string) {}
 	}
 
 	s := &Server{
@@ -301,6 +316,9 @@ const (
 	phaseLoading
 	phaseReady
 	phaseFailed
+	// phaseStopped is an engine that ended in a request. The next request
+	// starts it again.
+	phaseStopped
 )
 
 // phaseAt returns the phase at a time, and the progress of the load from 0
@@ -317,8 +335,48 @@ func (s *Server) phaseAt(now time.Time) (phase, float64) {
 	case elapsed < s.load:
 		return phaseLoading, float64(elapsed-warm) / float64(s.load-warm)
 	default:
+		return s.readyPhaseAt(now)
+	}
+}
+
+// readyPhaseAt returns the phase of an engine whose first load is done. With
+// FailRequest, a failure inside a request stops the engine, and the next
+// request loads it again.
+func (s *Server) readyPhaseAt(now time.Time) (phase, float64) {
+	if s.cfg.Fail != FailRequest {
 		return phaseReady, 1
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch {
+	case s.broken:
+		return phaseStopped, 0
+	case now.Before(s.back):
+		progress := 0.0
+		if s.load > 0 {
+			progress = 1 - float64(s.back.Sub(now))/float64(s.load)
+		}
+		return phaseLoading, progress
+	}
+	return phaseReady, 1
+}
+
+// revives reports whether a request for text can start the engine now: the
+// engine is stopped, or it loads again.
+func (s *Server) revives(now time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.broken || now.Before(s.back)
+}
+
+// isGeneration reports whether a route writes a reply that the engine
+// generates.
+func isGeneration(path string) bool {
+	switch path {
+	case engine.APIOpenAIChat.Path(), engine.APIOpenAICompletions.Path(), engine.APIAnthropicMessages.Path():
+		return true
+	}
+	return false
 }
 
 // The routes of the fake engine besides the APIs of the data plane.
@@ -357,7 +415,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.refuse(w, style, wrongMethod(method))
 	case ph == phaseFailed:
 		s.refuse(w, style, loadFailed())
-	case ph != phaseReady:
+	case ph != phaseReady && (!s.revives(now) || !isGeneration(r.URL.Path)):
 		s.refuse(w, style, notReady())
 	default:
 		handler(w, r)
@@ -413,6 +471,9 @@ const (
 	healthLoading  = "loading"
 	healthOK       = "ok"
 	healthFailed   = "failed"
+	// healthStopped is an engine that ended in a request and starts again
+	// with the next one.
+	healthStopped = "stopped"
 )
 
 // healthReply is the body of the health route. The adapter reads it.
@@ -439,6 +500,8 @@ func (s *Server) serveHealth(w http.ResponseWriter, r *http.Request, ph phase, p
 		writeJSON(w, http.StatusServiceUnavailable, healthReply{Status: healthLoading, Progress: &progress})
 	case phaseFailed:
 		writeJSON(w, http.StatusInternalServerError, healthReply{Status: healthFailed, Error: loadFailureText})
+	case phaseStopped:
+		writeJSON(w, http.StatusOK, healthReply{Status: healthStopped})
 	default:
 		writeJSON(w, http.StatusOK, healthReply{
 			Status: healthOK, Progress: &progress, Model: s.cfg.Model, ContextLength: s.cfg.ContextLength,
