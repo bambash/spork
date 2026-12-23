@@ -56,7 +56,8 @@ and free disk space. The panel of the model shows the limit that binds and one n
 numbers, select **How Spork checked** in the panel.
 
 - While a model is loaded, Spork uses the memory readings from before that load.
-- On an RTX Spark, the label of a Basalt model covers the load. A long conversation needs more memory. When the whole context does not fit, the panel shows the longest conversation that does.
+- On an RTX Spark, the label of a Basalt model covers the load. A long conversation needs more memory. When a model reads **Fits** but its whole context does not fit, the panel shows the longest conversation that does.
+- A model that reads **Streams from disk** shows that line only when its weights come close to the GPU memory share.
 
 On Linux, Spork leaves out a limit that the system does not have. It checks the commit limit only when the system enforces it.
 
