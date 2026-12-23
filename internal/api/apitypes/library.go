@@ -224,13 +224,9 @@ type LibraryNotes struct {
 	Counts map[UnlistedReason]int `json:"counts"`
 	// SlowFolders are the model folders that are on a Windows drive under
 	// WSL2, as the settings name them. A load from such a folder is slow.
-	// Never null.
+	// On the wire it is never null. In the process, nil means that Spork
+	// cannot tell, because it cannot read the mount table under WSL2.
 	SlowFolders []string `json:"slow_folders"`
-	// SlowUnknown is true when Spork cannot tell whether a model folder is on a
-	// Windows drive, because it cannot read the mount table under WSL2. It is
-	// read in the process only: it is not on the wire, so the answer of the
-	// route is the same as before.
-	SlowUnknown bool `json:"-"`
 }
 
 // MaxUnlisted is the most items that LibraryNotes names.

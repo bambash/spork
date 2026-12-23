@@ -92,11 +92,13 @@ func (n *modelNotes) Notes(ctx context.Context) (apitypes.LibraryNotes, error) {
 			Reason: it.reason,
 		})
 	}
+	// A nil list means that the mount table cannot be read: the route then
+	// writes an empty list, and the check says that it cannot tell.
 	slow, known := n.deps.SlowFolders(dirs)
-	if slow == nil {
+	if known && slow == nil {
 		slow = []string{}
 	}
-	out := apitypes.LibraryNotes{UnlistedCount: len(entries), Counts: counts, SlowFolders: slow, SlowUnknown: !known}
+	out := apitypes.LibraryNotes{UnlistedCount: len(entries), Counts: counts, SlowFolders: slow}
 	if len(entries) > apitypes.MaxUnlisted {
 		entries = entries[:apitypes.MaxUnlisted]
 	}

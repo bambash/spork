@@ -257,7 +257,7 @@ func TestStorageWSL2(t *testing.T) {
 		},
 		{
 			name:    "cannot read the mount table",
-			notes:   apitypes.LibraryNotes{SlowFolders: []string{}, SlowUnknown: true},
+			notes:   apitypes.LibraryNotes{SlowFolders: nil},
 			status:  apitypes.DoctorInfo,
 			summary: "Spork cannot tell whether a model folder is on a Windows drive under WSL2, because it cannot read the mount table.",
 		},

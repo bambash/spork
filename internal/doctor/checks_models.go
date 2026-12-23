@@ -191,7 +191,7 @@ func storageWSL2(notes func(ctx context.Context) (apitypes.LibraryNotes, error),
 // name. When the mount table cannot be read, the result is information: Spork
 // cannot tell, and it does not say that no folder is slow.
 func wsl2Result(n apitypes.LibraryNotes) Result {
-	if n.SlowUnknown {
+	if n.SlowFolders == nil {
 		return Result{Status: apitypes.DoctorInfo,
 			Summary: "Spork cannot tell whether a model folder is on a Windows drive under WSL2, because it cannot read the mount table."}
 	}

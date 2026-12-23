@@ -168,9 +168,6 @@ func TestModelNotesNamesTheSlowFolders(t *testing.T) {
 	if got.SlowFolders == nil || len(got.SlowFolders) != 0 {
 		t.Errorf("slow_folders = %#v, want an empty list that is not null", got.SlowFolders)
 	}
-	if got.SlowUnknown {
-		t.Error("SlowUnknown is set when the check knows the answer")
-	}
 
 	unknown := newModelNotes(modelNotesDeps{
 		Library:     restedLibrary([]string{root}, testLogger(&syncBuffer{})),
@@ -180,7 +177,7 @@ func TestModelNotesNamesTheSlowFolders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !got.SlowUnknown || got.SlowFolders == nil {
-		t.Errorf("notes = %+v, want SlowUnknown with an empty list", got)
+	if got.SlowFolders != nil {
+		t.Errorf("slow_folders = %#v, want nil: the answer is not known", got.SlowFolders)
 	}
 }
