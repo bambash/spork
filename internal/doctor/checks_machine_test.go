@@ -403,6 +403,16 @@ func TestRTXLinuxGetsGradeA(t *testing.T) {
 	}
 }
 
+// TestSparkWSL2GetsGradeA checks that an RTX Spark under WSL2 with a healthy
+// Basalt copy for Arm64 gets grade A, with 12 GiB of RAM in the virtual
+// machine. No deduction follows from its checks.
+func TestSparkWSL2GetsGradeA(t *testing.T) {
+	report := runLinuxGradeWithRAM(t, sparkWSL2Profile(), healthyEnvFor(0x0a03), 12)
+	if report.Grade != apitypes.DoctorGradeA || len(report.Deductions) != 0 {
+		t.Errorf("grade %s with deductions %v, want A with none", report.Grade, report.Deductions)
+	}
+}
+
 // TestRTXLinuxMissingNeedGetsItsDeduction checks that a missing need of Basalt
 // lowers the grade, and that the deduction names runtime.basalt.
 func TestRTXLinuxMissingNeedGetsItsDeduction(t *testing.T) {
@@ -427,12 +437,19 @@ func rtxLinuxWSL2(wsl2 bool) machine.Profile {
 // so this helper leaves it out. It reads only the fakes.
 func runRTXLinuxGrade(t *testing.T, profile machine.Profile, env EnvFacts) apitypes.DoctorReport {
 	t.Helper()
+	return runLinuxGradeWithRAM(t, profile, env, 32)
+}
+
+// runLinuxGradeWithRAM is runRTXLinuxGrade with the RAM of the system in GiB.
+// The RAM of an RTX Spark under WSL2 is the RAM of the virtual machine.
+func runLinuxGradeWithRAM(t *testing.T, profile machine.Profile, env EnvFacts, ramGiB uint64) apitypes.DoctorReport {
+	t.Helper()
 	deps := testDeps(t)
 	deps.GOOS = "linux"
 	deps.Env = env
 	deps.Profile = func(context.Context) (machine.Profile, error) { return profile, nil }
 	deps.Memory = func() (winsys.MemoryStatus, error) {
-		return winsys.MemoryStatus{PhysicalTotalBytes: 32 << 30, PhysicalAvailableBytes: 20 << 30,
+		return winsys.MemoryStatus{PhysicalTotalBytes: ramGiB << 30, PhysicalAvailableBytes: 20 << 30,
 			CommitChargeBytes: 5 << 30, CommitLimitBytes: 40 << 30,
 			Linux: &winsys.LinuxMemory{SwapTotalBytes: 8 << 30, SwapFreeBytes: 8 << 30}}, nil
 	}

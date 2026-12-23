@@ -12,8 +12,9 @@ import (
 	"github.com/bambash/spork/internal/machine"
 )
 
-// The needs of Basalt on Linux x86-64 (docs/guide/install.md): the two CUDA 13
-// cuBLAS libraries, glibc 2.38, GLIBCXX_3.4.32 of libstdc++, and a Blackwell GPU.
+// The needs of Basalt on Linux (docs/guide/install.md): the two CUDA 13 cuBLAS
+// libraries, glibc 2.38, GLIBCXX_3.4.32 of libstdc++, and a Blackwell GPU. The
+// libraries are read for the processor of the system.
 const (
 	cublasLibrary   = "libcublas.so.13"
 	cublasLtLibrary = "libcublasLt.so.13"
@@ -25,12 +26,16 @@ const (
 
 // The sentences that say what to do for a missing need. Each is shown once.
 const (
-	fixCuBLAS = `Install the cuBLAS package of CUDA 13, then run "sudo ldconfig". The output of "ldconfig -p" must list libcublas.so.13 and libcublasLt.so.13. Spork does not pass LD_LIBRARY_PATH to Basalt.`
+	// fixCuBLAS names the loader cache, which this check reads. The folder of
+	// engines.cublas_dir is a way too, but this check does not read it yet.
+	fixCuBLAS = `Install the cuBLAS package of CUDA 13, then run "sudo ldconfig". The output of "ldconfig -p" must list libcublas.so.13 and libcublasLt.so.13. ` +
+		`Or name a folder that holds both libraries with "spork config set engines.cublas_dir", as the install guide says. ` +
+		`This check reads only the loader cache, so it does not read that folder.`
 	fixGlibc  = "Basalt does not start with an older glibc. Use a newer release of your distribution."
 	fixStdcxx = "Basalt needs the libstdc++ of GCC 13.2 or newer. Use a newer release of your distribution."
-	fixGPU    = "Basalt for Linux x86-64 runs on Blackwell GPUs only. The NVIDIA tool names the GPU %q."
+	fixGPU    = "Basalt runs on Blackwell GPUs only. The NVIDIA tool names the GPU %q."
 	// fixNoGPU is the fix when the NVIDIA tool names no GPU.
-	fixNoGPU = "Basalt for Linux x86-64 runs on Blackwell GPUs only. Spork found no NVIDIA GPU."
+	fixNoGPU = "Basalt runs on Blackwell GPUs only. Spork found no NVIDIA GPU."
 	// guideText points to the install guide, which lists the needs.
 	guideText = "The install guide lists the needs: " + linuxInstallGuide + "."
 	// pinnedText is the limit of WSL2 that the platform guide of Basalt names.
@@ -78,8 +83,11 @@ func basaltNeeds(profile *profileSource, env EnvFacts) Check {
 			case err != nil:
 				return Result{Status: apitypes.DoctorInfo, Summary: "Spork could not read the machine profile, so it skips this check.",
 					Explanation: seeIdentity}
-			case !onRTXLinux(p):
-				return Result{Status: apitypes.DoctorInfo, Summary: "This check is for Linux x86-64 with an NVIDIA RTX GPU, and this machine is not one.",
+			case !basaltOK(p) && p.Verdict.Kind == machine.VerdictUnknown:
+				return Result{Status: apitypes.DoctorInfo, Summary: "Spork cannot tell what kind of machine this is, so it skips this check.",
+					Explanation: seeIdentity}
+			case !basaltOK(p):
+				return Result{Status: apitypes.DoctorInfo, Summary: "This check is for Linux x86-64 with an NVIDIA RTX GPU and for an RTX Spark under WSL2, and this machine is neither.",
 					Explanation: seeIdentity}
 			case env == nil:
 				return noEnvFacts()
@@ -90,11 +98,20 @@ func basaltNeeds(profile *profileSource, env EnvFacts) Check {
 	}
 }
 
-// readBasaltNeeds reads each need. gpuUnknown says that no GPU of the profile
-// is a Blackwell GPU, and that Spork does not know the generation of one.
+// basaltOK reports whether the profile has a Basalt archive that this check
+// reads the needs of.
+func basaltOK(p machine.Profile) bool {
+	_, ok := basaltArch(p)
+	return ok
+}
+
+// readBasaltNeeds reads each need for the processor of the system. gpuUnknown
+// says that no GPU of the profile is a Blackwell GPU, and that Spork does not
+// know the generation of one. The caller checks basaltOK first.
 func readBasaltNeeds(env EnvFacts, p machine.Profile) ([]need, bool) {
 	gpu, gpuUnknown := gpuNeed(p)
-	libs, err := cacheLibraries(env)
+	arch, _ := basaltArch(p)
+	libs, err := cacheLibraries(env, arch)
 	lib := func(name, fix string) need {
 		n := need{label: name, name: name, fix: fix}
 		if err != nil {
@@ -125,13 +142,14 @@ func readBasaltNeeds(env EnvFacts, p machine.Profile) ([]need, bool) {
 	return needs, gpuUnknown
 }
 
-// cacheLibraries reads the loader cache and returns the x86-64 libraries in it.
-func cacheLibraries(env EnvFacts) (map[string][]string, error) {
+// cacheLibraries reads the loader cache and returns the libraries of the
+// processor goarch in it.
+func cacheLibraries(env EnvFacts, goarch string) (map[string][]string, error) {
 	cache, err := env.LoaderCache()
 	if err != nil {
 		return nil, fmt.Errorf("read the loader cache: %w", err)
 	}
-	return machine.LoaderLibraries(cache, "amd64")
+	return machine.LoaderLibraries(cache, goarch)
 }
 
 // existingPath returns the first path whose file exists.
@@ -256,7 +274,7 @@ const (
 // The names of NVIDIA's list of CUDA GPUs (https://developer.nvidia.com/cuda-gpus)
 // that the rule reads. A name that matches no pattern is not known.
 var (
-	blackwellName = regexp.MustCompile(`\bBlackwell\b|\bRTX 50[5-9]0\b`)
+	blackwellName = regexp.MustCompile(`\bBlackwell\b|\bRTX 50[5-9]0\b|\bRTX Spark\b`)
 	olderName     = regexp.MustCompile(`\bAda\b|\bRTX [234]0[5-9]0\b|\bRTX A\d{3,4}\b`)
 )
 
@@ -356,7 +374,7 @@ func judgeBasaltNeeds(needs []need, gpuUnknown bool, p machine.Profile) Result {
 		g, _ := chosenGPU(gpusOf(p))
 		r.Status = apitypes.DoctorInfo
 		r.Summary = "The libraries for Basalt are here. Spork cannot tell whether the GPU is a Blackwell GPU."
-		r.Explanation = fmt.Sprintf("Basalt needs a Blackwell GPU on Linux x86-64. Spork does not know the generation of the %q. %s", g.Name, guideText)
+		r.Explanation = fmt.Sprintf("Basalt needs a Blackwell GPU. Spork does not know the generation of the %q. %s", g.Name, guideText)
 		if wsl2 {
 			r.Explanation += " " + pinnedText
 		}

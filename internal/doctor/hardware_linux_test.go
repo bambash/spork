@@ -32,8 +32,8 @@ func TestHardwareLinuxDoctor(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read the machine profile: %v", err)
 	}
-	if !onRTXLinux(profile) || profile.Linux == nil {
-		t.Fatalf("Spork found no NVIDIA RTX GPU: the verdict is %q. The test of package machine says why.", profile.Verdict.Kind)
+	if _, ok := basaltArch(profile); !ok || profile.Linux == nil {
+		t.Fatalf("Spork found no system that Basalt runs on: the verdict is %q. The test of package machine says why.", profile.Verdict.Kind)
 	}
 	// The log shows the driver version, so its form is checked first.
 	driver, ok := parseLinuxDriver(profile.GPU.DriverVersion)
