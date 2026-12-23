@@ -96,6 +96,9 @@ type ReleaseArchive struct {
 	Version, Tag, Commit string
 	// MinDriver is the oldest NVIDIA driver branch that the manifest names.
 	MinDriver int
+	// CUDAVersion is the CUDA release that the archive names, such as
+	// "13.0.2". Empty when the manifest names none.
+	CUDAVersion string
 	// Name is the file name of the archive; URL is where it is.
 	Name, URL string
 	Size      int64
@@ -119,6 +122,8 @@ type manifest struct {
 		Platform string `json:"platform"`
 		Size     int64  `json:"size"`
 		SHA256   string `json:"sha256"`
+		// CUDAVersion is the CUDA release that the archive was built with.
+		CUDAVersion string `json:"cuda_version"`
 	} `json:"assets"`
 }
 
@@ -318,8 +323,27 @@ func (s InstallSpec) readManifest(body []byte, version, platform string) (Releas
 	}
 	return ReleaseArchive{
 		Version: version, Tag: m.Tag, Commit: m.Commit, MinDriver: m.MinDriver,
-		Name: a.Name, URL: s.assetURL(version, a.Name), Size: a.Size, SHA256: a.SHA256,
+		CUDAVersion: a.CUDAVersion,
+		Name:        a.Name, URL: s.assetURL(version, a.Name), Size: a.Size, SHA256: a.SHA256,
 	}, nil
+}
+
+// cudaText is a CUDA release as a manifest writes it: numbers and dots.
+var cudaText = regexp.MustCompile(`^[0-9]+(\.[0-9]+)*$`)
+
+// CUDAMajor returns the major version of the CUDA release that a manifest
+// names. An empty text counts as CUDA 13, the major version that Spork pins.
+// The result is false when the text is not a CUDA release.
+func CUDAMajor(text string) (int, bool) {
+	if text == "" {
+		return CublasMajor, true
+	}
+	if !cudaText.MatchString(text) {
+		return 0, false
+	}
+	major, _, _ := strings.Cut(text, ".")
+	n, err := strconv.Atoi(major)
+	return n, err == nil
 }
 
 // CheckLayout checks the unpacked archive in dir and returns the root of

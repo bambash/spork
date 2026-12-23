@@ -358,6 +358,19 @@ func (w *work) preflight(ctx context.Context) (stepOutcome, error) {
 		need += envNeed
 		what = "the archive, the unpacked copy and its Python environment"
 	}
+	// The cuBLAS libraries are counted when the step would lend or download
+	// them. A step that skips them needs no room for them.
+	if lc, ok := w.ch.(loaderChannel); ok {
+		if names, _ := lc.loaderLibraries(); len(names) > 0 {
+			if skip, pin, err := w.loaderPlan(lc, names); err == nil && skip == "" {
+				need += uint64(pin.Size)
+				for _, f := range pin.Files {
+					need += uint64(f.Size)
+				}
+				what += " and the cuBLAS libraries"
+			}
+		}
+	}
 	if free, err := w.in.freeSpace(dir); err == nil && free < need {
 		return stepOutcome{}, fail(apitypes.InstallFailureNoSpace,
 			"The disk of %s has %s free. The install needs about %s for %s. Free some space, then try again.",
@@ -668,6 +681,11 @@ func placeExtra(dir, dest string) error {
 // the other copy and writes nothing in it. When no copy has them, the step
 // downloads the archive that this Spork pins for the platform.
 func (w *work) libraries(ctx context.Context) (stepOutcome, error) {
+	if lc, ok := w.ch.(loaderChannel); ok {
+		if names, folder := lc.loaderLibraries(); len(names) > 0 {
+			return w.loaderLibraries(ctx, lc, names, folder)
+		}
+	}
 	names := w.ch.Libraries()
 	if len(names) == 0 {
 		return stepOutcome{note: "This engine needs no files beside its program.", skipped: true}, nil
@@ -708,7 +726,7 @@ func (w *work) libraries(ctx context.Context) (stepOutcome, error) {
 		return stepOutcome{note: "Copied from " + from + "."}, nil
 	}
 	if pin, ok := w.in.libraryPins[w.in.platform]; ok {
-		return w.downloadLibraries(ctx, pin, names)
+		return w.downloadLibraries(ctx, pin, names, w.ch.BinDir(w.root), "")
 	}
 	if outside != "" {
 		return stepOutcome{}, fail(apitypes.InstallFailureCublasNotFound,
@@ -718,6 +736,92 @@ func (w *work) libraries(ctx context.Context) (stepOutcome, error) {
 	return stepOutcome{}, fail(apitypes.InstallFailureCublasNotFound,
 		"Spork found no healthy copy of %s with %s beside its program. The engine looks for these files beside its program and in the folders of the search path. Put them beside the program of a copy that Spork knows, check that copy on the Engines tab of the Models page, then install again.",
 		w.ch.Engine(), strings.Join(names, " and "))
+}
+
+// linuxLibraryHint ends the messages of a failed cuBLAS download on Linux. It
+// names the way out without root: a folder of the person's own.
+const linuxLibraryHint = ". Check the network, then install again. Or put libcublas.so.13 and libcublasLt.so.13 into a folder, set engines.cublas_dir to it, restart Spork, and install again."
+
+// loaderLibraries puts the cuBLAS libraries of a loader channel into the folder
+// of the copy that the loader of Linux searches first. The libraries come from
+// the folder of engines.cublas_dir, the system, or another copy of Basalt that
+// Spork installed, in that order; otherwise Spork downloads the pinned wheel.
+// The folder is checked before the copy is kept, so a start uses what the
+// install checked.
+func (w *work) loaderLibraries(ctx context.Context, lc loaderChannel, names []string, folder string) (stepOutcome, error) {
+	skip, pin, err := w.loaderPlan(lc, names)
+	if err != nil {
+		return stepOutcome{}, err
+	}
+	if skip != "" {
+		return stepOutcome{note: skip, skipped: true}, nil
+	}
+	if strings.ContainsAny(filepath.Join(w.final, folder), ":;$") {
+		return stepOutcome{}, fail(apitypes.InstallFailureLibraryCopy,
+			"The home folder of Spork holds a colon, a semicolon or a dollar sign in its path, and the loader of Linux cannot take such a folder. Set SPORK_HOME to another folder, or install the cuBLAS package of the system.")
+	}
+	// The folder is built beside the copy, and renamed into place when it is
+	// complete. A cancel or a failure leaves it in the staging folder, which the
+	// cleanup removes.
+	build := filepath.Join(w.staging, "cublas")
+	if err := os.Mkdir(build, 0o755); err != nil {
+		return stepOutcome{}, fail(apitypes.InstallFailureLibraryCopy, "Spork could not make the folder of the cuBLAS libraries: %v", err)
+	}
+	if err := os.Chmod(build, 0o755); err != nil {
+		return stepOutcome{}, fail(apitypes.InstallFailureLibraryCopy, "Spork could not set the mode of the folder of the cuBLAS libraries: %v", err)
+	}
+	copied, from, err := w.lendLibraries(ctx, pin, build)
+	if err != nil {
+		return stepOutcome{}, err
+	}
+	note := "Taken from another copy of Basalt on this machine. Each file has the SHA-256 that this Spork pins."
+	if from != "" {
+		// The bytes are the pinned ones, so the record keeps the pin.
+		w.libs, w.libsFrom = copied, from
+		w.libsPackage, w.libsArchiveSHA = pin.Package+" "+pin.Version, pin.SHA256
+	} else {
+		out, err := w.downloadLibraries(ctx, pin, names, build, linuxLibraryHint)
+		if err != nil {
+			return stepOutcome{}, err
+		}
+		note = out.note
+	}
+	final := filepath.Join(w.root, folder)
+	if err := os.Rename(build, final); err != nil {
+		return stepOutcome{}, fail(apitypes.InstallFailureLibraryCopy, "Spork could not put the cuBLAS libraries into the copy: %v", err)
+	}
+	if err := basalt.CheckCublasFolder(final); err != nil {
+		return stepOutcome{}, fail(apitypes.InstallFailureLibraryCopy, "The folder of the cuBLAS libraries does not pass the check of a start: %v", err)
+	}
+	return stepOutcome{note: note}, nil
+}
+
+// loaderPlan says what the libraries step does for a loader channel. The first
+// result is the note of a skip, and it is empty when the step lends or
+// downloads the libraries. The second is the pin of the platform, which the
+// step uses in that case. An error is a folder of engines.cublas_dir that
+// Spork cannot use.
+func (w *work) loaderPlan(lc loaderChannel, names []string) (string, LibraryPin, error) {
+	set, err := lc.ownFolder()
+	if err != nil {
+		return "", LibraryPin{}, fail(apitypes.InstallFailureCublasNotFound,
+			"Spork cannot use the folder of engines.cublas_dir: %v. Correct the setting, restart Spork, then install again.", err)
+	}
+	if set {
+		return "Basalt uses the cuBLAS libraries in the folder of engines.cublas_dir.", LibraryPin{}, nil
+	}
+	if major, ok := basalt.CUDAMajor(w.archive.CUDAVersion); !ok || major != basalt.CublasMajor {
+		return fmt.Sprintf("This release is built for CUDA %s, and this Spork can download cuBLAS for CUDA %d only. The doctor of the engine checks the system.",
+			w.archive.CUDAVersion, basalt.CublasMajor), LibraryPin{}, nil
+	}
+	if w.in.systemLibraries(names) {
+		return "The system has the cuBLAS libraries, so Spork downloads nothing.", LibraryPin{}, nil
+	}
+	pin, ok := w.in.libraryPins[w.in.platform]
+	if !ok {
+		return fmt.Sprintf("This Spork pins no cuBLAS for %s. The doctor of the engine checks the system.", w.in.platform), LibraryPin{}, nil
+	}
+	return "", pin, nil
 }
 
 // uv gets the pinned uv.

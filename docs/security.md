@@ -199,9 +199,22 @@ daily check for a new release of Spork. Every other request follows something th
 | The release of one tag of llama.cpp, for its checksum | The release API of the repository of the upstream build, `api.github.com`, or the host of the repository that you set | When you install or update the upstream build of llama.cpp. | Do not install. |
 | The CUDA runtime archive of the upstream build of llama.cpp | The release pages of `ggml-org/llama.cpp` on `github.com`, or the host of the repository that you set | When you install the upstream build of llama.cpp. The archive is the second download of the install. | Do not install. |
 | The pinned `uv` program | `github.com/astral-sh` | During the first install of Basalt, and when the kept copy fails its check. | Do not install. |
-| The cuBLAS libraries of Basalt | `developer.download.nvidia.com` | During an install of Basalt, only when no copy on the laptop has the libraries. | Do not install. |
+| The cuBLAS libraries of Basalt | On Windows, `developer.download.nvidia.com`. On Linux, `files.pythonhosted.org`. | During an install of Basalt, only when the machine has no copy that Spork can use. | Do not install. On Linux, you can also set `engines.cublas_dir`. |
 | Python and the Python packages of an engine | The addresses that the lock file of the release names | During an install of Basalt, when `uv` makes the Python environment. | Do not install. |
 | Python and the Python packages of the vLLM port | `pypi.nvidia.com`, `pypi.org`, and `files.pythonhosted.org`. `uv` gets its managed Python from `github.com`. | During an install of the vLLM port, when `uv` makes its Python environment. | Do not install. |
+
+On Linux, Spork downloads the wheel `nvidia-cublas` 13.11.0.59 of NVIDIA from PyPI, only in an install
+of Basalt that you start. Spork checks it this way:
+
+- Spork uses the one address that it pins for your platform, and only over `https`.
+- Spork refuses the download when its size or its SHA-256 differs from the pin, before it unpacks anything.
+- Spork unpacks only the two libraries and the licence file, each under a name that Spork gives. It refuses an
+  entry that is a link or that leaves the folder.
+- Spork puts the files into the folder `spork-cublas` of the copy. A start uses that folder only when the folder
+  and its files belong to you or to `root`, and no other account can write to them.
+
+The folder of `engines.cublas_dir` is the same kind of folder. Spork refuses it when another account can change
+it. Spork never uses the variable `LD_LIBRARY_PATH` that you set for other programs.
 
 Each request that Spork itself sends has the `User-Agent` header `spork/<version>`, and nothing
 about the machine or about you. The requests for Python and its packages come from `uv`, with the

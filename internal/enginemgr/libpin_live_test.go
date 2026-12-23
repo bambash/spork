@@ -5,26 +5,30 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/bambash/spork/internal/engine/basalt"
 	"github.com/bambash/spork/internal/fetch"
 )
 
-// liveLibraryPinEnv, set to 1, lets TestLiveLibraryPin download each pinned
-// library archive from its publisher. Only the maintainer sets it: the
-// cuBLAS archive is about 280 MB.
+// liveLibraryPinEnv lets TestLiveLibraryPin download the pinned library
+// archives from their publishers. The value 1 runs every pin. The name of a
+// platform, such as linux-arm64, runs that pin alone. Only the maintainer sets
+// it: the archives are several hundred MB each.
 const liveLibraryPinEnv = "SPORK_TEST_LIVE_LIBRARY_PIN"
 
 // TestLiveLibraryPin proves the pinned values against the publisher: the
 // archive has the pinned size and SHA-256, and each pinned file has its
 // size and SHA-256 after the unpack.
 func TestLiveLibraryPin(t *testing.T) {
-	if os.Getenv(liveLibraryPinEnv) != "1" {
-		t.Skipf("%s is not 1", liveLibraryPinEnv)
+	want := os.Getenv(liveLibraryPinEnv)
+	if want == "" {
+		t.Skipf("%s is not set", liveLibraryPinEnv)
 	}
 	client := fetch.New(fetch.Options{UserAgent: "spork-test"})
 	for platform, pin := range DefaultLibraryPins() {
+		if want != "1" && want != platform {
+			continue
+		}
 		t.Run(platform, func(t *testing.T) {
-			if err := checkLibraryPin(pin, basalt.InstallLibraries()); err != nil {
+			if err := checkLibraryPin(pin, pinNames(platform)); err != nil {
 				t.Fatal(err)
 			}
 			dir := t.TempDir()
@@ -39,7 +43,7 @@ func TestLiveLibraryPin(t *testing.T) {
 				files = append(files, fetch.ZipFile{Entry: f.Entry, Name: f.Name})
 			}
 			out := filepath.Join(dir, "unpacked")
-			if err := client.ExtractZipFiles(t.Context(), res.Path, out, files, libraryLimits()); err != nil {
+			if err := client.ExtractZipFiles(t.Context(), res.Path, out, files, pinLimits(pin)); err != nil {
 				t.Fatal(err)
 			}
 			for _, f := range pin.Files {

@@ -108,11 +108,36 @@ func TestVerifyManifestTakesASignedManifestOfTheRelease(t *testing.T) {
 	want := ReleaseArchive{
 		Version: "1.2.0", Tag: "v1.2.0", Commit: strings.Repeat("ab", 20), MinDriver: 580,
 		Name: "basalt-v1.2.0-windows-arm64.zip", Size: 1234, SHA256: strings.Repeat("cd", 32),
-		URL:      "https://downloads.example/v1.2.0/basalt-v1.2.0-windows-arm64.zip",
-		Verified: true,
+		URL:         "https://downloads.example/v1.2.0/basalt-v1.2.0-windows-arm64.zip",
+		CUDAVersion: "13.0.0",
+		Verified:    true,
 	}
 	if got != want {
 		t.Errorf("archive = %+v, want %+v", got, want)
+	}
+}
+
+// TestCUDAMajor checks the major version that a manifest names. An empty
+// text is CUDA 13, and a text that is not a CUDA release is not read.
+func TestCUDAMajor(t *testing.T) {
+	for _, tt := range []struct {
+		text  string
+		major int
+		ok    bool
+	}{
+		{"", 13, true},
+		{"13", 13, true},
+		{"13.0.2", 13, true},
+		{"14.0.0", 14, true},
+		{"abc", 0, false},
+		{"13.x", 0, false},
+		{"-1", 0, false},
+		{" 13", 0, false},
+	} {
+		major, ok := CUDAMajor(tt.text)
+		if major != tt.major || ok != tt.ok {
+			t.Errorf("CUDAMajor(%q) = %d, %v; want %d, %v", tt.text, major, ok, tt.major, tt.ok)
+		}
 	}
 }
 

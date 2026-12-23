@@ -22,9 +22,22 @@ const cublasDirKey = "engines.cublas_dir"
 // loaderPath is the variable that the loader of Linux reads its folders from.
 const loaderPath = "LD_LIBRARY_PATH"
 
+// CublasMajor is the major version of CUDA whose cuBLAS libraries Spork knows
+// how to download and check.
+const CublasMajor = 13
+
 // LoaderLibraries returns the cuBLAS files that Basalt opens on Linux. A folder
 // that the loader searches must hold both.
 func LoaderLibraries() []string { return []string{"libcublas.so.13", "libcublasLt.so.13"} }
+
+// CheckCublasFolder checks a folder that an install made for the loader, with
+// the rules that a start applies to the folder of the copy. The install calls
+// it on the folder that it has just written, so a folder that a start would
+// refuse is never registered.
+func CheckCublasFolder(folder string) error {
+	_, err := checkLoaderFolder(osFolderSystem{}, folder, "the folder "+CublasFolder, "installation", os.Geteuid())
+	return err
+}
 
 // ownEnv returns the variables that the adapter sets for an engine of the
 // copy at root: the scrubbed set, and on Linux LD_LIBRARY_PATH with exactly

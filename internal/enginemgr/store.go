@@ -117,9 +117,10 @@ type Managed struct {
 	// of the archive that they were downloaded from.
 	Libraries     []LibraryCopy `json:"libraries,omitempty"`
 	LibrariesFrom string        `json:"libraries_from,omitempty"`
-	// LibrariesPackage names the pinned package of a download, such as
-	// "libcublas 13.10.0.20", and LibrariesArchiveSHA256 is the SHA-256 of
-	// its archive. Both are empty when a copy lent the libraries.
+	// LibrariesPackage names the pinned package of a download or of a copy
+	// that lent pinned files, such as "libcublas 13.10.0.20", and
+	// LibrariesArchiveSHA256 is the SHA-256 of its archive. Both are empty
+	// when a copy took its libraries from another copy on Windows.
 	LibrariesPackage       string `json:"libraries_package,omitempty"`
 	LibrariesArchiveSHA256 string `json:"libraries_archive_sha256,omitempty"`
 	// UVVersion is the version of uv that made the Python environment.
