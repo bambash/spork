@@ -5,19 +5,19 @@ import {
   EngineStateWorking,
   FitLabelTight,
   FitLabelWillNotFit,
-  type CatalogProvenance,
   type Engine,
   type FitListEntry,
   type HubDownload,
   type HubDownloadRequest,
 } from "../../../api/types.gen";
+import { useMeta } from "../../../api/provider";
 import { useT, type Translate } from "../../../strings";
 import { Button } from "../../../ui/Button";
 import { Disclosure } from "../../../ui/Disclosure";
 import { formatAmount, sizeText } from "../../../ui/format";
 import { Notice } from "../../../ui/Notice";
 import { Spinner } from "../../../ui/Spinner";
-import { CATALOG_FEATURE, catalogRequest, sourceName, sourceText, useCatalog, variantTitle } from "../../discover/catalogData";
+import { CATALOG_FEATURE, catalogRequest, sourceName, sourceText, tokensText, useCatalog, variantTitle } from "../../discover/catalogData";
 import {
   DOWNLOADS_FEATURE,
   actionKey,
@@ -44,7 +44,9 @@ import {
   measuredSpeed,
   pickView,
   type CatalogPick,
+  type MeasuredSpeed,
 } from "../setupData";
+import { MACHINE_FEATURE, useMachineProfile } from "../setupReads";
 import styles from "../Setup.module.css";
 import { PickFit } from "./PickFit";
 
@@ -72,6 +74,9 @@ export function ModelStep({
 }) {
   const t = useT();
   const [, navigate] = useLocation();
+  // The kind of memory of this machine picks the measured speed. The query is shared with the page.
+  const meta = useMeta();
+  const machine = useMachineProfile(meta.data?.features.includes(MACHINE_FEATURE) ?? false);
   // The primary pick when the person last pressed Download. It stays primary, so a press never moves a row.
   const [held, setHeld] = useState<string | null>(null);
   const catalogOn = features.includes(CATALOG_FEATURE);
@@ -157,7 +162,7 @@ export function ModelStep({
 
   const primaryJob = jobs.get(pick.variant.id) ?? null;
   const free = freeBytes === null ? null : sizeText(t, freeBytes);
-  const speed = measuredSpeed(pick.variant);
+  const speed = measuredSpeed(pick.variant, machine.data?.memory_kind);
   const title = pickTitle(t, pick);
   const size = sizeText(t, pick.download.size_bytes) ?? t("reading.none");
   const otherJobs = view.others.some((other) => jobs.get(other.variant.id) !== null);
@@ -230,16 +235,16 @@ function pickTitle(t: Translate, pick: CatalogPick): string {
  * catalog gives them. A device or a source that is empty is left out, so the
  * line never shows a label with no value.
  */
-function measuredText(t: Translate, speed: { readonly device: string; readonly tokens: number; readonly source: CatalogProvenance }): string {
-  const tokens = formatAmount(speed.tokens);
-  const source = sourceName(speed.source);
-  if (speed.device === "") {
+function measuredText(t: Translate, measured: MeasuredSpeed): string {
+  const tokens = tokensText(t, measured.speed);
+  const source = sourceName(measured.source);
+  if (measured.device === "") {
     return t("setup.model.measuredBare", { tokens });
   }
   if (source === "") {
-    return t("setup.model.measuredNoSource", { device: speed.device, tokens });
+    return t("setup.model.measuredNoSource", { device: measured.device, tokens });
   }
-  return t("setup.model.measured", { device: speed.device, tokens, source: sourceText(t, speed.source) });
+  return t("setup.model.measured", { device: measured.device, tokens, source: sourceText(t, measured.source) });
 }
 
 /** The line of a running download: its name, then its details. A trailing period in the details is not doubled. */

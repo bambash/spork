@@ -1,7 +1,18 @@
 import { describe, expect, test } from "vitest";
 
-import type { Catalog, CatalogFamily, CatalogVariant, Engine, Integration, Instance, MachineProfile, Model } from "../../api/types.gen";
-import { MachineMemoryDiscrete, ModelKindDraft } from "../../api/types.gen";
+import type {
+  Catalog,
+  CatalogFamily,
+  CatalogMeasurement,
+  CatalogVariant,
+  Engine,
+  Integration,
+  Instance,
+  MachineMemoryKind,
+  MachineProfile,
+  Model,
+} from "../../api/types.gen";
+import { MachineMemoryDiscrete, MachineMemoryUnified, ModelKindDraft } from "../../api/types.gen";
 import { fakeCatalog, fakeEngine, fakeIntegration, fakeInstance, fakeMachine, fakeMeta, fakeModel } from "../../test/fakeDaemon";
 import {
   catalogPicks,
@@ -9,6 +20,7 @@ import {
   freeBytesOf,
   largerThanGpu,
   loadOrder,
+  measuredSpeed,
   pickView,
   setupView,
   type CatalogPick,
@@ -446,6 +458,50 @@ describe("dedicatedGpuBytesOf", () => {
     expect(dedicatedGpuBytesOf({ ...fakeMachine, memory_kind: MachineMemoryDiscrete })).toBeNull();
     expect(dedicatedGpuBytesOf(undefined)).toBeNull();
     expect(dedicatedGpuBytesOf(discreteMachine(0))).toBeNull();
+  });
+});
+
+/** A measurement with one conversation speed on a machine of the given kind of memory. Invented values. */
+function measurementOn(device: string, kind: MachineMemoryKind, tokens: number): CatalogMeasurement {
+  return {
+    device,
+    engine: "basalt",
+    engine_version: "0.10.0",
+    memory_kind: kind,
+    provenance: { field_note: "", source: "Test bench notes" },
+    speeds: [{ workload: "conversation", tokens_per_second: tokens, tokens_per_second_high: 0 }],
+  };
+}
+
+describe("measuredSpeed", () => {
+  const shared = measurementOn("Shared box", MachineMemoryUnified, 124);
+  const discrete = measurementOn("Discrete box", MachineMemoryDiscrete, 239);
+  const both: CatalogVariant = { ...variant("both", "basalt", 1), measurements: [shared, discrete] };
+
+  test("gives the first measurement on shared memory, as before", () => {
+    expect(measuredSpeed(both, MachineMemoryUnified)?.device).toBe("Shared box");
+    expect(measuredSpeed(both)?.device).toBe("Shared box");
+    expect(measuredSpeed(both, "unknown")?.device).toBe("Shared box");
+  });
+
+  test("gives the first measurement of the kind of the machine", () => {
+    const measured = measuredSpeed(both, MachineMemoryDiscrete);
+    expect(measured?.device).toBe("Discrete box");
+    expect(measured?.speed.tokens_per_second).toBe(239);
+  });
+
+  test("gives a measurement of another kind when the machine has none of its own kind", () => {
+    const onlyShared: CatalogVariant = { ...variant("shared", "basalt", 1), measurements: [shared] };
+    expect(measuredSpeed(onlyShared, MachineMemoryDiscrete)?.device).toBe("Shared box");
+  });
+
+  test("gives the measurement of the kind first, even when another kind comes before it", () => {
+    const reversed: CatalogVariant = { ...variant("reversed", "basalt", 1), measurements: [discrete, shared] };
+    expect(measuredSpeed(reversed, MachineMemoryUnified)?.device).toBe("Shared box");
+  });
+
+  test("gives null when the variant has no conversation speed", () => {
+    expect(measuredSpeed({ ...variant("none", "basalt", 1), measurements: [] })).toBeNull();
   });
 });
 

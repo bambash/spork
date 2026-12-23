@@ -49,6 +49,8 @@ body:
       label: Machine
       options:
         - An RTX Spark laptop
+        - Linux x86-64 with an NVIDIA RTX GPU
+        - Linux x86-64 under WSL2 with an NVIDIA RTX GPU
         - Another Windows on Arm machine
         - Another system
     validations:
@@ -63,7 +65,7 @@ body:
     id: logs
     attributes:
       label: Log lines
-      description: The lines of the log around the problem. The logs are in the `logs` folder of the Spork home folder, `%LOCALAPPDATA%\Spork\logs` on Windows. Read them first, as for the Doctor report.
+      description: The lines of the log around the problem. The logs are in the `logs` folder of the Spork home folder. That is `%LOCALAPPDATA%\Spork\logs` on Windows, and `~/.local/share/spork/logs` on Linux when `XDG_DATA_HOME` is not set. Read them first, as for the Doctor report.
       render: text
   - type: checkboxes
     id: private
