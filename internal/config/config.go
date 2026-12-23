@@ -100,6 +100,10 @@ type Engines struct {
 	// install: the install root of the copy, or its bin folder. Spork looks
 	// in them before the folders that the engine's own search finds.
 	Dirs []string `toml:"dirs" json:"dirs"`
+	// CublasDir is a folder that holds the cuBLAS libraries of Basalt on
+	// Linux. Empty means the libraries of the install or of the system. It
+	// has no effect on Windows.
+	CublasDir string `toml:"cublas_dir" json:"cublas_dir"`
 	// Repos names the repository that each engine follows for new versions
 	// and installs. The installs read it at each call, so a change takes
 	// effect without a restart.

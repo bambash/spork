@@ -79,6 +79,7 @@ models.extra_dirs =
 engines.port_min = 7781
 engines.port_max = 7799
 engines.dirs =
+engines.cublas_dir =
 engines.repos.basalt.repo =
 engines.repos.basalt.accepted =
 engines.repos.llamacpp.repo =
@@ -258,6 +259,21 @@ func TestConfigSetChangesTheFile(t *testing.T) {
 	code, out, _ = run(t, "config", "get", "gateway.port")
 	if code != ExitOK || out != "9000\n" {
 		t.Errorf("get after set: exit code = %d and output = %q, want 0 and the new port", code, out)
+	}
+}
+
+// TestConfigSetCublasDirEmptiesIt checks the one way back to the default: the
+// setting has no unset command, so an empty value clears it.
+func TestConfigSetCublasDirEmptiesIt(t *testing.T) {
+	home := configHome(t)
+	if code, _, errOut := run(t, "config", "set", "engines.cublas_dir", t.TempDir()); code != ExitOK {
+		t.Fatalf("set: exit code = %d\n%s", code, errOut)
+	}
+	if code, _, errOut := run(t, "config", "set", "engines.cublas_dir", ""); code != ExitOK {
+		t.Fatalf("empty: exit code = %d\n%s", code, errOut)
+	}
+	if got := loadConfigFile(t, home).Engines.CublasDir; got != "" {
+		t.Errorf("engines.cublas_dir = %q after an empty value, want empty", got)
 	}
 }
 

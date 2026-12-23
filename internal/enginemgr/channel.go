@@ -270,7 +270,11 @@ func (c basaltChannel) NeedsEnvironment() bool { return true }
 
 // DoctorCommand returns the doctor of the copy at root, with the port.
 func (c basaltChannel) DoctorCommand(root string, port int, environ []string) (Command, error) {
-	env, err := basalt.DoctorEnv(environ)
+	adapter := c.adapter
+	if adapter == nil {
+		adapter = basalt.New(basalt.Options{})
+	}
+	env, err := adapter.DoctorEnv(root, environ)
 	if err != nil {
 		return Command{}, err
 	}

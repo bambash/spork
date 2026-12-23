@@ -49,7 +49,7 @@ type machineDeps struct {
 func newMachineSources(cfg config.Config, recordsFile string, log *slog.Logger, getenv func(string) string) *machineSources {
 	return newMachineSourcesWith(machineDeps{
 		engines: []engine.Engine{
-			basalt.New(basalt.Options{Logger: log}),
+			basalt.New(basalt.Options{Logger: log, CublasDir: cfg.Engines.CublasDir}),
 			llamacpp.New(llamacpp.Deps{Logger: log}),
 			vllm.New(vllm.Options{Logger: log}),
 		},

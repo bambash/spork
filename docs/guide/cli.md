@@ -278,6 +278,7 @@ effect. A change on a page of the workbench takes effect as the page says.
 | `engines.port_min` | `7781` | The first port of the range for engine processes. |
 | `engines.port_max` | `7799` | The last port of the range for engine processes. |
 | `engines.dirs` | empty | Folders that hold a copy of an engine: its install folder or its `bin` folder. |
+| `engines.cublas_dir` | empty | On Linux, a folder that holds `libcublas.so.13` and `libcublasLt.so.13` for Basalt. No other account can change the folder or the files. Empty means the libraries of the install or of the system. Restart Spork after a change. It has no effect on Windows. |
 | `engines.repos.<engine>.repo` | empty | The repository that the engine follows: `owner/name` on GitHub, or an `https://` address. Empty means the default repository. `<engine>` is `basalt`, `llamacpp`, or `vllm`. |
 | `engines.repos.<engine>.accepted` | empty | The repository from which you accepted installs that Spork cannot verify. It counts only while it equals the repository that the engine follows. |
 | `updates.check` | `true` | Look for new releases of the engines and of Spork 2 minutes after the start and then once a day. |
