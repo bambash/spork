@@ -889,9 +889,10 @@ load on demand of the gateway:
    proposal.
 2. A start that names a recipe uses the settings of that recipe, and nothing of the saved
    settings or of the proposal.
-3. A start that names none uses the saved settings of the model.
-4. A start that names none, for a model with no saved settings, uses the values that Spork
-   proposes for the machine and the model, unless the owner ignores the proposal.
+3. A start that names no settings and no recipe uses the saved settings of the model.
+4. A start that names no settings and no recipe, for a model with no saved settings, uses the
+   values that Spork proposes for the machine and the model, unless the owner ignores the
+   proposal.
 5. When the settings then hold no context length and the model states one, Spork sets the
    context length to the full context of the model, but only on an engine whose cache grows
    with the conversation, so that the full context costs no memory at the start. Basalt is

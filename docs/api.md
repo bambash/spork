@@ -310,12 +310,19 @@ name has these rules:
 A model has 16 recipes at most, and a recipe needs at least one launch setting. A `PUT` replaces
 the recipe with that name, and a `DELETE` removes it. Both answer the settings of the model.
 
-A start with `recipe` uses that recipe. A start with no recipe, and a load on demand, take the saved settings of the model.
+A start takes its settings from the first of these that is set:
+
+1. The `options` of the request.
+2. The recipe that the request names.
+3. The saved settings of the model.
+4. The proposed settings of the model.
+
+A recipe is not merged with the saved settings or the proposed settings. A recipe that does not hold a setting of the proposal, such as the RAM cap `resident-budget-gib` on an RTX Spark, starts the model without it ([FN-39](field-notes.md)).
 
 | Code | Status | Meaning |
 |---|---|---|
 | `recipe_invalid` | 400 | The name is not a recipe name, the recipe has no launch settings, or the model has 16 recipes already. The detail `field` is `name` or `options`. Nothing is saved. |
-| `recipe_not_found` | 404 | The model has no recipe with this name. The detail `recipe` names it. Nothing is deleted. |
+| `recipe_not_found` | 404 | The model has no recipe with this name. A `DELETE` of the recipe, or a start that names it in `recipe`, gets this code. The detail `recipe` names the recipe. Nothing is deleted, and a start neither starts nor stops a model. |
 
 A change that needs the prep state, the engine records, the saved launch settings, the facts, the setup choices or the download list while Spork cannot read that file answers 503 with the code `state_unreadable`. `detail.file` names the file. Nothing changes.
 
