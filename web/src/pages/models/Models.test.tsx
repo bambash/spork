@@ -724,7 +724,7 @@ describe("Models", () => {
     // The notice of the unload that is not confirmed is an alert too, so the text is found on its own.
     expect(
       await screen.findByText(
-        "Spork could not confirm that Demo Chat 1B was unloaded. Select Unload again, then load this model again.",
+        "Spork could not confirm that Demo Chat 1B was unloaded. Select Unload again, then load Tern 9B again.",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText(translate("serve.oneAtATime", false))).not.toBeInTheDocument();
@@ -3086,5 +3086,58 @@ describe("an unload that is not confirmed, on the Models page", () => {
     await renderModels(daemon);
     await user.click(within(await rowOf("Demo Chat 1B")).getByRole("button", { name: "Unload Demo Chat 1B" }));
     await waitFor(() => expect(daemon.stops).toEqual(["i-stuck"]));
+  });
+
+  test("a stuck row whose load failed offers See why, and the panel shows the cause of the load", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [
+      fakeInstance({
+        id: "i-stuck",
+        state: "stopped",
+        failure: { class: "out_of_memory", code: "load_failed", message: "The pretend model does not fit.", log_tail: [], advice: null },
+        stop_unconfirmed: { retrying: false, message: message },
+      }),
+    ];
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    const row = await rowOf("Demo Chat 1B");
+    expect(within(row).getByRole("button", { name: "Unload Demo Chat 1B" })).toBeInTheDocument();
+    await user.click(within(row).getByRole("button", { name: /See why/ }));
+    expect(await screen.findByText("The pretend model does not fit.")).toBeInTheDocument();
+  });
+
+  test("a stuck row whose only failure is the stop has no See why", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [stuckInstance("stopped")];
+    await renderModels(daemon);
+    const row = await rowOf("Demo Chat 1B");
+    expect(within(row).getByRole("button", { name: "Unload Demo Chat 1B" })).toBeInTheDocument();
+    expect(within(row).queryByRole("button", { name: /See why/ })).not.toBeInTheDocument();
+  });
+
+  test("after the stop is confirmed the focus goes to the row's Load, and a status line says so", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [stuckInstance("stopped")];
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    await user.click(await screen.findByRole("button", { name: retry }));
+    await waitFor(() => expect(daemon.stops).toEqual(["i-stuck"]));
+    act(() => confirmStop(daemon, "i-stuck"));
+    await waitFor(async () => expect(within(await rowOf("Demo Chat 1B")).getByRole("button", { name: "Load Demo Chat 1B" })).toHaveFocus());
+    expect(screen.getByRole("status")).toHaveTextContent("Demo Chat 1B is unloaded.");
+  });
+
+  test("the focus is not moved when the person has moved it elsewhere", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [stuckInstance("stopped")];
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    await user.click(await screen.findByRole("button", { name: retry }));
+    await waitFor(() => expect(daemon.stops).toEqual(["i-stuck"]));
+    const search = screen.getByRole("searchbox");
+    search.focus();
+    act(() => confirmStop(daemon, "i-stuck"));
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Demo Chat 1B is unloaded."));
+    expect(search).toHaveFocus();
   });
 });

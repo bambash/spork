@@ -105,9 +105,13 @@ describe("failureText", () => {
     });
     const error = new ApiError(409, CodeBusy, "busy", { instance: "i-stuck" });
     expect(failureText(t, failed(error), [stuck])).toEqual({
-      title: t("serve.stopFailed.title"),
-      body: t("models.load.unloadFirst", { model: "Stuck 1B" }),
+      title: t("serve.failed.load"),
+      body: t("models.load.unloadFirstNoName", { model: "Stuck 1B" }),
     });
+    // With the name of the model that was asked for, the text names it, and it differs from the notice's title.
+    expect(failureText(t, failed(error), [stuck], "Tern 9B").body).toBe(
+      t("models.load.unloadFirst", { model: "Stuck 1B", target: "Tern 9B" }),
+    );
   });
 
   it("gives the reason of the daemon when the named instance has failed", () => {
@@ -153,8 +157,9 @@ describe("a refusal for an unconfirmed stop", () => {
 
   it("asks to unload the model again, and does not offer a process", () => {
     const text = failureText(t, failed(busy), [stuck]);
-    expect(text.title).toBe(t("serve.stopFailed.title"));
-    expect(text.body).toBe(t("models.load.unloadFirst", { model: "Stuck 1B" }));
+    expect(text.title).toBe(t("serve.failed.load"));
+    expect(text.title).not.toBe(t("serve.stopFailed.title"));
+    expect(text.body).toBe(t("models.load.unloadFirstNoName", { model: "Stuck 1B" }));
     expect(text.body).toContain("Unload again");
     expect(text.body).not.toMatch(/kill|process|end it/i);
   });

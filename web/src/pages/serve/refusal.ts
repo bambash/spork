@@ -30,14 +30,23 @@ export function refusalText(t: Translate, error: unknown): string {
 // The states of a load that another replacement or a model still holds. A second load waits for them.
 const HOLDING_STATES: readonly string[] = [InstanceQueued, InstanceStarting, InstanceLoading];
 
+/** The text of a load that an unconfirmed unload refuses: the model to unload, and the one to load again. */
+export function unloadFirstText(t: Translate, model: string, target: string | undefined): string {
+  return target === undefined
+    ? t("models.load.unloadFirstNoName", { model })
+    : t("models.load.unloadFirst", { model, target });
+}
+
 /**
  * The title and the text of a refused load: the reason of the daemon. A refusal leaves the loaded model as it was.
- * The instances name the other load when the daemon refuses for it.
+ * The instances name the other load when the daemon refuses for it. The target is the name of the model
+ * that the person asked to load, when the page knows it.
  */
 export function failureText(
   t: Translate,
   failed: LoadFailure,
   instances: readonly Instance[] = [],
+  target?: string,
 ): { readonly title: string; readonly body: string } {
   // An older daemon refuses the unknown field "replace" before it reads the rest of the request.
   // It starts nothing, and the page unloads nothing: the person unloads by hand.
@@ -57,8 +66,9 @@ export function failureText(
       return { title: t("serve.busy.title"), body: t("models.load.busyLoading", { model: other.model_name }) };
     }
     // The daemon also answers busy while the end of an earlier engine is not confirmed. No model runs then.
+    // The title names the load, not the unload: the notice of the unload already has its title.
     if (other !== undefined && other.stop_unconfirmed !== undefined) {
-      return { title: t("serve.stopFailed.title"), body: t("models.load.unloadFirst", { model: other.model_name }) };
+      return { title: t("serve.failed.load"), body: unloadFirstText(t, other.model_name, target) };
     }
     // The instance is no longer listed, and the daemon still names the stop. Its message says what to do.
     if (other === undefined && reasonOf(failed.error) === BusyReasonStopUnconfirmed) {

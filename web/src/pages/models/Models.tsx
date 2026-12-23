@@ -68,7 +68,7 @@ import { DeleteDialog, RemainingPaths } from "./DeleteModel";
 import { EngineLog } from "./EngineLog";
 import { Folders } from "./Folders";
 import { ModelPanel, shownView } from "./ModelPanel";
-import { ModelTable, type PanelView } from "./ModelTable";
+import { ModelTable, hasLoadFailure, type PanelView } from "./ModelTable";
 import { RunningSection, comebackText, unloadedText } from "./RunningModel";
 import { PinnedDialog } from "./PinnedDialog";
 import { UnloadDialog } from "./UnloadDialog";
@@ -471,9 +471,14 @@ export function Models() {
   const lockedAny = all.some(lockedOf);
 
   /** The instance that failed last for the model, or null. */
+  // A stuck instance whose load failed keeps the cause, so See why still reads it.
   const failedOf = (model: Model): Instance | null => {
     const newest = instances.find((instance) => instance.model === model.id) ?? null;
-    return newest !== null && newest.state === InstanceFailed ? newest : null;
+    if (newest !== null && newest.state === InstanceFailed) {
+      return newest;
+    }
+    const stuckHere = instances.find((instance) => instance.model === model.id && instance.stop_unconfirmed !== undefined) ?? null;
+    return stuckHere !== null && hasLoadFailure(stuckHere) ? stuckHere : null;
   };
 
   const onOpenDelete = (model: Model): void => {
@@ -635,15 +640,57 @@ export function Models() {
   const rowShowsCurrent = current !== null && listed.some((model) => model.id === current.model);
   // An instance whose unload is not confirmed has its own notice, with its own Unload. No other notice repeats it.
   const stuck = fleet.data ? unconfirmedOf(fleet.data.instances) : null;
+  // The stop of a stuck instance confirmed while the page is open: its notice goes with the button that had the
+  // focus. The focus then goes to the row action of the model, and a status line says that the model is unloaded.
+  // The focus stays where the person put it: only a focus in the notice, or one that fell to the page, moves.
+  // The effect does not run after the page is left, so a page that is closed says nothing.
+  const [unloadedNote, setUnloadedNote] = useState<string | null>(null);
+  const noticeFocus = useRef(false);
+  const lastStuck = useRef<{ readonly model: string; readonly name: string } | null>(null);
+  useEffect(() => {
+    if (stuck !== null) {
+      lastStuck.current = { model: stuck.model, name: stuck.model_name };
+      return;
+    }
+    const was = lastStuck.current;
+    if (was === null) {
+      return;
+    }
+    lastStuck.current = null;
+    const active = document.activeElement;
+    if (noticeFocus.current || active === null || active === document.body) {
+      focusRow(was.model);
+    }
+    setUnloadedNote(t("models.unloaded.status", { model: was.name }));
+    noticeFocus.current = false;
+  }, [stuck, t]);
+  const failedId = load.failed?.model;
+  const failedTarget = failedId === undefined ? undefined : all.find((model) => model.id === failedId)?.name;
   const instanceNotices = (
     <>
+      {stuck === null && unloadedNote !== null ? (
+        <p role="status" className={styles.wrapText}>
+          {unloadedNote}
+        </p>
+      ) : null}
       {stuck !== null ? (
-        <UnconfirmedNotice
-          key={stuck.id}
-          instance={stuck}
-          pending={unload.isPending && unload.variables === stuck.id}
-          onRetry={doUnload}
-        />
+        <div
+          onFocus={() => {
+            noticeFocus.current = true;
+          }}
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+              noticeFocus.current = false;
+            }
+          }}
+        >
+          <UnconfirmedNotice
+            key={stuck.id}
+            instance={stuck}
+            pending={unload.isPending && unload.variables === stuck.id}
+            onRetry={doUnload}
+          />
+        </div>
       ) : null}
       {fleet.isError && !isNotAvailable(fleet.error) ? (
         <Notice
@@ -773,9 +820,9 @@ export function Models() {
           kind="failure"
           live
           onDismiss={() => load.dismiss()}
-          title={failureText(t, load.failed, instances).title}
+          title={failureText(t, load.failed, instances, failedTarget).title}
         >
-          {failureText(t, load.failed, instances).body}
+          {failureText(t, load.failed, instances, failedTarget).body}
         </Notice>
       ) : null;
     body = (

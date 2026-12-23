@@ -1,7 +1,7 @@
 // The model list of the Chat page. It reads the models, the fit, the engines
 // and the downloads only while it is mounted, so a closed list costs no request.
 
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, type KeyboardEvent } from "react";
 
 import { useQuery } from "@tanstack/react-query";
 
@@ -94,7 +94,7 @@ export function offReasonOf(t: Translate, facts: OffFacts): string | null {
     return t("models.state.notConfirmed");
   }
   if (facts.unloadFirst !== null) {
-    return t("chat.model.unloadFirst", { model: facts.unloadFirst });
+    return t("chat.model.unloadFirstRow");
   }
   if (facts.unsupported !== undefined) {
     return facts.unsupported.message;
@@ -318,6 +318,16 @@ export function ModelPicker({ instances, pending, chosenId, onChoose }: ModelPic
     unload.reset();
     unload.mutate(instance.id);
   };
+  const stuckButton = useRef<HTMLButtonElement>(null);
+  const stuckLine = stuck === null ? "" : t("serve.unconfirmed.body", { model: stuck.model_name });
+  // Down from the stuck button reaches the first row; the rows keep the arrows among themselves.
+  const onStuckKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
+    if (event.key !== "ArrowDown" || event.target !== stuckButton.current) {
+      return;
+    }
+    event.preventDefault();
+    wrap.current?.querySelector<HTMLElement>('[role="menuitemradio"]')?.focus();
+  };
   const prep = usePrep();
   const converting = useMemo(
     () => new Set((prep.data?.jobs ?? []).filter((job) => job.state === PrepJobRunning).map((job) => job.model_id)),
@@ -336,45 +346,46 @@ export function ModelPicker({ instances, pending, chosenId, onChoose }: ModelPic
     if (menu === null || menu === undefined || (active !== null && active !== document.body && active !== menu)) {
       return;
     }
-    (menu.querySelector<HTMLElement>('[aria-checked="true"]') ?? menu.querySelector<HTMLElement>('[role="menuitemradio"]'))?.focus({
-      preventScroll: true,
-    });
-  }, [view.rows]);
+    // A stuck unload puts its button first: the list opens on it. Otherwise the checked row, else the first one.
+    const first =
+      stuckButton.current ??
+      menu.querySelector<HTMLElement>('[aria-checked="true"]') ??
+      menu.querySelector<HTMLElement>('[role="menuitemradio"]');
+    first?.focus({ preventScroll: true });
+  }, [view.rows, stuck]);
 
+  // The stuck line stands as the line of the list, so every row is tied to it. The button stands before the list:
+  // it is the first item, above the rows, and it has the focus when the list opens in this state.
   return (
-    <div ref={wrap}>
-      <ModelList rows={view.rows} line={view.line} onChoose={onChoose}>
+    <div ref={wrap} onKeyDown={onStuckKeyDown}>
+      {stuck === null ? null : (
+        <div>
+          <Button
+            ref={stuckButton}
+            size="small"
+            role="menuitem"
+            tabIndex={-1}
+            busy={stuckBusy}
+            aria-label={t("serve.unconfirmed.retryModel", { model: stuck.model_name })}
+            onClick={() => retryStuck(stuck)}
+          >
+            {t("serve.unconfirmed.retry")}
+          </Button>
+          {stuck.stop_unconfirmed?.retrying === true ? <p className={styles.line}>{t("serve.unconfirmed.trying")}</p> : null}
+          {unload.isError ? (
+            <p className={styles.line} role="status">
+              {messageOf(t, unload.error)}
+            </p>
+          ) : null}
+        </div>
+      )}
+      <ModelList rows={view.rows} line={stuck === null ? view.line : stuckLine} onChoose={onChoose}>
         {models.isPending ? <p className={styles.line}>{t("chat.model.reading")}</p> : null}
         {models.isError ? (
           <p className={styles.line} role="status">
             {t("chat.model.readFailed")}
           </p>
         ) : null}
-        {stuck === null ? null : (
-          <>
-            <p className={styles.line}>{t("serve.unconfirmed.body", { model: stuck.model_name })}</p>
-            {stuck.stop_unconfirmed?.retrying === true ? (
-              <p className={styles.line}>{t("serve.unconfirmed.trying")}</p>
-            ) : null}
-            <p className={styles.line}>
-              <Button
-                size="small"
-                role="menuitem"
-                tabIndex={-1}
-                busy={stuckBusy}
-                aria-label={t("serve.unconfirmed.retryModel", { model: stuck.model_name })}
-                onClick={() => retryStuck(stuck)}
-              >
-                {t("serve.unconfirmed.retry")}
-              </Button>
-            </p>
-            {unload.isError ? (
-              <p className={styles.line} role="status">
-                {messageOf(t, unload.error)}
-              </p>
-            ) : null}
-          </>
-        )}
         <p className={styles.line}>
           <Link role="menuitem" tabIndex={-1} href="/models">
             {t("action.openModels")}
