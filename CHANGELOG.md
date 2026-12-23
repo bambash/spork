@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.6.0](https://github.com/bambash/spork/compare/v0.5.0...v0.6.0) (2026-12-23)
+
+
+### Features
+
+* **catalog:** add the measured speeds of two more packs on a 16 GB GPU ([#528](https://github.com/bambash/spork/issues/528)) ([ce0e32b](https://github.com/bambash/spork/commit/ce0e32b84fa5d90b81dd8e080e0b78d132ab05f2))
+* **catalog:** record a known failure of a pack on one kind of GPU ([#523](https://github.com/bambash/spork/issues/523)) ([1657329](https://github.com/bambash/spork/commit/1657329fc82a1e5ae80800acbe7091dda14a48e3))
+* **fit:** say when a pack reads part of its weights from the disk ([#540](https://github.com/bambash/spork/issues/540)) ([7d7bd6d](https://github.com/bambash/spork/commit/7d7bd6d6b869fc40b82f415ef7bca91890787fd2))
+* **release:** build a program for Linux x86-64 ([#520](https://github.com/bambash/spork/issues/520)) ([c9c20b5](https://github.com/bambash/spork/commit/c9c20b597f69295374102c91fe572ffffabdb642))
+* **web:** offer Unload while an unload is not confirmed ([#518](https://github.com/bambash/spork/issues/518)) ([00975c7](https://github.com/bambash/spork/commit/00975c7c7fca19d860609f906fe8d1421ce9cbbd)), refs [#435](https://github.com/bambash/spork/issues/435)
+* **web:** put the picks that run well first in setup ([#541](https://github.com/bambash/spork/issues/541)) ([36ba64b](https://github.com/bambash/spork/commit/36ba64b025521e2853bc2217a8a03a5b3ac0f4c2)), refs [#517](https://github.com/bambash/spork/issues/517)
+
+
+### Fixes
+
+* **advisor:** say that the weights fill the GPU memory ([#522](https://github.com/bambash/spork/issues/522)) ([9cb9b90](https://github.com/bambash/spork/commit/9cb9b90d10f0a7d07f5e8e2b71e5926c6a9705f9))
+* **bench:** withhold keys and shell variables in the device report ([#526](https://github.com/bambash/spork/issues/526)) ([ec6ea57](https://github.com/bambash/spork/commit/ec6ea577656e0cbef4c9c4739474e6afd64258df))
+* **chat:** keep the message box while the models are read after a failed load ([#546](https://github.com/bambash/spork/issues/546)) ([48cee23](https://github.com/bambash/spork/commit/48cee23773117fcf01932fc0b4ca1279c5857f13))
+* **doctor:** give advice that is true where Spork does not install the engine ([#530](https://github.com/bambash/spork/issues/530)) ([73b4da4](https://github.com/bambash/spork/commit/73b4da4671c9ad71098bf1aebf6057310efa6165)), refs [#502](https://github.com/bambash/spork/issues/502)
+* **fleet:** check the fit before a load on demand unloads the loaded model ([#525](https://github.com/bambash/spork/issues/525)) ([085d264](https://github.com/bambash/spork/commit/085d264314ebbe4317e285a98b5da0c2985dd3fc)), refs [#508](https://github.com/bambash/spork/issues/508)
+* **fleet:** keep the fit labels after a restart of the daemon ([#531](https://github.com/bambash/spork/issues/531)) ([506da7a](https://github.com/bambash/spork/commit/506da7aa1bf6c137d924e900b07a93fa02dc40e0))
+* **fleet:** say what is true when an unload is not confirmed ([#542](https://github.com/bambash/spork/issues/542)) ([8a1a966](https://github.com/bambash/spork/commit/8a1a9661bbc6dcd76201bcc184dfabfa96d382ff)), refs [#515](https://github.com/bambash/spork/issues/515)
+* **web:** close a popup with one Escape on its Close button ([#545](https://github.com/bambash/spork/issues/545)) ([5b5c3c7](https://github.com/bambash/spork/commit/5b5c3c7f81f99196436f432692654856f9796056))
+* **web:** make the notice of an unconfirmed unload quieter ([#533](https://github.com/bambash/spork/issues/533)) ([6d2bcc1](https://github.com/bambash/spork/commit/6d2bcc1d564f2ac57299b2a1c0ea9dad755d1eba)), refs [#514](https://github.com/bambash/spork/issues/514)
+* **web:** show the GPU size as sold and only the speed of this kind of machine ([#527](https://github.com/bambash/spork/issues/527)) ([d1c676b](https://github.com/bambash/spork/commit/d1c676b16292ed50cd436e5927362ada23d97b95))
+* **web:** steady the Engines tab and explain the addresses of the workbench ([#532](https://github.com/bambash/spork/issues/532)) ([2f3f3cc](https://github.com/bambash/spork/commit/2f3f3cc4d6ae1223bc82d42f989ebdbb95c681b2))
+
 ## [0.5.0](https://github.com/bambash/spork/compare/v0.4.0...v0.5.0) (2026-12-23)
 
 
