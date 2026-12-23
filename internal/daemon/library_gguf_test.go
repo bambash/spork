@@ -178,14 +178,14 @@ func TestModelLibraryLeavesOutGGUFFilesThatAreNoModel(t *testing.T) {
 	writeGGUF(t, filepath.Join(root, "tern-lora.gguf"), ggufKV{"general.architecture", "tern"}, ggufKV{"general.type", "adapter"})
 	writeFile(t, filepath.Join(root, "junk.gguf"), []byte("hello"))
 
-	got, err := newModelLibrary([]string{root}, testLogger(buf)).List(context.Background())
+	got, err := restedLibrary([]string{root}, testLogger(buf)).List(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(got) != 1 || got[0].Ref.Name != "good" {
 		t.Fatalf("List = %+v, want only good", got)
 	}
-	if all, err := newModelLibrary([]string{root}, testLogger(&syncBuffer{})).ListAll(context.Background()); err != nil || len(all) != 1 {
+	if all, err := restedLibrary([]string{root}, testLogger(&syncBuffer{})).ListAll(context.Background()); err != nil || len(all) != 1 {
 		t.Errorf("ListAll = %+v, %v; want only good, as a projector and an adapter are no entry", all, err)
 	}
 	warns := warnLines(buf)
@@ -330,7 +330,7 @@ func TestModelLibraryWarnsThatASingleGGUFFileIsCutShort(t *testing.T) {
 	whole := ggufTensorBytes(ggufModel("Tern", "tern", 4096)...)
 	writeFile(t, filepath.Join(root, "tern.gguf"), whole[:len(whole)-10])
 
-	got, err := newModelLibrary([]string{root}, testLogger(buf)).List(context.Background())
+	got, err := restedLibrary([]string{root}, testLogger(buf)).List(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -353,7 +353,7 @@ func TestModelLibraryWarnsThatASingleGGUFFileIsCutShort(t *testing.T) {
 	// The builder makes a file that the library serves when it is whole.
 	whole2 := t.TempDir()
 	writeFile(t, filepath.Join(whole2, "tern.gguf"), whole)
-	got, err = newModelLibrary([]string{whole2}, testLogger(&syncBuffer{})).List(context.Background())
+	got, err = restedLibrary([]string{whole2}, testLogger(&syncBuffer{})).List(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -372,7 +372,7 @@ func TestModelLibraryServesASplitSetOnceItsCutFileIsWhole(t *testing.T) {
 	writeFile(t, second, whole[:len(whole)-10])
 	ctx := context.Background()
 
-	l := newModelLibrary([]string{root}, testLogger(buf))
+	l := restedLibrary([]string{root}, testLogger(buf))
 	firstReads := 0
 	readGGUF := l.readGGUF
 	l.readGGUF = func(ctx context.Context, p string) (*gguf.Info, error) {
@@ -434,7 +434,7 @@ func TestModelLibraryWarnsThatAFileOfASplitSetIsMissing(t *testing.T) {
 	first := filepath.Join(root, "kite-00001-of-00002.gguf")
 	second := filepath.Join(root, "kite-00002-of-00002.gguf")
 	writeGGUF(t, first, append(ggufModel("Kite", "kite", 4096), ggufSplit(0, 2)...)...)
-	l := newModelLibrary([]string{root}, testLogger(buf))
+	l := restedLibrary([]string{root}, testLogger(buf))
 
 	got, err := l.List(context.Background())
 	if err != nil {
@@ -474,7 +474,7 @@ func TestModelLibraryKeepsFileProblemsOutOfTheModelList(t *testing.T) {
 	writeFile(t, filepath.Join(root, "plover-00002-of-00002.gguf"), []byte("hello"))
 	ctx := context.Background()
 
-	l := newModelLibrary([]string{root}, testLogger(buf))
+	l := restedLibrary([]string{root}, testLogger(buf))
 	got, err := l.List(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -534,7 +534,7 @@ func TestModelLibraryServesASetAgainOnlyWhenEveryLaterFileIsWhole(t *testing.T) 
 	writeFile(t, second, whole)
 	ctx := context.Background()
 
-	l := newModelLibrary([]string{root}, testLogger(buf))
+	l := restedLibrary([]string{root}, testLogger(buf))
 	got, err := l.List(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -1132,7 +1132,7 @@ func TestModelLibraryListsASplitSetOfAnUnknownType(t *testing.T) {
 	size := writeGGUF(t, first, append(ggufOther("seasoning"), ggufSplit(0, 2)...)...)
 	size += writeGGUF(t, second, ggufSplit(1, 2)...)
 
-	got, err := newModelLibrary([]string{root}, testLogger(buf)).ListAll(context.Background())
+	got, err := restedLibrary([]string{root}, testLogger(buf)).ListAll(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1154,7 +1154,7 @@ func TestModelLibraryListsASplitSetOfAnUnknownType(t *testing.T) {
 	partial := t.TempDir()
 	writeGGUF(t, filepath.Join(partial, "tern-stats-00001-of-00002.gguf"), append(ggufOther("seasoning"), ggufSplit(0, 2)...)...)
 	buf = &syncBuffer{}
-	got, err = newModelLibrary([]string{partial}, testLogger(buf)).ListAll(context.Background())
+	got, err = restedLibrary([]string{partial}, testLogger(buf)).ListAll(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1192,5 +1192,29 @@ func TestModelLibraryCleansTheUnknownType(t *testing.T) {
 	}
 	if len(got) != 1 || !got[0].Kind.IsOther() || got[0].GeneralType != "" {
 		t.Errorf("empty type: ListAll = %+v, want one file of the kind other with no type", got)
+	}
+}
+
+func TestModelLibraryLeavesOutAGGUFFileStillWritten(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "tern-9b-Q4_K_M.gguf")
+	writeGGUF(t, path, ggufModel("Tern 9B", "tern", 8192)...)
+	l := newModelLibrary([]string{root}, testLogger(&syncBuffer{}))
+	writing := true
+	l.held = func(string) (bool, error) { return writing, nil }
+	got, err := l.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("a GGUF file that a program writes: listed %d models, want 0", len(got))
+	}
+	writing = false
+	got, err = l.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("after the writer closed the GGUF file: listed %d models, want 1", len(got))
 	}
 }
