@@ -14,7 +14,8 @@ import (
 )
 
 // TestHardwareLinuxDoctor runs the checks that read the hardware and the
-// system of a Linux x86-64 machine with an NVIDIA RTX GPU. It checks that each
+// system of a machine that Basalt runs on: Linux x86-64 with an NVIDIA RTX GPU,
+// or an RTX Spark under WSL2. It checks that each
 // check could read its facts, not that the machine is ready for an engine: a
 // machine without cuBLAS passes. It only reads. tools/preflight.sh runs it
 // with SPORK_TEST_HARDWARE=1.
@@ -32,8 +33,8 @@ func TestHardwareLinuxDoctor(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read the machine profile: %v", err)
 	}
-	if !onRTXLinux(profile) || profile.Linux == nil {
-		t.Fatalf("Spork found no NVIDIA RTX GPU: the verdict is %q. The test of package machine says why.", profile.Verdict.Kind)
+	if _, ok := basaltArch(profile); !ok || profile.Linux == nil {
+		t.Fatalf("Spork found no system that Basalt runs on: the verdict is %q. The test of package machine says why.", profile.Verdict.Kind)
 	}
 	// The log shows the driver version, so its form is checked first.
 	driver, ok := parseLinuxDriver(profile.GPU.DriverVersion)
