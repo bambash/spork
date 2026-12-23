@@ -194,6 +194,7 @@ describe("translate", () => {
     // fill, would show a raw mark or drop a number.
     const takes: Readonly<Record<string, readonly string[]>> = {
       "serve.fit.line.streams": ["size"],
+      "serve.fit.line.room": ["tokens"],
       "serve.fit.step.shorter_context": ["tokens"],
       "serve.fit.trail.sum": ["sum", "capacity"],
       "serve.fit.trail.tightAbove": ["size"],

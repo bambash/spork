@@ -258,6 +258,9 @@ func (m *Manager) fitCheck(entry ModelEntry, fe fit.Engine, resolved engine.Opti
 		if tokens, ok := fit.SoftCacheContext(in, coef); ok {
 			launch.softTokens = tokens
 		}
+		if tokens, ok := fit.ConversationRoom(in, coef); ok {
+			launch.roomTokens = tokens
+		}
 		if fe == fit.EngineBasalt {
 			if _, ok := resolved["kv"]; !ok {
 				// Basalt's default cache type is an assumption of the fit model,

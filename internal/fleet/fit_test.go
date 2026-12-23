@@ -864,6 +864,39 @@ func TestFitBasaltGrowingCacheShowsAShorterContext(t *testing.T) {
 	}
 }
 
+// TestFitBasaltFitsShowsTheLongestConversation checks the pack of the test above on a
+// 96 GiB share: the load fits, and the page says how long a conversation fits
+// beside the weights, without a step.
+func TestFitBasaltFitsShowsTheLongestConversation(t *testing.T) {
+	entry := fitEntry(engine.Basalt, fitModelName)
+	entry.Ref.ContextLength = 1048576
+	entry.SizeBytes = 56422 << 20
+	entry.Fit.SizeBytes = 56422 << 20
+	entry.Fit.ContextTokens = 1048576
+	entry.Fit.Geometry = fit.Geometry{Layers: 63, KVLayers: 63, KVHeads: 4, KeyDim: 128, ValueDim: 128}
+	h, samples := fitHarness(t, []engine.ID{engine.Basalt}, []ModelEntry{entry}, keptCopy(t, engine.Basalt), splitChange(96, 31222))
+	sample := fitSample(h.clock.Now(), 96*fitGiBTest)
+	sample.Memory.TotalBytes = ptrInt(32742236160)
+	sample.Memory.AvailableBytes = ptrInt(10650 << 20)
+	sample.Memory.CommitChargeBytes = ptrInt(36045 << 20)
+	sample.Memory.CommitLimitBytes = ptrInt(129536 << 20)
+	*samples = append(*samples, sample)
+
+	got, err := h.m.Fit(t.Context(), fitModelName, map[string]any{"resident-budget-gib": 8})
+	if err != nil || got.Verdict == nil || got.Shown == nil {
+		t.Fatalf("fit: %v, %+v", err, got)
+	}
+	if got.Verdict.Label != apitypes.FitLabelFits {
+		t.Errorf("label %q, want fits; reasons %v", got.Verdict.Label, got.Verdict.Reasons)
+	}
+	if step := got.Shown.NextStep; step != nil {
+		t.Errorf("next step %v, want none", *step)
+	}
+	if tokens := got.Shown.Tokens; tokens == nil || *tokens != 202752 {
+		t.Errorf("tokens %v, want 202752", tokens)
+	}
+}
+
 // TestFitBasaltWeightsThatFillTheGPUKeepTheirStep checks an invented pack of 241.2 GiB on a 96 GiB share with a growing cache: the weights fill the GPU, so the step is a smaller model and not a shorter context.
 func TestFitBasaltWeightsThatFillTheGPUKeepTheirStep(t *testing.T) {
 	entry := fitEntry(engine.Basalt, fitModelName)
