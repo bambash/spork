@@ -124,6 +124,14 @@ func (m *Manager) listLabel(entry ModelEntry, st fitState, rd fitReading, copies
 // value that does not fit its setting is an error with the code
 // option_value_invalid and the key.
 func (m *Manager) Fit(ctx context.Context, modelID string, options map[string]any) (apitypes.FitAnswer, error) {
+	return m.fitLoad(ctx, modelID, "", options)
+}
+
+// fitLoad is Fit for a load that may name a recipe of the model. With a recipe
+// the verdict uses the settings of that recipe, as a start with it sends them.
+// An unknown recipe fails with the code recipe_not_found, and an unread
+// settings file with its own error.
+func (m *Manager) fitLoad(ctx context.Context, modelID, recipeName string, options map[string]any) (apitypes.FitAnswer, error) {
 	if m.fitCoef == nil {
 		return apitypes.FitAnswer{}, errFitOff
 	}
@@ -134,6 +142,10 @@ func (m *Manager) Fit(ctx context.Context, modelID string, options map[string]an
 	case err != nil:
 		return apitypes.FitAnswer{}, fmt.Errorf("resolve the model for the fit: %w", err)
 	}
+	named, err := m.recipeOptions(entry.Ref.ID, recipeName)
+	if err != nil {
+		return apitypes.FitAnswer{}, err
+	}
 	requested, err := engine.OptionsFrom(options)
 	if err != nil {
 		return apitypes.FitAnswer{}, errSettingsInvalid(err)
@@ -142,12 +154,14 @@ func (m *Manager) Fit(ctx context.Context, modelID string, options map[string]an
 	if err := m.findCopy(ctx, copies, entry.Engine); err != nil {
 		return apitypes.FitAnswer{}, err
 	}
-	return m.fitAnswerOf(entry, requested, copies)
+	return m.fitAnswerOf(entry, requested, named, copies)
 }
 
 // fitAnswerOf returns the verdict of one load of the entry. Requested settings
-// that are empty mean the settings of a start with no settings.
-func (m *Manager) fitAnswerOf(entry ModelEntry, requested engine.Options, copies *copyCache) (apitypes.FitAnswer, error) {
+// that are empty mean the settings of a start with no settings. The named
+// settings are those of a recipe that the load names; they come before the
+// saved settings and the proposal, as a start applies them.
+func (m *Manager) fitAnswerOf(entry ModelEntry, requested, named engine.Options, copies *copyCache) (apitypes.FitAnswer, error) {
 	out := apitypes.FitAnswer{Model: entry.Ref.ID, Engine: string(entry.Engine)}
 	fe, ok := fitEngineOf(entry.Engine)
 	if !ok {
@@ -181,14 +195,13 @@ func (m *Manager) fitAnswerOf(entry ModelEntry, requested engine.Options, copies
 		out.Unavailable = unavailable(rd.unavailable)
 		return out, nil
 	}
-	var resolved engine.Options
-	if len(requested) > 0 {
-		resolved = launchOptions(requested, nil, nil, schema, entry.Ref.ContextLength).Options
-	} else {
-		saved := m.saved.get(entry.Ref.ID)
-		proposed := m.keptProposals(entry, schema, saved)
-		resolved = launchOptions(nil, saved, proposed, schema, entry.Ref.ContextLength).Options
+	var saved engine.Options
+	var proposed []recipe.Proposal
+	if len(requested) == 0 && len(named) == 0 {
+		saved = m.saved.get(entry.Ref.ID)
+		proposed = m.keptProposals(entry, schema, saved)
 	}
+	resolved := launchChoice(requested, named, saved, proposed, schema, entry.Ref.ContextLength).Options
 	res, ok := m.fitCheck(entry, fe, resolved, rd.machine, schema, true)
 	if !ok {
 		out.Unavailable = unavailable(apitypes.FitUnavailableCheckFailed)

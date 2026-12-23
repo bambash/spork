@@ -310,12 +310,19 @@ name has these rules:
 A model has 16 recipes at most, and a recipe needs at least one launch setting. A `PUT` replaces
 the recipe with that name, and a `DELETE` removes it. Both answer the settings of the model.
 
-Nothing uses a recipe yet. A start and a load on demand take the saved settings of the model.
+A start takes its settings from the first of these that is set:
+
+1. The `options` of the request.
+2. The recipe that the request names.
+3. The saved settings of the model.
+4. The proposed settings of the model.
+
+A recipe is not merged with the saved settings or the proposed settings. A recipe that does not hold a setting of the proposal, such as the RAM cap `resident-budget-gib` on an RTX Spark, starts the model without it ([FN-39](field-notes.md)).
 
 | Code | Status | Meaning |
 |---|---|---|
 | `recipe_invalid` | 400 | The name is not a recipe name, the recipe has no launch settings, or the model has 16 recipes already. The detail `field` is `name` or `options`. Nothing is saved. |
-| `recipe_not_found` | 404 | The model has no recipe with this name. The detail `recipe` names it. Nothing is deleted. |
+| `recipe_not_found` | 404 | The model has no recipe with this name. A `DELETE` of the recipe, or a start that names it in `recipe`, gets this code. The detail `recipe` names the recipe. Nothing is deleted, and a start neither starts nor stops a model. |
 
 A change that needs the prep state, the engine records, the saved launch settings, the facts, the setup choices or the download list while Spork cannot read that file answers 503 with the code `state_unreadable`. `detail.file` names the file. Nothing changes.
 
@@ -332,6 +339,8 @@ A request with a session of another device, a sign-in with the password, and a s
 A start of a model, and a load of a model on demand, answer the same way while Spork cannot read the saved launch settings of the model. The gateway sends a `Retry-After` with that answer. A read of the launch settings or of the facts of a model answers the same way while its file cannot be read.
 
 `POST /api/v1/fleet/instances` takes `replace`, the ID of the loaded instance. Spork answers 202 with the state `queued`, waits until the replies end, unloads that model, and loads the new one.
+
+`recipe` in the same body names a recipe of the model. Do not send it together with `options`. An unknown recipe answers 404 `recipe_not_found`, and nothing stops.
 
 A plain `DELETE` on the new ID ends the load. After the unload has started, the unload still finishes, and no model is loaded.
 

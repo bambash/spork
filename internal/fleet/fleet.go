@@ -184,6 +184,11 @@ type StartRequest struct {
 	Replace string
 	// ReplacePinned lets Replace unload a pinned model.
 	ReplacePinned bool
+	// Recipe is the name of a recipe of the model. A start with it sends the
+	// settings of the recipe. The request names the options or the recipe,
+	// and the API refuses both; with both, the options win (launchChoice).
+	// Empty means no recipe.
+	Recipe string
 }
 
 // Serving describes one instance in the state ready, for the gateway.

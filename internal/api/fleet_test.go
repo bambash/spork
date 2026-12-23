@@ -794,3 +794,27 @@ func TestFleetPolicyPutRefusesAFieldItDoesNotKnow(t *testing.T) {
 		t.Errorf("the fleet got %d changes, want none", len(stub.policySet))
 	}
 }
+
+// TestStartInstanceTakesARecipeOrOptions checks that a start names a recipe
+// or launch settings, not both, and that a recipe reaches the fleet.
+func TestStartInstanceTakesARecipeOrOptions(t *testing.T) {
+	h, stub := newFleetHarness(t)
+	both := h.serve(request(http.MethodPost, "/api/v1/fleet/instances", withBearer(h.token),
+		withJSON(`{"model":"demo-mirepoix-9b","recipe":"long","options":{"context":4096}}`)))
+	wantStatus(t, both, http.StatusBadRequest)
+	if !strings.Contains(both.Body.String(), `"invalid_request"`) || !strings.Contains(both.Body.String(), `"recipe"`) {
+		t.Errorf("body = %s, want invalid_request about the field recipe", both.Body.String())
+	}
+	if len(stub.started) != 0 {
+		t.Errorf("the fleet got %+v, want no start", stub.started)
+	}
+
+	stub.startOut = stubInstance(apitypes.InstanceStarting)
+	rec := h.serve(request(http.MethodPost, "/api/v1/fleet/instances", withBearer(h.token),
+		withJSON(`{"model":"demo-mirepoix-9b","recipe":"long"}`)))
+	wantStatus(t, rec, http.StatusAccepted)
+	want := []fleet.StartRequest{{Model: "demo-mirepoix-9b", Recipe: "long"}}
+	if !reflect.DeepEqual(stub.started, want) {
+		t.Errorf("the fleet got %+v, want %+v", stub.started, want)
+	}
+}
