@@ -55,3 +55,21 @@ func TestLoadFailureOfNamesARefusalForAPin(t *testing.T) {
 		t.Errorf("loadFailureOf(a busy error) = %v, want it unchanged", got)
 	}
 }
+
+// TestLoadFailureOfNamesAnUnconfirmedStop: a refusal of a load while the end of
+// an earlier engine is not confirmed keeps its class and its code, and it is
+// marked, so the gateway gives no Retry-After and no time.
+func TestLoadFailureOfNamesAnUnconfirmedStop(t *testing.T) {
+	cause := &fleet.LoadError{
+		Model: "demo-tern-3b", Class: "stop_unconfirmed", Code: apitypes.FailureStopFailed,
+		Reason: "Spork could not confirm that the engine of an earlier model has ended.", Marked: true,
+	}
+	var failed *gateway.LoadFailure
+	if !errors.As(loadFailureOf(fmt.Errorf("swap the models: %w", cause)), &failed) {
+		t.Fatal("loadFailureOf gives no LoadFailure for an unconfirmed stop")
+	}
+	want := gateway.LoadFailure{Class: "stop_unconfirmed", Code: apitypes.FailureStopFailed, Reason: cause.Reason, Marked: true}
+	if *failed != want {
+		t.Errorf("LoadFailure = %+v, want %+v", *failed, want)
+	}
+}

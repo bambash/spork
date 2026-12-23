@@ -1286,6 +1286,111 @@ func TestThePinRefusalIsTheSameBeforeAndAfterTheDrain(t *testing.T) {
 	}
 }
 
+// errUnconfirmedStop is the refusal of a load while the end of an earlier
+// engine is not confirmed. It is marked, and it has no time.
+var errUnconfirmedStop = &gateway.LoadFailure{Class: "stop_unconfirmed", Code: "stop_failed", Marked: true}
+
+// unconfirmedMessage is the message of that refusal. It names no model.
+const unconfirmedMessage = "Spork could not confirm that the engine of an earlier model has ended, so it loads no model now. " +
+	"On the machine that runs Spork, spork ps shows the model whose unload is not confirmed. " +
+	"Unload that model with spork unload MODEL, then send the request again."
+
+// TestAnUnconfirmedStopRefusesALoadAtOnce: while the end of an earlier engine is
+// not confirmed, a load on demand gets the true reason at once, and no
+// Retry-After. The answer is the same for the plain request, the stream, the
+// OpenAI shape and the Anthropic shape. The busy answer of before is gone.
+func TestAnUnconfirmedStopRefusesALoadAtOnce(t *testing.T) {
+	cases := []struct {
+		name string
+		set  func(f *fakeFleet)
+		// stream is the status of a stream: the check answers before the head
+		// of the stream is sent, and the swap after it.
+		stream int
+	}{
+		{"the check", func(f *fakeFleet) { f.checkErr = errUnconfirmedStop }, http.StatusServiceUnavailable},
+		{"the swap", func(f *fakeFleet) { f.swapErr = errUnconfirmedStop }, http.StatusOK},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeFleet(t, modelAlpha, modelBeta)
+			f.engines[modelAlpha.ID].Clock.Free()
+			f.engines[modelBeta.ID].Clock.Free()
+			f.run(modelAlpha.ID, "inst-alpha")
+			f.change(tc.set)
+			r, _ := demandRig(t, f)
+
+			resp, body := r.send(http.MethodPost, "/v1/chat/completions", chatBody("beta-3b", false, 4))
+			if resp.StatusCode != http.StatusServiceUnavailable {
+				t.Fatalf("plain: status %d, want 503: %s", resp.StatusCode, body)
+			}
+			if _, _, code := openAIError(t, body); code != "model_load_failed" {
+				t.Errorf("plain: code = %q, want model_load_failed", code)
+			}
+			if strings.Contains(body, `"model_busy"`) {
+				t.Errorf("plain: the answer is model_busy: %s", body)
+			}
+			if ra := resp.Header.Get("Retry-After"); ra != "" {
+				t.Errorf("plain: Retry-After = %q, want none", ra)
+			}
+			if class, code, at := failureFieldsOf(t, body); class != "stop_unconfirmed" || code != "stop_failed" || at != "" {
+				t.Errorf("plain: failure fields = %q, %q, failed_at %q; want stop_unconfirmed, stop_failed and none", class, code, at)
+			}
+			if msg, _, _ := openAIError(t, body); msg != unconfirmedMessage {
+				t.Errorf("plain: the message is %q, want %q", msg, unconfirmedMessage)
+			}
+			if strings.Contains(body, "alpha-7b") {
+				t.Errorf("plain: the answer names the model of the stuck engine: %s", body)
+			}
+
+			resp, body = r.send(http.MethodPost, "/v1/messages", messagesBody("beta-3b", false, 4))
+			if resp.StatusCode != http.StatusServiceUnavailable {
+				t.Errorf("Anthropic: status %d, want 503: %s", resp.StatusCode, body)
+			}
+			if ra := resp.Header.Get("Retry-After"); ra != "" {
+				t.Errorf("Anthropic: Retry-After = %q, want none", ra)
+			}
+			if msg, _ := anthropicError(t, body); msg != unconfirmedMessage {
+				t.Errorf("Anthropic: the message is %q, want %q", msg, unconfirmedMessage)
+			}
+
+			resp, body = r.send(http.MethodPost, "/v1/chat/completions", chatBody("beta-3b", true, 4))
+			if resp.StatusCode != tc.stream {
+				t.Errorf("stream: status %d, want %d: %s", resp.StatusCode, tc.stream, body)
+			}
+			if !strings.Contains(body, `"model_load_failed"`) || !strings.Contains(body, unconfirmedMessage) ||
+				!strings.Contains(body, `"failure_class":"stop_unconfirmed"`) {
+				t.Errorf("stream: the body does not hold the refusal: %s", body)
+			}
+			if strings.Contains(body, `"model_busy"`) {
+				t.Errorf("stream: the answer is model_busy: %s", body)
+			}
+
+			anth := r.open(context.Background(), http.MethodPost, "/v1/messages", messagesBody("beta-3b", true, 4))
+			anthBody, err := io.ReadAll(anth.Body)
+			anth.Body.Close()
+			if err != nil {
+				t.Fatalf("read the Anthropic stream: %v", err)
+			}
+			if anth.StatusCode != tc.stream {
+				t.Errorf("Anthropic stream: status %d, want %d: %s", anth.StatusCode, tc.stream, anthBody)
+			}
+			want := []string{unconfirmedMessage, `"code":"model_load_failed"`,
+				`"failure_class":"stop_unconfirmed"`, `"failure_code":"stop_failed"`}
+			if tc.stream == http.StatusOK {
+				want = append(want, "event: error\ndata: {\"type\":\"error\"")
+			}
+			for _, w := range want {
+				if !strings.Contains(string(anthBody), w) {
+					t.Errorf("Anthropic stream: the body lacks %q: %s", w, anthBody)
+				}
+			}
+			if strings.Contains(string(anthBody), `"failed_at"`) {
+				t.Errorf("Anthropic stream: the refusal has a failed_at: %s", anthBody)
+			}
+		})
+	}
+}
+
 // TestUnpinningThenTheSameRequestLoads: a refusal for a pin remembers nothing.
 // Once the pin is gone, the same request loads the model.
 func TestUnpinningThenTheSameRequestLoads(t *testing.T) {

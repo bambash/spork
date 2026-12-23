@@ -197,6 +197,9 @@ type psEntry struct {
 	// Detail is why a model that had loaded is starting again. It is left out
 	// for any other instance.
 	Detail string `json:"detail,omitempty"`
+	// StopUnconfirmed says that Spork cannot confirm that the engine ended. It
+	// is left out for any other instance.
+	StopUnconfirmed *apitypes.InstanceStopUnconfirmed `json:"stop_unconfirmed,omitempty"`
 }
 
 // psFailure is why an instance failed, with the advice of the daemon.
@@ -227,6 +230,7 @@ func entryOf(in apitypes.Instance, pinned bool) psEntry {
 	if in.Replaces != nil {
 		e.ReplacedUnload = string(in.Replaces.Unload)
 	}
+	e.StopUnconfirmed = in.StopUnconfirmed
 	if heldReason(in) != "" {
 		e.Detail = in.Detail
 	}
@@ -393,6 +397,14 @@ func findActive(fleet []apitypes.Instance, model string) (apitypes.Instance, boo
 func isEnded(in apitypes.Instance) bool {
 	return in.State == apitypes.InstanceStopped || in.State == apitypes.InstanceFailed
 }
+
+// stopUnconfirmed reports whether Spork cannot confirm that the engine of the
+// instance ended.
+func stopUnconfirmed(in apitypes.Instance) bool { return in.StopUnconfirmed != nil }
+
+// unloadable reports whether spork unload can name the instance: it has not
+// ended, or Spork cannot confirm that it ended.
+func unloadable(in apitypes.Instance) bool { return !isEnded(in) || stopUnconfirmed(in) }
 
 // progressWriter shows one line of progress. On a terminal it rewrites the
 // line. Elsewhere it writes a line for each change.
@@ -599,7 +611,7 @@ func newUnloadCmd(deps *serveDeps) *cobra.Command {
 			"The command waits until the model has stopped. Ctrl+C ends the wait, and the\n" +
 			"unload goes on.",
 		Args:              usageArgs(0, 1),
-		ValidArgsFunction: completeModels(deps, instanceRefs(false)),
+		ValidArgsFunction: completeModels(deps, unloadRefs()),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if all == (len(args) == 1) {
 				return usageError{errors.New("unload takes a MODEL or --all, and not both")}
@@ -615,6 +627,26 @@ func newUnloadCmd(deps *serveDeps) *cobra.Command {
 	cmd.Flags().BoolVar(&noWait, "no-wait", false, "ask for the unload and return at once")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the unloaded instances as JSON")
 	return cmd
+}
+
+// unloadRefs lists the models that spork unload can name: the instances that
+// have not ended, and those whose end Spork cannot confirm. It is the list of
+// instanceRefs with the rule of unloadable.
+func unloadRefs() refLister {
+	return func(ctx context.Context, api fleetAPI) ([]modelRef, error) {
+		fleet, err := api.Fleet(ctx)
+		if err != nil {
+			return nil, err
+		}
+		var refs []modelRef
+		for _, in := range fleet {
+			if !unloadable(in) {
+				continue
+			}
+			refs = append(refs, modelRef{ID: in.Model, Name: displayName(in)})
+		}
+		return refs, nil
+	}
 }
 
 // loadedTarget is the model that an unload names.
@@ -1110,6 +1142,21 @@ func replaceTarget(fleet []apitypes.Instance, model string) string {
 // that replaces the loaded model.
 func busyRefusal(ctx context.Context, api fleetAPI, ce *client.Error, offerReplace bool) error {
 	id, _ := ce.Detail["instance"].(string)
+	// The refusal names an unconfirmed unload by its reason. The loaded model
+	// text would be false: no model is loaded, and Spork loads none until the
+	// unload works. No --replace is offered, because it would stop the same
+	// engine again.
+	if ce.Detail["reason"] == apitypes.BusyReasonStopUnconfirmed {
+		if fleet, err := bounded(ctx, api.Fleet); err == nil && id != "" {
+			if in, ok := instanceByID(fleet, id); ok {
+				return serveError{exit: exitRefused, code: plain(ce.Code),
+					message: fmt.Sprintf("Spork could not confirm that %s was unloaded, so it loads no model. Try the unload again with spork unload %s.",
+						displayName(in), plain(in.Model))}
+			}
+		}
+		return serveError{exit: exitRefused, code: plain(ce.Code),
+			message: "Spork could not confirm that a model was unloaded, so it loads no model. Try the unload again with spork unload --all."}
+	}
 	if id != "" {
 		if fleet, err := bounded(ctx, api.Fleet); err == nil {
 			if in, ok := instanceByID(fleet, id); ok {
@@ -1282,7 +1329,7 @@ func resolveModel(ctx context.Context, api fleetAPI, fleet []apitypes.Instance, 
 		cands = append(cands, modelRef{ID: m.ID, Name: m.Name})
 	}
 	for _, in := range fleet {
-		if isEnded(in) {
+		if !unloadable(in) {
 			continue
 		}
 		if i, ok := index[in.Model]; ok {
@@ -1323,6 +1370,17 @@ func waitStopped(ctx context.Context, deps *serveDeps, api fleetAPI, in apitypes
 				return last, nil
 			}
 			last = got
+			if u := got.StopUnconfirmed; u != nil {
+				if u.Retrying {
+					break // The try goes on: look again after the pause.
+				}
+				return got, serveError{exit: exitFailed, code: apitypes.FailureStopFailed,
+					message: fmt.Sprintf("Spork could not confirm that %s unloaded.", name),
+					detail:  "\n  " + plain(u.Message)}
+			}
+			if stopUnconfirmed(in) && isEnded(got) {
+				return got, nil // A later stop confirmed the end.
+			}
 			if got.State == apitypes.InstanceStopped {
 				return got, nil
 			}
@@ -1410,7 +1468,7 @@ func runUnload(ctx context.Context, deps *serveDeps, arg string, all, noWait, as
 	var targets []apitypes.Instance
 	if all {
 		for _, in := range fleet {
-			if !isEnded(in) {
+			if unloadable(in) {
 				targets = append(targets, in)
 			}
 		}
@@ -1424,7 +1482,7 @@ func runUnload(ctx context.Context, deps *serveDeps, arg string, all, noWait, as
 			return err
 		}
 		for _, in := range fleet {
-			if !isEnded(in) && in.Model == target.id {
+			if unloadable(in) && in.Model == target.id {
 				targets = append(targets, in)
 			}
 		}
@@ -1571,7 +1629,7 @@ func runPs(ctx context.Context, deps *serveDeps, all, asJSON bool, stdout io.Wri
 
 	var rows []apitypes.Instance
 	for _, in := range fleet {
-		if all || !isEnded(in) {
+		if all || unloadable(in) {
 			rows = append(rows, in)
 		}
 	}
@@ -1610,7 +1668,25 @@ func runPs(ctx context.Context, deps *serveDeps, all, asJSON bool, stdout io.Wri
 	if err := writeHeld(stdout, rows); err != nil {
 		return err
 	}
+	if err := writeUnconfirmed(stdout, rows); err != nil {
+		return err
+	}
 	return writeLeftRunning(stdout, fleet)
+}
+
+// writeUnconfirmed prints one line for each instance whose unload Spork cannot
+// confirm. The line is the message of the daemon: it names the processes that
+// may still run and the next step.
+func writeUnconfirmed(w io.Writer, rows []apitypes.Instance) error {
+	for _, in := range rows {
+		if !stopUnconfirmed(in) {
+			continue
+		}
+		if _, err := fmt.Fprintf(w, "%s: %s\n", displayName(in), plain(in.StopUnconfirmed.Message)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // wasLeftRunning reports whether Spork left an engine process of the instance
@@ -1638,6 +1714,12 @@ func writeLeftRunning(w io.Writer, fleet []apitypes.Instance) error {
 // stateText is the state of an instance for people: the progress of a load,
 // and the code of a failure.
 func stateText(in apitypes.Instance) string {
+	if stopUnconfirmed(in) {
+		if in.StopUnconfirmed.Retrying {
+			return string(in.State) + " (unload runs again)"
+		}
+		return string(in.State) + " (unload not confirmed)"
+	}
 	switch in.State {
 	case apitypes.InstanceStarting, apitypes.InstanceLoading:
 		if heldReason(in) != "" {
