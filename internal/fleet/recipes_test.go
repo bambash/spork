@@ -673,3 +673,33 @@ func TestAnUnknownRecipeOnDemandStopsNothing(t *testing.T) {
 		t.Errorf("%d stops, want none", n)
 	}
 }
+
+// TestARecipeThatWillNotFitKeepsTheLoadedModel: a load with a recipe is
+// checked like a load with the saved settings. The fit of the model refuses
+// it while a ready instance would be unloaded, and nothing is refused when
+// nothing is loaded.
+func TestARecipeThatWillNotFitKeepsTheLoadedModel(t *testing.T) {
+	h, _ := wontFitHarness(t)
+	h.saveRecipeFor(fitModelName, "long", map[string]any{"max-context": 4096})
+	want := Want{Model: fitModelName, Recipe: "long"}
+	if err := h.m.PrepareLoad(t.Context(), want); err != nil {
+		t.Fatalf("PrepareLoad with nothing loaded = %v, want nil: nothing would be unloaded", err)
+	}
+
+	ready := h.readyDemo()
+	h.wantFit(apitypes.FitLabelWillNotFit)
+	var refused *LoadError
+	if err := h.m.PrepareLoad(t.Context(), want); !errors.As(err, &refused) || refused.Class != wontFitLoadClass {
+		t.Fatalf("PrepareLoad = %v, want the will-not-fit *LoadError", err)
+	}
+	_, err := h.m.Swap(t.Context(), want, ready.ID)
+	if !errors.As(err, &refused) || refused.Class != wontFitLoadClass {
+		t.Fatalf("Swap = %v, want the will-not-fit *LoadError", err)
+	}
+	if got := h.get(ready.ID); got.State != apitypes.InstanceReady {
+		t.Errorf("the loaded instance is %s, want ready", got.State)
+	}
+	if n := len(h.procs.stops()); n != 0 {
+		t.Errorf("%d stops, want none", n)
+	}
+}
