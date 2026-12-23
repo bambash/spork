@@ -94,7 +94,12 @@ export function Downloads() {
                 {actionsOf(job.state).length === 0 ? null : (
                   <span className={styles.badges}>
                     {actionsOf(job.state).map((name) => {
-                      const pressed = action.isPending && action.variables?.id === job.id && action.variables.action === name;
+                      // The kept button is one of pause, resume and retry, and cancel is the other. A new state of the
+                      // download can arrive before the answer, so the button is matched by its kind, not by its word.
+                      const pressed =
+                        action.isPending &&
+                        action.variables?.id === job.id &&
+                        (action.variables.action === "cancel") === (name === "cancel");
                       return (
                         <Button
                           // Pause, Resume and Retry are one button that changes its word, so it keeps the focus.
