@@ -4,6 +4,7 @@
 import { HubDownloadFailed, HubDownloadPaused, HubDownloadQueued, HubDownloadRunning, InstanceFailed, InstanceQueued, InstanceReady, InstanceStarting, InstanceLoading, InstanceStopping, ReplaceUnloadNotStarted, type HubDownload, type Instance, type Model } from "../../api/types.gen";
 import type { Translate } from "../../strings";
 import { formatAmount } from "../../ui/format";
+import { faultWord } from "./engineFault";
 import { stateView } from "../serve/InstanceTicket";
 import { canLoad, isActive, isDraft, isOther } from "../serve/fleet";
 import type { LoadInput } from "../serve/swap";
@@ -124,7 +125,7 @@ export function stateText(t: Translate, state: RowState): string {
     case "starting":
       return t("instance.state.starting");
     case "loaded":
-      return t("models.state.loaded");
+      return t(faultWord(state.instance) ?? "models.state.loaded");
     case "notConfirmed":
       return t("models.state.notConfirmed");
     case "failed":

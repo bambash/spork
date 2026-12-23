@@ -11,6 +11,7 @@ import {
   NotifyKindDownloadFinished,
   NotifyKindEngineUpdate,
   NotifyKindEngineUpdated,
+  NotifyKindEngineFault,
   NotifyKindEngineUpdateFailed,
   NotifyKindHTTPSFailed,
   NotifyKindLoadFailed,
@@ -41,6 +42,10 @@ export const kindWords: Readonly<Record<string, KindWords>> = {
   [NotifyKindLoadFailed]: {
     title: "notify.loadFailed.title",
     body: () => "notify.loadFailed.body",
+  },
+  [NotifyKindEngineFault]: {
+    title: "notify.engineFault.title",
+    body: () => "notify.engineFault.body",
   },
   [NotifyKindDownloadFinished]: {
     title: "notify.downloadFinished.title",

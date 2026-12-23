@@ -157,6 +157,13 @@ When Spork cannot confirm an unload, the `STATE` column of `spork ps` says so:
 
 A failure that has no code shows only the note, as in `failed (unload not confirmed)`.
 
+When the engine of a loaded model failed during a request, the `STATE` column shows whether it runs:
+
+| State | Meaning |
+|---|---|
+| `ready (engine stopped)` | The engine does not run. The next request starts it, and waits for the whole load. |
+| `ready (engine starts again)` | The engine loads the model again for a request. |
+
 `spork unload` prints one line for each model that it unloads. A model with replies in flight gets one line on standard error before the stop.
 
 ```

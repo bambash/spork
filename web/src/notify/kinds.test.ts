@@ -17,6 +17,13 @@ describe("textOf", () => {
       body: "The Models page has the cause and the next step.",
     },
     {
+      name: "an engine that failed during a request",
+      kind: "engine_fault",
+      params: { model_name: "Mirepoix 9B" },
+      title: "The engine of Mirepoix 9B failed during a request",
+      body: "The Models page shows whether it runs again, and what to do.",
+    },
+    {
       name: "a download that finished",
       kind: "download_finished",
       params: { repo: "example/tern-9b" },
@@ -57,6 +64,7 @@ describe("textOf", () => {
 describe("targetPath", () => {
   test.each([
     { kind: "load_failed", target: "serve", path: "/models" },
+    { kind: "engine_fault", target: "serve", path: "/models" },
     { kind: "download_finished", target: "models", path: "/models" },
     { kind: "download_failed", target: "discover", path: "/models/discover" },
   ])("leads $kind to its page", ({ kind, target, path }) => {
