@@ -77,6 +77,31 @@ func measurementOf(c *apitypes.Catalog) *apitypes.CatalogMeasurement {
 	return &c.Families[0].Variants[0].Measurements[0]
 }
 
+// knownFailure returns a valid known failure with an invented source.
+func knownFailure() apitypes.CatalogKnownFailure {
+	return apitypes.CatalogKnownFailure{
+		Code: apitypes.CatalogFailureLongPrompt, EngineVersion: "0.8.0",
+		MemoryKind: apitypes.MachineMemoryDiscrete,
+		Provenance: apitypes.CatalogProvenance{Source: "Example bench notes"},
+	}
+}
+
+// TestParseKeepsAKnownFailure checks that one failure for each kind of GPU
+// memory passes, and that the entries come back as they were given.
+func TestParseKeepsAKnownFailure(t *testing.T) {
+	c := validCatalog()
+	unified := knownFailure()
+	unified.MemoryKind = apitypes.MachineMemoryUnified
+	variantOf(&c).KnownFailures = []apitypes.CatalogKnownFailure{knownFailure(), unified}
+	cat, err := Parse(encode(t, c), testNames())
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if got := cat.Read(t.Context()); !reflect.DeepEqual(got, c) {
+		t.Errorf("Read = %+v, want %+v", got, c)
+	}
+}
+
 func TestParseKeepsAValidCatalog(t *testing.T) {
 	cat, err := Parse(encode(t, validCatalog()), testNames())
 	if err != nil {
@@ -221,6 +246,38 @@ func TestParseRefuses(t *testing.T) {
 		{"a range that ends below its start", func(c *apitypes.Catalog) {
 			measurementOf(c).Speeds[1].TokensPerSecondHigh = 800
 		}, "families[0].variants[0].measurements[0].speeds[1].tokens_per_second_high"},
+		{"five known failures", func(c *apitypes.Catalog) {
+			variantOf(c).KnownFailures = []apitypes.CatalogKnownFailure{
+				knownFailure(), knownFailure(), knownFailure(), knownFailure(), knownFailure(),
+			}
+		}, "families[0].variants[0].known_failures"},
+		{"a known failure with a code that Spork does not know", func(c *apitypes.Catalog) {
+			variantOf(c).KnownFailures = []apitypes.CatalogKnownFailure{knownFailure()}
+			variantOf(c).KnownFailures[0].Code = "sings_badly"
+		}, "families[0].variants[0].known_failures[0].code"},
+		{"the same known failure twice for one kind of memory", func(c *apitypes.Catalog) {
+			variantOf(c).KnownFailures = []apitypes.CatalogKnownFailure{knownFailure(), knownFailure()}
+		}, "families[0].variants[0].known_failures[1].code"},
+		{"a known failure without an engine version", func(c *apitypes.Catalog) {
+			variantOf(c).KnownFailures = []apitypes.CatalogKnownFailure{knownFailure()}
+			variantOf(c).KnownFailures[0].EngineVersion = ""
+		}, "families[0].variants[0].known_failures[0].engine_version"},
+		{"a known failure with an engine version that has a space", func(c *apitypes.Catalog) {
+			variantOf(c).KnownFailures = []apitypes.CatalogKnownFailure{knownFailure()}
+			variantOf(c).KnownFailures[0].EngineVersion = "0.8 beta"
+		}, "families[0].variants[0].known_failures[0].engine_version"},
+		{"a known failure with the memory kind unknown", func(c *apitypes.Catalog) {
+			variantOf(c).KnownFailures = []apitypes.CatalogKnownFailure{knownFailure()}
+			variantOf(c).KnownFailures[0].MemoryKind = apitypes.MachineMemoryUnknown
+		}, "families[0].variants[0].known_failures[0].memory_kind"},
+		{"a known failure without a memory kind", func(c *apitypes.Catalog) {
+			variantOf(c).KnownFailures = []apitypes.CatalogKnownFailure{knownFailure()}
+			variantOf(c).KnownFailures[0].MemoryKind = ""
+		}, "families[0].variants[0].known_failures[0].memory_kind"},
+		{"a known failure without a source", func(c *apitypes.Catalog) {
+			variantOf(c).KnownFailures = []apitypes.CatalogKnownFailure{knownFailure()}
+			variantOf(c).KnownFailures[0].Provenance = apitypes.CatalogProvenance{}
+		}, "families[0].variants[0].known_failures[0].provenance"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

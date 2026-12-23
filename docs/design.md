@@ -842,6 +842,7 @@ Model knowledge is **data, not code**: a versioned catalog with a schema.
   defaults, the memory facts, measured speeds, and the provenance of each claim
   (device, memory share, driver, engine version, date).
 - The memory facts of a variant are its context length and cache shape, as the metadata of its files states them. They can also hold the size of the weights that the engine must keep in the GPU memory. A variant without them gets no label before a download.
+- A variant can name a known failure: its code, the engine version, the kind of GPU memory and the source. The entry is removed when a later engine version is measured without the fault (D1517-2).
 - A rule matches on architecture, quantisation, engine and engine capabilities. It sets
   recipe values and gives the reason. Each rule says whether it was verified on hardware.
 - The catalog ships inside the binary. A newer signed copy can be fetched. A broken

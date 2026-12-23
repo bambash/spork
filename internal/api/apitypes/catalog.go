@@ -65,6 +65,9 @@ type CatalogVariant struct {
 	Note string `json:"note"`
 	// NoteProvenance is the source of Note. It is null when Note is empty.
 	NoteProvenance *CatalogProvenance `json:"note_provenance" tstype:"CatalogProvenance | null,required"`
+	// KnownFailures are the faults that were measured on one kind of GPU memory,
+	// at most 4. The field is left out when the catalog knows none.
+	KnownFailures []CatalogKnownFailure `json:"known_failures,omitempty"`
 }
 
 // CatalogDownload is the source of a variant: one choice of one repo of the
@@ -156,6 +159,31 @@ type CatalogSpeed struct {
 	TokensPerSecond float64 `json:"tokens_per_second"`
 	// TokensPerSecondHigh is the high end of a range, or 0 for one value.
 	TokensPerSecondHigh float64 `json:"tokens_per_second_high"`
+}
+
+// CatalogFailure is the code of a fault of a variant. The page writes the words.
+type CatalogFailure string
+
+// The codes of CatalogFailure.
+const (
+	// CatalogFailureLongPrompt: the model loads and answers short prompts, and a
+	// long prompt ends with a fault of the engine.
+	CatalogFailureLongPrompt CatalogFailure = "long_prompt"
+)
+
+// CatalogKnownFailure is one fault of a variant that was measured with one
+// version of the engine on one kind of GPU memory. The entry is removed when a
+// later version is measured without the fault (D1517-2).
+type CatalogKnownFailure struct {
+	// Code says what fails.
+	Code CatalogFailure `json:"code"`
+	// EngineVersion is the version of the engine that had the fault.
+	EngineVersion string `json:"engine_version"`
+	// MemoryKind is the kind of memory that the fault was measured on:
+	// MachineMemoryUnified or MachineMemoryDiscrete.
+	MemoryKind MachineMemoryKind `json:"memory_kind"`
+	// Provenance is the source of the fault.
+	Provenance CatalogProvenance `json:"provenance"`
 }
 
 // CatalogProvenance is the source of a claim. Exactly one field is set.
