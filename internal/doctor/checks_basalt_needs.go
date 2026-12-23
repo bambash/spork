@@ -3,12 +3,17 @@ package doctor
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/engine/basalt"
+	"github.com/bambash/spork/internal/enginemgr"
 	"github.com/bambash/spork/internal/machine"
 )
 
@@ -22,24 +27,40 @@ const (
 	glibcSymbol     = "GLIBC_2.38"
 	stdcxxLibrary   = "libstdc++.so.6"
 	stdcxxSymbol    = "GLIBCXX_3.4.32"
+	// cublasSourceLabel is the label of the evidence row of the source of the
+	// cuBLAS libraries.
+	cublasSourceLabel = "cuBLAS source"
+	// loaderVariable is the variable that a start of Basalt sets for the loader.
+	loaderVariable = "LD_LIBRARY_PATH"
+	// versionUnknown is the value of a cuBLAS version that the name does not give.
+	versionUnknown = "version not known"
 )
 
-// The sentences that say what to do for a missing need. Each is shown once.
+// The sentences that say what to do for a missing need, or for a refused
+// folder. Each is shown once.
 const (
-	// fixCuBLAS names the loader cache, which this check reads, and the folder
-	// of engines.cublas_dir, which it does not read.
-	fixCuBLAS = `Install the cuBLAS package of CUDA 13, then run "sudo ldconfig". The output of "ldconfig -p" must list libcublas.so.13 and libcublasLt.so.13. ` +
-		`Or name a folder that holds both libraries with "spork config set engines.cublas_dir <folder>", then restart Spork. ` +
-		`This check reads only the loader cache, so it does not read that folder.`
-	fixGlibc  = "Basalt does not start with an older glibc. Use a newer release of your distribution."
-	fixStdcxx = "Basalt needs the libstdc++ of GCC 13.2 or newer. Use a newer release of your distribution."
-	fixGPU    = "Basalt runs on Blackwell GPUs only. The NVIDIA tool names the GPU %q."
+	// fixCuBLAS is the fix when the system has no cuBLAS library and a copy of
+	// Basalt has none. The copy goes first, because an install of a version
+	// whose folder exists is refused.
+	fixCuBLAS = "Remove this copy of Basalt on the Engines tab of the Models page and install it again. The install downloads the cuBLAS libraries and needs no root. " +
+		`Or set engines.cublas_dir to a folder that holds libcublas.so.13 and libcublasLt.so.13. ` +
+		`Or install the cuBLAS package of CUDA 13 and run "sudo ldconfig".`
+	// fixSettingRefused is the fix when the folder of engines.cublas_dir is refused.
+	fixSettingRefused = `Correct the setting engines.cublas_dir, or empty it with "spork config set engines.cublas_dir ''", then restart Spork.`
+	// fixCopyRefused is the fix when the folder of a copy of Basalt is refused.
+	fixCopyRefused = "Remove this copy of Basalt on the Engines tab of the Models page and install it again."
+	fixGlibc       = "Basalt does not start with an older glibc. Use a newer release of your distribution."
+	fixStdcxx      = "Basalt needs the libstdc++ of GCC 13.2 or newer. Use a newer release of your distribution."
+	fixGPU         = "Basalt runs on Blackwell GPUs only. The NVIDIA tool names the GPU %q."
 	// fixNoGPU is the fix when the NVIDIA tool names no GPU.
 	fixNoGPU = "Basalt runs on Blackwell GPUs only. Spork found no NVIDIA GPU."
-	// folderSummary and folderText say that a library is not in the loader cache
-	// while the setting engines.cublas_dir names a folder for it.
-	folderSummary = "Spork does not read the folder of engines.cublas_dir, so it cannot tell whether Basalt finds cuBLAS there."
-	folderText    = "The setting engines.cublas_dir names a folder for cuBLAS. This check reads only the loader cache, so it cannot tell whether that folder holds both libraries."
+	// settingRefusedSummary and copyRefusedSummary say that a folder for the
+	// cuBLAS libraries is refused. They hold no path.
+	settingRefusedSummary = "The folder of engines.cublas_dir cannot be used for Basalt."
+	copyRefusedSummary    = "The cuBLAS folder of this copy of Basalt cannot be used."
+	// needLaterSummary says that no cuBLAS library exists yet, and that no
+	// failure follows: the install of Basalt downloads them.
+	needLaterSummary = "This system has no cuBLAS libraries yet. The install of Basalt downloads them."
 	// guideText points to the install guide, which lists the needs.
 	guideText = "The install guide lists the needs: " + linuxInstallGuide + "."
 	// pinnedText is the limit of WSL2 that the platform guide of Basalt names.
@@ -59,10 +80,12 @@ const (
 	needMissing
 	// needUnread: Spork could not read whether the system has the need.
 	needUnread
-	// needFolder: the loader cache lacks the library, and the setting
-	// engines.cublas_dir names a folder for it. This check does not read the
-	// folder, so the need is neither met nor missing.
-	needFolder
+	// needLater: the system has no cuBLAS library yet, and no copy of Basalt
+	// needs one. That is information, not a failure.
+	needLater
+	// needRefused: the folder that a start would use for the library is
+	// refused, so the library is not used. The source row says why.
+	needRefused
 )
 
 // need is one thing that Basalt needs, as the check read it.
@@ -78,13 +101,189 @@ type need struct {
 	fix string
 }
 
+// cublasRead is what the check reads of the cuBLAS libraries. The check asks
+// the same functions as a start, so both decide one folder.
+type cublasRead struct {
+	// Setting is engines.cublas_dir. It is empty when the setting is not set.
+	Setting string
+	// Copies returns the copies of Basalt, the ID of the saved default copy,
+	// and an error when the record cannot be read. Nil means that the check
+	// has no record, so it cannot tell whether a copy exists.
+	Copies func(ctx context.Context) ([]enginemgr.Record, string, error)
+	// Folder returns the folder that a start sets for the loader. With an
+	// empty root it is the folder of the setting, else the folder of the copy
+	// at root. It returns "" when the loader searches the system, and an error
+	// when the folder is refused.
+	Folder func(root, setting string) (string, error)
+}
+
+// cublasReadOf returns what the check reads of the cuBLAS libraries for the
+// configuration and the engine records. Engines nil means that the check has
+// no record.
+func cublasReadOf(cfg config.Config, engines *EngineSource) cublasRead {
+	cb := cublasRead{Setting: cfg.Engines.CublasDir, Folder: basaltFolder}
+	if engines != nil && engines.Copies != nil {
+		cb.Copies = func(ctx context.Context) ([]enginemgr.Record, string, error) {
+			return engines.Copies(ctx, engine.Basalt)
+		}
+	}
+	return cb
+}
+
+// basaltFolder returns the folder that a start of Basalt on Linux sets for the
+// loader, as the adapter of Basalt gives it. The check and a start use this one
+// rule. It runs no program: the adapter reads the folder and the links only.
+func basaltFolder(root, setting string) (string, error) {
+	a := basalt.New(basalt.Options{GOOS: "linux", CublasDir: setting})
+	env, err := a.DoctorEnv(root, nil)
+	if err != nil {
+		return "", err
+	}
+	for _, entry := range env {
+		if value, ok := strings.CutPrefix(entry, loaderVariable+"="); ok {
+			return value, nil
+		}
+	}
+	return "", nil
+}
+
+// cublasKind is the source that a start of Basalt uses for the cuBLAS libraries.
+type cublasKind int
+
+const (
+	// cublasUnread: Spork cannot tell which source a start uses.
+	cublasUnread cublasKind = iota
+	// cublasSetting: the folder of engines.cublas_dir passes the check.
+	cublasSetting
+	// cublasCopy: the folder of the copy that a start uses passes the check.
+	cublasCopy
+	// cublasSystem: the loader cache of the system lists both libraries.
+	cublasSystem
+	// cublasRefused: the folder of the setting, or of the copy, is refused.
+	cublasRefused
+	// cublasNone: the system has no library, and a copy of Basalt has none.
+	cublasNone
+	// cublasNoneYet: the system has no library, and no copy of Basalt exists.
+	cublasNoneYet
+)
+
+// cublasFind is what the check found for the source of the cuBLAS libraries.
+type cublasFind struct {
+	kind cublasKind
+	// value is the value of the evidence row. It holds no path.
+	value string
+	// summary, reason and fix are set for a refused folder. reason is the
+	// refusal in words, which hold no path.
+	summary, reason, fix string
+}
+
+// findCublas finds the source that a start of Basalt uses for the cuBLAS
+// libraries, in the order of a start: the folder of the setting, then the
+// folder of the copy that a start uses, then the loader cache of the system.
+// libsErr is the error of the loader cache.
+func findCublas(ctx context.Context, env EnvFacts, cb cublasRead, libs map[string][]string, libsErr error) cublasFind {
+	if cb.Setting != "" {
+		folder, err := cb.Folder("", cb.Setting)
+		switch {
+		case err != nil:
+			return cublasFind{kind: cublasRefused, value: "refused", summary: settingRefusedSummary,
+				reason: sentence(err.Error()), fix: fixSettingRefused}
+		case folder != "":
+			return cublasFind{kind: cublasSetting, value: "the folder of engines.cublas_dir, " +
+				cublasVersion(env, filepath.Join(folder, cublasLibrary))}
+		}
+	}
+	known := cb.Copies != nil
+	var copies []enginemgr.Record
+	var saved string
+	if known {
+		var err error
+		copies, saved, err = cb.Copies(ctx)
+		known = err == nil
+	}
+	chosen, hasCopy := startCopy(copies, saved)
+	if known && hasCopy && chosen.Root != "" {
+		folder, err := cb.Folder(chosen.Root, "")
+		switch {
+		case err != nil:
+			return cublasFind{kind: cublasRefused, value: "refused", summary: copyRefusedSummary,
+				reason: sentence(err.Error()), fix: fixCopyRefused}
+		case folder != "":
+			return cublasFind{kind: cublasCopy, value: "the install of Basalt" + packageSuffix(chosen)}
+		}
+	}
+	if libsErr == nil && bothLibraries(env, libs) {
+		path, _ := existingPath(env, libs[cublasLibrary])
+		return cublasFind{kind: cublasSystem, value: "the system, " + cublasVersion(env, path)}
+	}
+	switch {
+	case !known, libsErr != nil:
+		return cublasFind{kind: cublasUnread, value: "not read"}
+	case hasCopy:
+		return cublasFind{kind: cublasNone, value: "none"}
+	}
+	return cublasFind{kind: cublasNoneYet, value: "none yet"}
+}
+
+// packageSuffix names the package that the install recorded for the libraries
+// of a copy. It is empty when the install recorded none.
+func packageSuffix(r enginemgr.Record) string {
+	if r.Managed == nil || r.Managed.LibrariesPackage == "" {
+		return ""
+	}
+	return ", " + r.Managed.LibrariesPackage
+}
+
+// bothLibraries reports whether the loader cache lists both libraries and
+// their files exist.
+func bothLibraries(env EnvFacts, libs map[string][]string) bool {
+	for _, name := range []string{cublasLibrary, cublasLtLibrary} {
+		if _, ok := existingPath(env, libs[name]); !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// cublasVersion returns the version of the cuBLAS library at path, when the
+// name of the file that it leads to gives one, such as libcublas.so.13.11.0.59.
+// A name that gives only the major version gives versionUnknown.
+func cublasVersion(env EnvFacts, path string) string {
+	name, err := env.LinkTarget(path)
+	if err != nil {
+		return versionUnknown
+	}
+	v, ok := strings.CutPrefix(name, "libcublas.so.")
+	if !ok {
+		return versionUnknown
+	}
+	nums, ok := versionNumbers(v)
+	if !ok || len(nums) < 2 || nums[0] != 13 {
+		return versionUnknown
+	}
+	return v
+}
+
+// sentence returns s as one sentence: its first letter in capitals and a full
+// stop at its end.
+func sentence(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return s
+	}
+	s = strings.ToUpper(s[:1]) + s[1:]
+	if !strings.HasSuffix(s, ".") {
+		s += "."
+	}
+	return s
+}
+
 // basaltNeeds checks what the Linux archive of Basalt needs from the system.
 // It reads files only: the loader cache, the libraries that the cache names,
-// and the GPU name of the machine profile. It runs no program. cublasDir is
-// the value of engines.cublas_dir: only whether it is set matters here, since
-// this check does not read the folder. A need that Spork cannot read is a
-// warning; a need that is missing is a failure.
-func basaltNeeds(profile *profileSource, env EnvFacts, cublasDir string) Check {
+// the folders that a start of Basalt would use, and the GPU name of the machine
+// profile. It runs no program. A need that Spork cannot read is a warning; a
+// need that is missing, or a folder that is refused, is a failure.
+func basaltNeeds(profile *profileSource, env EnvFacts, cb cublasRead) Check {
 	return Check{
 		ID: "runtime.basalt", Title: "What Basalt needs from the system", Group: GroupRuntimes,
 		Run: func(ctx context.Context) Result {
@@ -102,8 +301,8 @@ func basaltNeeds(profile *profileSource, env EnvFacts, cublasDir string) Check {
 			case env == nil:
 				return noEnvFacts()
 			}
-			needs, gpuUnknown := readBasaltNeeds(env, p, cublasDir != "")
-			return judgeBasaltNeeds(needs, gpuUnknown, p)
+			needs, find, gpuUnknown := readBasaltNeeds(ctx, env, p, cb)
+			return judgeBasaltNeeds(needs, find, gpuUnknown, p)
 		},
 	}
 }
@@ -115,26 +314,35 @@ func basaltOK(p machine.Profile) bool {
 	return ok
 }
 
-// readBasaltNeeds reads each need for the processor of the system. folderSet
-// says that engines.cublas_dir is set. gpuUnknown says that no GPU of the
-// profile is a Blackwell GPU, and that Spork does not know the generation of
-// one. The caller checks basaltOK first.
-func readBasaltNeeds(env EnvFacts, p machine.Profile, folderSet bool) ([]need, bool) {
+// readBasaltNeeds reads the source of the cuBLAS libraries and each need for
+// the processor of the system. gpuUnknown says that no GPU of the profile is a
+// Blackwell GPU, and that Spork does not know the generation of one. The caller
+// checks basaltOK first.
+func readBasaltNeeds(ctx context.Context, env EnvFacts, p machine.Profile, cb cublasRead) ([]need, cublasFind, bool) {
 	gpu, gpuUnknown := gpuNeed(p)
 	arch, _ := basaltArch(p)
 	libs, err := cacheLibraries(env, arch)
-	lib := func(name, fix string) need {
-		n := need{label: name, name: name, fix: fix}
-		if err != nil {
+	find := findCublas(ctx, env, cb, libs, err)
+	lib := func(name string) need {
+		n := need{label: name, name: name, fix: fixCuBLAS}
+		switch find.kind {
+		case cublasSetting, cublasCopy:
+			n.state, n.value = needMet, "found"
+		case cublasSystem:
+			n = libraryNeed(env, libs, name)
+		case cublasRefused:
+			n.state, n.value = needRefused, "not used"
+		case cublasNone:
+			n = libraryNeed(env, libs, name)
+			if n.state == needMet {
+				n.state, n.value = needMissing, "missing"
+			}
+		case cublasNoneYet:
+			n.state, n.value = needLater, "missing"
+		default:
 			n.state, n.value = needUnread, "not read"
-			return n
 		}
-		if folderSet && len(libs[name]) == 0 {
-			n.state, n.value = needFolder, "not in the loader cache, and engines.cublas_dir is set"
-			return n
-		}
-		n = libraryNeed(env, libs, name)
-		n.fix = fix
+		n.fix = fixCuBLAS
 		return n
 	}
 	ver := func(label, file, symbol, name, fix string) need {
@@ -148,13 +356,13 @@ func readBasaltNeeds(env EnvFacts, p machine.Profile, folderSet bool) ([]need, b
 		return n
 	}
 	needs := []need{
-		lib(cublasLibrary, fixCuBLAS),
-		lib(cublasLtLibrary, fixCuBLAS),
+		lib(cublasLibrary),
+		lib(cublasLtLibrary),
 		ver("glibc", glibcLibrary, glibcSymbol, "glibc 2.38", fixGlibc),
 		ver("libstdc++", stdcxxLibrary, stdcxxSymbol, "GLIBCXX_3.4.32 of libstdc++", fixStdcxx),
 		gpu,
 	}
-	return needs, gpuUnknown
+	return needs, find, gpuUnknown
 }
 
 // cacheLibraries reads the loader cache and returns the libraries of the
@@ -351,16 +559,17 @@ func gpuNeed(p machine.Profile) (n need, unknown bool) {
 	return n, false
 }
 
-// judgeBasaltNeeds gives the finding of the needs. It names each missing need
-// in the summary, and gives the fix of each once. The status is fail when a
-// need is missing, warn when one is unread, and info when the GPU generation
-// is unknown or the system runs under WSL2. Otherwise it is ok.
-func judgeBasaltNeeds(needs []need, gpuUnknown bool, p machine.Profile) Result {
+// judgeBasaltNeeds gives the finding of the needs. The status is fail when a
+// need is missing or a folder is refused, warn when one is unread, and info
+// when no cuBLAS library exists yet, when the GPU generation is unknown, or
+// when the system runs under WSL2. Otherwise it is ok.
+func judgeBasaltNeeds(needs []need, find cublasFind, gpuUnknown bool, p machine.Profile) Result {
 	wsl2, known := underWSL2(p)
 	r := Result{FieldNote: "FN-49"}
+	r.Evidence = append(r.Evidence, apitypes.DoctorEvidence{Label: cublasSourceLabel, Value: find.value})
 	var missing, fixes []string
 	unread := 0
-	folder := false
+	later := false
 	for _, n := range needs {
 		r.Evidence = append(r.Evidence, apitypes.DoctorEvidence{Label: n.label, Value: n.value})
 		switch n.state {
@@ -371,30 +580,42 @@ func judgeBasaltNeeds(needs []need, gpuUnknown bool, p machine.Profile) Result {
 			}
 		case needUnread:
 			unread++
-		case needFolder:
-			folder = true
+		case needLater:
+			later = true
 		}
 	}
 	r.Evidence = append(r.Evidence, apitypes.DoctorEvidence{Label: "WSL2", Value: wsl2Text(wsl2, known)})
+	refused := find.kind == cublasRefused
 	switch {
-	case len(missing) > 0:
+	case refused || len(missing) > 0:
 		r.Status = apitypes.DoctorFail
-		r.Summary = "This system lacks what Basalt needs: " + strings.Join(missing, ", ") + "."
-		r.Explanation = strings.Join(append(fixes, guideText), " ")
-		if wsl2 {
-			r.Explanation += " " + pinnedText
+		var explain []string
+		if refused {
+			r.Summary = find.summary
+			explain = append(explain, find.reason, find.fix)
 		}
+		if len(missing) > 0 {
+			lacks := "This system lacks what Basalt needs: " + strings.Join(missing, ", ") + "."
+			if refused {
+				r.Summary += " " + lacks
+			} else {
+				r.Summary = lacks
+			}
+			explain = append(explain, fixes...)
+		}
+		explain = append(explain, guideText)
+		if wsl2 {
+			explain = append(explain, pinnedText)
+		}
+		r.Explanation = strings.Join(explain, " ")
 	case unread > 0:
 		r.Status = apitypes.DoctorWarn
 		r.Summary = "Spork could not read everything that Basalt needs from this system."
 		r.Explanation = readText + " " + guideText
-	case folder:
+	case later:
 		r.Status = apitypes.DoctorInfo
-		r.Summary = folderSummary
-		r.Explanation = folderText + " " + guideText
-		if wsl2 {
-			r.Explanation += " " + pinnedText
-		}
+		r.Summary = needLaterSummary
+		r.Explanation = guideText
 	case gpuUnknown:
 		g, _ := chosenGPU(gpusOf(p))
 		r.Status = apitypes.DoctorInfo

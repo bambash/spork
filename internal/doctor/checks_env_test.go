@@ -40,6 +40,18 @@ type fakeEnv struct {
 	// not in the map does not exist.
 	versions    map[string][]string
 	versionsErr error
+	// links holds the base name that each path leads to. A path that is not
+	// in the map gives an error.
+	links map[string]string
+}
+
+// LinkTarget returns the fake base name that a path leads to.
+func (f fakeEnv) LinkTarget(path string) (string, error) {
+	name, ok := f.links[path]
+	if !ok {
+		return "", fs.ErrNotExist
+	}
+	return name, nil
 }
 
 // LoaderCache returns the fake loader cache.

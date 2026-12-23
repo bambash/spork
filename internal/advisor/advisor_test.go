@@ -659,7 +659,7 @@ var linuxTexts = []textCase{
 	{code: "locked_ram", cause: "The driver refused to lock the RAM that the engine asked for. Under WSL2, the driver limits the RAM that it locks.", nextStep: "Lower the RAM tier (resident-budget-gib) in the launch settings, and load again.", action: ActionLaunchSettings, fieldNote: "FN-78"},
 	{code: "commit_limit", cause: "The system reached its commit limit, so the engine did not get the memory that it asked for.", nextStep: "Close programs that use much memory, and read the memory finding in Doctor. Then load the model again.", action: ActionDoctor, fieldNote: "FN-78"},
 	{code: "windows_ram", cause: "Linux probably ran out of free RAM while the engine loaded the model.", nextStep: "Close programs that use much RAM, and load the model again.", action: ActionLoadAgain},
-	{code: "cublas_missing", cause: "Basalt cannot load its cuBLAS libraries.", nextStep: "Install the CUDA 13 cuBLAS package of your system, then load the model again. The command ldconfig -p must list libcublas.so.13 and libcublasLt.so.13.", action: ActionLoadAgain, fieldNote: "FN-49"},
+	{code: "cublas_missing", cause: "Basalt cannot load its cuBLAS libraries.", nextStep: "Remove this copy of Basalt and install it again. The install downloads the libraries when the system has none.", action: ActionEngines, fieldNote: "FN-49"},
 	{code: "driver_too_old", cause: "The NVIDIA driver is too old for this engine. Linux needs driver branch R580 or newer.", causeProbably: "The NVIDIA driver is probably too old for this engine. Linux needs driver branch R580 or newer.", nextStep: "Update the NVIDIA driver, restart the system, then load again. Under WSL2, update it on the host system.", nextStepProbably: "If nvidia-smi shows a driver older than R580, update the NVIDIA driver, then load again. Under WSL2, update it on the host system.", action: ActionLoadAgain, fieldNote: "FN-49"},
 	{code: "library_missing", cause: "The engine probably could not load a library that it needs.", nextStep: "Install the engine again. If the load fails again, install the library that the engine log names on your system.", action: ActionEngines},
 }
@@ -779,8 +779,8 @@ func TestLinuxCublasLine(t *testing.T) {
 		in := Input{GOOS: "linux", Engine: engine.Basalt, Class: engine.ExitMissingLibrary, ExitCode: 1, ExitKnown: true,
 			Facts: Facts{DriverVersion: version}, LogTail: []string{line}}
 		got := Advise(in)
-		if got.Code != "cublas_missing" || !got.Certain || got.Action != ActionLoadAgain {
-			t.Errorf("driver %q: advice = %+v, want certain cublas_missing with load again", version, got)
+		if got.Code != "cublas_missing" || !got.Certain || got.Action != ActionEngines {
+			t.Errorf("driver %q: advice = %+v, want certain cublas_missing with the engines", version, got)
 		}
 	}
 }
