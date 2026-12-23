@@ -43,6 +43,8 @@ import {
   type ModelFolders,
   type ModelsResponse,
 } from "../../api/types.gen";
+import type { Translate } from "../../strings";
+import { sizeText } from "../../ui/format";
 import { speedOf } from "../discover/catalogData";
 import { readyInstance, loadingInstance, currentInstance, withoutDrafts } from "../serve/fleet";
 import { orderModels } from "../serve/list";
@@ -264,6 +266,18 @@ export function catalogPicks(catalog: Catalog | undefined, engines: readonly Eng
  */
 export function largerThanGpu(pick: CatalogPick, gpuBytes: number | null): boolean {
   return gpuBytes !== null && pick.download.size_bytes > gpuBytes;
+}
+
+/**
+ * Returns the size of a GPU memory as the card is sold: "16 GB" for a card
+ * that reports 16,303 MiB. The driver keeps a part back, so the reported
+ * size is a little below the whole number. Below 1 GB it is the plain size.
+ */
+export function soldGpuText(t: Translate, bytes: number): string | null {
+  if (bytes < 2 ** 30) {
+    return sizeText(t, bytes);
+  }
+  return t("amount.unit", { amount: String(Math.round(bytes / 2 ** 30)), unit: t("unit.gb") });
 }
 
 /** What the model step shows: the first pick that fits, and up to OTHER_PICKS others. */

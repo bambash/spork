@@ -43,6 +43,7 @@ import {
   largerThanGpu,
   measuredSpeed,
   pickView,
+  soldGpuText,
   type CatalogPick,
   type MeasuredSpeed,
 } from "../setupData";
@@ -76,7 +77,8 @@ export function ModelStep({
   const [, navigate] = useLocation();
   // The kind of memory of this machine picks the measured speed. The query is shared with the page.
   const meta = useMeta();
-  const machine = useMachineProfile(meta.data?.features.includes(MACHINE_FEATURE) ?? false);
+  const machineOn = meta.data?.features.includes(MACHINE_FEATURE) ?? false;
+  const machine = useMachineProfile(machineOn);
   // The primary pick when the person last pressed Download. It stays primary, so a press never moves a row.
   const [held, setHeld] = useState<string | null>(null);
   const catalogOn = features.includes(CATALOG_FEATURE);
@@ -162,17 +164,22 @@ export function ModelStep({
 
   const primaryJob = jobs.get(pick.variant.id) ?? null;
   const free = freeBytes === null ? null : sizeText(t, freeBytes);
-  const speed = measuredSpeed(pick.variant, machine.data?.memory_kind);
+  // Until the machine read answers, the kind of its memory is not known, so no speed shows.
+  // A daemon without the route, or a failed read, gets the first measurement.
+  const speed = !machineOn || machine.isFetched ? measuredSpeed(pick.variant, machine.data?.memory_kind) : null;
   const title = pickTitle(t, pick);
   const size = sizeText(t, pick.download.size_bytes) ?? t("reading.none");
   const otherJobs = view.others.some((other) => jobs.get(other.variant.id) !== null);
 
   // A pick that will not fit keeps its download, and Open Discover comes first.
   const willNotFit = fitOf(pick)?.label === FitLabelWillNotFit;
-  // A tight pick larger than the GPU memory names that memory. Shared or unknown memory keeps the words of a tight pick.
+  // A tight pick larger than the GPU memory names that memory, as the card is sold. A pick that reads the same
+  // as the card, such as 32.02 GB on a 32 GB card, keeps the words of a tight pick: the sentence would read as a fault.
+  // Shared or unknown memory keeps them too.
+  const gpuText = gpuBytes === null ? null : soldGpuText(t, gpuBytes);
   const tightGpuText =
-    fitOf(pick)?.label === FitLabelTight && gpuBytes !== null && largerThanGpu(pick, gpuBytes)
-      ? sizeText(t, gpuBytes)
+    fitOf(pick)?.label === FitLabelTight && gpuBytes !== null && largerThanGpu(pick, gpuBytes) && size !== gpuText
+      ? gpuText
       : null;
 
   return (

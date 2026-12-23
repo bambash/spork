@@ -2,8 +2,17 @@
 // it, and the words of its trust and of the reasons why a release cannot be
 // installed.
 
-import { useMutation, useQuery, useQueryClient, type UseMutationResult, type UseQueryResult } from "@tanstack/react-query";
+import {
+  queryOptions,
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+  type UseMutationResult,
+  type UseQueryResult,
+} from "@tanstack/react-query";
 
+import type { ApiClient } from "../../api/client";
 import { ApiError } from "../../api/errors";
 import { useApiClient, useSessionState } from "../../api/provider";
 import { queryKeys } from "../../api/queries";
@@ -111,17 +120,22 @@ function repositoryPath(engineId: string): string {
   return `/engines/${encodeURIComponent(engineId)}/repository`;
 }
 
+/** The one description of the read, so the hook of one engine and the hook of several share the cache. */
+function repositoryQuery(client: ApiClient, engineId: string, enabled: boolean) {
+  return queryOptions({
+    queryKey: [...queryKeys.engineRepository, engineId],
+    queryFn: ({ signal }) => client.request<EngineRepository>("GET", repositoryPath(engineId), { signal }),
+    enabled,
+    // A window that gets focus reads the saved repository again: it may have changed on another device.
+    refetchOnWindowFocus: "always",
+  });
+}
+
 /** Reads GET /api/v1/engines/{engine}/repository while signed in. The daemon reads its config file and asks nobody. */
 export function useEngineRepository(engineId: string, enabled = true): UseQueryResult<EngineRepository> {
   const client = useApiClient();
   const state = useSessionState();
-  return useQuery({
-    queryKey: [...queryKeys.engineRepository, engineId],
-    queryFn: ({ signal }) => client.request<EngineRepository>("GET", repositoryPath(engineId), { signal }),
-    enabled: enabled && state.kind === "signedIn",
-    // A window that gets focus reads the saved repository again: it may have changed on another device.
-    refetchOnWindowFocus: "always",
-  });
+  return useQuery(repositoryQuery(client, engineId, enabled && state.kind === "signedIn"));
 }
 
 /**
@@ -133,9 +147,17 @@ export function offersReleases(repo: EngineRepository | undefined): boolean {
   return repo !== undefined && repo.has_channel && repo.problem === "";
 }
 
-/** Reads the repository of an engine and reports whether the engine has releases to offer. */
-export function useReleaseChannel(engineId: string, enabled = true): boolean {
-  return offersReleases(useEngineRepository(engineId, enabled).data);
+/**
+ * Returns the IDs of the engines that have releases to offer. A read that is
+ * out or has failed leaves its engine out.
+ */
+export function useReleaseChannels(engineIds: readonly string[]): ReadonlySet<string> {
+  const client = useApiClient();
+  const state = useSessionState();
+  const reads = useQueries({
+    queries: engineIds.map((id) => repositoryQuery(client, id, state.kind === "signedIn")),
+  });
+  return new Set(engineIds.filter((_, index) => offersReleases(reads[index]?.data)));
 }
 
 /** Reports whether the daemon has answered that it cannot install the engine on its system. A repository that is not read yet reports false. */

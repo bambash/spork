@@ -13,6 +13,7 @@ import type {
   Model,
 } from "../../api/types.gen";
 import { MachineMemoryDiscrete, MachineMemoryUnified, ModelKindDraft } from "../../api/types.gen";
+import { translate, type Translate } from "../../strings";
 import { fakeCatalog, fakeEngine, fakeIntegration, fakeInstance, fakeMachine, fakeMeta, fakeModel } from "../../test/fakeDaemon";
 import {
   catalogPicks,
@@ -23,6 +24,7 @@ import {
   measuredSpeed,
   pickView,
   setupView,
+  soldGpuText,
   type CatalogPick,
   type Read,
   type SetupInput,
@@ -515,5 +517,23 @@ describe("largerThanGpu", () => {
 
   test("is false when the GPU memory is not known", () => {
     expect(largerThanGpu(pickOf(34_359_738_368), null)).toBe(false);
+  });
+});
+
+describe("soldGpuText", () => {
+  const literal: Translate = (key, vars) => translate(key, true, vars);
+
+  test.each<[number, string]>([
+    [8_188, "8 GB"],
+    [12_282, "12 GB"],
+    [16_303, "16 GB"],
+    [24_564, "24 GB"],
+    [32_607, "32 GB"],
+  ])("a card that reports %i MiB reads %s, as it is sold", (mib, text) => {
+    expect(soldGpuText(literal, mib * 2 ** 20)?.replace(/\u00a0/g, " ")).toBe(text);
+  });
+
+  test("a memory under 1 GB keeps its plain size", () => {
+    expect(soldGpuText(literal, 512 * 2 ** 20)?.replace(/\u00a0/g, " ")).toBe("512 MB");
   });
 });

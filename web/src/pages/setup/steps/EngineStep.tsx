@@ -1,4 +1,3 @@
-import { useCallback, useEffect, useState } from "react";
 import { useLocation } from "wouter";
 
 import { EngineStateFailed, type Engine } from "../../../api/types.gen";
@@ -10,7 +9,7 @@ import { engineLicence } from "../../about/notices";
 import { LicenceLine } from "../../engines/LicenceLine";
 import { purposeKey } from "../../engines/engineData";
 import { ReleaseAction, ReleaseDialogs, useReleaseFlow } from "../../engines/ReleaseAction";
-import { hasNoRepository, offersReleases, useEngineRepository, useReleaseChannel } from "../../engines/repoData";
+import { hasNoRepository, offersReleases, useEngineRepository, useReleaseChannels } from "../../engines/repoData";
 import { messageOf } from "../../serve/Serve";
 import { isNotAvailable } from "../../serve/fleet";
 import { SETUP_ENGINE } from "../setupData";
@@ -58,24 +57,10 @@ export function EngineStep({
 const disjunction = new Intl.ListFormat("en", { style: "long", type: "disjunction" });
 
 /**
- * Reads the repository of one other engine and reports whether it has a channel. It renders nothing.
- * A read that has not answered, or has failed, reports false: the engine is not named.
+ * The install of Basalt: the release action and its dialogs, and the other
+ * engines behind a closed disclosure. An engine is named only when its
+ * repository answers with a channel and no problem.
  */
-function ChannelReport({
-  engineId,
-  onAnswer,
-}: {
-  readonly engineId: string;
-  readonly onAnswer: (engineId: string, channel: boolean) => void;
-}) {
-  const channel = useReleaseChannel(engineId);
-  useEffect(() => {
-    onAnswer(engineId, channel);
-  }, [engineId, channel, onAnswer]);
-  return null;
-}
-
-/** The install of Basalt: the release action and its dialogs, and the other engines behind a closed disclosure. */
 function BasaltInstall({ engine, others }: { readonly engine: Engine; readonly others: readonly Engine[] }) {
   const t = useT();
   const [, navigate] = useLocation();
@@ -84,21 +69,7 @@ function BasaltInstall({ engine, others }: { readonly engine: Engine; readonly o
   const flow = useReleaseFlow(engine, true, offered);
   const licence = engineLicence(engine.id);
   const repoFailed = repo.isError && !hasNoRepository(repo.error) && !isNotAvailable(repo.error);
-  const [channels, setChannels] = useState<ReadonlySet<string>>(() => new Set());
-  const onAnswer = useCallback((engineId: string, channel: boolean) => {
-    setChannels((prev) => {
-      if (prev.has(engineId) === channel) {
-        return prev;
-      }
-      const next = new Set(prev);
-      if (channel) {
-        next.add(engineId);
-      } else {
-        next.delete(engineId);
-      }
-      return next;
-    });
-  }, []);
+  const channels = useReleaseChannels(others.map((other) => other.id));
   const named = others.filter((other) => channels.has(other.id)).map((other) => other.name);
   return (
     <>
@@ -111,9 +82,6 @@ function BasaltInstall({ engine, others }: { readonly engine: Engine; readonly o
       ) : null}
       <ReleaseAction flow={flow} primary onAccept={() => navigate("/models/engines")} />
       {offered ? <ReleaseDialogs flow={flow} /> : null}
-      {others.map((other) => (
-        <ChannelReport key={other.id} engineId={other.id} onAnswer={onAnswer} />
-      ))}
       <Disclosure label={t("setup.engine.other")}>
         <p className={styles.quiet}>
           <Link href="/models/engines#folders">{t("setup.engine.addFolder")}</Link>

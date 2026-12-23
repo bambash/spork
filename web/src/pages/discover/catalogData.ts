@@ -81,13 +81,18 @@ export function sourceText(t: Translate, provenance: CatalogProvenance): string 
   return t("catalog.source", { source: sourceName(provenance) });
 }
 
-/** Returns where a set of speeds was measured: "Testbook 14, llamacpp b1234". */
+/**
+ * Returns where a set of speeds was measured: "Testbook 14, llamacpp b1234".
+ * The header starts the row, so a leading article is capitalised. Only the
+ * article changes: the name of a product keeps its own letters.
+ */
 export function measuredOnText(t: Translate, measurement: CatalogMeasurement): string {
+  const device = measurement.device.replace(/^an? /, (article) => article.charAt(0).toUpperCase() + article.slice(1));
   if (measurement.engine_version === "") {
-    return t("catalog.measuredOn.noVersion", { device: measurement.device, engine: measurement.engine });
+    return t("catalog.measuredOn.noVersion", { device, engine: measurement.engine });
   }
   return t("catalog.measuredOn", {
-    device: measurement.device,
+    device,
     engine: measurement.engine,
     version: measurement.engine_version,
   });
