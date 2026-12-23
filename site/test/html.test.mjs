@@ -5,7 +5,11 @@ import test from "node:test";
 import { escapeHtml, formatDate, formatSize, parseSums, renderGet, validateRelease } from "../lib/html.mjs";
 
 const fixture = JSON.parse(readFileSync(new URL("./fixtures/release.json", import.meta.url), "utf8"));
-const links = { repo: "https://github.com/bambash/spork", releases: "https://github.com/bambash/spork/releases" };
+const links = {
+  repo: "https://github.com/bambash/spork",
+  releases: "https://github.com/bambash/spork/releases",
+  install_linux: "https://github.com/bambash/spork/blob/main/docs/guide/install.md#linux-and-wsl2",
+};
 
 test("formatSize uses the units of Windows", () => {
   const cases = [
@@ -58,6 +62,8 @@ test("renderGet without a release says so and shows the build from source", () =
   assert.match(html, /No release yet/);
   assert.match(html, /bin\\spork\.exe serve --demo/);
   assert.doesNotMatch(html, /Download/);
+  assert.ok(html.includes(`href="${links.install_linux}"`), "the Linux link");
+  assert.match(html, /Linux and WSL2 guide/);
 });
 
 test("renderGet with a release shows the file, the size and the checksum", () => {
@@ -71,4 +77,6 @@ test("renderGet with a release shows the file, the size and the checksum", () =>
   assert.ok(html.includes("Expand-Archive .\\spork-windows-arm64.zip -DestinationPath spork"));
   assert.doesNotMatch(html, /winget/);
   assert.match(renderGet({ ...fixture, winget: "Example.Spork" }, links), /winget install --id Example\.Spork --exact/);
+  assert.ok(html.includes(`href="${links.install_linux}"`), "the Linux link");
+  assert.match(html, /Linux and WSL2 guide/);
 });

@@ -59,9 +59,19 @@ test("the hero and the share picture hold the line of docs/brand.md", () => {
   const read = (path) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8").replaceAll("&nbsp;", " ");
   const line = /^\*\*Line\*\*: (.+)$/m.exec(read("../../docs/brand.md"))[1].trim();
   const page = read("../src/index.html");
-  assert.ok(page.includes(`id="hero-title">${line}</h1>`), "the hero");
+  const hero = /<h1[^>]*\bid="hero-title"[^>]*>([\s\S]*?)<\/h1>/.exec(page)?.[1];
+  assert.equal(hero?.replace(/\s+/g, " ").trim(), line, "the hero");
   assert.ok(page.includes(`beside the line: ${line}"`), "the text of the share picture");
   assert.ok(read("../src/share.html").includes(`<p class="line">${line}</p>`), "the share picture");
+});
+
+test("Doctor names what it checks on each system", () => {
+  const page = readFileSync(fileURLToPath(new URL("../src/index.html", import.meta.url)), "utf8");
+  const doctor = /<h3>Doctor<\/h3>\s*<ul class="points">([\s\S]*?)<\/ul>/.exec(page)?.[1];
+  assert.ok(doctor, "the Doctor points");
+  const points = [...doctor.matchAll(/<li>([^<]*)<\/li>/g)].map((match) => match[1]);
+  assert.equal(points.filter((text) => text.startsWith("Windows: ")).length, 1, "one Windows point");
+  assert.equal(points.filter((text) => text.startsWith("Linux: ")).length, 1, "one Linux point");
 });
 
 test("the title and the share title are the same", () => {
