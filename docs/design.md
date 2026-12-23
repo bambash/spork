@@ -1196,6 +1196,8 @@ A report that withholds a value says what the mark means.
   `tools/ci.sh` and builds `spork.exe`. Its result does not gate a merge.
 - Windows-only behaviour is tested on a real RTX Spark with `tools/preflight.ps1` before
   a pull request that changes it is merged.
+- A change of a Linux reading is tested on a Linux x86-64 machine with an RTX GPU, with
+  `tools/preflight.sh`.
 - Tests never touch a real engine, the real home directory, or a real power setting.
   The fake engine and temporary directories stand in.
 - release-please cuts each release from the Conventional Commits on `main`. The `Release`

@@ -45,8 +45,8 @@ build one after the other. The build then leaves memory for the model.
 - A test uses a temporary home folder (`SPORK_HOME`), ports that the system chooses,
   `t.TempDir()` and `httptest`.
 - A test never starts a real engine, and never changes a setting of the machine.
-- A test that must read a real RTX Spark skips itself unless `SPORK_TEST_HARDWARE` is `1`.
-  Only `tools/preflight.ps1` sets it.
+- A test that must read a real machine skips itself unless `SPORK_TEST_HARDWARE` is `1`.
+  Only `tools/preflight.ps1` and `tools/preflight.sh` set it.
 - A web component with logic has a Vitest test.
 
 ### Commits and pull-request titles

@@ -735,7 +735,7 @@ func checkProfile(t *testing.T, profile Profile) {
 		checkAbsent(t, "the disk of "+folder.Path, folder.Absent)
 	}
 	switch profile.Verdict.Kind {
-	case VerdictSpark, VerdictSparkUntested, VerdictNotSpark, VerdictUnknown:
+	case VerdictSpark, VerdictSparkUntested, VerdictRTXLinux, VerdictNotSpark, VerdictUnknown:
 	default:
 		t.Errorf("Verdict.Kind = %q, which is no verdict", profile.Verdict.Kind)
 	}

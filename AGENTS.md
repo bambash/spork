@@ -61,6 +61,7 @@ cd web && npm ci && npm run check && npm test && npm run build
 go generate ./internal/api/...               # regenerate web/src/api/types.gen.ts
 python3 tools/notices.py all --check         # licences and NOTICE; needs npm ci and go mod download
 powershell -ExecutionPolicy Bypass -File tools/preflight.ps1   # Windows-only tests, on an RTX Spark
+bash tools/preflight.sh                      # Linux hardware tests, on Linux x86-64 with an RTX GPU
 ```
 
 CI is GitHub Actions. The `PR` workflow runs on every pull request to `main` that is not a
