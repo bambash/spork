@@ -656,3 +656,27 @@ func TestApplyTemplateNeedsTheKeyAndPost(t *testing.T) {
 		t.Errorf("GET: status %d, want 405", rec.Code)
 	}
 }
+
+// TestAStopFailureLeavesTheEngineHealthy: FailStop runs the engine as FailNone
+// does, and FailLoadStop as FailLoad does. The failed stop is the work of the
+// demo, not of the engine.
+func TestAStopFailureLeavesTheEngineHealthy(t *testing.T) {
+	srv, clock := newServer(t, func(c *Config) { c.Fail = FailStop })
+	if srv.cfg.Fail != FailNone {
+		t.Errorf("the failure stop runs the engine as %q, want %q", srv.cfg.Fail, FailNone)
+	}
+	listen(t, srv)
+	clock.Advance(testLoad)
+	if status, reply := health(t, srv); status != http.StatusOK || reply.Status != "ok" {
+		t.Errorf("after the load: %d %+v, want 200 ok", status, reply)
+	}
+
+	srv, clock = newServer(t, func(c *Config) { c.Fail = FailLoadStop })
+	if srv.cfg.Fail != FailLoad {
+		t.Errorf("the failure load-stop runs the engine as %q, want %q", srv.cfg.Fail, FailLoad)
+	}
+	clock.Advance(testLoad)
+	if at, code, ok := srv.Exit(); !ok || code != ExitFailed || !at.Equal(testStart().Add(testLoad)) {
+		t.Errorf("Exit() = %v, %d, %v; want the end of the load time and the code %d", at, code, ok, ExitFailed)
+	}
+}

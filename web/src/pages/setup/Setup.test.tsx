@@ -5,6 +5,7 @@ import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 
 import { ApiProvider } from "../../api/provider";
+import { queryKeys } from "../../api/queries";
 import {
   EngineChecksumSigned,
   EngineReleaseBlockedNotAccepted,
@@ -730,6 +731,43 @@ describe("the setup page: the engine install", () => {
     return realMachine(new FakeDaemon(), ["engine_install"]);
   }
 
+  /** An engine of the list other than Basalt. Invented values. */
+  function otherEngine(id: string, name: string): Engine {
+    return { ...fakeEngine, id, name, state: "not_found", folder: "", program: "", version: "" };
+  }
+
+  function llamaCpp(): Engine {
+    return otherEngine("llamacpp", "llama.cpp");
+  }
+
+  function vLlm(): Engine {
+    return otherEngine("vllm", "vLLM");
+  }
+
+  /** The daemon with the engines added to the list. */
+  function withOthers(daemon: FakeDaemon, others: Engine[]): FakeDaemon {
+    daemon.engines = [...daemon.engines, ...others];
+    return daemon;
+  }
+
+  /** Waits until the page has the repository answer of each engine. A line that depends on the answer has had its chance to show then. */
+  async function waitForRepositories(ids: readonly string[]): Promise<void> {
+    await waitFor(() => {
+      for (const id of ids) {
+        expect(current?.api.queries.getQueryState([...queryKeys.engineRepository, id])?.status).toBe("success");
+      }
+    });
+  }
+
+  /** Sets whether the repository of an engine has a channel on this system. */
+  function setChannel(daemon: FakeDaemon, engineId: string, channel: boolean): void {
+    const saved = daemon.engineRepositories[engineId];
+    if (saved === undefined) {
+      throw new Error(`the fake daemon has no repository for ${engineId}`);
+    }
+    daemon.engineRepositories[engineId] = { ...saved, has_channel: channel };
+  }
+
   test("a verified release installs with one press, and the request names the repository", async () => {
     const user = userEvent.setup();
     const daemon = installDaemon();
@@ -779,14 +817,59 @@ describe("the setup page: the engine install", () => {
 
   test("the other engines of the install step link to the Engines tab and its folders", async () => {
     const user = userEvent.setup();
-    await renderSetup(installDaemon());
+    await renderSetup(withOthers(installDaemon(), [llamaCpp(), vLlm()]));
     const step = stepOf("1. Install an engine");
     await user.click(await within(step).findByRole("button", { name: "Other engines and copies" }));
     expect(within(step).getByRole("link", { name: "Basalt is already on this laptop? Add its folder." })).toHaveAttribute(
       "href",
       "/models/engines#folders",
     );
-    expect(within(step).getByRole("link", { name: "Install llama.cpp or vLLM." })).toHaveAttribute("href", "/models/engines");
+    expect(await within(step).findByRole("link", { name: "Install llama.cpp or vLLM." })).toHaveAttribute("href", "/models/engines");
+  });
+
+  test("an engine without a channel is not named, and its releases and installs are not read", async () => {
+    const user = userEvent.setup();
+    const daemon = withOthers(installDaemon(), [llamaCpp(), vLlm()]);
+    setChannel(daemon, "llamacpp", false);
+    setChannel(daemon, "vllm", false);
+    await renderSetup(daemon);
+    const step = stepOf("1. Install an engine");
+    await user.click(await within(step).findByRole("button", { name: "Other engines and copies" }));
+    await waitForRepositories(["llamacpp", "vllm"]);
+    expect(within(step).getByRole("link", { name: "Basalt is already on this laptop? Add its folder." })).toBeInTheDocument();
+    expect(within(step).queryByRole("link", { name: /^Install / })).not.toBeInTheDocument();
+    expect(Object.keys(daemon.engineListReads).filter((key) => key !== "basalt/releases" && key !== "basalt/installs")).toEqual([]);
+  });
+
+  test("only an engine with a channel is named, and the other one is not asked for its releases or installs", async () => {
+    const user = userEvent.setup();
+    const daemon = withOthers(installDaemon(), [llamaCpp(), vLlm()]);
+    setChannel(daemon, "vllm", false);
+    await renderSetup(daemon);
+    const step = stepOf("1. Install an engine");
+    await user.click(await within(step).findByRole("button", { name: "Other engines and copies" }));
+    expect(await within(step).findByRole("link", { name: "Install llama.cpp." })).toHaveAttribute("href", "/models/engines");
+    await waitForRepositories(["llamacpp", "vllm"]);
+    expect(within(step).queryByRole("link", { name: /vLLM/ })).not.toBeInTheDocument();
+    expect(daemon.engineListReads["vllm/releases"] ?? 0).toBe(0);
+    expect(daemon.engineListReads["vllm/installs"] ?? 0).toBe(0);
+  });
+
+  test("the line of the other engines waits for a repository answer that is out, and shows after it", async () => {
+    const user = userEvent.setup();
+    const daemon = withOthers(installDaemon(), [llamaCpp()]);
+    let answer: () => void = () => undefined;
+    daemon.repositoryHold["llamacpp"] = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    await renderSetup(daemon);
+    const step = stepOf("1. Install an engine");
+    await user.click(await within(step).findByRole("button", { name: "Other engines and copies" }));
+    expect(within(step).getByRole("link", { name: "Basalt is already on this laptop? Add its folder." })).toBeInTheDocument();
+    expect(within(step).queryByRole("link", { name: /^Install / })).not.toBeInTheDocument();
+    expect(daemon.repositoryReads["llamacpp"]).toBeUndefined();
+    answer();
+    expect(await within(step).findByRole("link", { name: "Install llama.cpp." })).toHaveAttribute("href", "/models/engines");
   });
 
   test("on Linux the folder link names the machine, not the laptop", async () => {

@@ -814,6 +814,10 @@ export class FakeDaemon {
   readonly releaseReads: string[] = [];
   /** The number of GET reads of the repository route, by engine. */
   readonly repositoryReads: Record<string, number> = {};
+  /** The number of GET reads of the release and install routes, by engine and kind, such as "llamacpp/releases". */
+  readonly engineListReads: Record<string, number> = {};
+  /** While set for an engine, a GET of its repository waits for this promise before it answers. */
+  repositoryHold: Partial<Record<string, Promise<void>>> = {};
   /** Set to refuse the next install request with this error. */
   refuseInstall: { status: number; code: string; message: string } | null = null;
   /** Set to refuse the next cancel of an install with this error. The job keeps running. */
@@ -1458,6 +1462,10 @@ export class FakeDaemon {
     const engineRepository = /^(GET|PUT) \/api\/v1\/engines\/([^/]+)\/repository$/.exec(route);
     if (engineRepository) {
       const [, method = "", rawEngine = ""] = engineRepository;
+      const hold = this.repositoryHold[decodeURIComponent(rawEngine)];
+      if (method === "GET" && hold !== undefined) {
+        await hold;
+      }
       return this.#service(this.engineInstallService, "engine_install", () =>
         this.#engineRepository(method, decodeURIComponent(rawEngine), init.body),
       );
@@ -1465,6 +1473,10 @@ export class FakeDaemon {
     const engineInstall = /^(GET|POST|DELETE) \/api\/v1\/engines\/([^/]+)\/(releases|installs)(?:\/([^/]+))?$/.exec(route);
     if (engineInstall) {
       const [, method = "", rawEngine = "", kind = "", job] = engineInstall;
+      if (method === "GET") {
+        const key = `${decodeURIComponent(rawEngine)}/${kind}`;
+        this.engineListReads[key] = (this.engineListReads[key] ?? 0) + 1;
+      }
       return this.#service(this.engineInstallService, "engine_install", () =>
         this.#engineInstall(method, decodeURIComponent(rawEngine), kind, job, url.searchParams, init.body),
       );
