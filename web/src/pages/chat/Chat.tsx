@@ -217,6 +217,9 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
     );
   }
   const [focusKey, setFocusKey] = useState(-1);
+  // The key of the conversation whose message box was drawn. The box then stays while the models are read, so the
+  // focus and the caret stay in it.
+  const [boxKey, setBoxKey] = useState(-1);
   const { session } = open;
   const state = useSyncExternalStore(session.subscribe, session.getState);
   // The edit has its own text, so the draft stays as it was. It counts only while its exchange is the
@@ -780,6 +783,8 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
 
   // Without the store, a kept conversation cannot open: the page says so, and offers the way on.
   const storeOff = mode === "off" || mode === "unavailable";
+  // After a failed load the page reads the models for the first time. Until the answer, no model is the choice.
+  const readingModels = boxKey === open.key && fleet.isSuccess && models.isPending;
   let body: ReactNode;
   // True when the conversation is drawn, and its box says the notices above it.
   let conversationShown = false;
@@ -820,7 +825,13 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
         {messageOf(t, state.load.error)}
       </Notice>
     );
-  } else if (choice.kind === "none" && state.exchanges.length === 0 && loadingItem === null && (loadable === undefined || loadable.length === 0)) {
+  } else if (
+    choice.kind === "none" &&
+    state.exchanges.length === 0 &&
+    loadingItem === null &&
+    !readingModels &&
+    (loadable === undefined || loadable.length === 0)
+  ) {
     body = <NoModel fleet={fleet} models={models} />;
   } else {
     conversationShown = true;
@@ -867,6 +878,10 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
         clipboard={clipboard}
       />
     );
+  }
+
+  if (conversationShown && boxKey !== open.key) {
+    setBoxKey(open.key);
   }
 
   // The open conversation is renamed through its session, so that its next save has the new revision.
