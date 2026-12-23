@@ -906,3 +906,110 @@ func TestRunPrintsTheFaultLinesOnlyWithTheFailure(t *testing.T) {
 		})
 	}
 }
+
+// TestRunThinksWhenToldTo starts the engine as the demo runs it, with the
+// option of thinking on and off. The adapter reads the thinking switch of the
+// ready model from the engine: it is on for an engine that thinks, and off for
+// one that does not.
+func TestRunThinksWhenToldTo(t *testing.T) {
+	tests := []struct {
+		name     string
+		thinking bool
+	}{
+		{"with the option", true},
+		{"without the option", false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := processConfig(t)
+			cfg.Thinking = tc.thinking
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var log logSink
+			exit := make(chan int, 1)
+			go func() { exit <- Run(ctx, cfg, &log) }()
+
+			addr := listeningAddr(t, &log, exit)
+			ep := engine.Endpoint{BaseURL: "http://" + addr, Key: engine.NewSecret(testKey)}
+			adapter := New(AdapterOptions{Executable: t.TempDir()})
+			var got engine.Readiness
+			eventually(t, "the engine to become ready", func() bool {
+				r, err := adapter.Ready(ctx, ep)
+				if err != nil {
+					t.Fatalf("Ready: %v", err)
+				}
+				got = r
+				return r.State == engine.StateReady
+			})
+			if got.ThinkingOff != tc.thinking {
+				t.Errorf("ThinkingOff = %v, want %v", got.ThinkingOff, tc.thinking)
+			}
+			cancel()
+			waitExit(t, exit)
+		})
+	}
+}
+
+// TestRunWithoutTheOptionRepliesAsBefore: the engine of the demo does not
+// think unless it is told to. Its whole chat reply is the text of the fake
+// engine, and it has no reasoning.
+func TestRunWithoutTheOptionRepliesAsBefore(t *testing.T) {
+	// The option takes its default from the flag table, as a plan without it does.
+	var defaults ProcessConfig
+	flags := flag.NewFlagSet(Command, flag.ContinueOnError)
+	defaults.Bind(flags)
+	if err := flags.Parse(nil); err != nil {
+		t.Fatal(err)
+	}
+	cfg := processConfig(t)
+	cfg.Thinking = defaults.Thinking
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var log logSink
+	exit := make(chan int, 1)
+	go func() { exit <- Run(ctx, cfg, &log) }()
+
+	addr := listeningAddr(t, &log, exit)
+	ep := engine.Endpoint{BaseURL: "http://" + addr, Key: engine.NewSecret(testKey)}
+	adapter := New(AdapterOptions{Executable: t.TempDir()})
+	eventually(t, "the engine to become ready", func() bool {
+		r, err := adapter.Ready(ctx, ep)
+		if err != nil {
+			t.Fatalf("Ready: %v", err)
+		}
+		return r.State == engine.StateReady
+	})
+
+	const prompt = "Is the sauce ready?"
+	body := `{"messages":[{"role":"user","content":"` + prompt + `"}]}`
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, ep.URL("/v1/chat/completions"), strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+testKey)
+	client := engine.NewClient(10 * time.Second)
+	defer client.CloseIdleConnections()
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("chat: %v", err)
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read the answer to the chat: %v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("chat: status %d: %s", resp.StatusCode, data)
+	}
+	reply := into[thinkingReply](t, data)
+	if len(reply.Choices) != 1 {
+		t.Fatalf("%d choices, want 1", len(reply.Choices))
+	}
+	got := reply.Choices[0].Message
+	if got.ReasoningContent != "" {
+		t.Errorf("reasoning = %q, want none without the option", got.ReasoningContent)
+	}
+	if want := strings.Join(NewReply(prompt, 0).Tokens, ""); got.Content != want {
+		t.Errorf("content = %q, want the text of the fake engine %q", got.Content, want)
+	}
+}

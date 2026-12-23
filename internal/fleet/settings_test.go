@@ -23,7 +23,7 @@ func TestSettingsGivesTheSchemaOfTheCopy(t *testing.T) {
 	if got.Model != demoModel || got.Engine != engine.Fake || got.EngineName != "Fake engine" || got.ContextLength != 32768 {
 		t.Errorf("settings = %+v, want the demo model and the fake engine", got)
 	}
-	want := []string{"context", "load-time", "speed", "fail", "crash-after", "max-lifetime"}
+	want := []string{"context", "load-time", "speed", "fail", "crash-after", "max-lifetime", "thinking"}
 	if keys := got.Schema.Keys(); !slices.Equal(keys, want) {
 		t.Errorf("keys = %v, want %v", keys, want)
 	}
