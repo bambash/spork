@@ -8,7 +8,7 @@ settings of the GitHub repository `bambash/spork` are set by hand.
 | Where | When | What |
 |---|---|---|
 | Varroa (`Jenkinsfile`) | `main`, and the branches and pull requests of the repository itself | Web, Go (generated files, licences, vet, lint, race tests), the Windows on Arm64 build of `spork.exe`. The result gates no merge. |
-| GitHub Actions `pr.yaml` (`PR`) | every pull request to `main` that is not a draft, also from a fork | Go on Linux, Go on Linux on Arm64, Go on Windows on Arm64, Web, Linux archive, Site, Docs, Workflow lint, Vulncheck, npm audit, Required checks |
+| GitHub Actions `pr.yaml` (`PR`) | every pull request to `main` that is not a draft, also from a fork | Go on Linux, Go on Linux on Arm64, Go on Windows on Arm64, Web, Linux archives, Start the Linux on Arm64 program, Site, Docs, Workflow lint, Vulncheck, npm audit, Required checks |
 | GitHub Actions `security.yaml` (`Security`) | pull requests, pushes to `main`, every Monday, by hand | CodeQL for Go and for JavaScript and TypeScript (public repository only), the private-terms scan, and govulncheck and npm audit on `main` and on the schedule |
 | GitHub Actions `site.yaml` (`Site`) | a change of the site on a pull request or on `main`, by hand | build the site; deploy it to GitHub Pages and check the live site, when the variables below are set |
 | Your RTX Spark | before a merge that changes Windows-only code | `tools/preflight.ps1`: the tests that read the real machine |
@@ -52,7 +52,8 @@ bash tools/ci.sh go-test        # the race detector needs cgo and a C compiler
 bash tools/ci.sh go-vulncheck   # installs govulncheck in GOPATH/bin
 bash tools/ci.sh web
 bash tools/ci.sh web-csp-daemon   # builds spork and runs the check against it; Linux, needs Go and Chrome
-bash tools/ci.sh linux-archive   # after web: the Linux archive in dist/out; starts it on Linux x86-64
+bash tools/ci.sh linux-archive   # after web: the Linux archives in dist/out; starts the one of a Linux host
+bash tools/ci.sh linux-start arm64   # after linux-archive, on Linux on Arm64: starts the program of the archive
 bash tools/ci.sh web-audit
 bash tools/ci.sh site           # needs Edge or Chrome
 bash tools/ci.sh docs           # the links and the prose rules of the Markdown files
@@ -213,8 +214,9 @@ gh workflow run release.yaml --ref v<version> --repo bambash/spork
 |---|---|
 | `spork-windows-arm64.zip` | `spork.exe` for Windows on Arm64, `LICENSE`, `NOTICE` and `README.md`. |
 | `spork-linux-amd64.tar.gz` | `spork` for Linux x86-64, `LICENSE`, `NOTICE` and `README.md`. The program needs no C library. |
+| `spork-linux-arm64.tar.gz` | `spork` for Linux on Arm64, `LICENSE`, `NOTICE` and `README.md`. The program needs no C library. |
 | `SHA256SUMS` | The SHA-256 of every other file, in the form that `sha256sum -c` reads. The site reads the checksum of the Windows archive from it. |
-| `spork.spdx.json` | The software bill of materials, in SPDX JSON: the Go modules in `spork.exe` and `spork`, and the npm packages that the workbench ships. |
+| `spork.spdx.json` | The software bill of materials, in SPDX JSON: the Go modules in `spork.exe` and the two Linux programs, and the npm packages that the workbench ships. |
 | `bambash.Spork.yaml`, `bambash.Spork.installer.yaml`, `bambash.Spork.locale.en-US.yaml` | The winget manifest of the release. |
 
 The jobs of `Release`:
@@ -223,8 +225,9 @@ The jobs of `Release`:
 |---|---|---|
 | Check the tag | every run | Reads the version from the tag. Refuses a tag that is not `v<major>.<minor>.<patch>` with an optional `-<pre-release>`, and a tag on a commit that is not on `main`. Checks the notices, runs `go vet`, and tests the release scripts. The full checks ran on the pull request that brought the commit to `main`. |
 | Repository visibility | every run | Reads whether the repository is public. |
-| Build the release files | every run | Builds the workbench, `spork.exe` and `spork`, packs both archives, and writes the winget manifest, the bill of materials and `SHA256SUMS`. A failure for one system stops the release for both. Keeps the files for 14 days as the workflow artifact `release-files`. |
+| Build the release files | every run | Builds the workbench, `spork.exe` and the two Linux programs, packs the three archives, and writes the winget manifest, the bill of materials and `SHA256SUMS`. A failure for one system stops the release for all. Keeps the files for 14 days as the workflow artifact `release-files`. |
 | Scan with Microsoft Defender | every run | Updates Microsoft Defender on a Windows 11 on Arm runner, checks that it finds a test file, and scans the Windows archive and `spork.exe`. A detection or a scan error stops the attestation and the upload. |
+| Start the Linux on Arm64 program | every run | Unpacks the Arm64 archive on a Linux on Arm64 runner, starts its program, and compares the version that it prints (D1570-2). The build job starts the x86-64 program. A failure stops the attestation and the upload. |
 | Attest the build provenance | a tag, in a public repository | Attests each release file. |
 | Upload to the release | a tag | Uploads the files to the release of the tag. When a person pushed the tag, it makes the release first, as a pre-release when the version has a pre-release part. |
 | Rebuild the site | a tag without a pre-release part | Starts `Site` on `main`. |
@@ -238,8 +241,8 @@ the build runs can sign a file.
 The job `Scan with Microsoft Defender` runs `MpCmdRun.exe` of the runner image with
 definitions that are at most one day old. It needs no secret and no account.
 
-The job does not scan the Linux archive. Its checksum, the bill of materials and the attestation
-cover it (D1446).
+The job does not scan the Linux archives. Their checksums, the bill of materials and the attestation
+cover them (D1446).
 
 | Question | Answer |
 |---|---|
@@ -308,7 +311,8 @@ gh attestation verify spork-windows-arm64.zip --repo bambash/spork \
   --source-ref refs/tags/v0.1.0
 ```
 
-For a release that has the Linux archive, verify `spork-linux-amd64.tar.gz` with the same command.
+For a release that has the Linux archives, verify `spork-linux-amd64.tar.gz` and
+`spork-linux-arm64.tar.gz` with the same command.
 
 `sha256sum -c` prints `OK` for each file. `gh attestation verify` proves that the
 `Release` workflow of `bambash/spork` built the archive from the tag `v0.1.0`. Verify the
@@ -331,7 +335,7 @@ gh workflow run release.yaml --ref v0.1.0 --repo bambash/spork
 ```
 
 The upload replaces the files of the same name. It stops with an error when the release
-already holds one of the two archives with another SHA-256 than the new build, because the
+already holds one of the three archives with another SHA-256 than the new build, because the
 site, winget and users may already hold that checksum. That happens when the new run uses a
 newer Go patch release than the first run. To replace published files on purpose, delete them
 first, then run `Release` again:
@@ -339,6 +343,7 @@ first, then run `Release` again:
 ```
 gh release delete-asset v<version> spork-windows-arm64.zip --repo bambash/spork --yes
 gh release delete-asset v<version> spork-linux-amd64.tar.gz --repo bambash/spork --yes
+gh release delete-asset v<version> spork-linux-arm64.tar.gz --repo bambash/spork --yes
 gh release delete-asset v<version> SHA256SUMS --repo bambash/spork --yes
 ```
 
@@ -390,7 +395,7 @@ The run checks and builds with the version `0.0.0-dev+<commit>` and publishes no
 
 ### Build the same bytes again
 
-`spork.exe`, `spork` and the two archives of a tag can be built again with the same bytes. The
+`spork.exe`, the two Linux programs and the three archives of a tag can be built again with the same bytes. The
 workflow fixes what would otherwise change from one build to the next:
 
 - `CGO_ENABLED=0`, `-trimpath` and `-buildvcs=false` keep the paths and the state of the
@@ -432,14 +437,15 @@ unzip -p spork-windows-arm64.zip spork.exe | sha256sum
 
 The two checksums are the same.
 
-To build the Linux archive of a release again, check out the tag, build the workbench, set
+To build the Linux archives of a release again, check out the tag, build the workbench, set
 `GOTOOLCHAIN` as above, and run:
 
 ```
 VERSION=<version> bash tools/ci.sh linux-archive
 ```
 
-The step prints the SHA-256 of the archive. It matches the line in `SHA256SUMS`.
+The step prints the SHA-256 of each archive. It matches the line in `SHA256SUMS`. A release up to
+v0.6.0 has the x86-64 archive only, or no Linux archive.
 
 ### Code signing
 
