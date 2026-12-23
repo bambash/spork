@@ -2702,6 +2702,7 @@ describe("the second review of the first pull request", () => {
         served_name: "demo-chat",
         ready_at: "2026-01-01T00:00:03Z",
         failure: { class: "stop", code: FailureStopFailed, message: "Invented.", log_tail: [], advice: null },
+        stop_unconfirmed: { retrying: false, message: "The engine did not stop." },
       }),
     ];
     const user = userEvent.setup({ delay: null });
@@ -2954,6 +2955,7 @@ describe("the smaller points of a message to any model", () => {
         state: "stopped",
         ready_at: "2026-01-01T00:00:03Z",
         failure: { class: "stop", code: FailureStopFailed, message: "Invented.", log_tail: [], advice: null },
+        stop_unconfirmed: { retrying: false, message: "The engine did not stop." },
       }),
     ];
     const user = userEvent.setup({ delay: null });
@@ -2983,6 +2985,7 @@ describe("the smaller points of a message to any model", () => {
         state: "stopped",
         ready_at: "2026-01-01T00:00:03Z",
         failure: { class: "stop", code: FailureStopFailed, message: "Invented.", log_tail: [], advice: null },
+        stop_unconfirmed: { retrying: false, message: "The engine did not stop." },
       }),
     ];
     const user = userEvent.setup({ delay: null });
@@ -3025,6 +3028,7 @@ describe("the smaller points of a message to any model", () => {
         state: "stopped",
         ready_at: "2026-01-01T00:00:03Z",
         failure: { class: "stop", code: FailureStopFailed, message: "Invented.", log_tail: [], advice: null },
+        stop_unconfirmed: { retrying: false, message: "The engine did not stop." },
       }),
     ];
     const user = userEvent.setup({ delay: null });

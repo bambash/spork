@@ -110,8 +110,32 @@ describe("rowStateOf", () => {
   it("a model whose stop failed shows Unload not confirmed", () => {
     const stuck = instance(tern, "stopped", 0, {
       failure: { class: "stop", code: "stop_failed", message: "The engine did not stop.", log_tail: [], advice: null },
+      stop_unconfirmed: { retrying: false, message: "The engine did not stop." },
     });
     expect(rowStateOf(tern, [stuck], null)).toMatchObject({ kind: "notConfirmed", action: "unload" });
+  });
+
+  it("a stuck failed instance shows Unload not confirmed and Unload", () => {
+    const stuck = instance(tern, "failed", 0, {
+      stop_unconfirmed: { retrying: false, message: "The engine did not stop." },
+    });
+    expect(rowStateOf(tern, [stuck], null)).toMatchObject({ kind: "notConfirmed", action: "unload", busy: false });
+  });
+
+  it("a stuck instance whose retry runs shows Unload busy", () => {
+    const stuck = instance(tern, "stopped", 0, {
+      stop_unconfirmed: { retrying: true, message: "The engine did not stop." },
+    });
+    expect(rowStateOf(tern, [stuck], null)).toMatchObject({ kind: "notConfirmed", action: "unload", busy: true });
+  });
+
+  it("a stuck instance keeps its row ahead of a newer failed instance of the model", () => {
+    const stuck = instance(tern, "stopped", 0, {
+      id: "i-stuck",
+      stop_unconfirmed: { retrying: false, message: "The engine did not stop." },
+    });
+    const newerFailed = instance(tern, "failed", 0, { id: "i-failed" });
+    expect(rowStateOf(tern, [newerFailed, stuck], null)).toMatchObject({ kind: "notConfirmed", instance: stuck });
   });
 
   it("a failed newest instance shows Failed and Load", () => {

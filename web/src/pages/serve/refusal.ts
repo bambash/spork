@@ -1,11 +1,10 @@
 import { ApiError } from "../../api/errors";
 import {
+  BusyReasonStopUnconfirmed,
   CodeBusy,
-  FailureStopFailed,
   InstanceLoading,
   InstanceQueued,
   InstanceStarting,
-  InstanceStopped,
   type Instance,
 } from "../../api/types.gen";
 import type { Translate } from "../../strings";
@@ -58,8 +57,12 @@ export function failureText(
       return { title: t("serve.busy.title"), body: t("models.load.busyLoading", { model: other.model_name }) };
     }
     // The daemon also answers busy while the end of an earlier engine is not confirmed. No model runs then.
-    if (other !== undefined && other.state === InstanceStopped && other.failure?.code === FailureStopFailed) {
+    if (other !== undefined && other.stop_unconfirmed !== undefined) {
       return { title: t("serve.stopFailed.title"), body: t("models.load.unloadFirst", { model: other.model_name }) };
+    }
+    // The instance is no longer listed, and the daemon still names the stop. Its message says what to do.
+    if (other === undefined && reasonOf(failed.error) === BusyReasonStopUnconfirmed) {
+      return { title: t("serve.stopFailed.title"), body: messageOf(t, failed.error) };
     }
     // The named instance has ended. The list alone cannot say more, so the reason of the daemon stands.
     if (other !== undefined && !isActive(other)) {
@@ -70,4 +73,46 @@ export function failureText(
   const reason = busy ? t("serve.oneAtATime") : refusalText(t, failed.error);
   const title = t(busy ? "serve.busy.title" : failed.sentOptions ? "serve.settings.loadFailed" : "serve.failed.load");
   return { title, body: reason };
+}
+
+/** The reason of a busy refusal, from the detail of the daemon. An error without one has no reason. */
+function reasonOf(error: unknown): string | undefined {
+  if (!(error instanceof ApiError) || !isBusy(error)) {
+    return undefined;
+  }
+  const reason = error.detail["reason"];
+  return typeof reason === "string" ? reason : undefined;
+}
+
+/**
+ * Returns the instance that a refusal with the code busy names, while it still holds the engine:
+ * it is active, or its end is not confirmed. Otherwise null.
+ */
+export function holderOf(failed: LoadFailure, instances: readonly Instance[]): Instance | null {
+  if (!isBusy(failed.error)) {
+    return null;
+  }
+  const id = failed.error instanceof ApiError ? failed.error.detail["instance"] : undefined;
+  const holder = instances.find((instance) => instance.id === id);
+  if (holder === undefined) {
+    return null;
+  }
+  return isActive(holder) || holder.stop_unconfirmed !== undefined ? holder : null;
+}
+
+/**
+ * Reports whether the reason of a refusal is over: the instance that it names is listed,
+ * it holds no engine and its end is not unconfirmed, and either it has no failure or the refusal
+ * was for an unconfirmed stop.
+ */
+export function refusalOver(failed: LoadFailure, instances: readonly Instance[]): boolean {
+  if (!isBusy(failed.error)) {
+    return false;
+  }
+  const id = failed.error instanceof ApiError ? failed.error.detail["instance"] : undefined;
+  const other = instances.find((instance) => instance.id === id);
+  if (other === undefined || isActive(other) || other.stop_unconfirmed !== undefined) {
+    return false;
+  }
+  return other.failure === null || reasonOf(failed.error) === BusyReasonStopUnconfirmed;
 }

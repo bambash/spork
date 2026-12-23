@@ -118,6 +118,7 @@ describe("pickerRows", () => {
       served_name: "bravo",
       model_name: "Bravo 3B",
       failure: { class: "stop", code: FailureStopFailed, message: "Invented.", log_tail: [], advice: null },
+      stop_unconfirmed: { retrying: false, message: "The engine did not stop." },
     });
     const view = pickerRows(t, input({ instances: [stuck] }));
     expect(view.rows.find((row) => row.id === "bravo")).toMatchObject({ load: null, blocked: "Unload not confirmed" });
@@ -208,5 +209,50 @@ describe("ModelPicker", () => {
     expect(big).toHaveAccessibleDescription(/It does not fit in the free memory or disk space/);
     await user.click(big);
     expect(onChoose).not.toHaveBeenCalled();
+  });
+
+  describe("a stuck unload", () => {
+    const stuck = fakeInstance({
+      id: "i-stuck",
+      state: "stopped",
+      model: "ghost",
+      served_name: "ghost",
+      model_name: "Ghost 1B",
+      failure: { class: "", code: FailureStopFailed, message: "The engine did not stop.", log_tail: [], advice: null },
+      stop_unconfirmed: { retrying: false, message: "The engine did not stop." },
+    });
+
+    test("shows its line and Unload again, also when the list lacks the model", async () => {
+      const daemon = new FakeDaemon();
+      daemon.instances = [stuck];
+      daemon.models = [modelA, modelB];
+      await renderPicker(daemon);
+      expect(
+        await screen.findByText("Spork could not confirm that the engine of Ghost 1B has ended, so it loads no model."),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("menuitem", { name: "Unload Ghost 1B again" })).toBeInTheDocument();
+    });
+
+    test("a press on Unload again sends one DELETE for the instance", async () => {
+      const daemon = new FakeDaemon();
+      daemon.instances = [stuck];
+      daemon.models = [modelA, modelB];
+      await renderPicker(daemon);
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole("menuitem", { name: "Unload Ghost 1B again" }));
+      await waitFor(() => expect(daemon.stops).toEqual(["i-stuck"]));
+    });
+
+    test("the arrows reach Unload again", async () => {
+      const daemon = new FakeDaemon();
+      daemon.instances = [stuck];
+      daemon.models = [modelA, modelB];
+      await renderPicker(daemon);
+      const user = userEvent.setup();
+      const bravo = await screen.findByRole("menuitemradio", { name: "Bravo 3B" });
+      bravo.focus();
+      await user.keyboard("{ArrowDown}");
+      expect(screen.getByRole("menuitem", { name: "Unload Ghost 1B again" })).toHaveFocus();
+    });
   });
 });

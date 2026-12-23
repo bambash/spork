@@ -1,10 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, test } from "vitest";
 
 import { ApiError } from "../../api/errors";
-import { CodeBusy, FailureStopFailed } from "../../api/types.gen";
+import { BusyReasonStopUnconfirmed, CodeBusy, FailureStopFailed } from "../../api/types.gen";
 import { translate, type Translate } from "../../strings";
 import { fakeInstance } from "../../test/fakeDaemon";
-import { failureText, isBusy, refusalText } from "./refusal";
+import { failureText, holderOf, isBusy, refusalOver, refusalText } from "./refusal";
 import type { LoadFailure } from "./swap";
 
 const t: Translate = (key, vars) => translate(key, false, vars);
@@ -101,6 +101,7 @@ describe("failureText", () => {
       state: "stopped",
       model_name: "Stuck 1B",
       failure: { class: "stop", code: FailureStopFailed, message: "Invented.", log_tail: [], advice: null },
+      stop_unconfirmed: { retrying: false, message: "The engine did not stop." },
     });
     const error = new ApiError(409, CodeBusy, "busy", { instance: "i-stuck" });
     expect(failureText(t, failed(error), [stuck])).toEqual({
@@ -132,5 +133,62 @@ describe("failureText", () => {
       title: t("serve.settings.loadFailed"),
       body: "The load was refused.",
     });
+  });
+});
+
+describe("a refusal for an unconfirmed stop", () => {
+  const failed = (error: unknown): LoadFailure => ({ model: "demo-chat-2", error, sentOptions: false, replaced: false });
+  const stuck = fakeInstance({
+    id: "i-stuck",
+    state: "stopped",
+    model_name: "Stuck 1B",
+    failure: { class: "stop", code: FailureStopFailed, message: "Invented.", log_tail: [], advice: null },
+    stop_unconfirmed: { retrying: false, message: "The engine did not stop." },
+  });
+  const busy = new ApiError(409, CodeBusy, "Spork could not confirm the end.", {
+    instance: "i-stuck",
+    reason: BusyReasonStopUnconfirmed,
+  });
+  const failureOf = { class: "unknown", code: "load_failed", message: "The load failed.", log_tail: [], advice: null };
+
+  it("asks to unload the model again, and does not offer a process", () => {
+    const text = failureText(t, failed(busy), [stuck]);
+    expect(text.title).toBe(t("serve.stopFailed.title"));
+    expect(text.body).toBe(t("models.load.unloadFirst", { model: "Stuck 1B" }));
+    expect(text.body).toContain("Unload again");
+    expect(text.body).not.toMatch(/kill|process|end it/i);
+  });
+
+  it("gives the message of the daemon when the stuck instance is no longer listed", () => {
+    expect(failureText(t, failed(busy), [])).toEqual({
+      title: t("serve.stopFailed.title"),
+      body: "Spork could not confirm the end.",
+    });
+  });
+
+  test.each([
+    ["stopped cleanly", fakeInstance({ id: "i-stuck", state: "stopped", failure: null }), false, true],
+    ["still stuck", stuck, false, false],
+    ["active", fakeInstance({ id: "i-stuck", state: "ready" }), false, false],
+    ["failed without the reason", fakeInstance({ id: "i-stuck", state: "failed", failure: failureOf }), false, false],
+    ["failed with the reason", fakeInstance({ id: "i-stuck", state: "failed", failure: failureOf }), true, true],
+  ])("refusalOver for an instance that is %s", (_name, instance, withReason, expected) => {
+    const error = withReason ? busy : new ApiError(409, CodeBusy, "Invented reason.", { instance: "i-stuck" });
+    expect(refusalOver(failed(error), [instance])).toBe(expected);
+  });
+
+  it("is not over when the named instance is not listed", () => {
+    expect(refusalOver(failed(busy), [])).toBe(false);
+  });
+
+  it("is not over when the error is not busy", () => {
+    expect(refusalOver(failed(new Error("plain")), [fakeInstance({ id: "i-stuck", state: "stopped" })])).toBe(false);
+  });
+
+  it("holds the instance that is stuck or active, and no other", () => {
+    expect(holderOf(failed(busy), [stuck])).toBe(stuck);
+    expect(holderOf(failed(busy), [fakeInstance({ id: "i-stuck", state: "ready" })])?.state).toBe("ready");
+    expect(holderOf(failed(busy), [fakeInstance({ id: "i-stuck", state: "failed" })])).toBeNull();
+    expect(holderOf(failed(new Error("plain")), [stuck])).toBeNull();
   });
 });

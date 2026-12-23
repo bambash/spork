@@ -19,6 +19,7 @@ import {
   leftRunning,
   loadingInstance,
   readyInstance,
+  unconfirmedOf,
   withoutDrafts,
   withPin,
 } from "./fleet";
@@ -51,6 +52,7 @@ describe("currentInstance", () => {
     const stuck = fakeInstance({
       state: "stopped",
       failure: { class: "unknown", code: "stop_failed", message: "The engine may still run.", log_tail: [], advice: null },
+      stop_unconfirmed: { retrying: false, message: "The engine may still run." },
     });
     expect(currentInstance([stuck])).toBe(stuck);
   });
@@ -94,13 +96,35 @@ describe("canUnload", () => {
     ["ready", null, true],
     ["stopping", null, true],
     ["stopped", null, false],
-    ["stopped", "stop_failed", true],
+    ["stopped", "stop_failed", false],
     ["stopped", "daemon_restarted", false],
     ["stopped", "left_running", false],
     ["failed", null, false],
   ])("for the state %s with failure %s", (state, code, expected) => {
     const failure = code === null ? null : { class: "unknown", code, message: "", log_tail: [], advice: null };
     expect(canUnload(fakeInstance({ state, failure }))).toBe(expected);
+  });
+
+  test.each([
+    ["stopped", null],
+    ["failed", null],
+    ["failed", "load_failed"],
+  ])("is true for the state %s with failure %s when the stop is not confirmed", (state, code) => {
+    const failure = code === null ? null : { class: "unknown", code, message: "", log_tail: [], advice: null };
+    const stuck = fakeInstance({ state, failure, stop_unconfirmed: { retrying: false, message: "The engine did not stop." } });
+    expect(canUnload(stuck)).toBe(true);
+  });
+});
+
+describe("unconfirmedOf", () => {
+  test("is null when no instance has an unconfirmed stop", () => {
+    expect(unconfirmedOf([fakeInstance({ state: "failed" }), fakeInstance({ id: "i-old", state: "stopped" })])).toBeNull();
+  });
+
+  test("finds the stuck instance when it is not the newest", () => {
+    const stuck = fakeInstance({ id: "i-stuck", state: "stopped", stop_unconfirmed: { retrying: false, message: "m" } });
+    const newer = fakeInstance({ id: "i-new", state: "failed" });
+    expect(unconfirmedOf([newer, stuck])).toBe(stuck);
   });
 });
 

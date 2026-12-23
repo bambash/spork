@@ -17,7 +17,6 @@ import { queryKeys } from "../../api/queries";
 import {
   CodeNotAvailable,
   FailureLeftRunning,
-  FailureStopFailed,
   InstanceFailed,
   InstanceLoading,
   InstanceLogLinesParameter,
@@ -146,8 +145,20 @@ export function isNotAvailable(error: unknown): boolean {
   return error instanceof ApiError && error.status === 503 && error.code === CodeNotAvailable;
 }
 
+/**
+ * The instance whose unload is not confirmed, or null. The field is set on the
+ * instance itself, so the instance counts in any state and at any place in the list.
+ */
+export function unconfirmedOf(instances: readonly Instance[]): Instance | null {
+  return instances.find((instance) => instance.stop_unconfirmed !== undefined) ?? null;
+}
+
 /** Reports whether an unload of the instance is possible now. */
 export function canUnload(instance: Instance): boolean {
+  // A stop that Spork cannot confirm is retried by Unload, in any state the instance has.
+  if (instance.stop_unconfirmed !== undefined) {
+    return true;
+  }
   switch (instance.state) {
     case InstanceQueued:
     case InstanceStarting:
@@ -155,8 +166,6 @@ export function canUnload(instance: Instance): boolean {
     case InstanceReady:
     case InstanceStopping:
       return true;
-    case InstanceStopped:
-      return instance.failure?.code === FailureStopFailed;
     default:
       return false;
   }
