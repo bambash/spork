@@ -1450,6 +1450,118 @@ func TestARefusedPinIsLoggedAsARefusal(t *testing.T) {
 	}
 }
 
+// errWontFit is the refusal of a load whose model will not fit. It is marked,
+// and it has no time: no load ran.
+var errWontFit = &gateway.LoadFailure{
+	Class: "model_wont_fit", Code: "model_wont_fit",
+	Reason: "The GPU memory is too small for this load. Choose a smaller model.",
+	Marked: true,
+}
+
+// wontFitMessage is the message of that refusal. It names no model.
+const wontFitMessage = "With its launch settings, the model in the model field does not fit on the machine that runs Spork, " +
+	"so Spork did not unload the loaded model. The GPU memory is too small for this load. Choose a smaller model."
+
+// TestAModelThatWillNotFitIsRefusedAndTheLoadedModelStays: the refusal of the
+// fit is the same from the preparation and from the swap, in both API shapes
+// and in a stream. It logs a refusal and no failed load, and the loaded model
+// answers after it.
+func TestAModelThatWillNotFitIsRefusedAndTheLoadedModelStays(t *testing.T) {
+	cases := []struct {
+		name string
+		set  func(f *fakeFleet)
+	}{
+		{"the preparation", func(f *fakeFleet) { f.prepareErr = errWontFit }},
+		{"the swap", func(f *fakeFleet) { f.swapErr = errWontFit }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeFleet(t, modelAlpha, modelBeta)
+			f.freeAll()
+			f.run(modelAlpha.ID, "inst-alpha")
+			f.change(tc.set)
+			var logs logBuffer
+			r, _ := demandRig(t, f, func(o *gateway.DemandOptions) {
+				o.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+			})
+
+			resp, body := r.send(http.MethodPost, "/v1/chat/completions", chatBody("beta-3b", false, 4))
+			if resp.StatusCode != http.StatusServiceUnavailable {
+				t.Fatalf("plain: status %d, want 503: %s", resp.StatusCode, body)
+			}
+			if ra := resp.Header.Get("Retry-After"); ra != "" {
+				t.Errorf("plain: Retry-After = %q, want none: a retry does not change the answer", ra)
+			}
+			if msg, _, code := openAIError(t, body); code != "model_load_failed" || msg != wontFitMessage {
+				t.Errorf("plain: code %q and message %q, want model_load_failed and %q", code, msg, wontFitMessage)
+			}
+			if class, code, at := failureFieldsOf(t, body); class != "model_wont_fit" || code != "model_wont_fit" || at != "" {
+				t.Errorf("plain: failure fields = %q, %q, failed_at %q; want model_wont_fit, model_wont_fit and none", class, code, at)
+			}
+
+			resp, body = r.send(http.MethodPost, "/v1/messages", messagesBody("beta-3b", false, 4))
+			if resp.StatusCode != http.StatusServiceUnavailable {
+				t.Errorf("Anthropic: status %d, want 503: %s", resp.StatusCode, body)
+			}
+			if msg, _ := anthropicError(t, body); msg != wontFitMessage {
+				t.Errorf("Anthropic: message = %q, want %q", msg, wontFitMessage)
+			}
+
+			resp, body = r.send(http.MethodPost, "/v1/chat/completions", chatBody("beta-3b", true, 4))
+			if resp.StatusCode != http.StatusOK || !strings.Contains(body, wontFitMessage) ||
+				!strings.Contains(body, `"failure_class":"model_wont_fit"`) {
+				t.Errorf("stream: status %d, want 200 with the refusal as an event: %s", resp.StatusCode, body)
+			}
+
+			if _, stopped := f.counts(); len(stopped) != 0 {
+				t.Errorf("stopped %v, want none", stopped)
+			}
+			if resp, _ := r.send(http.MethodPost, "/v1/chat/completions", chatBody("alpha-7b", false, 4)); resp.StatusCode != http.StatusOK {
+				t.Errorf("the loaded model: status %d, want 200", resp.StatusCode)
+			}
+			got := logs.String()
+			if !strings.Contains(got, "a load on demand was refused: the model does not fit") || strings.Contains(got, "a load on demand failed") {
+				t.Errorf("the log must hold the refusal and no failed load: %s", got)
+			}
+		})
+	}
+}
+
+// TestAModelThatWillNotFitDrainsNothing: the refusal comes while the loaded
+// model still answers a request, so the swap waited for no reply.
+func TestAModelThatWillNotFitDrainsNothing(t *testing.T) {
+	f := newFakeFleet(t, modelAlpha, modelBeta)
+	f.run(modelAlpha.ID, "inst-alpha")
+	f.change(func(f *fakeFleet) { f.prepareErr = errWontFit })
+	clk, releaseDrain := newDrainClock(t)
+	r, d := demandRig(t, f, func(o *gateway.DemandOptions) {
+		o.Clock = clk
+		o.Poll = drainPoll
+		o.DrainWait = time.Hour
+	})
+	t.Cleanup(releaseDrain)
+	url := r.base + "/v1/chat/completions"
+
+	alpha := postAsync(t, url, "", chatBody("alpha-7b", false, 4))
+	gatewaytest.Eventually(t, "the request of the loaded model is in flight", func() bool { return d.InFlight("inst-alpha") == 1 })
+	beta := receive(t, postAsync(t, url, "", chatBody("beta-3b", false, 4)), "the answer of the refused load")
+	if beta.status != http.StatusServiceUnavailable || !strings.Contains(beta.body, wontFitMessage) {
+		t.Errorf("status %d, want 503 with the refusal: %s", beta.status, beta.body)
+	}
+	select {
+	case <-clk.entered:
+		t.Error("the swap drained the loaded model for a load that the fit refuses")
+	default:
+	}
+	f.freeAll()
+	if got := receive(t, alpha, "the reply of the loaded model"); got.status != http.StatusOK {
+		t.Errorf("the loaded model: status %d, want 200: %s", got.status, got.body)
+	}
+	if swaps, stopped := f.counts(); swaps != 0 || len(stopped) != 0 {
+		t.Errorf("%d swaps, stopped %v; want none", swaps, stopped)
+	}
+}
+
 // A load that the fleet refuses before the drain drains nothing. The running
 // model is modelOther, of an engine that does not load on demand, so a request
 // for it is answered while a load of modelOsprey waits.

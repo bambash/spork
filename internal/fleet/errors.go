@@ -3,6 +3,7 @@ package fleet
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/bambash/spork/internal/advisor"
@@ -201,19 +202,80 @@ func errReplacePinned(instanceID, modelID string) *Error {
 }
 
 // errWontFit is the error of a replacement whose model does not fit with the
-// launch settings. limit names the binding limit, or it is nil. Nothing is
-// unloaded.
-func errWontFit(modelID string, limit *apitypes.FitLimitCode) *Error {
+// launch settings. The message gives the reason of the verdict and the step
+// that helps. Nothing is unloaded.
+func errWontFit(modelID string, v apitypes.FitVerdict, shown *apitypes.FitShown) *Error {
 	e := &Error{
 		Code: apitypes.CodeModelWontFit,
 		Message: "This model does not fit on this machine with these launch settings, so Spork did not unload the loaded model. " +
-			"Lower the context length, or choose a smaller model.",
+			wontFitReason(v, shown),
 		Detail: map[string]any{"model": modelID},
 	}
-	if limit != nil {
-		e.Detail["limit"] = string(*limit)
+	if v.Binding != nil {
+		e.Detail["limit"] = string(*v.Binding)
 	}
 	return e
+}
+
+// reloadStep ends the step of a limit that depends on the state of the
+// machine. The fit uses the reading from before the load of the loaded model,
+// so a change of the machine counts only after an unload.
+const reloadStep = "then unload the loaded model and load this model."
+
+// wontFitReason says why a model does not fit and what helps, for a verdict
+// that is will_not_fit. A client of the gateway may read it: it holds no
+// path, no name and no number of the machine. It names a shorter context only
+// when the verdict holds a context that is not will_not_fit.
+func wontFitReason(v apitypes.FitVerdict, shown *apitypes.FitShown) string {
+	if slices.Contains(v.Reasons, apitypes.FitReasonWeightsGPUOnly) {
+		return "The weights that the engine must keep in the GPU memory are larger than the GPU memory. " +
+			"A shorter context does not help. Choose another model."
+	}
+	var limit apitypes.FitLimitCode
+	if v.Binding != nil {
+		limit = *v.Binding
+	}
+	cause, step := "", "Choose a smaller model."
+	switch limit {
+	case apitypes.FitLimitGPUMemory:
+		cause = "The GPU memory is too small for this load. "
+		if slices.Contains(v.Reasons, apitypes.FitReasonKVCacheTooSmall) {
+			cause = "The room for the cache is smaller than the context needs. "
+		}
+	case apitypes.FitLimitWindowsRAM:
+		cause = "The machine does not have enough free RAM for this load. "
+		step = "Close programs that use a lot of memory, " + reloadStep
+	case apitypes.FitLimitLockedRAM:
+		cause = "The driver cannot lock as much RAM as this load needs. "
+		step = "Set a smaller resident budget in the launch settings, or choose a smaller model."
+	case apitypes.FitLimitCommit:
+		cause = "The system cannot commit as much memory as this load needs. "
+		step = "Close programs that use a lot of memory, " + reloadStep
+		if shown != nil && shown.NextStep != nil && *shown.NextStep == apitypes.FitNextStepLargerPageFile {
+			step = "Make the Windows page file larger, " + reloadStep
+		}
+	case apitypes.FitLimitDisk:
+		cause = "The disk does not have enough free space for this load. "
+		step = "Free space on the disk that holds your models, " + reloadStep
+	}
+	if shorterContextFits(v, shown) {
+		step = "Lower the context length, or choose a smaller model."
+	}
+	return cause + step
+}
+
+// shorterContextFits reports whether the verdict holds a context below the one
+// of the load whose label is not will_not_fit.
+func shorterContextFits(v apitypes.FitVerdict, shown *apitypes.FitShown) bool {
+	for _, c := range v.LargestContext {
+		if c.Tokens == nil {
+			continue
+		}
+		if shown == nil || shown.ContextTokens == nil || *c.Tokens < *shown.ContextTokens {
+			return true
+		}
+	}
+	return false
 }
 
 // errRepliesRunning is the failure of a queued load whose loaded model still

@@ -440,8 +440,9 @@ reads a good state file. When the file cannot be moved, the daemon does not star
   waits. Streaming requests get keep-alive comments while they wait. The load unloads
   the model that runs, of any engine, unless it is pinned or answers a request: pin a
   model that must stay. Before the gateway waits for the replies of that model, the
-  fleet checks its pin, finds the engine copy, and checks that the copy can load the
-  new model (section 6.2).
+  fleet checks its pin, finds the engine copy, checks that the copy can load the
+  new model, and checks that the new model does not have the label "will not fit"
+  (section 6.2).
   A load that this check refuses waits for no reply, and the model that runs takes
   requests all the time. While that model drains, a key of the scope `inference` gets
   503 `model_busy` for it.
@@ -471,6 +472,7 @@ reads a good state file. When the file cannot be moved, the daemon does not star
   for that model gets this answer at once, without `Retry-After`, also when it asks for
   a stream, and nothing is loaded or unloaded.
   A refusal for a pin has the class `model_pinned`, no `failed_at` and no `Retry-After` (D126).
+  A refusal for the fit has the class `model_wont_fit`, and it has neither of them too (D1508).
   A stream that waits has the status 200 already, so it gets the error as its last event. The log
   hold the status 503 (D1458). The usage record exists when the load had an instance. A load
   that ends before it has one is in the log only.
@@ -946,7 +948,8 @@ classified reason and the log tail.
 - **Load on demand** of the gateway loads only models of the engines in
   `gateway.on_demand_engines`, Basalt by default. It unloads the model that runs, of any
   engine, by the eviction rule above, so a pin protects a model that must stay. The pin
-  is checked before the gateway waits for replies, and again in the swap.
+  is checked before the gateway waits for replies, and again in the swap. The fit of the new
+  model is checked at the same two places, and only "will not fit" refuses the load (D1508).
 - **Idle unload**: one idle time for every model, off until the user sets it on the Models page. A request in flight counts as a use. A pinned model is never unloaded for idleness and never evicted; a person can still unload it. The fleet names the reason of a stop that it made by itself.
 - **Re-attach** after a daemon restart: a ready engine is taken over when its identity is
   proven, its adapter exists, the fleet's own key file reads, and the engine answers as
