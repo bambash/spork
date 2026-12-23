@@ -175,12 +175,12 @@ func TestWireForm(t *testing.T) {
 		{
 			"an instance that loads",
 			Instance{
-				ID: "i-k3v9x2ab", Engine: "fake", EngineName: "Fake engine", Model: "demo-mirepoix-9b",
+				ID: "i-k3v9x2ab", Engine: "fake", EngineName: "Fake engine", EngineVersion: "0.9.0", Model: "demo-mirepoix-9b",
 				ModelName: "Mirepoix 9B", ServedName: "mirepoix-9b", State: InstanceLoading, Progress: ptr(0.25),
 				Detail: "reading layers", Port: 40100, PID: 4321, StartedAt: at, ReadyTimeoutSeconds: 14, ContextLength: 32768,
 				Settings: map[string]any{"load-time": 2.5}, SettingSources: map[string]string{"load-time": SettingSourceRequest}, LeftOut: []LaunchProblem{}, CommandLine: "fake-engine --load-time 2.5",
 			},
-			`{"id":"i-k3v9x2ab","engine":"fake","engine_name":"Fake engine","model":"demo-mirepoix-9b",` +
+			`{"id":"i-k3v9x2ab","engine":"fake","engine_name":"Fake engine","engine_version":"0.9.0","model":"demo-mirepoix-9b",` +
 				`"model_name":"Mirepoix 9B","served_name":"mirepoix-9b","state":"loading","progress":0.25,` +
 				`"detail":"reading layers","port":40100,"pid":4321,"started_at":"2031-03-04T05:06:07Z",` +
 				`"ready_at":null,"stopped_at":null,"load_seconds":null,"ready_timeout_seconds":14,` +
@@ -196,7 +196,7 @@ func TestWireForm(t *testing.T) {
 				Failure:  &InstanceFailure{Class: "out_of_memory", Code: FailureEngineExited, Message: "The engine ended.", LogTail: []string{"out of memory"}},
 				Settings: map[string]any{}, SettingSources: map[string]string{}, LeftOut: []LaunchProblem{},
 			},
-			`{"id":"i-k3v9x2ab","engine":"fake","engine_name":"Fake engine","model":"demo-mirepoix-9b",` +
+			`{"id":"i-k3v9x2ab","engine":"fake","engine_name":"Fake engine","engine_version":"","model":"demo-mirepoix-9b",` +
 				`"model_name":"Mirepoix 9B","served_name":"mirepoix-9b","state":"failed","progress":null,` +
 				`"detail":"","port":40100,"pid":4321,"started_at":"2031-03-04T05:06:07Z",` +
 				`"ready_at":null,"stopped_at":"2031-03-04T05:06:07Z","load_seconds":null,"ready_timeout_seconds":14,` +
@@ -237,7 +237,7 @@ func TestWireForm(t *testing.T) {
 				Settings: map[string]any{}, SettingSources: map[string]string{}, LeftOut: []LaunchProblem{},
 				Replaces: &InstanceReplaces{Instance: "i-k3v9x2ab", Model: "demo-mirepoix-9b", ModelName: "Mirepoix 9B", Unload: ReplaceUnloadNotStarted},
 			},
-			`{"id":"i-q7m2c4de","engine":"fake","engine_name":"Fake engine","model":"demo-brioche-27b",` +
+			`{"id":"i-q7m2c4de","engine":"fake","engine_name":"Fake engine","engine_version":"","model":"demo-brioche-27b",` +
 				`"model_name":"Brioche 27B","served_name":"brioche-27b","state":"queued","progress":null,` +
 				`"detail":"","port":0,"pid":0,"started_at":"2031-03-04T05:06:07Z",` +
 				`"ready_at":null,"stopped_at":null,"load_seconds":null,"ready_timeout_seconds":0,` +

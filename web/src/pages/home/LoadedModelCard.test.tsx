@@ -7,7 +7,7 @@ import { memoryLocation } from "wouter/memory-location";
 import { ApiProvider } from "../../api/provider";
 import { PrefsProvider } from "../../app/prefs";
 import { signedInApi, type TestApi } from "../../test/api";
-import { FakeDaemon, fakeEngine, fakeInstance } from "../../test/fakeDaemon";
+import { FakeDaemon, fakeInstance } from "../../test/fakeDaemon";
 import { TopicFleetInstance } from "../../api/types.gen";
 import { settle } from "../../test/sessionEnv";
 import { LoadedModelCard, type LoadedModelCardProps } from "./LoadedModelCard";
@@ -24,21 +24,6 @@ afterEach(() => {
 /** A time that is the given number of minutes before now, in RFC 3339. */
 function minutesAgo(minutes: number): string {
   return new Date(Date.now() - minutes * 60_000).toISOString();
-}
-
-/** The engine of the fake daemon, with one copy that its instances run. Invented values. */
-function engineWithCopy() {
-  return [
-    {
-      ...fakeEngine,
-      installations: [
-        {
-          id: "copy-1", folder: "/opt/sample", program: "/opt/sample/spork", version: "0.9.0",
-          adopted: false, health: "working", problems: [], default: true,
-        },
-      ],
-    },
-  ];
 }
 
 /** Renders the card signed in to a fake daemon. */
@@ -60,9 +45,8 @@ async function renderCard(daemon: FakeDaemon, props: Partial<LoadedModelCardProp
 describe("LoadedModelCard", () => {
   test("shows a loaded model with its facts", async () => {
     const daemon = new FakeDaemon();
-    daemon.engines = engineWithCopy();
     daemon.instances = [
-      fakeInstance({ state: "ready", command_line: "/opt/sample/spork --port 41001", ready_at: minutesAgo(2) }),
+      fakeInstance({ state: "ready", engine_version: "0.9.0", ready_at: minutesAgo(2) }),
     ];
     await renderCard(daemon);
     expect(await screen.findByRole("heading", { level: 3, name: "Demo Chat 1B" })).toBeInTheDocument();
@@ -71,6 +55,14 @@ describe("LoadedModelCard", () => {
     expect(screen.getByText("Fake engine 0.9.0")).toBeInTheDocument();
     expect(screen.getByText("Context 8,192 tokens")).toBeInTheDocument();
     expect(screen.getByText("Loaded 2 min ago")).toBeInTheDocument();
+  });
+
+  test("shows the engine name alone when the version is not known", async () => {
+    const daemon = new FakeDaemon();
+    daemon.instances = [fakeInstance({ state: "ready", engine_version: "" })];
+    await renderCard(daemon);
+    expect(await screen.findByText("Fake engine")).toBeInTheDocument();
+    expect(screen.queryByText(/^Fake engine \d/)).not.toBeInTheDocument();
   });
 
   test("unloads with one press and no dialog", async () => {

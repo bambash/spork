@@ -326,6 +326,7 @@ func (m *Manager) start(ctx context.Context, req StartRequest, note startNote) (
 		ID:                  id,
 		Engine:              string(model.Engine),
 		EngineName:          adapter.Name(),
+		EngineVersion:       installation.Version,
 		Model:               model.Ref.ID,
 		ModelName:           model.Title,
 		ServedName:          model.Ref.Name,

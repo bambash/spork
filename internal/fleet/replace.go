@@ -108,6 +108,7 @@ func (m *Manager) startReplacing(ctx context.Context, req StartRequest) (apitype
 		ID:             id,
 		Engine:         string(found.model.Engine),
 		EngineName:     found.adapter.Name(),
+		EngineVersion:  found.installation.Version,
 		Model:          found.model.Ref.ID,
 		ModelName:      found.model.Title,
 		ServedName:     found.model.Ref.Name,

@@ -21,6 +21,7 @@ import (
 	"github.com/bambash/spork/internal/engine"
 	"github.com/bambash/spork/internal/engine/fake"
 	"github.com/bambash/spork/internal/proc"
+	"github.com/bambash/spork/internal/version"
 )
 
 func TestStartReturnsTheInstanceInTheStateStarting(t *testing.T) {
@@ -38,6 +39,7 @@ func TestStartReturnsTheInstanceInTheStateStarting(t *testing.T) {
 		ID:                    got.ID,
 		Engine:                "fake",
 		EngineName:            "Fake engine",
+		EngineVersion:         version.Version,
 		Model:                 demoModel,
 		ModelName:             "Mirepoix 9B",
 		ServedName:            "mirepoix-9b",

@@ -14,13 +14,12 @@ import { Meter } from "../../ui/Meter";
 import { Notice } from "../../ui/Notice";
 import { Spinner } from "../../ui/Spinner";
 import type { UsedOfTotal } from "../../vitals/vitalsData";
-import { useEngines } from "../engines/engineData";
 import { UnloadDialog } from "../models/UnloadDialog";
 import { adviceOf } from "../serve/advice";
 import { canUnload, isNotAvailable, useFleet, useUnloadInstance } from "../serve/fleet";
 import { messageOf } from "../serve/messages";
 import { stateView } from "../serve/InstanceTicket";
-import { engineVersionOf, shownInstance, sinceLoadText, useMinute } from "./loadedModel";
+import { shownInstance, sinceLoadText, useMinute } from "./loadedModel";
 import styles from "./LoadedModelCard.module.css";
 
 /** Props of the card. */
@@ -45,8 +44,9 @@ function isGone(error: unknown): boolean {
 }
 
 /** The facts of a loaded model, in the words of the page, each one only when it is known. */
-function factsOf(t: Translate, instance: Instance, version: string, now: number): string[] {
+function factsOf(t: Translate, instance: Instance, now: number): string[] {
   const facts: string[] = [];
+  const version = instance.engine_version;
   const engine = version === "" ? instance.engine_name : t("home.card.engine", { engine: instance.engine_name, version });
   facts.push(engine);
   if (instance.context_length > 0) {
@@ -62,7 +62,6 @@ function factsOf(t: Translate, instance: Instance, version: string, now: number)
 /** The loaded model: the name, the state, the facts, the progress or the cause, the memory and the actions. */
 function LoadedInstance({
   instance,
-  version,
   memory,
   primary,
   now,
@@ -71,7 +70,6 @@ function LoadedInstance({
   unloadRef,
 }: {
   readonly instance: Instance;
-  readonly version: string;
   readonly memory: UsedOfTotal | null;
   readonly primary: boolean;
   readonly now: number;
@@ -127,7 +125,7 @@ function LoadedInstance({
           <Status tone={view.tone}>{t(view.text)}</Status>
         </div>
         <ul className={styles.facts}>
-          {factsOf(t, instance, version, now).map((fact) => (
+          {factsOf(t, instance, now).map((fact) => (
             <li key={fact}>{fact}</li>
           ))}
         </ul>
@@ -160,7 +158,6 @@ export function LoadedModelCard({ memory, checklist, primary }: LoadedModelCardP
   const headingId = useId();
   const [, navigate] = useLocation();
   const fleet = useFleet();
-  const engines = useEngines();
   const unload = useUnloadInstance();
   const now = useMinute();
   const emptyRef = useRef<HTMLParagraphElement>(null);
@@ -260,11 +257,9 @@ export function LoadedModelCard({ memory, checklist, primary }: LoadedModelCardP
       </div>
     );
   } else {
-    const version = engineVersionOf(instance, engines.data?.engines ?? []);
     body = (
       <LoadedInstance
         instance={instance}
-        version={version}
         memory={memory}
         primary={primary}
         now={now}

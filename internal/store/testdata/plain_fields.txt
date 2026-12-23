@@ -102,6 +102,7 @@ internal/api/apitypes.Instance.ContextLength int
 internal/api/apitypes.Instance.Detail string
 internal/api/apitypes.Instance.Engine string
 internal/api/apitypes.Instance.EngineName string
+internal/api/apitypes.Instance.EngineVersion string
 internal/api/apitypes.Instance.Failure *InstanceFailure
 internal/api/apitypes.Instance.ID string
 internal/api/apitypes.Instance.InFlight int
