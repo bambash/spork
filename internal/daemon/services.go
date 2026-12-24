@@ -652,7 +652,8 @@ func buildFleet(w *wiring) (*fleet.Manager, error) {
 		}
 	}
 	if !w.demo {
-		onMachine = newMachineSources(w.cfg, filepath.Join(w.layout.StateDir(), enginemgr.FileName), w.log, os.Getenv)
+		onMachine = newMachineSources(w.cfg, filepath.Join(w.layout.StateDir(), enginemgr.FileName),
+			filepath.Join(w.layout.CacheDir(), savedOptionsName), programID(self), w.log, os.Getenv)
 		engines = append(engines, onMachine.engines...)
 		listed = onMachine.installs
 		w.installs = onMachine.installs

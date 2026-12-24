@@ -67,16 +67,26 @@ type foundInstalls struct {
 	// checkTimeout bounds a check on demand. Tests lower it.
 	checkTimeout time.Duration
 
+	// optionsFile is the file of the saved options (savedOptionsName). An
+	// empty name keeps them in memory only. program names this Spork program
+	// (programID); an empty text loads and saves nothing.
+	optionsFile string
+	program     string
+
 	// mu is held during a search, a list, a probe on demand and a change of
 	// the folders, so two of them never probe at once and a search reads
-	// one list of folders from its start to its end. It guards dirs, found
-	// and empty.
+	// one list of folders from its start to its end. It guards dirs, found,
+	// empty, and the saved options: saved and optionsLoaded.
 	mu sync.Mutex
 	// dirs are the folders of engines.dirs, cleaned.
 	dirs  []string
 	found map[engine.ID]fleet.Install
 	// empty holds the (engine, folder) pairs that a probe found without a copy. A list does not probe such a pair again. It is cleared when the folders change, and a pair is removed when its folder is adopted or checked. mu guards it.
 	empty map[emptyKey]bool
+	// saved are the options of the copies that the file holds, valid ones
+	// only. optionsLoaded is true once the file was read. mu guards both.
+	saved         []savedCopy
+	optionsLoaded bool
 	// keptMu guards keptCopies, a copy of found that Kept reads without mu, so
 	// Kept never waits behind a search.
 	keptMu     sync.Mutex
@@ -377,7 +387,7 @@ func (f *foundInstalls) search(ctx context.Context, adapter engine.Engine) (flee
 			continue
 		}
 		capsStart := time.Now()
-		caps, err := adapter.Capabilities(ctx, inst)
+		caps, optionsSaved, err := f.capabilities(ctx, adapter, inst)
 		capabilities := time.Since(capsStart)
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			// The read of the options of a copy can take half a minute, so
@@ -393,7 +403,7 @@ func (f *foundInstalls) search(ctx context.Context, adapter engine.Engine) (flee
 		}
 		f.log.InfoContext(ctx, "found a copy of the engine",
 			"engine", id, "folder", inst.Root, "version", inst.Version, "health", inst.Health,
-			"problems", problemCodes(inst.Problems), "options", len(caps.Options),
+			"problems", problemCodes(inst.Problems), "options", len(caps.Options), "options_saved", optionsSaved,
 			"probe", probe, "capabilities", capabilities)
 		return fleet.Install{Installation: inst, Capabilities: caps}, true, nil
 	}
@@ -485,6 +495,14 @@ func (f *foundInstalls) check(ctx context.Context, id engine.ID, copyID string) 
 		return enginemgr.Record{}, false, copyNotFound(id, copyID)
 	}
 	f.forgetEmpty(r.Dir)
+	// A check reads the copy again, so its saved options go too (D1678-5). The
+	// copy that a start keeps goes too when it is this copy, so the next use of
+	// the engine searches and reads the options again without a restart.
+	f.dropOptions(id, r.Root)
+	if in, kept := f.found[id]; kept && sameFolder(in.Installation.Root, r.Root) && in.Installation.Executable == r.Installation().Executable {
+		delete(f.found, id)
+		f.forget(id)
+	}
 	probeCtx, cancel := context.WithTimeout(ctx, f.checkTimeout)
 	defer cancel()
 	inst, found, err := probeDir(probeCtx, adapter, r.Dir)

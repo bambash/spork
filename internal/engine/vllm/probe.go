@@ -137,16 +137,9 @@ func (a *Adapter) findRoot(dir string) (string, bool) {
 // packageVersion reads the version of the vllm package from its record: the
 // one folder "vllm-<version>.dist-info" and the Version line of its METADATA.
 func (a *Adapter) packageVersion(site string) (string, []engine.Problem) {
-	entries, err := a.files.ReadDir(site)
+	records, err := a.recordFolders(site)
 	if err != nil {
 		return "", []engine.Problem{{Code: ProblemPackageRecord, Message: "The environment has no package folder (Lib\\site-packages). Make the environment again."}}
-	}
-	var records []string
-	for _, e := range entries {
-		name := e.Name()
-		if e.IsDir() && strings.HasPrefix(strings.ToLower(name), distPrefix) && strings.HasSuffix(strings.ToLower(name), distSuffix) {
-			records = append(records, name)
-		}
 	}
 	switch len(records) {
 	case 0:
@@ -164,6 +157,24 @@ func (a *Adapter) packageVersion(site string) (string, []engine.Problem) {
 		return "", []engine.Problem{{Code: ProblemPackageRead, Message: "The record of the vllm package holds no usable version. Install the port again."}}
 	}
 	return version, nil
+}
+
+// recordFolders returns the names of the record folders of the vllm package in
+// site: the folders "vllm-<version>.dist-info". The error is the error of the
+// read of site.
+func (a *Adapter) recordFolders(site string) ([]string, error) {
+	entries, err := a.files.ReadDir(site)
+	if err != nil {
+		return nil, err
+	}
+	var records []string
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() && strings.HasPrefix(strings.ToLower(name), distPrefix) && strings.HasSuffix(strings.ToLower(name), distSuffix) {
+			records = append(records, name)
+		}
+	}
+	return records, nil
 }
 
 // metadataVersion returns the Version of a METADATA file. The headers end at
