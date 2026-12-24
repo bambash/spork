@@ -34,6 +34,22 @@ working**, **Found, but it does not run**, or **Not found**.
 **Details and sources** and **Engine folders** stay closed until you open them. A problem inside a closed
 part opens it. The count on its button shows how many problems it holds.
 
+## Use the terminal
+
+From version 0.8.0, run these commands in a terminal while Spork runs. The flags and the exit codes are in
+[Manage engines from the terminal](cli.md#manage-engines-from-the-terminal).
+
+| Task | Command |
+|---|---|
+| See the engines and their copies | `spork engines list` |
+| Install a release | `spork engines install basalt 0.10.0` |
+| Install the newest release | `spork engines install basalt` |
+| Install the newest release and make it the default | `spork engines update basalt` |
+| Make a copy the default | `spork engines default basalt 0.10.0` |
+| Check a copy again | `spork engines check basalt 0.10.0` |
+| Cancel the install that runs | `spork engines cancel basalt` |
+| Remove a copy from Spork | `spork engines rm basalt 0.9.0` |
+
 ## Find the copies on your disk
 
 Spork looks for a copy of each engine in two places, in this order:
@@ -95,6 +111,8 @@ To install a release:
 
 If a step fails, Spork removes what it wrote and names the step. An install ends when Spork stops,
 and Spork removes what it left at its next start.
+
+From the terminal, run `spork engines install basalt` or `spork engines update basalt`.
 
 Spork also looks for new Basalt releases 2 minutes after it starts, and then once a day. A new
 release raises a notification. To turn the daily check off, clear **Check for updates once a day**
@@ -180,7 +198,7 @@ confirm.
 - An RTX Spark laptop with Windows on Arm64.
 - Free disk space for the **Disk space** figure in the dialog, and for the cache of a model's first start.
 - Network access to the hosts that the dialog lists.
-- A workbench that signed in on the machine that runs Spork.
+- The command line on the machine that runs Spork, or a workbench that signed in there or over HTTPS.
 
 ### Steps
 
@@ -248,7 +266,7 @@ Each engine follows one repository for its releases. The **Engines** tab of the 
 
 To follow another repository, type `owner/name` for GitHub, or the `https://` address of the
 repository on another server that has the release API of Gitea. Leave the field empty to follow
-the default. Only a workbench that signed in on the machine that runs Spork can install an engine or change the repository of an engine.
+the default. Only the command line, or a workbench that signed in on the machine that runs Spork or over HTTPS, can install an engine or change the repository of an engine.
 
 The page shows the trust of the repository:
 

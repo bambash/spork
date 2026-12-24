@@ -86,6 +86,33 @@ func TestHelpListsTheDownloadCommands(t *testing.T) {
 	}
 }
 
+// TestHelpListsTheEngineCommands checks that spork engines is a command of the
+// program, and that its help names each of its subcommands.
+func TestHelpListsTheEngineCommands(t *testing.T) {
+	tests := []struct {
+		name  string
+		args  []string
+		words []string
+	}{
+		{name: "the top help", args: []string{"--help"}, words: []string{"\n  engines "}},
+		{name: "the help of engines", args: []string{"engines", "--help"},
+			words: []string{"\n  list ", "\n  install ", "\n  update ", "\n  cancel ", "\n  default ", "\n  check ", "\n  rm "}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			code, out, _ := run(t, tc.args...)
+			if code != ExitOK {
+				t.Fatalf("exit code = %d, want %d", code, ExitOK)
+			}
+			for _, w := range tc.words {
+				if !strings.Contains(out, w) {
+					t.Errorf("help lacks %q:\n%s", w, out)
+				}
+			}
+		})
+	}
+}
+
 func TestUnknownFlagIsAUsageError(t *testing.T) {
 	configHome(t)
 	code, _, errOut := run(t, "version", "--nope")

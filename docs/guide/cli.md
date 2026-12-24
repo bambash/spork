@@ -23,6 +23,13 @@ The commands, in the order that `spork --help` lists them:
 | `spork downloads [--all] [--json]` | List the downloads that run, wait, are paused, or failed. `--all` adds the finished and the cancelled ones. Spork must be running. |
 | `spork downloads pause ID`, `resume ID`, `retry ID` | Pause, resume, or retry one download. Spork must be running. |
 | `spork downloads cancel ID [--remove-files]` | Cancel one download. The files that arrived stay, unless you pass `--remove-files`. Spork must be running. |
+| `spork engines cancel ENGINE` | Cancel the install of an engine that runs. Spork must be running. |
+| `spork engines check ENGINE VERSION [--json]` | Check a copy of an engine again, and say whether it can run. Spork must be running. |
+| `spork engines default ENGINE VERSION` | Make a copy of an engine the default. Spork must be running. |
+| `spork engines install ENGINE [VERSION] [--yes] [--no-wait] [--json]` | Install a release beside the copies that you have. Without `VERSION`, it installs the newest release. Spork must be running. |
+| `spork engines list [--json]` | List the engines, their copies, the default copy, and a newer release that Spork knows of. It does not ask the publisher. Spork must be running. |
+| `spork engines rm ENGINE VERSION [--yes]` | Remove a copy of an engine from Spork, after a preview. Spork must be running. |
+| `spork engines update ENGINE [--yes] [--no-wait] [--json]` | Install the newest release and make it the default. When that release is installed already, the command only makes it the default. Spork must be running. |
 | `spork fit MODEL [--recipe NAME] [--details] [--json]` | Say whether a model fits this machine before a load, and which model a load unloads. The command loads nothing. See **Check the fit from the terminal**. |
 | `spork fit --all [--json]` | Show the fit label of every installed model. |
 | `spork help [command]` | Print the help of a command. |
@@ -290,6 +297,39 @@ A download that needs a next step:
 | `failed` | `spork downloads retry ID` |
 | `cancelled` | `spork downloads retry ID`, or `spork downloads cancel ID --remove-files` to remove its files |
 
+### Manage engines from the terminal
+
+From version 0.8.0, you can use `spork engines`. The commands need a running Spork, and they start nothing.
+
+```
+spork engines list
+spork engines install basalt
+spork engines update basalt
+spork engines default basalt 0.10.0
+spork engines check basalt 0.10.0
+spork engines rm basalt 0.9.0
+```
+
+- `ENGINE` is an engine ID, such as `basalt`, `llamacpp`, or `vllm`. The name of an engine also works, without regard to case.
+- For `install`, `VERSION` is the version of a release. For `default`, `check`, and `rm`, `VERSION` is a version, or the ID of a copy, as `spork engines list` shows them.
+- Before an install that can download NVIDIA libraries, the command prints the license notice and its link on standard error. The notice needs no answer.
+- The command asks before it installs a release that Spork cannot verify, and before it installs vLLM. `--yes` answers the question.
+- When the command has to ask, and it has no terminal and no `--yes`, it ends with `[confirm_needed]` and installs nothing.
+- `--yes` does not accept a repository that is not accepted. The command refuses that install and prints the `spork config set` command that accepts the repository. See [The repository that an engine follows](engines.md#the-repository-that-an-engine-follows).
+- If an install of the engine runs already, the command waits for it. If you name a `VERSION`, the versions must match.
+- For `update`, the running install must also make the new copy the default. Otherwise, the command refuses with `[engine_install_running]`.
+- Ctrl+C during the wait ends the wait, and the install goes on. To stop the install, run `spork engines cancel ENGINE`.
+- An install ends when Spork stops.
+- `update` never makes an older release the default. When Spork cannot compare the newest release with the default copy, it refuses with `[engine_not_comparable]`.
+- `rm` deletes the folder of a copy that Spork installed. It deletes no file of a copy that you added.
+- `rm` always asks. Without a terminal, it needs `--yes`.
+- `rm` refuses a copy that a running model uses, with `[engine_copy_in_use]`. It refuses a copy that an install still writes into, with `[engine_install_running]`. It also refuses the default copy that Spork installed, while that copy can run.
+- `check` ends with 7 when the copy cannot run.
+- With `--json`, `install` and `update` print one document with `outcome`, `version`, and `install`.
+- A command that ends before an install starts, such as at a refusal or at an answer of no, prints no document. The exceptions are `up_to_date` and `default_changed`, where `install` is `null`.
+- `outcome` is `installed`, `started`, `failed`, `cancelled`, `interrupted`, `daemon_stopped`, `unknown`, `up_to_date`, or `default_changed`.
+- `started` means that `--no-wait` returned before the install ended. `unknown` means that a read of the install failed, and the install may still run.
+
 ### Shell completion
 
 Turn on completion for the current PowerShell session with this line.
@@ -312,6 +352,7 @@ To keep completion, add the same line to your profile: the file that `$PROFILE` 
 - Completion leaves out an ID that holds a character other than a letter, a digit, `.`, `_`, or `-`.
 - `pull` completes the IDs of the catalog that have a download source.
 - The downloads commands complete the IDs of the downloads that the action fits.
+- `engines default`, `engines check`, and `engines rm` complete the engine IDs, then the versions of the copies. `engines install`, `engines update`, and `engines cancel` complete the engine IDs only.
 
 ## Flags
 
@@ -328,10 +369,10 @@ To keep completion, add the same line to your profile: the file that `$PROFILE` 
 | `-f, --follow` | `logs` | Keep printing the new lines until the instance ends. Takes no `--json`. |
 | `--force` | `cert export` | Replace the file if it exists. |
 | `--gateway-port PORT` | `serve` | The port of the gateway, in place of `gateway.port`. `0` lets the system choose. With `--demo`, the system chooses unless you name a port. |
-| `--json` | `cert show`, `config show`, `doctor`, `downloads`, `fit`, `load`, `logs`, `models list`, `ps`, `pull`, `report`, `status`, `unload`, `version` | Print JSON for a script. The keys of `status --json` are the same in every state. |
+| `--json` | `cert show`, `config show`, `doctor`, `downloads`, `engines check`, `engines install`, `engines list`, `engines update`, `fit`, `load`, `logs`, `models list`, `ps`, `pull`, `report`, `status`, `unload`, `version` | Print JSON for a script. The keys of `status --json` are the same in every state. |
 | `-n, --lines LINES` | `logs` | The number of lines to print, from 1 to 2000. The default is 200. |
 | `--model MODEL` | `launch` | The model ID or the served name. For every tool except Claude Code, it must be the model of the tool's settings file. |
-| `--no-wait` | `load`, `pull`, `unload` | Return at once, without waiting for the model to load, stop, or download. |
+| `--no-wait` | `load`, `pull`, `unload`, `engines install`, `engines update` | Return at once, without waiting for the model to load, stop, download, or install. |
 | `--now` | `stop`, `restart` | Stop at once and cut the replies in flight. |
 | `--pin` | `load` | Pin the model, so that Spork does not unload it by itself. |
 | `--recipe NAME` | `fit` | Check the fit with this recipe of the model. |
@@ -341,7 +382,7 @@ To keep completion, add the same line to your profile: the file that `$PROFILE` 
 | `--stdin` | `password set` | Read the password from one line of standard input, for a script. |
 | `--undo ID` | `doctor` | Undo the fix with this ID: put back the value from before the fix. |
 | `--wait DURATION` | `stop`, `restart` | How long the replies in flight may run before Spork cuts them, such as `30s` or `5m`. The default is `2m`, the most is `1h`, and `0s` cuts them at once. |
-| `--yes` | `models rm`, `pull` | Act without a question, for a script. `models rm` still prints the preview, and `pull` still prints the size and the free space. |
+| `--yes` | `models rm`, `pull`, `engines rm`, `engines install`, `engines update` | Act without a question, for a script. `models rm` and `engines rm` delete without a question. `pull`, `engines install`, and `engines update` answer yes. Each command still prints its preview, its size, or its notice. |
 
 `--check`, `--fix`, and `--undo` exclude each other. `--wait` and `--now` exclude each other.
 
@@ -352,11 +393,11 @@ To keep completion, add the same line to your profile: the file that `$PROFILE` 
 | 0 | Done. |
 | 1 | An error. The message ends with its code in brackets, such as `[port_in_use]`. A `load --pin` that fails ends with 1, and the load goes on. |
 | 2 | The command was called wrongly, such as with an unknown flag, or with an empty prompt to `run`. |
-| 3 | Spork is not running. From `status`, `stop`, `open`, `restart`, `report`, `load`, `unload`, `ps`, `logs`, `run`, `fit`, `models list`, `downloads`, and `pull`. |
-| 4 | Spork did not answer in time. From `status`, `stop`, `open`, `restart`, `report`, `load`, `unload`, `ps`, `logs`, `run`, `fit`, `models list`, `downloads`, and `pull`. |
-| 5 | No model or download fits the name, or more than one does. From `load`, `unload`, `logs`, `run`, `fit`, `downloads`, and `pull`. |
-| 6 | Spork refused the request, such as when another model is loaded, or a download is refused. From `load`, `unload`, `logs`, `run`, `fit`, `downloads`, and `pull`. |
-| 7 | The load failed, the model was unloaded before the wait ended, the wait ran out of time, or a reply failed. A download that failed, was paused, or was canceled before the wait of `pull` ended also ends with 7. So does a download that Spork no longer lists (`[download_missing]`), and a finished download whose model the model list does not show (`[model_not_listed]`). From `load`, `unload`, `run`, and `pull`. |
+| 3 | Spork is not running. From `status`, `stop`, `open`, `restart`, `report`, `load`, `unload`, `ps`, `logs`, `run`, `fit`, `models list`, `downloads`, `pull`, `engines list`, `engines default`, `engines check`, `engines rm`, `engines install`, `engines update`, and `engines cancel`. |
+| 4 | Spork did not answer in time. From `status`, `stop`, `open`, `restart`, `report`, `load`, `unload`, `ps`, `logs`, `run`, `fit`, `models list`, `downloads`, `pull`, `engines list`, `engines default`, `engines check`, `engines rm`, `engines install`, `engines update`, and `engines cancel`. |
+| 5 | No model, download, engine, or engine copy fits the name, or more than one does. No release fits the `VERSION` of `engines install`, and `engines cancel` with no install that runs also ends with 5. From `load`, `unload`, `logs`, `run`, `fit`, `downloads`, `pull`, `engines default`, `engines check`, `engines rm`, `engines install`, `engines update`, and `engines cancel`. |
+| 6 | Spork refused the request, such as when another model is loaded, or a download or an engine change is refused. From `load`, `unload`, `logs`, `run`, `fit`, `downloads`, `pull`, `engines default`, `engines rm`, `engines install`, `engines update`, and `engines cancel`. `engines cancel` ends with 6 and `[engine_install_ended]` when the install has ended already. |
+| 7 | The load failed, the model was unloaded before the wait ended, the wait ran out of time, or a reply failed. A download that failed, was paused, or was canceled before the wait of `pull` ended also ends with 7. So does a download that Spork no longer lists (`[download_missing]`), and a finished download whose model the model list does not show (`[model_not_listed]`). From `load`, `unload`, `run`, `pull`, `engines install`, `engines update`, and `engines check`. An engine install that fails or is cancelled ends with 7, and so does a copy that cannot run in `engines check`. |
 | 8 | The model will not fit. From `fit` with a `MODEL`. |
 | 130 | `spork serve` ended at once at a second Ctrl+C. |
 | 130 | Ctrl+C during the wait of `load`, `unload`, or `run`. The load or unload goes on. The one exception is a `load --replace` that this command sent, while its load still waits for the replies: the queued load is canceled, and the loaded model stays. The command also ends with 130 when Spork had begun to unload the loaded model, and when the new model has started to load or is ready, because Spork then does not cancel the load. |
@@ -367,6 +408,7 @@ To keep completion, add the same line to your profile: the file that `$PROFILE` 
 | 130 | Ctrl+C during a one-reply `run`. The reply stops. |
 | 130 | Ctrl+C during `logs -f`. The model keeps running. |
 | 130 | Ctrl+C during the wait of `pull`. The download goes on. |
+| 130 | Ctrl+C during the wait of `engines install` or `engines update`. The install goes on. Cancel it with `spork engines cancel`. |
 
 `spork launch` ends with the exit code of the agent. It ends with 1 when the model does not load. For a load that it started and that does not end ready, it prints the same text as `spork load`.
 
