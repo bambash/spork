@@ -1025,7 +1025,7 @@ func (w *work) cleanup(err error) {
 			}
 			return
 		}
-		if rmErr := removeAllRetry(w.final); rmErr != nil {
+		if rmErr := removeMarkedFolder(w.final); rmErr != nil {
 			w.in.log.Warn("the folder of a failed engine install stays", "folder", w.final, "error", rmErr)
 		}
 	}
@@ -1248,6 +1248,16 @@ func copyFile(ctx context.Context, src, dst string, limit int64) (string, error)
 	return hex.EncodeToString(sum.Sum(nil)), nil
 }
 
+// emptyFolder reports whether dir is a folder, not a link, that has no entry.
+func emptyFolder(dir string) bool {
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() {
+		return false
+	}
+	entries, err := os.ReadDir(dir)
+	return err == nil && len(entries) == 0
+}
+
 // hasMarker reports whether dir holds the marker of an install.
 func hasMarker(dir string) bool {
 	info, err := os.Lstat(filepath.Join(dir, markerName))
@@ -1258,6 +1268,34 @@ func hasMarker(dir string) bool {
 func markerHolds(dir, jobID string) bool {
 	b, err := os.ReadFile(filepath.Join(dir, markerName))
 	return err == nil && string(b) == jobID
+}
+
+// removeMarkedFolder removes a version folder that holds the marker of an
+// install. It removes everything else first and the marker last. A folder
+// that cannot be removed, or a daemon that stops in the middle, keeps its
+// marker. Then the next install or the next start of the daemon removes what
+// is left (D1618).
+func removeMarkedFolder(dir string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return fmt.Errorf("read the folder %s: %w", dir, err)
+	}
+	var errs []error
+	for _, e := range entries {
+		if e.Name() == markerName {
+			continue
+		}
+		if err := removeAllRetry(filepath.Join(dir, e.Name())); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if len(errs) > 0 {
+		return errors.Join(errs...)
+	}
+	if err := os.Remove(filepath.Join(dir, markerName)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("remove the marker of %s: %w", dir, err)
+	}
+	return removeAllRetry(dir)
 }
 
 // removeAllRetry removes path and everything under it. A process that was

@@ -153,6 +153,16 @@ func TestProbeProblems(t *testing.T) {
 		{"an executable that ends with an error", wholeCopy(root), func(Command) answer { return answer{res: Result{ExitCode: 3, Stdout: []byte("v0.8.0")}} }, nil,
 			engine.HealthBroken, []string{ProblemExit}, "", ""},
 		{"a version of a fork", wholeCopy(root), version("v0.8.0-n1x-opt.2\n"), nil, engine.HealthOK, nil, "v0.8.0-n1x-opt.2", ""},
+		{"a version with a build identifier", wholeCopy(root), version("v0.11.0 (14a54d7236)\r\n"), nil, engine.HealthOK, nil, "v0.11.0", ""},
+		{"a fork version with a build identifier", wholeCopy(root), version("v0.8.0-n1x-opt.2 (abc1234)\n"), nil, engine.HealthOK, nil, "v0.8.0-n1x-opt.2", ""},
+		{"a word before the version", wholeCopy(root), version("Basalt v0.11.0 (14a54d7236)"), nil,
+			engine.HealthBroken, []string{ProblemVersion}, "", "not a version"},
+		{"text after the build identifier", wholeCopy(root), version("v0.11.0 (14a54d7236) extra"), nil,
+			engine.HealthBroken, []string{ProblemVersion}, "", "not a version"},
+		{"an empty build identifier", wholeCopy(root), version("v0.11.0 ()"), nil,
+			engine.HealthBroken, []string{ProblemVersion}, "", "not a version"},
+		{"two spaces before the build identifier", wholeCopy(root), version("v0.11.0  (14a54d7236)"), nil,
+			engine.HealthBroken, []string{ProblemVersion}, "", "not a version"},
 		{"a version of a newer build", wholeCopy(root), version("0.10.12\n"), nil, engine.HealthOK, nil, "0.10.12", ""},
 	}
 	for _, tc := range cases {
