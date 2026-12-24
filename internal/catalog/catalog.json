@@ -146,7 +146,7 @@
             "context_tokens": 262144, "layers": 48, "kv_layers": 12, "kv_heads": 2,
             "key_dim": 256, "value_dim": 256, "latent_dim": 0,
             "load_bytes": 75967234048,
-            "provenance": { "field_note": "", "source": "Metadata of the pack at the pinned revision. Loaded size: FN-86. Two loads on an RTX Spark with Basalt 0.11.0 gave 68.4 and 70.7 GiB; the catalog holds the higher." }
+            "provenance": { "field_note": "", "source": "Metadata of the pack at the pinned revision. Loaded size: the higher of two loads on an RTX Spark with Basalt 0.11.0 (68.4 and 70.7 GiB)." }
           },
           "measurements": [
             {

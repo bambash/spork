@@ -16,9 +16,9 @@ func bigSharedPack(loadBytes int64) Input {
 }
 
 // TestLoadBytesRatesThePackThatLoadsWell checks that the size the engine loads
-// decides the label of a pack larger than the GPU share. The number is the one
-// of the engine log (FN-86). Without it the file size counts, and the pack reads
-// tight.
+// decides the label of a pack larger than the GPU share. The number is the
+// higher of two loads on an RTX Spark with Basalt 0.11.0. Without it the file
+// size counts, and the pack reads tight.
 func TestLoadBytesRatesThePackThatLoadsWell(t *testing.T) {
 	const loadBytes = 75967234048
 	with := evalChecked(t, bigSharedPack(loadBytes), testCoefficients())
@@ -52,6 +52,32 @@ func TestLoadBytesHoldsOnlyOnAGPUThatShares(t *testing.T) {
 			change(&without)
 			a := Evaluate(with, testCoefficients())
 			b := Evaluate(without, testCoefficients())
+			if !reflect.DeepEqual(a, b) {
+				t.Errorf("the verdict changes with the loaded size:\nwith    %+v\nwithout %+v", a, b)
+			}
+		})
+	}
+}
+
+// TestLoadBytesHoldsForOtherEngines checks that llama.cpp and vLLM give the same
+// verdict with and without the number on a shared GPU. Only Basalt reads it.
+func TestLoadBytesHoldsForOtherEngines(t *testing.T) {
+	const loadBytes = 75967234048
+	cases := map[string]Engine{
+		"llama.cpp": EngineLlamaCpp,
+		"vLLM":      EngineVLLM,
+	}
+	for name, engine := range cases {
+		t.Run(name, func(t *testing.T) {
+			withEngine := func(n int64) Input {
+				in := bigSharedPack(n)
+				in.Engine = engine
+				in.Model.Format = "gguf"
+				in.Settings = Settings{ContextTokens: 262144}
+				return in
+			}
+			a := Evaluate(withEngine(loadBytes), testCoefficients())
+			b := Evaluate(withEngine(0), testCoefficients())
 			if !reflect.DeepEqual(a, b) {
 				t.Errorf("the verdict changes with the loaded size:\nwith    %+v\nwithout %+v", a, b)
 			}
