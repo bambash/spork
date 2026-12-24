@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -117,25 +118,32 @@ func TestIntegrationTestAnswers(t *testing.T) {
 }
 
 func TestIntegrationErrorsKeepTheirCodes(t *testing.T) {
+	// Each code goes through a route that the service answers with it.
+	const tool = "/api/v1/integrations/claude-code/"
 	tests := []struct {
 		code   string
 		status int
+		route  string
 	}{
-		{apitypes.CodeIntegrationNotFound, http.StatusNotFound},
-		{apitypes.CodeIntegrationTokenInvalid, http.StatusBadRequest},
-		{apitypes.CodeIntegrationNotApplied, http.StatusConflict},
-		{apitypes.CodeIntegrationFileChanged, http.StatusConflict},
-		{apitypes.CodeIntegrationApplied, http.StatusConflict},
-		{apitypes.CodeIntegrationCannotApply, http.StatusConflict},
-		{apitypes.CodeIntegrationNoModel, http.StatusConflict},
-		{apitypes.CodeIntegrationReadOnly, http.StatusConflict},
+		{apitypes.CodeIntegrationNotFound, http.StatusNotFound, "apply"},
+		{apitypes.CodeIntegrationTokenInvalid, http.StatusBadRequest, "apply"},
+		{apitypes.CodeIntegrationNotApplied, http.StatusConflict, "undo"},
+		{apitypes.CodeIntegrationFileChanged, http.StatusConflict, "undo"},
+		{apitypes.CodeIntegrationApplied, http.StatusConflict, "preview"},
+		{apitypes.CodeIntegrationCannotApply, http.StatusConflict, "apply"},
+		{apitypes.CodeIntegrationNoModel, http.StatusConflict, "apply"},
+		{apitypes.CodeIntegrationReadOnly, http.StatusConflict, "apply"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.code, func(t *testing.T) {
 			fake := &fakeIntegrations{err: &integrations.Error{Code: tt.code, Message: "Example message."}}
 			h := integrationsHarness(t, fake)
-			rec := h.serve(request(http.MethodPost, "/api/v1/integrations/claude-code/apply",
-				withBearer(h.token), withJSON(`{"token":"x"}`)))
+			var rec *httptest.ResponseRecorder
+			if tt.route == "apply" {
+				rec = h.serve(request(http.MethodPost, tool+"apply", withBearer(h.token), withJSON(`{"token":"x"}`)))
+			} else {
+				rec = h.serve(request(http.MethodPost, tool+tt.route, withBearer(h.token)))
+			}
 			wantError(t, rec, tt.status, tt.code)
 		})
 	}
