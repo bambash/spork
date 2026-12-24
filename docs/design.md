@@ -129,6 +129,7 @@ The table is in layer order: entry points first, leaf packages last.
 | `internal/cli` | Commands. Each command calls the admin API or runs locally. |
 | `internal/shell` | Tray icon and window. |
 | `internal/daemon` | Wires the services, owns the listeners, single instance, shutdown. |
+| `internal/api/openapigen` | The generator of `internal/api/openapi.json`. A build tool; the program does not hold it. |
 | `internal/api` | Control-plane HTTP handlers, security middleware, the event stream. |
 | `internal/api/client` | The Go client for the admin API, and the run file that locates the daemon. Used by the CLI and the tray. |
 | `internal/api/password` | The workbench password: its rules, the record of its file, the hash and the check. It imports `store` and nothing else from Spork. |
@@ -273,6 +274,7 @@ reads a good state file. When the file cannot be moved, the daemon does not star
   `/api/v1/events` for live data (vitals, fleet changes, job progress).
 - The wire types live in `internal/api/apitypes`. `web/src/api/types.gen.ts` is generated
   from them. CI fails when the generated file is stale.
+- `internal/api/openapi.json` describes the control API in OpenAPI 3.1. It is generated from `routes.go`, the records in `operations_*.go` and `apitypes`, and CI fails when it is stale (D1602).
 - Errors use one shape: `{"error": {"code": "...", "message": "...", "detail": {}}}`.
   `code` is stable and machine readable. `message` is for people.
 - One route has another error shape. `POST /api/v1/chat/completions` passes a chat of

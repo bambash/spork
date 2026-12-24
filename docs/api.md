@@ -441,6 +441,12 @@ Spork notices this for Basalt.
 
 After a restart of the daemon, an instance can have the state `starting` with a `ready_at`. Spork then cannot read the key file of the running engine, and `detail` says so. The instance becomes `ready` when the file can be read.
 
+### The description of the control API
+
+[`internal/api/openapi.json`](../internal/api/openapi.json) describes the control API in OpenAPI
+3.1: the types, the permission and the error codes of each route that it holds, generated from the Go code.
+It does not hold every route yet. The gateway API is not part of it.
+
 ### Fields of the workbench address
 
 `GET` and `PUT /api/v1/settings/control` read and save the workbench address. A change takes effect

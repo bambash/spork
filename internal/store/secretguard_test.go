@@ -104,6 +104,7 @@ const dataLocal = "local"
 // entry has the reason that its file holds no secret. A secret is written
 // with WriteSecretFile or WriteSecretJSON.
 var rawWriteAllowed = []allowedWriter{
+	{"internal/api/openapigen/main.go", "main", []string{"os.WriteFile(*out, data, 0o644)"}, "the generator writes the description of the API, which is public and holds no secret"},
 	{"internal/cli/demo.go", "newDemoHome", []string{"os.WriteFile(marker, []byte(h.mark), 0o600)"}, "the marker file of the demo holds a fixed text"},
 	{"internal/daemon/logging.go", "rotatingWriter.open", []string{"os.OpenFile(w.path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, logFileMode)"}, "the log file of the daemon holds log lines, and the daemon logs no secret"},
 	{"internal/doctor/checks.go", "homeWritable", []string{"os.CreateTemp(layout.Home, \".doctor-*.tmp\")"}, "the write probe of Doctor holds a fixed text and is removed at once"},

@@ -45,7 +45,7 @@ type SessionResponse struct {
 type LogoutRequest struct {
 	// All ends every session. Only a call with the admin token may ask for
 	// it.
-	All bool `json:"all"`
+	All bool `json:"all" openapi:"optional"`
 }
 
 // PasswordRequest is the body of POST /api/v1/auth/password, which signs a
