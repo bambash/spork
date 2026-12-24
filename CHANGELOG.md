@@ -1,5 +1,53 @@
 # Changelog
 
+## [0.7.0](https://github.com/bambash/spork/compare/v0.6.0...v0.7.0) (2026-12-24)
+
+
+### Features
+
+* **basalt:** find cuBLAS in a folder that Spork sets ([#582](https://github.com/bambash/spork/issues/582)) ([4f2d3de](https://github.com/bambash/spork/commit/4f2d3de5a200553e5f977849a249868162b0ddfa))
+* **chat:** offer Load again after a load that failed ([#555](https://github.com/bambash/spork/issues/555)) ([af692fb](https://github.com/bambash/spork/commit/af692fb810c875f595121945bfc5cfe62bba1210)), refs [#470](https://github.com/bambash/spork/issues/470)
+* **cli:** read the fit of the models and hold its words ([#621](https://github.com/bambash/spork/issues/621)) ([7949d52](https://github.com/bambash/spork/commit/7949d527aceef0992febb5cbf48ffd3930bf8156))
+* **doctor:** check what Basalt needs on an RTX Spark under WSL2 ([#596](https://github.com/bambash/spork/issues/596)) ([e324b14](https://github.com/bambash/spork/commit/e324b14af4aabfdcd0f6f3a1c168e7afb0463bf3))
+* **doctor:** say what the RAM of WSL2 means for a load ([#616](https://github.com/bambash/spork/issues/616)) ([650755c](https://github.com/bambash/spork/commit/650755cda257cee0194e1b79c0c02448cef1b649))
+* **doctor:** say which cuBLAS Basalt uses on Linux ([#600](https://github.com/bambash/spork/issues/600)) ([1e79d2c](https://github.com/bambash/spork/commit/1e79d2cef177fd9c38863373ef192684d326d4f7))
+* **doctor:** warn about a model folder on a Windows drive under WSL2 ([#598](https://github.com/bambash/spork/issues/598)) ([eb1132b](https://github.com/bambash/spork/commit/eb1132bef9001bfbb3001515d39cac5ad4fc0a32))
+* **enginemgr:** download cuBLAS on Linux when the system has none ([#595](https://github.com/bambash/spork/issues/595)) ([1b805cb](https://github.com/bambash/spork/commit/1b805cba138e543bd33ef6c35ae732483971e79a))
+* **enginemgr:** install Basalt on Linux on Arm64 ([#579](https://github.com/bambash/spork/issues/579)) ([df4cc76](https://github.com/bambash/spork/commit/df4cc765bef3b33caa1451938c4de4497605a7ec))
+* **engine:** read the signs of an engine that failed inside a request ([#556](https://github.com/bambash/spork/issues/556)) ([8198d22](https://github.com/bambash/spork/commit/8198d22a65c7b76a34024e47bff0cf0df5dc7816))
+* **fake:** let a demo model think, so that the demo shows the Thinking switch ([#563](https://github.com/bambash/spork/issues/563)) ([c28b2aa](https://github.com/bambash/spork/commit/c28b2aa0c05a4258515b0f98788ab300e5f29eea))
+* **fit:** say how long a conversation fits beside the model ([#571](https://github.com/bambash/spork/issues/571)) ([7683ec4](https://github.com/bambash/spork/commit/7683ec49ce792853c7955fd39ce9257867b352eb))
+* **fleet:** put the engine version on the instance ([#552](https://github.com/bambash/spork/issues/552)) ([137e329](https://github.com/bambash/spork/commit/137e32987fd9b8e180d1a184c84ad9fd50052bcf))
+* **fleet:** record an engine that fails inside a request ([#572](https://github.com/bambash/spork/issues/572)) ([61d50ed](https://github.com/bambash/spork/commit/61d50edcc93691602309701aa7abc756e1a41e98))
+* **fleet:** report the memory that a loaded model holds ([#564](https://github.com/bambash/spork/issues/564)) ([cb8f6e3](https://github.com/bambash/spork/commit/cb8f6e34b7df3eac9b3c2454d7b16b72af851df2))
+* **fleet:** save named launch settings for a model ([#561](https://github.com/bambash/spork/issues/561)) ([3ad4af7](https://github.com/bambash/spork/commit/3ad4af7ea8b4d66626629e30d37f6aa238ccf5be))
+* **fleet:** start a model with a recipe ([#588](https://github.com/bambash/spork/issues/588)) ([46c3fea](https://github.com/bambash/spork/commit/46c3fea54fd5a0349bbf7db1f9e1e660317f46fe))
+* **gateway:** choose a recipe in the model field ([#601](https://github.com/bambash/spork/issues/601)) ([a42a82b](https://github.com/bambash/spork/commit/a42a82b78ab3f2a821a92c08441168b65976d993))
+* **gateway:** give an engine failure a stable error code ([#581](https://github.com/bambash/spork/issues/581)) ([f6de028](https://github.com/bambash/spork/commit/f6de028c61da56f919d864ab609198d851e8a888))
+* **library:** name the model files that the list leaves out ([#592](https://github.com/bambash/spork/issues/592)) ([6dd5866](https://github.com/bambash/spork/commit/6dd58664b9512a569a433a297a3297d14e5b42a4))
+* **machine:** name the processor of an Arm64 Linux ([#594](https://github.com/bambash/spork/issues/594)) ([a2947ff](https://github.com/bambash/spork/commit/a2947ffe16f8e741c5d826f51c18cebe0d534d91))
+* **machine:** recognize an RTX Spark under WSL2 ([#584](https://github.com/bambash/spork/issues/584)) ([2f633c7](https://github.com/bambash/spork/commit/2f633c7bdf6796361a2f0c6f37c521c9ed55689b))
+* **models:** save and load recipes in the workbench ([#619](https://github.com/bambash/spork/issues/619)) ([212fca4](https://github.com/bambash/spork/commit/212fca492bba6d87cb60a78075f5a7b0c9e46659)), refs [#440](https://github.com/bambash/spork/issues/440)
+* **models:** show a loaded model whose engine failed ([#599](https://github.com/bambash/spork/issues/599)) ([87f1736](https://github.com/bambash/spork/commit/87f1736df40094efe1f4249ba3690d8398df77cf)), refs [#516](https://github.com/bambash/spork/issues/516)
+* **models:** show the notes of the library on the Models page ([#612](https://github.com/bambash/spork/issues/612)) ([b60e828](https://github.com/bambash/spork/commit/b60e828fef3c3e18a120660b1bd519b663a84ae9))
+* **release:** build a program for Linux on Arm64 ([#580](https://github.com/bambash/spork/issues/580)) ([01b0b05](https://github.com/bambash/spork/commit/01b0b055d05bbafaf1eeb1b9334ffc7fd594f511))
+* **winsys:** read the GPU memory and the RAM of a process ([#551](https://github.com/bambash/spork/issues/551)) ([c970f2a](https://github.com/bambash/spork/commit/c970f2a21f000b64bd8eb85cfb24ce8636e55557))
+* **winsys:** read the memory limit of the control group ([#589](https://github.com/bambash/spork/issues/589)) ([f8bc32b](https://github.com/bambash/spork/commit/f8bc32b147bce196d547dc7f111ee3af9c8aa2f9))
+
+
+### Fixes
+
+* **chat:** keep the settings and the model of a new conversation across a page visit ([#562](https://github.com/bambash/spork/issues/562)) ([9d299af](https://github.com/bambash/spork/commit/9d299af0cb67039d487f175cee902f353557b9d0)), refs [#330](https://github.com/bambash/spork/issues/330)
+* **cli:** wait for the daemon that won when two starts race ([#550](https://github.com/bambash/spork/issues/550)) ([857ea5f](https://github.com/bambash/spork/commit/857ea5f5f35537c0e5402d1291dacdcd9a8f95b6)), refs [#478](https://github.com/bambash/spork/issues/478)
+* **daemon:** leave out a model file that a program still writes ([#583](https://github.com/bambash/spork/issues/583)) ([75249c1](https://github.com/bambash/spork/commit/75249c1914aa1f0d74144b159e5ce2c3b189ce97))
+* **engines:** accept the version answer of Basalt 0.11.0 ([#620](https://github.com/bambash/spork/issues/620)) ([7d2c9bb](https://github.com/bambash/spork/commit/7d2c9bb8c7e2bfd2cb9275392c3c8782a5b54d9f)), refs [#618](https://github.com/bambash/spork/issues/618)
+* **fake:** let the demo engine report how much of the prompt it has read ([#548](https://github.com/bambash/spork/issues/548)) ([54b1275](https://github.com/bambash/spork/commit/54b12757ea8c43fcf2d20be1428a9f030a2ddc9a))
+* **fit:** count the cache that a load takes, not the cache of a full conversation ([#554](https://github.com/bambash/spork/issues/554)) ([a3329eb](https://github.com/bambash/spork/commit/a3329eb9a5feea79af6f049893d02fe824f6966e))
+* **fleet:** use a copy that another request has just found ([#615](https://github.com/bambash/spork/issues/615)) ([e0b7a67](https://github.com/bambash/spork/commit/e0b7a67297c384b98dd615ba0328de701a322527))
+* **web:** keep the focus and the reason of a failed load in view on the Models page ([#565](https://github.com/bambash/spork/issues/565)) ([017084b](https://github.com/bambash/spork/commit/017084b15f324bdb4f1a6fbf2e42f2e39a18ffb4)), refs [#334](https://github.com/bambash/spork/issues/334)
+* **web:** keep the focus on the button of a download ([#549](https://github.com/bambash/spork/issues/549)) ([5df46b6](https://github.com/bambash/spork/commit/5df46b6347d8438af5d3c0c6f45ed39a487bd3b8))
+* **web:** show one popup for a model that did not load ([#547](https://github.com/bambash/spork/issues/547)) ([a4ffa70](https://github.com/bambash/spork/commit/a4ffa70aaeb19c51f2eb6681c2b882731392c6b3))
+
 ## [0.6.0](https://github.com/bambash/spork/compare/v0.5.0...v0.6.0) (2026-12-23)
 
 
