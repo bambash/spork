@@ -64,8 +64,6 @@ func TestANetworkSessionCannotChangeTheRepository(t *testing.T) {
 		withRemote("127.0.0.1:4000"), withJSON(`{"repo":"","accept":false}`))), http.StatusOK)
 }
 
-// TestEngineRepositoryRefusalsKeepTheirCodes: a text that is not a repository
-// names its field, and every other refusal keeps its code.
 // TestEngineReleasesAnswerAnInvalidSavedRepository checks the code of a saved
 // repository that Spork cannot follow on the route that the service answers
 // it on: the releases, which read the repository of the engine.
@@ -76,6 +74,8 @@ func TestEngineReleasesAnswerAnInvalidSavedRepository(t *testing.T) {
 	wantError(t, h.serve(req), http.StatusConflict, apitypes.CodeEngineRepoInvalid)
 }
 
+// TestEngineRepositoryRefusalsKeepTheirCodes: a text that is not a repository
+// names its field, and every other refusal keeps its code.
 func TestEngineRepositoryRefusalsKeepTheirCodes(t *testing.T) {
 	tests := []struct {
 		name   string

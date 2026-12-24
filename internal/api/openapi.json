@@ -7905,7 +7905,7 @@
     },
     "/api/v1/chat/completions": {
       "post": {
-        "description": "The request goes through the gateway, as a client of the gateway's API does. Without a model field, the request goes to the one loaded model. With more than one model loaded it gets 400 invalid_request, and with none loaded it gets 503 no_model_running. A request that names a model which is not loaded loads it when load on demand is on, as it is by default, and the model's engine is on the list of on-demand engines, which is basalt by default. The loaded model stops first, once no request for it is in flight. A loaded model that is pinned does not stop: the request gets 503 model_load_failed, with no Retry-After, and the loaded model keeps running. A model of another engine gets 409 model_not_on_demand, and nothing starts or stops. A request without stream waits for a set time for the load, then gets 503 model_loading with Retry-After. A load that fails gets 503 model_load_failed, with failure_class, failure_code and failed_at. A 503 model_busy means that the loaded model is in use or is being swapped: send the request again. A stream waits for the load and sends comment lines while it waits. A stream that succeeds ends with the event \"[DONE]\". A stream whose load fails has status 200, and its last event is an error in the shape of GatewayError, with no \"[DONE]\" after it. Without stream, the answer is one JSON object. The gateway passes every other field of the body to the engine. The body can be up to 64 MiB. An error of the gateway or of an engine has the shape of the OpenAI API, with an error object that holds a message, and not the error body of this API.",
+        "description": "The request goes through the gateway, as a client of the gateway's API does. Without a model field, the request goes to the one loaded model. With more than one model loaded it gets 400 invalid_request, and with none loaded it gets 503 no_model_running. A request that names a model which is not loaded loads it when load on demand is on, as it is by default, and the model's engine is on the list of on-demand engines, which is basalt by default. The loaded model stops first, once no request for it is in flight. A loaded model that is pinned does not stop: the request gets 503 model_load_failed with failure_class model_pinned, which tells this refusal from a failed load, and no Retry-After. The loaded model keeps running. A model of another engine gets 409 model_not_on_demand, and nothing starts or stops. A request without stream waits for a set time for the load, then gets 503 model_loading with Retry-After. A load that fails gets 503 model_load_failed, with failure_class, failure_code and failed_at. A 503 model_busy means that the loaded model is in use or is being swapped: send the request again. A stream waits for the load and sends comment lines while it waits. A stream that succeeds ends with the event \"[DONE]\". A stream whose load fails has status 200, and its last event is an error in the shape of GatewayError, with no \"[DONE]\" after it. Without stream, the answer is one JSON object. The gateway passes every other field of the body to the engine. The body can be up to 64 MiB. An error of the gateway or of an engine has the shape of the OpenAI API, with an error object that holds a message, and not the error body of this API.",
         "operationId": "chatCompletions",
         "requestBody": {
           "content": {
@@ -9152,7 +9152,7 @@
         ]
       },
       "post": {
-        "description": "The install downloads the release and runs its steps, which can take minutes. The answer comes with the job in the state running, and each change arrives as an event. Without version, the job installs the newest release that is not a pre-release. With make_default, the new copy becomes the default as the last step of a job that ends well. An instance that runs the older copy keeps running. An engine that needs a confirmation gets 409 engine_install_unconfirmed until the request sends confirm set to true. A repository that changed since the page read it gets 409 repository_changed, and nothing is downloaded. A version that the engine has in a folder already gets 409 engine_version_installed. A session that uses plain HTTP from another machine cannot call this route. The admin token, a session of this machine, and a session over HTTPS can.",
+        "description": "The job downloads the release and runs the commands of its steps, which can take minutes. The steps set up the Python environment of the engine when it needs one, and run the doctor of the engine. A request without repository skips the repository_changed check. The needs_confirm field of the install facts in the releases answer says whether the install needs confirm. The answer comes with the job in the state running, and each change arrives as an event. Without version, the job installs the newest release that is not a pre-release. With make_default, the new copy becomes the default as the last step of a job that ends well. An instance that runs the older copy keeps running. An engine that needs a confirmation gets 409 engine_install_unconfirmed until the request sends confirm set to true. A repository that changed since the page read it gets 409 repository_changed, and nothing is downloaded. A version that the engine has in a folder already gets 409 engine_version_installed. A session that uses plain HTTP from another machine cannot call this route. The admin token, a session of this machine, and a session over HTTPS can.",
         "operationId": "engineInstallStart",
         "parameters": [
           {
@@ -9590,7 +9590,6 @@
                           "properties": {
                             "code": {
                               "enum": [
-                                "engine_channel_not_found",
                                 "engine_install_not_found"
                               ]
                             }
@@ -9686,7 +9685,7 @@
     },
     "/api/v1/engines/{engine}/releases": {
       "get": {
-        "description": "Without refresh, the answer comes from the cache and sends no request. With refresh set to true, a session of this machine asks the publisher. Another session gets the cached answer. A failed check keeps the last good list, and the answer says that the check failed.",
+        "description": "Without refresh, the answer comes from the cache and sends no request. With refresh set to true, the admin token, a session of this machine, and a session over HTTPS ask the publisher. A session that uses plain HTTP from another machine gets the cached answer. A failed check keeps the last good list, and the answer says that the check failed.",
         "operationId": "engineReleases",
         "parameters": [
           {
@@ -11877,7 +11876,7 @@
     },
     "/api/v1/hub/card": {
       "get": {
-        "description": "The card is the README.md of the repo without its metadata block. A repo with no README.md gets a card with present set to false, not an error. A gated repo gets 403 hub_gated.",
+        "description": "The card is the README.md of the repo without its metadata block. A repo with no README.md gets a card with present set to false, not an error. The Hub answers 401 or 403 for a repo that the daemon may not read, such as a private one, and the card gets 403 hub_gated for it, not 404 as the repo route does.",
         "operationId": "hubCard",
         "parameters": [
           {
@@ -13496,7 +13495,7 @@
     },
     "/api/v1/hub/search": {
       "get": {
-        "description": "The daemon asks the Hub for at most 30 repos. The answer holds token_present, which says whether the daemon sends a saved Hub token. The token is never in the answer. Without format, the answer holds every format. Without sort, the order is downloads.",
+        "description": "The daemon asks the Hub for at most 30 repos. The search sends no token. token_present says whether Spork found a Hub token, which it sends when it reads a repo or a card. The token is never in the answer. Without format, the answer holds every format. Without sort, the order is downloads.",
         "operationId": "hubSearch",
         "parameters": [
           {
@@ -16221,7 +16220,7 @@
         ]
       },
       "post": {
-        "description": "The request names a model and a recipe only. Spork takes the converter, its files and its arguments from its own recipes. The answer comes when the job starts, in the state running. The conversion runs for minutes and writes a pack into the models folder. A start that a blocker refuses gets 409 with the code of the first blocker, and nothing starts. The plan route lists every blocker.",
+        "description": "The request names a model and a recipe only. Spork takes the converter, its files and its arguments from its own recipes. The answer comes when the job starts, in the state running. When the converter of the engine version is not on disk, the job downloads it first, and then runs it. The conversion runs for minutes and writes a pack into the models folder. A start that a blocker refuses gets 409 with the code of the first blocker, and nothing starts. The plan route lists every blocker.",
         "operationId": "prepStart",
         "requestBody": {
           "content": {
@@ -16489,7 +16488,7 @@
     },
     "/api/v1/prep/jobs/{id}/cancel": {
       "post": {
-        "description": "The answer is the job as it ended.",
+        "description": "A cancel removes the work folder of the job, with the partial files of the conversion. The answer is the job as it ended.",
         "operationId": "prepCancel",
         "parameters": [
           {

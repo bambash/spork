@@ -35,6 +35,7 @@ var prepOperations = map[string]operation{
 		id: "prepStart", summary: "Start a conversion of a model with a recipe.",
 		note: "The request names a model and a recipe only. Spork takes the converter, its files and its " +
 			"arguments from its own recipes. The answer comes when the job starts, in the state running. " +
+			"When the converter of the engine version is not on disk, the job downloads it first, and then runs it. " +
 			"The conversion runs for minutes and writes a pack into the models folder. " +
 			"A start that a blocker refuses gets 409 with the code of the first blocker, and nothing starts. " +
 			"The plan route lists every blocker.",
@@ -55,7 +56,7 @@ var prepOperations = map[string]operation{
 	},
 	"POST /api/v1/prep/jobs/{id}/cancel": {
 		id: "prepCancel", summary: "Cancel the running conversion.",
-		note:    "The answer is the job as it ended.",
+		note:    "A cancel removes the work folder of the job, with the partial files of the conversion. The answer is the job as it ended.",
 		needs:   []string{prepFeature},
 		answers: map[int]any{http.StatusOK: apitypes.PrepJob{}},
 		errors: map[int][]string{

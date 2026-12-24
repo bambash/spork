@@ -57,7 +57,8 @@ var engineOperations = map[string]operation{
 	"GET /api/v1/engines/{engine}/releases": {
 		id: "engineReleases", summary: "List the releases of the channel of an engine.",
 		note: "Without refresh, the answer comes from the cache and sends no request. With refresh set to " +
-			"true, a session of this machine asks the publisher. Another session gets the cached answer. " +
+			"true, the admin token, a session of this machine, and a session over HTTPS ask the publisher. " +
+			"A session that uses plain HTTP from another machine gets the cached answer. " +
 			"A failed check keeps the last good list, and the answer says that the check failed.",
 		needs: []string{engineInstallFeature},
 		query: []Parameter{
@@ -79,7 +80,10 @@ var engineOperations = map[string]operation{
 	},
 	"POST /api/v1/engines/{engine}/installs": {
 		id: "engineInstallStart", summary: "Start an install of an engine release.",
-		note: "The install downloads the release and runs its steps, which can take minutes. " +
+		note: "The job downloads the release and runs the commands of its steps, which can take minutes. " +
+			"The steps set up the Python environment of the engine when it needs one, and run the doctor of the engine. " +
+			"A request without repository skips the repository_changed check. " +
+			"The needs_confirm field of the install facts in the releases answer says whether the install needs confirm. " +
 			"The answer comes with the job in the state running, and each change arrives as an event. " +
 			"Without version, the job installs the newest release that is not a pre-release. " +
 			"With make_default, the new copy becomes the default as the last step of a job that ends well. " +
@@ -113,7 +117,7 @@ var engineOperations = map[string]operation{
 		localOnly: true,
 		answers:   map[int]any{http.StatusOK: apitypes.EngineInstall{}},
 		errors: map[int][]string{
-			http.StatusNotFound: {apitypes.CodeEngineChannelNotFound, apitypes.CodeEngineInstallNotFound},
+			http.StatusNotFound: {apitypes.CodeEngineInstallNotFound},
 			http.StatusConflict: {apitypes.CodeEngineInstallEnded},
 		},
 	},

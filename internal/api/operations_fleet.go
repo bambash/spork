@@ -87,7 +87,8 @@ var fleetOperations = map[string]operation{
 			"A request that names a model which is not loaded loads it when load on demand is on, as it is by " +
 			"default, and the model's engine is on the list of on-demand engines, which is basalt by default. " +
 			"The loaded model stops first, once no request for it is in flight. A loaded model that is pinned " +
-			"does not stop: the request gets 503 model_load_failed, with no Retry-After, and the loaded model keeps running. " +
+			"does not stop: the request gets 503 model_load_failed with failure_class model_pinned, which tells this " +
+			"refusal from a failed load, and no Retry-After. The loaded model keeps running. " +
 			"A model of another engine gets " +
 			"409 model_not_on_demand, and nothing starts or stops. " +
 			"A request without stream waits for a set time for the load, then gets 503 model_loading with " +

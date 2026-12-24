@@ -11,8 +11,9 @@ import (
 var hubOperations = map[string]operation{
 	"GET /api/v1/hub/search": {
 		id: "hubSearch", summary: "Search the Hugging Face Hub for repos.",
-		note: "The daemon asks the Hub for at most 30 repos. The answer holds token_present, which says " +
-			"whether the daemon sends a saved Hub token. The token is never in the answer. " +
+		note: "The daemon asks the Hub for at most 30 repos. The search sends no token. " +
+			"token_present says whether Spork found a Hub token, which it sends when it reads a repo or a card. " +
+			"The token is never in the answer. " +
 			"Without format, the answer holds every format. Without sort, the order is downloads.",
 		needs: []string{hubFeature},
 		query: []Parameter{
@@ -56,7 +57,8 @@ var hubOperations = map[string]operation{
 		id: "hubCard", summary: "Read the model card of a repo at a revision.",
 		note: "The card is the README.md of the repo without its metadata block. " +
 			"A repo with no README.md gets a card with present set to false, not an error. " +
-			"A gated repo gets 403 hub_gated.",
+			"The Hub answers 401 or 403 for a repo that the daemon may not read, such as a private one, " +
+			"and the card gets 403 hub_gated for it, not 404 as the repo route does.",
 		needs: []string{hubFeature},
 		query: []Parameter{
 			{Name: "repo", Description: "The repo ID: owner/name.", Type: "string", Required: true},
