@@ -29,14 +29,16 @@ address. When the address is too long, the short form explains the mark too.
 **These keys still pass outside the launch settings:**
 
 - A key of letters of one case, such as hexadecimal or base32. It has the form of a checksum.
+- A key without a known prefix and without a digit. A run of letters of both cases and no digit
+  passes at any length.
 - A key without a known prefix and with fewer than 24 letters and digits in a row. Standard base64
   passes under 32 characters when `+` or `/` splits it that way.
 - A part of the longer random keys, because they look like a name by chance. The table gives the share.
-- A key in base64url without a known prefix, when `-` or `_` splits it: 29.5% of the keys of 32
-  bytes, and 11.5% of 48 bytes. These shares come from a run with a fixed seed and 10,000 texts,
-outside the test file.
-- A key with a known prefix and fewer than 16 letters and digits in a row after it. This holds for
-  about 3.4% of the bodies of 32 bytes in base64url. The exact form of a gateway key has no such gap.
+- A key in base64url without a known prefix, when `-` or `_` splits it: 29.9% of the keys of 32
+  bytes, and 11.5% of 48 bytes. The table gives the shares.
+- A key with a known prefix and fewer than 16 letters and digits in a row after the prefix. The whole
+  rule passes 3.5% of such keys, with a base64url body of 32 bytes. The exact form of a gateway key
+  has no such gap.
 - A key with the prefix `sk-`, `spork_`, `AKIA`, or `eyJ` straight after a letter or a digit, when no
   other rule catches it.
 
@@ -61,11 +63,14 @@ rules.
 | base62, 64 characters | 17.7% | 2.5% |
 | base64 of 32 bytes | 40.4% | 2.5% |
 | base64 of 48 bytes | 23.4% | 1.0% |
+| base64url of 32 bytes, no padding | 39.6% | 29.9% |
+| base64url of 48 bytes, no padding | 23.2% | 11.5% |
+| prefix `hf_` and a base64url body of 32 bytes | 39.8% | 3.5% |
 
 ## Rejected
 
-- **A limit of 12 groups for each 24 characters.** It lets 5% of the keys of 24 characters pass, but it
-  withholds two model names of the test table.
+- **A limit of 12 groups for each 24 characters.** It withholds three model names of the test table:
+  `DeepSeekR1DistillQwen32B`, `QwenNextCoderMoEFP8BaseGPU`, and `DeepSeekV3MoEForCausalLMFP8`.
 - **Runs that join at `-` and `_`.** Model names use both as separators, and a long name then looks
   random.
 - **Every prefix after a letter.** The end of "disk-" is `sk-`, so a long word after it would be

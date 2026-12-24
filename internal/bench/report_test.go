@@ -1080,6 +1080,7 @@ func TestCleanerWithholdsAKey(t *testing.T) {
 		{name: "a long model name near the limit", in: "DeepSeekV3MoEForCausalLMFP8"},
 		{name: "a long model name with a slash", in: "ExampleOrg/ExampleNano30BA3BInstructFP8v2"},
 		{name: "a known limit: a key that a dash splits", in: strings.Repeat("aB3dEf-", 6)},
+		{name: "a known limit: a run of letters of both cases without a digit", in: strings.Repeat("aBcD", 8)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1526,6 +1527,16 @@ func TestTheKeyRuleOnRandomText(t *testing.T) {
 		}
 		return base64.StdEncoding.EncodeToString(b)
 	}
+	urlSafe := func(n int) string {
+		b := make([]byte, n)
+		for i := range b {
+			b[i] = byte(rng.IntN(256))
+		}
+		return base64.RawURLEncoding.EncodeToString(b)
+	}
+	prefixed := func(n int) string {
+		return "hf_" + urlSafe(n)
+	}
 	digitGroupsAlone := func(s string) bool {
 		return slices.ContainsFunc(alnumRunPattern.FindAllString(s, -1), func(run string) bool {
 			return len(run) >= keyRunLength && hasDigitGroups(run)
@@ -1546,6 +1557,9 @@ func TestTheKeyRuleOnRandomText(t *testing.T) {
 		{"base64 of 24 bytes", standard, 24, 6},
 		{"base64 of 32 bytes", standard, 32, 4.5},
 		{"base64 of 48 bytes", standard, 48, 2.5},
+		{"base64url of 32 bytes, no padding", urlSafe, 32, 31.5},
+		{"base64url of 48 bytes, no padding", urlSafe, 48, 13},
+		{"a prefix hf_ and a base64url body of 32 bytes", prefixed, 32, 5},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
