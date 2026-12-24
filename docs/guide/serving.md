@@ -205,8 +205,9 @@ To save a recipe in the workbench:
 1. Select **Save as a recipe**.
 1. Select **Copy** to copy the name for requests, such as `example-model-7b:long`.
 
-The recipe keeps the values that Spork proposes for this machine, such as the RAM cap. Select
-**Load** in a recipe row to load the model with it.
+The recipe holds the settings that **Settings for this load** lists, without the full context of the model.
+To keep the proposed value in a changed form, select **Use the proposed settings** first. Select **Load**
+in a recipe row to load the model with it.
 
 | Request `model` | Result |
 |---|---|

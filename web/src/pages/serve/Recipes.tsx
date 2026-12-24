@@ -97,6 +97,8 @@ export function Recipes({
   const fields = fieldErrors(refusal);
 
   const onSave = (): void => {
+    // An older refusal of a delete does not stay on the page after a save.
+    remove.reset();
     if (busy || save.isPending || target === "") {
       return;
     }
@@ -131,6 +133,8 @@ export function Recipes({
     if (asking === null || remove.isPending) {
       return;
     }
+    // An older refusal of a save does not stay on the page after a delete.
+    save.reset();
     const gone = asking;
     remove.mutate(
       { model, name: gone },

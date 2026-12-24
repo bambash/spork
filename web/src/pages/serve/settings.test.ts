@@ -347,9 +347,15 @@ describe("loadSummary", () => {
 });
 
 describe("recipeOf", () => {
-  // The demo model with one proposed value, the load time, which the person did not change.
+  // The demo model with a proposed load time of 0.5. The daemon proposes only for a model with no saved
+  // settings, so the proposal and the full-context row are set the way the daemon sends them.
+  const proposedEffective = [
+    { key: "context", value: 262_144, source: SettingSourceDefaultContext },
+    { key: "load-time", value: 0.5, source: SettingSourceProposal },
+  ];
   const proposed: ModelSettingsResponse = {
     ...fakeModelSettings,
+    effective: proposedEffective,
     proposal: {
       status: ProposalProposed, reason: "", ignored: false, applies: true,
       values: [
@@ -359,15 +365,35 @@ describe("recipeOf", () => {
     },
   };
 
-  test("saves the changed field and the proposed value of a field that the person did not change", () => {
-    const draft = { ...initialDraft(proposed.settings, {}, proposed.context_key), context: "4096" };
+  test("an unchanged form with saved settings keeps the saved value, and no proposal replaces it", () => {
+    const saved: ModelSettingsResponse = {
+      ...proposed,
+      saved: { "load-time": 1.5 },
+      effective: [{ key: "load-time", value: 1.5, source: SettingSourceSaved }],
+    };
+    const draft = initialDraft(saved.settings, savedOptions(saved), saved.context_key);
+    const recipe = recipeOf(saved, draft);
+    expect(recipe.options).toEqual({ "load-time": 1.5 });
+    expect(recipe.planned).toEqual([{ key: "load-time", value: 1.5, source: SettingSourceSaved }]);
+  });
+
+  test("an unchanged form with no saved settings takes the proposal, without the full-context row", () => {
+    const draft = initialDraft(proposed.settings, {}, proposed.context_key);
     const recipe = recipeOf(proposed, draft);
-    expect(recipe.options).toEqual({ context: 4096, "load-time": 0.5 });
-    expect(recipe.planned).toEqual([
-      { key: "context", value: 4096, source: "form" },
-      { key: "load-time", value: 0.5, source: SettingSourceProposal },
-    ]);
-    expect(recipe.notNumbers).toEqual([]);
+    expect(recipe.options).toEqual({ "load-time": 0.5 });
+    expect(recipe.planned).toEqual([{ key: "load-time", value: 0.5, source: SettingSourceProposal }]);
+  });
+
+  test("a changed form sends its values and no proposal, as a load of the form does", () => {
+    const draft = { ...initialDraft(proposed.settings, {}, proposed.context_key), context: "4096" };
+    expect(recipeOf(proposed, draft).options).toEqual({ context: 4096 });
+  });
+
+  test("a form that takes the proposed settings saves the proposed value as a value of the form", () => {
+    const draft = { ...initialDraft(proposed.settings, {}, proposed.context_key), "load-time": "0.5" };
+    const recipe = recipeOf(proposed, draft);
+    expect(recipe.options).toEqual({ "load-time": 0.5 });
+    expect(recipe.planned).toEqual([{ key: "load-time", value: 0.5, source: "form" }]);
   });
 
   test("keeps the value that the person typed over the proposed value", () => {
@@ -377,6 +403,8 @@ describe("recipeOf", () => {
 
   test("names the fields that hold text which is no number, and saves nothing for them", () => {
     const draft = { ...initialDraft(proposed.settings, {}, proposed.context_key), context: "many" };
-    expect(recipeOf(proposed, draft).notNumbers).toEqual(["context"]);
+    const recipe = recipeOf(proposed, draft);
+    expect(recipe.notNumbers).toEqual(["context"]);
+    expect(recipe.options).toEqual({});
   });
 });

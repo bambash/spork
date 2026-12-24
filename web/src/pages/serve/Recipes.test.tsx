@@ -161,4 +161,18 @@ describe("Recipes", () => {
     await user.click(screen.getByRole("button", { name: "Save as a recipe" }));
     expect(await screen.findByText("The name is not a recipe name.")).toBeInTheDocument();
   });
+  test("a refused save does not stay on the page after a delete that works", async () => {
+    const daemon = new FakeDaemon();
+    daemon.refuseRecipeSave = { status: 400, code: "option_value_invalid", message: "The value is not allowed." };
+    const { user } = await renderForm(withRecipes([long]), { onLoadRecipe: vi.fn() }, daemon);
+    await openRecipes(user);
+    await changeContext(user, "4096");
+    await user.type(screen.getByRole("textbox", { name: /^Recipe name/ }), "short");
+    await user.click(screen.getByRole("button", { name: "Save as a recipe" }));
+    expect(await screen.findByText("The recipe was not changed.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Delete the recipe long" }));
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete" }));
+    expect(await screen.findByText("The recipe long is deleted.")).toBeInTheDocument();
+    expect(screen.queryByText("The recipe was not changed.")).not.toBeInTheDocument();
+  });
 });
