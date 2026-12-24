@@ -20,6 +20,8 @@ The commands, in the order that `spork --help` lists them:
 | `spork config set <key> <value>...` | Change one setting and write the config file. See the rules under the table. |
 | `spork config show [--json]` | Print every setting and its value, and the problems of the file. |
 | `spork doctor` | Run the checks and print the findings and the grade. Works while Spork is stopped. |
+| `spork fit MODEL [--recipe NAME] [--details] [--json]` | Say whether a model fits this machine before a load, and which model a load unloads. The command loads nothing. See **Check the fit from the terminal**. |
+| `spork fit --all [--json]` | Show the fit label of every installed model. |
 | `spork help [command]` | Print the help of a command. |
 | `spork keys` | List, create, and revoke the API keys of the gateway. The `keys` commands work whether Spork runs or not. |
 | `spork keys create NAME [--scope SCOPE]` | Create an API key and print its value once. |
@@ -173,6 +175,41 @@ Sourdough 7B stays pinned for its next load.
 
 With `--json`, `spork unload` prints `{"unloaded": [...]}`. Each entry holds the fields of `spork ps --json` and an `outcome`: `stopped`, `requested`, `gone`, `interrupted`, `failed`, or `daemon_stopped`. An entry with `failed` also holds `error`.
 
+### Check the fit from the terminal
+
+```
+spork fit sourdough-7b
+spork fit sourdough-7b --recipe long
+spork fit --all
+```
+
+The command prints the verdict of Spork, the limits with their numbers, and the launch settings of the load:
+
+```
+Sourdough 7B: Fits
+Fits this machine with these settings.
+Model size: 4.1 GB
+Context checked: 32,768 tokens
+Spork uses the lowest free memory of the last minute.
+
+LIMIT                STATUS  NEEDS   OF
+GPU memory           Passes  6.2 GB  80 GB
+Free RAM of Windows  Passes  2.1 GB  18.4 GB
+
+SETTING      VALUE  FROM
+max-context  32768  full context of the model
+```
+
+- The labels are the ones of the **Models** page. [Check the memory fit](serving.md#check-the-memory-fit) explains them.
+- `MODEL:NAME` checks the recipe `NAME`, as `--recipe NAME` does.
+- `fit` completes the model IDs of the library, as `load` does.
+- While a model is loaded, Spork uses the memory readings from before that load. The command names the model that a load unloads first.
+- `--details` adds the parts of each limit and the source of each number: measured, engine rule, from the settings, or estimate.
+- After a start or an unload, Spork needs a new memory reading. The command waits for it for up to 15 seconds.
+- With `--json`, `label` is `fits`, `streams_from_disk`, `tight`, `will_not_fit`, or `null`. Sizes are in bytes.
+- A model that will not fit ends the command with 8. **Tight** ends it with 0. With `--all`, read the labels.
+- When Spork has no verdict, the command ends with 1, and the message ends with the code of the reason.
+
 ### Shell completion
 
 Turn on completion for the current PowerShell session with this line.
@@ -198,21 +235,23 @@ To keep completion, add the same line to your profile: the file that `$PROFILE` 
 
 | Flag | Commands | What it does |
 |---|---|---|
-| `--all` | `unload`, `ps` | `unload`: unload every loaded model. `ps`: also list the instances that ended. |
+| `--all` | `unload`, `ps`, `fit` | `unload`: unload every loaded model. `ps`: also list the instances that ended. `fit`: check every installed model. |
 | `--check ID` | `doctor` | Run only the check with this ID. |
 | `--control-port PORT` | `serve` | The port of the workbench and the control API, in place of `control.port`. `0` lets the system choose. With `--demo`, the system chooses unless you name a port. |
+| `--details` | `fit` | Also print the parts of each limit and the source of each number. |
 | `--demo` | `serve` | Run with a pretend engine and pretend models, in a temporary home folder that Spork removes when it stops. A later demo removes the folder of a demo that ended without this cleanup. |
 | `--engines` | `stop` | Unload every model after the replies in flight end. With `--now`, unload at once. |
 | `--fix ID` | `doctor` | Preview the fix with this ID, and apply it after a yes. The fix `home-private` makes an open home folder private. |
 | `-f, --follow` | `logs` | Keep printing the new lines until the instance ends. Takes no `--json`. |
 | `--force` | `cert export` | Replace the file if it exists. |
 | `--gateway-port PORT` | `serve` | The port of the gateway, in place of `gateway.port`. `0` lets the system choose. With `--demo`, the system chooses unless you name a port. |
-| `--json` | `cert show`, `config show`, `doctor`, `load`, `logs`, `ps`, `report`, `status`, `unload`, `version` | Print JSON for a script. The keys of `status --json` are the same in every state. |
+| `--json` | `cert show`, `config show`, `doctor`, `fit`, `load`, `logs`, `ps`, `report`, `status`, `unload`, `version` | Print JSON for a script. The keys of `status --json` are the same in every state. |
 | `-n, --lines LINES` | `logs` | The number of lines to print, from 1 to 2000. The default is 200. |
 | `--model MODEL` | `launch` | The model ID or the served name. For every tool except Claude Code, it must be the model of the tool's settings file. |
 | `--no-wait` | `load`, `unload` | Return at once, without waiting for the model to load or stop. |
 | `--now` | `stop`, `restart` | Stop at once and cut the replies in flight. |
 | `--pin` | `load` | Pin the model, so that Spork does not unload it by itself. |
+| `--recipe NAME` | `fit` | Check the fit with this recipe of the model. |
 | `--run ID` | `report` | Put the saved benchmark with this ID in the report. Repeat it for more, up to 10. Without it, the report holds the newest finished benchmark. |
 | `--scope SCOPE` | `keys create` | `inference`, the default, or `inference+models` to also list the models and load one on demand. |
 | `--stdin` | `password set` | Read the password from one line of standard input, for a script. |
@@ -229,11 +268,12 @@ To keep completion, add the same line to your profile: the file that `$PROFILE` 
 | 0 | Done. |
 | 1 | An error. The message ends with its code in brackets, such as `[port_in_use]`. A `load --pin` that fails ends with 1, and the load goes on. |
 | 2 | The command was called wrongly, such as with an unknown flag, or with an empty prompt to `run`. |
-| 3 | Spork is not running. From `status`, `stop`, `open`, `restart`, `report`, `load`, `unload`, `ps`, `logs`, and `run`. |
-| 4 | Spork did not answer in time. From `status`, `stop`, `open`, `restart`, `report`, `load`, `unload`, `ps`, `logs`, and `run`. |
-| 5 | No model fits the name, or more than one does. From `load`, `unload`, `logs`, and `run`. |
-| 6 | Spork refused the request, such as when another model is loaded. From `load`, `unload`, `logs`, and `run`. |
+| 3 | Spork is not running. From `status`, `stop`, `open`, `restart`, `report`, `load`, `unload`, `ps`, `logs`, `run`, and `fit`. |
+| 4 | Spork did not answer in time. From `status`, `stop`, `open`, `restart`, `report`, `load`, `unload`, `ps`, `logs`, `run`, and `fit`. |
+| 5 | No model fits the name, or more than one does. From `load`, `unload`, `logs`, `run`, and `fit`. |
+| 6 | Spork refused the request, such as when another model is loaded. From `load`, `unload`, `logs`, `run`, and `fit`. |
 | 7 | The load failed, the model was unloaded before the wait ended, the wait ran out of time, or a reply failed. From `load`, `unload`, and `run`. |
+| 8 | The model will not fit. From `fit` with a `MODEL`. |
 | 130 | `spork serve` ended at once at a second Ctrl+C. |
 | 130 | Ctrl+C during the wait of `load`, `unload`, or `run`. The load or unload goes on. The one exception is a `load --replace` that this command sent, while its load still waits for the replies: the queued load is canceled, and the loaded model stays. The command also ends with 130 when Spork had begun to unload the loaded model, and when the new model has started to load or is ready, because Spork then does not cancel the load. |
 | 7 | Ctrl+C during the wait of a `load --replace` that this command sent, when another request had stopped that load after Spork had begun to unload the loaded model. `spork ps` shows what is loaded. |
