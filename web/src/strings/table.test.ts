@@ -219,12 +219,17 @@ describe("translate", () => {
 // The words that name a fact of Windows. A Linux word must not hold them.
 const windowsFact = /\bWindows\b|page file|\bdrive\b/i;
 
-// The keys whose Windows words name a fact that the daemon never sends on Linux, so no
-// Linux word is needed. Each one has its reason.
+// The keys whose Windows words need no Linux word: either the daemon never sends the
+// fact on Linux, or it sends the fact only under WSL2, where the Windows drive is the
+// fact itself and the Windows words are right. Each one has its reason.
 const windowsOnly: Readonly<Record<string, string>> = {
   "serve.fit.reason.page_file_below_share": "the fit of Linux has no page file limit, so the reason is never sent",
   "serve.fit.step.larger_page_file": "the step for a page file is never sent on Linux; Linux sends the step for free RAM",
   "bench.system.windows": "the name of the system that a run records, which is Windows on every daemon",
+  "models.unlisted.redirect": "a junction or a cloud drive item is a Windows fact; Linux never sends the reason redirect",
+  "models.slowFolder.line": "sent only under WSL2, where a model folder on a Windows drive is the fact",
+  "models.slowFolder.title": "sent only under WSL2, where a model folder on a Windows drive is the fact",
+  "models.slowFolder.body": "sent only under WSL2, where a model folder on a Windows drive is the fact",
 };
 
 describe("the Linux words", () => {

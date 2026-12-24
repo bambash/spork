@@ -12,6 +12,7 @@ import { isNotAvailable } from "../serve/fleet";
 import { messageOf } from "../serve/Serve";
 import {
   folderFieldOf,
+  useLibraryNotes,
   useModelFolders,
   useSaveModelFolders,
   withFolder,
@@ -28,7 +29,8 @@ function FolderForm({ saved, mainRef }: { readonly saved: ModelFolders; readonly
   const t = useT();
   const save = useSaveModelFolders();
   const queryClient = useQueryClient();
-  const scanning = useIsFetching({ queryKey: queryKeys.models }) > 0;
+  // Exact: the notes share the prefix of the models, and a poll of the notes is not a scan.
+  const scanning = useIsFetching({ queryKey: queryKeys.models, exact: true }) > 0;
   const [main, setMain] = useState(saved.dir);
   const [adding, setAdding] = useState("");
   const [action, setAction] = useState<Action | null>(null);
@@ -168,6 +170,8 @@ export interface FoldersProps {
 export function Folders({ mainRef }: FoldersProps) {
   const t = useT();
   const folders = useModelFolders();
+  const notes = useLibraryNotes();
+  const slow = notes.data?.slow_folders ?? [];
   let body: ReactNode;
   if (folders.isError && isNotAvailable(folders.error)) {
     body = (
@@ -198,5 +202,21 @@ export function Folders({ mainRef }: FoldersProps) {
   } else {
     body = <FolderForm saved={folders.data} mainRef={mainRef} />;
   }
-  return <>{body}</>;
+  return (
+    <>
+      {slow.length > 0 ? (
+        <Notice kind="caution" title={t("models.slowFolder.title")}>
+          <p>{t("models.slowFolder.body")}</p>
+          <ul className={styles.folderList}>
+            {slow.map((folder) => (
+              <li key={folder} className={styles.path}>
+                {folder}
+              </li>
+            ))}
+          </ul>
+        </Notice>
+      ) : null}
+      {body}
+    </>
+  );
 }

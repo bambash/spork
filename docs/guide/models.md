@@ -64,6 +64,8 @@ The **Models** page lists the models first. These sections are closed until you 
 | **Prep** | The conversion of a model into a Basalt pack. It opens when a conversion runs. |
 | **Model folders** | The main folder and the other folders. It opens when no main folder is set. |
 
+- From version 0.7.0, the **Models** page lists each item of the model folders that the list leaves out, such as a link or an incomplete file, with its reason. Open the line under the list to see the names.
+
 To load a model, select **Load** in its row.
 
 To change its launch settings, select the settings button of the row, the icon with sliders. A panel
