@@ -1300,8 +1300,16 @@ func TestPreviewShowsNoTextOfTheFile(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !strings.Contains(p.Diff, "********") {
-				t.Errorf("the diff shows no mask:\n%s", p.Diff)
+			// The new key also holds the mask, so the check looks at a removed
+			// line: the old value of a setting that Spork writes, hidden.
+			hidden := false
+			for _, line := range strings.Split(p.Diff, "\n") {
+				if strings.HasPrefix(line, "-") && strings.Contains(line, `"********"`) {
+					hidden = true
+				}
+			}
+			if !hidden {
+				t.Errorf("no removed line shows a hidden old value:\n%s", p.Diff)
 			}
 			b, err := json.Marshal(p)
 			if err != nil {
