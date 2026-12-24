@@ -18,10 +18,18 @@ type sampleBox struct {
 	Hidden string `json:"-"`
 }
 
-// sampleLink holds its own type, and a pointer that can be left out.
+// sampleLink holds its own type, and a pointer that can be left out. A nil
+// Note is absent, so it is not null. A Word has a tstype that names null, so
+// it can be null.
 type sampleLink struct {
 	Next *sampleLink `json:"next"`
 	Note *string     `json:"note,omitempty"`
+	Word *string     `json:"word,omitempty" tstype:"string | null"`
+}
+
+// sampleZero has a pointer that the option omitzero leaves out when it is nil.
+type sampleZero struct {
+	Score *int `json:"score,omitzero"`
 }
 
 // sampleKey is a named string that names the keys of a map.
@@ -133,7 +141,13 @@ func TestSchemaRules(t *testing.T) {
 			value: sampleLink{},
 			want: `{"type":"object","properties":{
 				"next":{"anyOf":[{"$ref":"#/components/schemas/sampleLink"},{"type":"null"}]},
-				"note":{"type":["string","null"]}},"required":["next"]}`,
+				"note":{"type":"string"},
+				"word":{"type":["string","null"]}},"required":["next"]}`,
+		},
+		{
+			name:  "a pointer that omitzero leaves out is optional and not null",
+			value: sampleZero{},
+			want:  `{"type":"object","properties":{"score":{"type":"integer","format":"int64"}}}`,
 		},
 		{
 			name:  "a time, a map with a named key, a slice and a map of structs",

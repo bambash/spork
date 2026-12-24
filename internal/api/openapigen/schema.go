@@ -112,7 +112,7 @@ func (b *builder) structOf(t reflect.Type) (map[string]any, error) {
 		if !tagged {
 			return nil, fmt.Errorf("the field %s of %s has no json tag", f.Name, t)
 		}
-		name, opts, _ := strings.Cut(tag, ",")
+		name, _, _ := strings.Cut(tag, ",")
 		if name == "" {
 			name = f.Name
 		}
@@ -125,7 +125,7 @@ func (b *builder) structOf(t reflect.Type) (map[string]any, error) {
 			return nil, err
 		}
 		props[name] = schema
-		if !optional && !slices.Contains(strings.Split(opts, ","), "omitempty") {
+		if !optional && !leftOut(f) {
 			required = append(required, name)
 		}
 	}
@@ -139,9 +139,24 @@ func (b *builder) structOf(t reflect.Type) (map[string]any, error) {
 	return out, nil
 }
 
-// fieldOf returns the schema of one field. A pointer can be null, and so can a
-// field whose tstype names null. A slice and a map never are. A field that
-// holds any follows its tstype text.
+// leftOut reports whether encoding/json leaves the field out when it is empty.
+// A nil pointer is then absent, and never null. The option omitzero does the
+// same for a field that is zero.
+func leftOut(f reflect.StructField) bool {
+	_, opts, _ := strings.Cut(f.Tag.Get("json"), ",")
+	for _, opt := range strings.Split(opts, ",") {
+		if opt == "omitempty" || opt == "omitzero" {
+			return true
+		}
+	}
+	return false
+}
+
+// fieldOf returns the schema of one field. A pointer can be null, unless the
+// field has omitempty: a nil pointer is then absent. A field whose tstype names
+// null can be null too, because another program, such as an engine, can send
+// it. A slice and a map never are. A field that holds any follows its tstype
+// text.
 func (b *builder) fieldOf(owner reflect.Type, f reflect.StructField) (map[string]any, error) {
 	ts := tsType(f.Tag.Get("tstype"))
 	var schema map[string]any
@@ -166,7 +181,7 @@ func (b *builder) fieldOf(owner reflect.Type, f reflect.StructField) (map[string
 		base = base.Elem()
 	}
 	holdsNull := strings.Contains(ts, "| null")
-	nullable := (f.Type.Kind() == reflect.Pointer || holdsNull) &&
+	nullable := (holdsNull || (f.Type.Kind() == reflect.Pointer && !leftOut(f))) &&
 		base.Kind() != reflect.Slice && base.Kind() != reflect.Map && base.Kind() != reflect.Interface
 	if nullable {
 		schema = nullableOf(schema)

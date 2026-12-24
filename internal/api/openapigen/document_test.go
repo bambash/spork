@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"slices"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -182,4 +184,63 @@ func TestPathParametersAreDeclared(t *testing.T) {
 			}
 		}
 	}
+}
+
+// TestOnlyTheseOptionalFieldsCanBeNull holds the optional fields that accept
+// null to the five that can hold it. A pointer with omitempty is left out
+// when it is nil, so it is never null. The two chat fields keep null because
+// an engine writes them. The three fields of a request keep it because the
+// request sends null to clear the value.
+func TestOnlyTheseOptionalFieldsCanBeNull(t *testing.T) {
+	doc := decodeDocument(t, mustBuild(t))
+	schemas := asObject(t, asObject(t, doc["components"])["schemas"])
+	var got []string
+	for name, raw := range schemas {
+		schema := asObject(t, raw)
+		required, _ := schema["required"].([]any)
+		isRequired := map[string]bool{}
+		for _, r := range required {
+			isRequired[r.(string)] = true
+		}
+		props, _ := schema["properties"].(map[string]any)
+		for prop, v := range props {
+			if isRequired[prop] || !acceptsNull(asObject(t, v)) {
+				continue
+			}
+			got = append(got, name+"."+prop)
+		}
+	}
+	sort.Strings(got)
+	want := []string{
+		"ChatChunk.usage",
+		"ChatDelta.content",
+		"ModelFactsRequest.max_output_tokens",
+		"ModelFactsRequest.reasoning",
+		"ModelFactsRequest.vision",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("the optional fields that accept null are\n%v\nwant\n%v", got, want)
+	}
+}
+
+// acceptsNull reports whether a schema accepts null: a type list with "null",
+// or an anyOf with the schema {"type":"null"}.
+func acceptsNull(schema map[string]any) bool {
+	switch typ := schema["type"].(type) {
+	case string:
+		if typ == "null" {
+			return true
+		}
+	case []any:
+		if slices.Contains(typ, any("null")) {
+			return true
+		}
+	}
+	alts, _ := schema["anyOf"].([]any)
+	for _, alt := range alts {
+		if m, ok := alt.(map[string]any); ok && m["type"] == "null" {
+			return true
+		}
+	}
+	return false
 }
