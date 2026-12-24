@@ -282,11 +282,17 @@ export function blockerText(
       return recipeID === "checkpoint-qwen35"
         ? t("prep.blocker.prep_source_shape_unsupported.qwen35")
         : t("prep.blocker.prep_source_shape_unsupported");
-    case CodePrepSourceFileMissing:
-      // The numbered shards come first. A named file is any other need.
-      return detail["need"] === PrepNeedNumberedShards
-        ? t("prep.blocker.prep_source_file_missing.shards")
-        : t("prep.blocker.prep_source_file_missing.file", { file: detailText(t, detail["file"]) });
+    case CodePrepSourceFileMissing: {
+      // The numbered shards come first. Only preprocessor_config.json gets the sentence that
+      // says what the file is for. Another file keeps the short sentence.
+      if (detail["need"] === PrepNeedNumberedShards) {
+        return t("prep.blocker.prep_source_file_missing.shards");
+      }
+      const file = detailText(t, detail["file"]);
+      return file === "preprocessor_config.json"
+        ? t("prep.blocker.prep_source_file_missing.required", { file })
+        : t("prep.blocker.prep_source_file_missing.file", { file });
+    }
     case CodePrepSourceUnreadable:
       return t("prep.blocker.prep_source_unreadable", { file: detailText(t, detail["file"]) });
     case CodePrepNameReserved:

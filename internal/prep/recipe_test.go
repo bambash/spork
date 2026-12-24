@@ -112,9 +112,14 @@ func TestRecipeFamilyRowsReturnACopy(t *testing.T) {
 	first.Config.TextInts["linear_num_value_heads"] = 32
 	first.Config.TextAbsent[0] = "changed"
 	first.GGUFArchitectures[0] = "changed"
+	first.Pinned.Versions[0] = "changed"
+	first.Pinned.WithVision[0] = "changed"
 	second := mustRecipe(t, "checkpoint-qwen35")
 	if second.Config.TextInts["linear_num_value_heads"] != 48 || second.Config.TextAbsent[0] != "num_experts" || second.GGUFArchitectures[0] != "qwen35" {
 		t.Errorf("a change to the result changed the table: %+v", second.Config)
+	}
+	if second.Pinned.Versions[0] != "0.10.0" || second.Pinned.WithVision[0] != "preprocessor_config.json" {
+		t.Errorf("a change to the result changed the pinned rule: %+v", second.Pinned)
 	}
 }
 
@@ -159,4 +164,58 @@ func TestRecipesReturnsACopy(t *testing.T) {
 			t.Errorf("a change to a Recipes result changed the table")
 		}
 	}
+}
+
+// TestPinnedRulesFollowThePins checks that every pinned rule was read for the converter of
+// each Basalt version that the recipe lists. The table holds the SHA-256 of each converter
+// file that the rule was read from, as DefaultConverterPins holds it. A new version, or a
+// changed file, must be read again before the table and the rule change.
+func TestPinnedRulesFollowThePins(t *testing.T) {
+	reviewed := map[string]map[string]string{"0.10.0": {
+		"tools/convert/checkpoint_file.py":   "aa4366e5af4483ac25945a3a8895229cff508c32c4e485f0a89e442ae0898fa7",
+		"tools/convert/checkpoint_qwen35.py": "f3f0b7c14e714af9c8609b5728118c4a7aba02cdcfc2ff890b04d5810c424313",
+	}}
+	const again = "Read Checkpoint, _check_complete and mmproj of this converter again. Then update the pinned rule of the recipe and this table."
+	pins := DefaultConverterPins()
+	for _, r := range Recipes() {
+		if len(r.Pinned.Versions) == 0 {
+			continue
+		}
+		// preflight skips the source check when the file rule is zero, so a pinned rule
+		// without one would never run.
+		if r.Files.isZero() {
+			t.Errorf("recipe %s has a pinned rule but no file rule, so preflight would never run the rule", r.ID)
+		}
+		for _, v := range r.EngineVersions {
+			if _, ok := reviewed[v]; !ok {
+				t.Errorf("recipe %s lists the Basalt version %s, and its converter code was not read for the pinned rule. The rule applies only to the versions it was read for. %s", r.ID, v, again)
+			}
+		}
+		for _, v := range r.Pinned.Versions {
+			if !slices.Contains(r.EngineVersions, v) {
+				t.Errorf("recipe %s pins a rule for %s, which is not in its engine versions. %s", r.ID, v, again)
+			}
+			pin, ok := pins[v]
+			if !ok {
+				t.Errorf("recipe %s pins a rule for %s, which has no converter pin. %s", r.ID, v, again)
+				continue
+			}
+			for path, sum := range reviewed[v] {
+				got, ok := pinnedSum(pin, path)
+				if !ok || got != sum {
+					t.Errorf("the converter file %s of %s has the pin %q (found %t), and the rule was read from %q. %s", path, v, got, ok, sum, again)
+				}
+			}
+		}
+	}
+}
+
+// pinnedSum returns the SHA-256 that the pin holds for the repository path.
+func pinnedSum(pin ConverterPin, path string) (string, bool) {
+	for _, f := range pin.Files {
+		if f.Path == path {
+			return f.SHA256, true
+		}
+	}
+	return "", false
 }
