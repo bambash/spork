@@ -21,9 +21,8 @@ works helps as much as a report of a problem.
 1. Load a model, and run a benchmark on the **Bench** page, or run `spork bench MODEL` in a terminal.
 2. Make the report in one of these ways:
    - On the **Bench** page, under **Device report**, select the results, and click **Make the report**.
-   - Run `spork report`. It prints the report of the newest finished benchmark. To pick other
-     results, add `--run ID` once for each result, up to 10.
-   - To see the IDs, run `spork bench list`.
+   - Run `spork report` to print the report of the newest finished benchmark. To pick other
+     results, add `--run ID` once for each result, up to 10. To see the IDs, run `spork bench list`.
 3. Read the report. It holds no user name, host name, serial number, or path. Spork sends the
    report nowhere.
    - Spork withholds the user name, the host name, and its short form, when they stand as whole

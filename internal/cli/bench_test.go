@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -44,13 +45,23 @@ type fakeBench struct {
 	hangCancel bool
 	// before and after answer Fleet until the first start and after it.
 	before, after []apitypes.Instance
+	// switchAt, when set, makes Fleet answer after from that call on.
+	switchAt   int
+	fleetCalls int
+	// honorCtx makes StartBench give up when its context ends.
+	honorCtx bool
 }
 
 // Fleet answers the instances of the fake, before and after the first start.
 func (f *fakeBench) Fleet(context.Context) ([]apitypes.Instance, error) {
 	f.mu.Lock()
 	started := len(f.started)
+	f.fleetCalls++
+	calls := f.fleetCalls
 	f.mu.Unlock()
+	if f.switchAt > 0 && calls >= f.switchAt {
+		return f.after, nil
+	}
 	if started == 0 {
 		return f.before, nil
 	}
@@ -73,7 +84,18 @@ func (f *fakeBench) BenchList(context.Context) (apitypes.BenchListResponse, erro
 }
 
 // StartBench records the start and answers the run that the test set.
-func (f *fakeBench) StartBench(context.Context) (apitypes.BenchRun, error) {
+// With honorCtx the start gives up when its context ends. It yields for a
+// while first, so a context that an interrupt cancels in another goroutine has
+// time to end.
+func (f *fakeBench) StartBench(ctx context.Context) (apitypes.BenchRun, error) {
+	if f.honorCtx {
+		for i := 0; i < 1000 && ctx.Err() == nil; i++ {
+			runtime.Gosched()
+		}
+		if err := ctx.Err(); err != nil {
+			return apitypes.BenchRun{}, err
+		}
+	}
 	f.bmu.Lock()
 	defer f.bmu.Unlock()
 	f.starts++
@@ -428,6 +450,71 @@ func TestBenchStopsWhenAnotherModelIsMeasured(t *testing.T) {
 	}
 }
 
+// TestBenchStopsWhenTheRunEndedBeforeTheCancel: a run that has ended already
+// is the model change that the command reports, with 7 and the same code.
+func TestBenchStopsWhenTheRunEndedBeforeTheCancel(t *testing.T) {
+	f := newFakeBench(benchReadyFleet(), benchReadyFleet())
+	f.startRun.Target.InstanceID = "i-9"
+	f.cancelErr = &client.Error{Status: http.StatusConflict, Code: apitypes.CodeBenchNotRunning}
+	got := runCmd(t, newBenchCmd(benchDepsFor(f)), "demo-mirepoix-9b")
+	got.wantCode(t, exitFailed)
+	if !strings.Contains(got.stderr, "["+apitypes.BenchFailureModelChanged+"]") {
+		t.Errorf("stderr lacks the code:\n%s", got.stderr)
+	}
+}
+
+// TestBenchSwapsAPinnedModelWithBothFlags: --replace --replace-pinned sends both
+// flags, and the replaced instance is named.
+func TestBenchSwapsAPinnedModelWithBothFlags(t *testing.T) {
+	other := []apitypes.Instance{readyInst("i-2", "demo-brioche-27b")}
+	f := newFakeBench(other, benchReadyFleet())
+	f.startAnswer = fleetInst("i-1", "demo-mirepoix-9b", apitypes.InstanceStarting)
+	got := runCmd(t, newBenchCmd(benchDepsFor(f)), "demo-mirepoix-9b", "--replace", "--replace-pinned")
+	got.wantCode(t, ExitOK)
+	started, _, _ := f.calls()
+	if len(started) != 1 || !started[0].ReplacePinned || started[0].Replace != "i-2" {
+		t.Errorf("start = %+v, want one that replaces i-2 with ReplacePinned", started)
+	}
+}
+
+// TestBenchAttachesToALoadThatStarted: a model that is loading is waited for,
+// then measured, and no second load is sent.
+func TestBenchAttachesToALoadThatStarted(t *testing.T) {
+	f := newFakeBench([]apitypes.Instance{fleetInst("i-1", "demo-mirepoix-9b", apitypes.InstanceLoading)}, benchReadyFleet())
+	f.switchAt = 3
+	got := runCmd(t, newBenchCmd(benchDepsFor(f)), "demo-mirepoix-9b")
+	got.wantCode(t, ExitOK)
+	started, _, _ := f.calls()
+	if len(started) != 0 {
+		t.Errorf("the command sent %d loads, want none to attach", len(started))
+	}
+	if starts, _ := f.benchCalls(); starts != 1 {
+		t.Errorf("benchmark starts = %d, want 1", starts)
+	}
+	if !strings.Contains(got.stderr, "is ready") {
+		t.Errorf("stderr lacks the wait for the load:\n%s", got.stderr)
+	}
+}
+
+// TestBenchKeepsTheRunIDWhenCtrlCComesDuringTheStart: an interrupt during the
+// start request does not cancel the request, so the command gets the ID and
+// cancels that run.
+func TestBenchKeepsTheRunIDWhenCtrlCComesDuringTheStart(t *testing.T) {
+	f := newFakeBench(benchReadyFleet(), benchReadyFleet())
+	f.honorCtx = true
+	held := heldRunOf(benchIDA, apitypes.BenchRunning, 2, 1, "conversation")
+	f.looks = []apitypes.BenchListResponse{{}, {Running: &held}}
+	f.cancelRun = savedRunOf(benchIDA, apitypes.BenchCancelled)
+	deps := benchDepsFor(f)
+	deps.every = 1 << 62
+	interruptsOf(deps, 1)
+	got := runCmd(t, newBenchCmd(deps), "demo-mirepoix-9b")
+	got.wantCode(t, exitInterrupted)
+	if _, cancels := f.benchCalls(); len(cancels) != 1 || cancels[0] != benchIDA {
+		t.Errorf("cancels = %v, want exactly %s", cancels, benchIDA)
+	}
+}
+
 // TestBenchCtrlCCancelsTheRun: one Ctrl+C cancels the run once, and the
 // command ends with 130.
 func TestBenchCtrlCCancelsTheRun(t *testing.T) {
@@ -595,6 +682,9 @@ func TestBenchPrintsNothingPrivate(t *testing.T) {
 
 	secret := func(r apitypes.BenchRun) apitypes.BenchRun {
 		r.Target.LaunchSettings = map[string]any{"api-note": sentinelValue}
+		r.Target.ServedName = "served-" + sentinelValue
+		r.Machine = apitypes.BenchMachine{Maker: sentinelValue, Product: sentinelValue,
+			GPU: sentinelValue, DriverVersion: sentinelValue}
 		if r.Failure != nil {
 			r.Failure.Message = "the engine said " + sentinelValue
 		}
@@ -616,7 +706,11 @@ func TestBenchPrintsNothingPrivate(t *testing.T) {
 	}
 	f := newFakeBench(benchReadyFleet(), benchReadyFleet())
 	listed := secret(savedRunOf(benchIDA, apitypes.BenchDone))
-	f.looks = []apitypes.BenchListResponse{{Results: []apitypes.BenchSummary{{ID: benchIDA, State: apitypes.BenchDone, Target: listed.Target}}}}
+	held := secret(heldRunOf(benchIDB, apitypes.BenchRunning, 2, 1, "conversation"))
+	f.looks = []apitypes.BenchListResponse{{
+		Running: &held,
+		Results: []apitypes.BenchSummary{{ID: benchIDA, State: apitypes.BenchDone, Target: listed.Target, Machine: listed.Machine}},
+	}}
 	for _, args := range [][]string{{"list"}, {"list", "--json"}} {
 		got := runCmd(t, newBenchCmd(benchDepsFor(f)), args...)
 		if strings.Contains(got.stdout+got.stderr, sentinelValue) {

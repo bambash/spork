@@ -184,10 +184,15 @@ func runBench(ctx context.Context, deps *benchDeps, arg string, o benchOptions, 
 		return apiError(err)
 	}
 	if run.Target.InstanceID != inst.ID {
+		// A run that has ended already is canceled as far as this command goes:
+		// its end is the model change that the message names.
 		if _, cerr := bounded(ctx, func(c context.Context) (apitypes.BenchRun, error) {
 			return api.CancelBench(c, run.ID)
 		}); cerr != nil {
-			return benchCancelFailed(run.ID, cerr)
+			var ce *client.Error
+			if !errors.As(cerr, &ce) || ce.Code != apitypes.CodeBenchNotRunning {
+				return benchCancelFailed(run.ID, cerr)
+			}
 		}
 		return serveError{exit: exitFailed, code: apitypes.BenchFailureModelChanged,
 			message: "The loaded model changed before the benchmark started, so the command canceled the benchmark. Run the command again."}
