@@ -372,7 +372,7 @@ func (r *pullRun) wait(ctx context.Context, job apitypes.HubDownload) error {
 			}
 			if !prog.terminal && got.State == apitypes.HubDownloadRunning {
 				// The first line of a log says how far the download is. The later lines
-				// come in steps of ten and never go back.
+				// come in steps of ten, and none goes below the first line.
 				pct := percentOf(got)
 				if from < 0 {
 					from = pct

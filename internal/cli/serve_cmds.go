@@ -1536,12 +1536,16 @@ loop:
 				worst = worseOf(worst, reason)
 				break loop
 			}
-			failure := serveError{exit: exitFailed, code: codeUnloadFailed,
+			var failure error = serveError{exit: exitFailed, code: codeUnloadFailed,
 				message: name + " did not stop.", detail: "\n  " + reason.Error()}
-			if errors.Is(err, context.DeadlineExceeded) {
+			switch {
+			case errors.Is(err, context.DeadlineExceeded):
 				// The stop request may have reached the daemon, which goes on with it.
 				failure = serveError{exit: exitNoAnswer, code: codeNoAnswer,
 					message: "Spork did not answer in time. The unload of " + name + " may go on. See spork ps."}
+			case errors.Is(err, client.ErrNoAnswer):
+				// The daemon did not answer, so the text is the one of apiError.
+				failure = reason
 			}
 			fmt.Fprintln(stderr, "spork: "+failure.Error())
 			entries = append(entries, unloadEntry{psEntry: entryOf(in, pinnedOf(in.Model)), Outcome: outcomeFailed, Error: failure.Error()})

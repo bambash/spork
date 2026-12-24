@@ -91,6 +91,7 @@ spork unload --all
 - `run` prints the reply on standard output. It does not print the thinking of a model.
 - Ctrl+C during a reply stops the reply. The model stays loaded, and a session goes on. Ctrl+C at the prompt ends the session.
 - `run` writes a control character in a reply as a visible escape, such as `\u001b`.
+- With the null device as input, `spork run MODEL` without a prompt ends with 2.
 - `run` limits a line of input to 1 MiB. A longer line is refused, and the session goes on.
 - `run` joins PROMPT and piped input with a blank line. Piped input is the whole prompt when no PROMPT is given.
 - `run` stops a reply that holds more than 1 MiB of thinking, or more than 8 MiB of text.
@@ -222,7 +223,9 @@ max-context  32768  full context of the model
 - With `--json`, `label` is `fits`, `streams_from_disk`, `tight`, `will_not_fit`, or `null`. Sizes are in bytes.
 - With `--json`, `unloads` is `true` when a load would have to unload the loaded model. For a model that will not fit, Spork refuses that load, so the loaded model stays.
 - A model that will not fit ends the command with 8. **Tight** ends it with 0, unless the engine does not support the model. With `--all`, read the labels.
-- A model that the engine does not support ends the command with 6 and `[model_not_supported]`, whatever the label says. With `--json`, `unsupported` is `true`. With `--all`, a line below the table names the model, and the command still ends with 0.
+- A model that the engine does not support ends the command with 6 and `[model_not_supported]`, whatever the label says.
+- With `--json`, every model has the key `unsupported`. It is `true` for such a model.
+- With `--all`, a line below the table names the model, and the command still ends with 0.
 - When Spork has no verdict, the command ends with 1, and the message ends with the code of the reason.
 
 ### List and download models
@@ -282,6 +285,7 @@ d-5e6f7a8b: The models folder ran out of free space during the download. The fil
 - With `--json`, `fit` holds `label`, or `unavailable` with the reason. No entry holds the path of a model.
 - Without `MODEL`, `spork pull` lists at most four models. Enter stops the list, and nothing downloads. The list marks a model that is larger than the free space.
 - Without a terminal, `spork pull MODEL` needs `--yes`. Without it, the command ends with `[confirm_needed]` and downloads nothing. The null device is not a terminal.
+- With the null device as input, `spork pull` without `MODEL` ends with 2.
 - With `--yes`, a repository with several choices ends with `[choice_needed]`. Pass `--choice` to name one.
 - A second `spork pull` of the same model waits for the download that runs.
 - Spork refuses a download that leaves less than 2 GB free, with `[hub_no_space]`.
@@ -380,10 +384,10 @@ To keep completion, add the same line to your profile: the file that `$PROFILE` 
 | `--remove-files` | `downloads cancel` | Also remove the files that arrived. The flag is the consent: the command asks nothing. |
 | `--run ID` | `report` | Put the saved benchmark with this ID in the report. Repeat it for more, up to 10. Without it, the report holds the newest finished benchmark. |
 | `--scope SCOPE` | `keys create` | `inference`, the default, or `inference+models` to also list the models and load one on demand. |
-| `--stdin` | `password set` | Read the password from one line of standard input, for a script. Without a terminal, `password set` needs it, and ends with `[terminal_needed]`. |
+| `--stdin` | `password set` | Read the password from one line of standard input, for a script. Without a terminal and without `--stdin`, the command ends with `[terminal_needed]`. |
 | `--undo ID` | `doctor` | Undo the fix with this ID: put back the value from before the fix. |
 | `--wait DURATION` | `stop`, `restart` | How long the replies in flight may run before Spork cuts them, such as `30s` or `5m`. The default is `2m`, the most is `1h`, and `0s` cuts them at once. |
-| `--yes` | `models rm`, `pull`, `engines rm`, `engines install`, `engines update` | Act without a question, for a script. `models rm` and `engines rm` delete without a question. `pull`, `engines install`, and `engines update` answer yes. Each command still prints its preview, its size, or its notice. Without a terminal and without `--yes`, a command that must ask ends with `[confirm_needed]`: `models rm`, `engines rm`, `pull MODEL`, `engines install`, and `engines update`. `pull` without `MODEL` and `run MODEL` without a prompt end with 2. |
+| `--yes` | `models rm`, `pull`, `engines rm`, `engines install`, `engines update` | Act without a question, for a script. `models rm` and `engines rm` delete without a question. `pull`, `engines install`, and `engines update` answer yes. Each command still prints its preview, its size, or its notice. Without a terminal and without `--yes`, a command that must ask ends with `[confirm_needed]`: `models rm`, `engines rm`, `pull MODEL`, `engines install`, and `engines update`. |
 
 `--check`, `--fix`, and `--undo` exclude each other. `--wait` and `--now` exclude each other.
 
@@ -395,7 +399,7 @@ To keep completion, add the same line to your profile: the file that `$PROFILE` 
 | 1 | An error. The message ends with its code in brackets, such as `[port_in_use]`. A `load --pin` that fails ends with 1, and the load goes on. |
 | 2 | The command was called wrongly, such as with an unknown flag, or with an empty prompt to `run`. |
 | 3 | Spork is not running. From `status`, `stop`, `open`, `restart`, `report`, `load`, `unload`, `ps`, `logs`, `run`, `fit`, `models list`, `models rm`, `downloads`, `pull`, `engines list`, `engines default`, `engines check`, `engines rm`, `engines install`, `engines update`, and `engines cancel`. |
-| 4 | Spork did not answer in time. Spork may still finish an action, and the message says where to look. From `status`, `stop`, `open`, `restart`, `report`, `load`, `unload`, `ps`, `logs`, `run`, `fit`, `models list`, `models rm`, `downloads`, `pull`, `engines list`, `engines default`, `engines check`, `engines rm`, `engines install`, `engines update`, and `engines cancel`. |
+| 4 | Spork did not answer in time. Spork may still finish an action that it received. Check the state before you run the command again. From `status`, `stop`, `open`, `restart`, `report`, `load`, `unload`, `ps`, `logs`, `run`, `fit`, `models list`, `models rm`, `downloads`, `pull`, `engines list`, `engines default`, `engines check`, `engines rm`, `engines install`, `engines update`, and `engines cancel`. |
 | 5 | No model, download, engine, or engine copy fits the name, or more than one does. No release fits the `VERSION` of `engines install`, and `engines cancel` with no install that runs also ends with 5. From `load`, `unload`, `logs`, `run`, `fit`, `downloads`, `pull`, `engines default`, `engines check`, `engines rm`, `engines install`, `engines update`, and `engines cancel`. |
 | 6 | Spork refused the request, such as when another model is loaded, or a download or an engine change is refused. From `load`, `unload`, `logs`, `run`, `fit`, `downloads`, `pull`, `engines default`, `engines rm`, `engines install`, `engines update`, and `engines cancel`. `engines cancel` ends with 6 and `[engine_install_ended]` when the install has ended already. `fit` also ends with 6 for a model that the engine does not support. |
 | 7 | The load failed, the model was unloaded before the wait ended, the wait ran out of time, or a reply failed. A download that failed, was paused, or was canceled before the wait of `pull` ended also ends with 7. So does a download that Spork no longer lists (`[download_missing]`), and a finished download whose model the model list does not show (`[model_not_listed]`). From `load`, `unload`, `run`, `pull`, `engines install`, `engines update`, and `engines check`. An engine install that fails or is cancelled ends with 7, and so does a copy that cannot run in `engines check`. |
@@ -434,7 +438,9 @@ Spork keeps its settings in `config.toml` in its home folder. The file holds onl
 differ from the defaults. Change a setting with `spork config set`, on the **Settings** page, or in the
 file.
 
-An error about the run file, the admin token file, or the config file names the kind of file, and not its path. For the config file, that error also names `spork config path`, which prints where the file is. The `spork config` commands still print the path of a config file that they cannot read.
+When a command cannot read the run file, the admin token file, or the config file, the error names the kind of file, and not its path. The errors of `spork serve` can hold the path.
+
+For the config file, that error also names `spork config path`, which prints where the file is. The `spork config` commands still print the path of a config file that they cannot read.
 
 Restart Spork after a change with `spork config set` or in the file, so that every setting takes
 effect. A change on a page of the workbench takes effect as the page says.

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/api/client"
 )
 
 // The words of a read that ran out of its time, with the limit of the
@@ -168,5 +169,23 @@ func TestLateCallErrorsOfEveryCommand(t *testing.T) {
 				t.Errorf("exit code of %q, want %d", tt.err, exitNoAnswer)
 			}
 		})
+	}
+}
+
+// TestUnloadNoAnswerKeepsTheTextOfApiError: a stop that the daemon did not
+// answer ends with 4 and the text of apiError, without the words of a stop
+// that may go on.
+func TestUnloadNoAnswerKeepsTheTextOfApiError(t *testing.T) {
+	a := readyInst("i-1", "demo-mirepoix-9b")
+	f := &fakeFleet{models: demoModels(),
+		stopErrs: map[string]error{"i-1": client.ErrNoAnswer},
+		steps:    []fleetStep{{insts: []apitypes.Instance{a}}}}
+	got := runCmd(t, newUnloadCmd(fakeServeDeps(f)), "demo-mirepoix-9b")
+	got.wantCode(t, exitNoAnswer)
+	if !strings.Contains(got.stderr, "does not answer at the moment") {
+		t.Errorf("stderr = %q, want the text of a busy daemon", got.stderr)
+	}
+	if strings.Contains(got.stderr, "may go on") || strings.Contains(got.stderr, "did not stop") {
+		t.Errorf("stderr = %q, want no unload sentence", got.stderr)
 	}
 }

@@ -654,3 +654,18 @@ func TestEngineVersionsHaveOneForm(t *testing.T) {
 		}
 	})
 }
+
+// TestEnginesListJSONKeepsTheVersionAsSent: the JSON of the list holds the
+// version of a copy as the daemon sends it, with the v of a tag.
+func TestEnginesListJSONKeepsTheVersionAsSent(t *testing.T) {
+	engines := []apitypes.Engine{{ID: "basalt", Name: "Basalt", State: apitypes.EngineStateWorking,
+		Installations: []apitypes.EngineInstallation{
+			{ID: "c-tag", Folder: "/tools/basalt", Version: "v0.10.0", Health: apitypes.EngineHealthOK},
+		}}}
+	f := &fakeEngines{engines: engines}
+	got := runCmd(t, newEnginesCmd(fakeEnginesDeps(f)), "list", "--json")
+	got.wantCode(t, ExitOK)
+	if !strings.Contains(got.stdout, `"version": "v0.10.0"`) {
+		t.Errorf("stdout = %s, want the version as the daemon sent it", got.stdout)
+	}
+}
