@@ -476,3 +476,81 @@ func TestOnlyOnSparkSkipsRTXLinuxAsNotAnSpark(t *testing.T) {
 		t.Errorf("skipped = %t, summary = %q; want the skip for a machine that is not an RTX Spark", skipped, r.Summary)
 	}
 }
+
+// keptProfile returns the profile of an RTX Spark whose NVIDIA tool did not
+// answer in time: the GPU comes from a read that began three minutes before
+// this one (D1560).
+func keptProfile() machine.Profile {
+	p := sparkProfile()
+	p.ReadAt = exampleTime
+	kept := exampleTime.Add(-3 * time.Minute)
+	p.DevicesReadAt = &kept
+	return p
+}
+
+// TestTheIdentityShowsTheAgeOfKeptFacts checks that machine.identity shows the
+// age of the kept GPU facts as one more row, and keeps its status. A profile
+// whose devices come from this read has the three rows of before.
+func TestTheIdentityShowsTheAgeOfKeptFacts(t *testing.T) {
+	r := machineIdentity(fixedProfile(keptProfile()), false).Run(context.Background())
+	if r.Status != apitypes.DoctorOK {
+		t.Errorf("status = %s, want ok: the kept facts do not change the grade", r.Status)
+	}
+	want := apitypes.DoctorEvidence{Label: "GPU facts",
+		Value: "3 minutes old, because the NVIDIA tool did not answer in time"}
+	if len(r.Evidence) != 4 || r.Evidence[3] != want {
+		t.Errorf("evidence = %+v, want the three rows and then %+v", r.Evidence, want)
+	}
+
+	fresh := sparkProfile()
+	r = machineIdentity(fixedProfile(fresh), false).Run(context.Background())
+	if len(r.Evidence) != 3 {
+		t.Errorf("evidence of a read with its own devices = %+v, want three rows", r.Evidence)
+	}
+	for _, e := range r.Evidence {
+		if e.Label == "GPU facts" {
+			t.Errorf("evidence = %+v, want no row about kept facts", r.Evidence)
+		}
+	}
+}
+
+// TestAgeText checks each boundary of the age, and that no age shows a minus
+// sign: an overlapping read can give a negative age (D1560).
+func TestAgeText(t *testing.T) {
+	tests := []struct {
+		age  time.Duration
+		want string
+	}{
+		{-5 * time.Second, "less than a minute"},
+		{0, "less than a minute"},
+		{59 * time.Second, "less than a minute"},
+		{time.Minute, "1 minute"},
+		{119 * time.Second, "1 minute"},
+		{2 * time.Minute, "2 minutes"},
+		{59 * time.Minute, "59 minutes"},
+		{time.Hour, "1 hour"},
+		{47 * time.Hour, "47 hours"},
+		{48 * time.Hour, "2 days"},
+		{72 * time.Hour, "3 days"},
+	}
+	for _, tt := range tests {
+		if got := ageText(tt.age); got != tt.want {
+			t.Errorf("ageText(%v) = %q, want %q", tt.age, got, tt.want)
+		}
+	}
+}
+
+// TestKeptEvidenceOfAnOverlappingRead checks that a devices time several minutes
+// after the read time, which overlapping reads can give, shows the exact text
+// with no minus sign (D1560).
+func TestKeptEvidenceOfAnOverlappingRead(t *testing.T) {
+	p := keptProfile()
+	later := exampleTime.Add(5 * time.Minute)
+	p.DevicesReadAt = &later
+	rows := keptGPUEvidence(p)
+	want := []apitypes.DoctorEvidence{{Label: "GPU facts",
+		Value: "less than a minute old, because the NVIDIA tool did not answer in time"}}
+	if !slices.Equal(rows, want) {
+		t.Errorf("evidence = %+v, want %+v", rows, want)
+	}
+}

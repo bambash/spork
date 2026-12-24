@@ -2,6 +2,7 @@ package doctor
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -197,4 +198,64 @@ func TestLinuxDriver(t *testing.T) {
 			t.Errorf("explanation = %q, want the steps for the host under WSL2", r.Explanation)
 		}
 	})
+}
+
+// TestTheDriverShowsTheAgeOfKeptFacts checks that driver.version shows the age
+// of the kept GPU facts on an RTX Spark and on Linux, and keeps its status.
+func TestTheDriverShowsTheAgeOfKeptFacts(t *testing.T) {
+	want := apitypes.DoctorEvidence{Label: "GPU facts",
+		Value: "3 minutes old, because the NVIDIA tool did not answer in time"}
+
+	spark := keptProfile()
+	r := driverVersion(fixedProfile(spark)).Run(context.Background())
+	if r.Status != apitypes.DoctorOK {
+		t.Errorf("Spark status = %s, want ok", r.Status)
+	}
+	if len(r.Evidence) != 4 || r.Evidence[3] != want {
+		t.Errorf("Spark evidence = %+v, want the three rows and then %+v", r.Evidence, want)
+	}
+
+	linux := rtxLinuxProfile()
+	linux.DevicesReadAt = keptProfile().DevicesReadAt
+	linux.ReadAt = exampleTime
+	r = driverVersion(fixedProfile(linux)).Run(context.Background())
+	if r.Status != apitypes.DoctorOK {
+		t.Errorf("Linux status = %s, want ok", r.Status)
+	}
+	if n := len(r.Evidence); n == 0 || r.Evidence[n-1] != want {
+		t.Errorf("Linux evidence = %+v, want the kept row last", r.Evidence)
+	}
+}
+
+// TestTheDriverWithoutKeptFactsHasTodaysRows checks that a profile whose devices
+// come from its own read gets exactly the evidence rows of before, with no row
+// about kept GPU facts, on an RTX Spark and on Linux (D1560).
+func TestTheDriverWithoutKeptFactsHasTodaysRows(t *testing.T) {
+	spark := sparkProfile()
+	if spark.DevicesReadAt != nil {
+		t.Fatal("the fixture must have no kept facts")
+	}
+	r := driverVersion(fixedProfile(spark)).Run(context.Background())
+	wantSpark := []apitypes.DoctorEvidence{
+		{Label: "driver", Value: "620.05"},
+		{Label: "oldest branch for CUDA", Value: "R616"},
+		{Label: "newest tested", Value: "621.12"},
+	}
+	if !slices.Equal(r.Evidence, wantSpark) {
+		t.Errorf("Spark evidence = %+v, want %+v", r.Evidence, wantSpark)
+	}
+
+	linux := rtxLinuxProfile()
+	if linux.DevicesReadAt != nil {
+		t.Fatal("the fixture must have no kept facts")
+	}
+	r = driverVersion(fixedProfile(linux)).Run(context.Background())
+	wantLinux := []apitypes.DoctorEvidence{
+		{Label: "driver", Value: "590.10"},
+		{Label: "oldest branch for Basalt", Value: "R580"},
+		{Label: "WSL2", Value: "no"},
+	}
+	if !slices.Equal(r.Evidence, wantLinux) {
+		t.Errorf("Linux evidence = %+v, want %+v", r.Evidence, wantLinux)
+	}
 }
