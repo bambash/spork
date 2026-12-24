@@ -56,16 +56,19 @@ type UsageRequest struct {
 	// LoadWaitSeconds is the time that the request waited for its model to
 	// load. It is null when the request did not wait for a load.
 	LoadWaitSeconds *float64 `json:"load_wait_seconds" tstype:"number | null,required"`
-	// FirstTokenSeconds is the time from the start of the request to the
-	// first byte of a streamed reply. It is null for a reply that was not a
-	// stream: its first byte comes with the whole reply.
+	// FirstTokenSeconds is the time from the start of the request to the first
+	// token of a streamed reply: its first text, reasoning text or tool call.
+	// It is null for a reply that was not a stream, and for a stream that held
+	// none of them. A reply whose first token is a tool call has a first-token
+	// time and no reply speed.
 	FirstTokenSeconds *float64 `json:"first_token_seconds" tstype:"number | null,required"`
 	// TotalSeconds is the time from the start of the request to the end of
 	// the reply.
 	TotalSeconds float64 `json:"total_seconds"`
 	// DecodeTokensPerSecond is the output tokens after the first, over the
-	// time from the first byte to the end of a streamed reply, as the
-	// gateway measured it. It is null when it cannot be known.
+	// time from the first token to the end of a streamed reply, as the
+	// gateway measured it. A reply whose first token is a tool call has no
+	// speed. It is null when it cannot be known.
 	DecodeTokensPerSecond *float64 `json:"decode_tokens_per_second" tstype:"number | null,required"`
 	// KeyName is the name of the gateway key of the request. It is empty for
 	// a request without a key.
@@ -110,8 +113,10 @@ type UsageHour struct {
 	// DecodeTokens is the sum of the output tokens after the first of each
 	// of these replies.
 	DecodeTokens int64 `json:"decode_tokens"`
-	// DecodeSeconds is the sum of the times from the first byte to the end
-	// of each of these replies, as the gateway measured them.
+	// DecodeSeconds is the sum of the times from the first token to the end
+	// of each of these replies, as the gateway measured them. In hours that
+	// an earlier version of Spork wrote, the time can start at an earlier
+	// event of the stream.
 	DecodeSeconds float64 `json:"decode_seconds"`
 }
 

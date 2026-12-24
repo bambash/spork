@@ -7804,7 +7804,7 @@
             "type": "integer"
           },
           "decode_seconds": {
-            "description": "DecodeSeconds is the sum of the times from the first byte to the end of each of these replies, as the gateway measured them.",
+            "description": "DecodeSeconds is the sum of the times from the first token to the end of each of these replies, as the gateway measured them. In hours that an earlier version of Spork wrote, the time can start at an earlier event of the stream.",
             "type": "number"
           },
           "decode_tokens": {
@@ -7892,7 +7892,7 @@
             "type": "string"
           },
           "decode_tokens_per_second": {
-            "description": "DecodeTokensPerSecond is the output tokens after the first, over the time from the first byte to the end of a streamed reply, as the gateway measured it. It is null when it cannot be known.",
+            "description": "DecodeTokensPerSecond is the output tokens after the first, over the time from the first token to the end of a streamed reply, as the gateway measured it. A reply whose first token is a tool call has no speed. It is null when it cannot be known.",
             "type": [
               "number",
               "null"
@@ -7903,7 +7903,7 @@
             "type": "string"
           },
           "first_token_seconds": {
-            "description": "FirstTokenSeconds is the time from the start of the request to the first byte of a streamed reply. It is null for a reply that was not a stream: its first byte comes with the whole reply.",
+            "description": "FirstTokenSeconds is the time from the start of the request to the first token of a streamed reply: its first text, reasoning text or tool call. It is null for a reply that was not a stream, and for a stream that held none of them. A reply whose first token is a tool call has a first-token time and no reply speed.",
             "type": [
               "number",
               "null"
