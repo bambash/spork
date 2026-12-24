@@ -56,6 +56,27 @@ func TestLoadFailureOfNamesARefusalForAPin(t *testing.T) {
 	}
 }
 
+// TestLoadFailureOfKeepsTheTimeOfTheNextTry: a marked load that ran out of
+// memory keeps the time until the fleet tries it again. Without that time the
+// gateway states no Retry-After.
+func TestLoadFailureOfKeepsTheTimeOfTheNextTry(t *testing.T) {
+	at := time.Date(2031, time.March, 4, 5, 6, 7, 0, time.UTC)
+	cause := &fleet.LoadError{
+		Model: "demo-tern-3b", Class: "out_of_memory", Code: "engine_exited",
+		Reason: "The engine ran out of memory while it loaded the model.", FailedAt: at, Marked: true,
+		RetryAfter: 4 * time.Minute,
+	}
+	var failed *gateway.LoadFailure
+	if !errors.As(loadFailureOf(fmt.Errorf("prepare the load: %w", cause)), &failed) {
+		t.Fatal("loadFailureOf gives no LoadFailure for a marked load that ran out of memory")
+	}
+	want := gateway.LoadFailure{Class: "out_of_memory", Code: "engine_exited", Reason: cause.Reason, At: at,
+		Marked: true, RetryAfter: 4 * time.Minute}
+	if *failed != want {
+		t.Errorf("LoadFailure = %+v, want %+v", *failed, want)
+	}
+}
+
 // TestLoadFailureOfNamesAnUnconfirmedStop: a refusal of a load while the end of
 // an earlier engine is not confirmed keeps its class and its code, and it is
 // marked, so the gateway gives no Retry-After and no time.

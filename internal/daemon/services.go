@@ -940,6 +940,7 @@ func loadFailureOf(err error) error {
 	}
 	return &gateway.LoadFailure{
 		Class: failed.Class, Code: failed.Code, Reason: failed.Reason, At: failed.FailedAt, Marked: failed.Marked,
+		RetryAfter: failed.RetryAfter,
 	}
 }
 

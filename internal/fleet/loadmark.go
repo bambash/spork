@@ -14,9 +14,14 @@ const (
 	// markLimit is the largest number of failed loads that the fleet
 	// remembers. The oldest one leaves first.
 	markLimit = 256
-	// markAge is how long the fleet remembers a failed load on demand.
-	// After it, a load on demand of the model tries again.
+	// markAge is how long the fleet remembers a failed load on demand of every
+	// class except out_of_memory. After it, a load on demand of the model tries
+	// again.
 	markAge = 15 * time.Minute
+	// memoryMarkAge is markAge for a load that ran out of memory. Another
+	// program can hold that memory, and its end changes nothing in the basis
+	// of the load, so the fleet tries again sooner (D1697).
+	memoryMarkAge = 5 * time.Minute
 )
 
 // LoadError is the error of a load on demand whose engine failed before the
@@ -41,6 +46,9 @@ type LoadError struct {
 	// depends on has changed since. A refusal for an unconfirmed stop is
 	// marked too: it stands until an unload works.
 	Marked bool
+	// RetryAfter is the time until the fleet tries the load again. It is set
+	// only on a marked load that ran out of memory, and it is 0 otherwise.
+	RetryAfter time.Duration
 }
 
 // Error says what failed, for the log.
@@ -198,11 +206,31 @@ func (m *Manager) markLocked(key Want, mark loadMark) {
 	m.marks[key] = mark
 }
 
+// markAgeOf returns how long the fleet remembers a failed load of the class.
+func markAgeOf(class string) time.Duration {
+	if class == string(engine.ExitOutOfMemory) {
+		return memoryMarkAge
+	}
+	return markAge
+}
+
+// retryLeft returns the time until the fleet tries a load of the class again.
+// It is never more than the age of the class: a clock that moved back after
+// the failure must not hold the load longer than the rule says.
+func retryLeft(class string, failedAt, now time.Time) time.Duration {
+	age := markAgeOf(class)
+	left := age - now.Sub(failedAt)
+	if left > age {
+		left = age
+	}
+	return left
+}
+
 // CheckLoad reports whether a load on demand of the model is tried now. It
 // returns a *LoadError with Marked set when the last load on demand of the
-// model failed less than markAge ago, and the model files, the engine copy
-// and the launch settings are the same as then. It returns nil when an
-// instance of the model runs and is not stopping, and when the fleet
+// model failed less than markAgeOf its class ago, and the model files, the
+// engine copy and the launch settings are the same as then. It returns nil
+// when an instance of the model runs and is not stopping, and when the fleet
 // remembers no failed load of the model. While a prep job runs it returns the
 // *LoadError of class prep_running, unmarked. While the end of an earlier
 // engine is not confirmed, it returns the marked *LoadError of class
@@ -279,15 +307,19 @@ func (m *Manager) checkMark(ctx context.Context, want Want) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	mark, ok := m.marks[want]
-	switch {
-	case !ok:
+	if !ok {
 		return nil
-	case now.Sub(mark.failure.FailedAt) >= markAge, !mark.basis.same(current):
+	}
+	left := retryLeft(mark.failure.Class, mark.failure.FailedAt, now)
+	if left <= 0 || !mark.basis.same(current) {
 		delete(m.marks, want)
 		return nil
 	}
 	refused := mark.failure
 	refused.Marked = true
+	if refused.Class == string(engine.ExitOutOfMemory) {
+		refused.RetryAfter = left
+	}
 	return &refused
 }
 

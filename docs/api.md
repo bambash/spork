@@ -266,7 +266,8 @@ Anthropic paths:
 
 `model_loading`, `model_busy`, `model_load_failed`, `gateway_stopping`, and `gateway_busy` carry `Retry-After: 10`.
 `model_load_failed` has no `Retry-After` while Spork remembers the failure: it answers the same at
-once until something changes, for at most 15 minutes.
+once until something changes, for at most 15 minutes. The class `out_of_memory` is the exception:
+Spork remembers it for 5 minutes, and `Retry-After` holds the seconds that are left.
 
 `model_load_failed` with the class `prep_running` carries `Retry-After: 60`. Spork does not know when
 a conversion ends, and a conversion can run for an hour.
