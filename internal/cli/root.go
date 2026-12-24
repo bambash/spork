@@ -85,6 +85,7 @@ func NewRoot(stdout, stderr io.Writer) *cobra.Command {
 	root.AddCommand(newStopCmd(nil))
 	root.AddCommand(newRestartCmd(nil))
 	root.AddCommand(newStatusCmd(nil))
+	root.AddCommand(newNotificationsCmd(nil))
 	root.AddCommand(newOpenCmd(nil))
 	root.AddCommand(newConfigCmd())
 	root.AddCommand(newDoctorCmd(nil))

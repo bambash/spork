@@ -35,6 +35,9 @@ const (
 	// startWait is how long "spork start" waits for the new daemon to
 	// answer.
 	startWait = 20 * time.Second
+	// unreadWait is the longest time that "spork status" waits for the number
+	// of unread notifications.
+	unreadWait = 2 * time.Second
 	// stopWait is how long "spork stop" waits for the run file to go.
 	stopWait = 15 * time.Second
 	// pollStep is the wait between two looks while a command waits.
@@ -91,6 +94,7 @@ type daemonClient interface {
 	Meta(ctx context.Context) (apitypes.Meta, error)
 	Nonce(ctx context.Context) (apitypes.NonceResponse, error)
 	StopDaemon(ctx context.Context, wait time.Duration, engines bool) (apitypes.DaemonStopAnswer, error)
+	Notifications(ctx context.Context) (apitypes.NotificationList, error)
 	// Do sends one request to the admin API, as client.Client.Do does.
 	Do(ctx context.Context, method, path string, in, out any) error
 	Close()
@@ -121,6 +125,9 @@ type daemonDeps struct {
 	// tempDir returns the temporary folder of the system. "spork serve
 	// --demo" makes the folder of its run in it.
 	tempDir func() string
+	// unreadLimit is the longest wait of spork status for the number of unread
+	// notifications. Zero means unreadWait. Tests set a shorter one.
+	unreadLimit time.Duration
 	// daemonOptions, when not nil, changes the options of a daemon that
 	// "spork serve" runs in this process. Tests use it.
 	daemonOptions func(*daemon.Options)
@@ -330,7 +337,8 @@ func newStatusCmd(deps *daemonDeps) *cobra.Command {
 		Use:   "status",
 		Short: "Show whether Spork is running",
 		Long: "Show whether the Spork daemon is running, its addresses, its version,\n" +
-			"its uptime and a newer release of Spork that it knows of." + exitCodesHelp,
+			"its uptime, a newer release of Spork that it knows of, and the number of unread\n" +
+			"notifications." + exitCodesHelp,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			layout, err := resolveLayout()
@@ -341,10 +349,15 @@ func newStatusCmd(deps *daemonDeps) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			s := newStatus(p, layout, deps.now())
 			if p.client != nil {
+				limit := deps.unreadLimit
+				if limit <= 0 {
+					limit = unreadWait
+				}
+				s.UnreadNotifications = unreadNow(cmd.Context(), p.client, limit)
 				p.client.Close()
 			}
-			s := newStatus(p, layout, deps.now())
 			if asJSON {
 				if err := writeJSON(cmd.OutOrStdout(), s); err != nil {
 					return err
@@ -395,6 +408,9 @@ type status struct {
 	// CertificateFingerprint is the fingerprint of the certificate
 	// authority, or empty.
 	CertificateFingerprint string `json:"certificate_fingerprint"`
+	// UnreadNotifications is the number of unread notifications, or null when
+	// the daemon gave none: it is stopped or busy, or the read failed.
+	UnreadNotifications *int `json:"unread_notifications"`
 }
 
 func newStatus(p probe, layout config.Layout, now time.Time) status {
@@ -425,6 +441,19 @@ func newStatus(p probe, layout config.Layout, now time.Time) status {
 		s.CertificateFingerprint = p.meta.CertificateFingerprint
 	}
 	return s
+}
+
+// unreadNow returns the number of unread notifications, or nil when the daemon
+// does not give it within limit. The status must not fail for it, so an error
+// is not reported.
+func unreadNow(ctx context.Context, c daemonClient, limit time.Duration) *int {
+	callCtx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	list, err := c.Notifications(callCtx)
+	if err != nil {
+		return nil
+	}
+	return &list.Unread
 }
 
 func writeStatus(w io.Writer, s status, p probe) {
@@ -464,6 +493,9 @@ func writeStatus(w io.Writer, s status, p probe) {
 	)
 	if s.NewerVersion != "" {
 		rows = append(rows, [2]string{"Update", s.NewerVersion + " is available: " + s.NewerURL})
+	}
+	if n := s.UnreadNotifications; n != nil && *n > 0 {
+		rows = append(rows, [2]string{"Notifications", fmt.Sprintf("%d unread. Run spork notifications to see them.", *n)})
 	}
 	rows = append(rows, [2]string{"Uptime", uptime(time.Duration(s.UptimeSeconds) * time.Second)})
 	if p.state == stateRunning {

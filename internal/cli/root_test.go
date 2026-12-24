@@ -113,6 +113,33 @@ func TestHelpListsTheRecipesCommands(t *testing.T) {
 	}
 }
 
+// TestHelpListsTheNotificationsCommands checks that spork notifications is a
+// command, with its read and dismiss subcommands.
+func TestHelpListsTheNotificationsCommands(t *testing.T) {
+	tests := []struct {
+		name  string
+		args  []string
+		words []string
+	}{
+		{name: "the top help", args: []string{"--help"}, words: []string{"\n  notifications "}},
+		{name: "the help of notifications", args: []string{"notifications", "--help"},
+			words: []string{"\n  read ", "\n  dismiss "}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			code, out, _ := run(t, tc.args...)
+			if code != ExitOK {
+				t.Fatalf("exit code = %d, want %d", code, ExitOK)
+			}
+			for _, w := range tc.words {
+				if !strings.Contains(out, w) {
+					t.Errorf("help lacks %q:\n%s", w, out)
+				}
+			}
+		})
+	}
+}
+
 // TestHelpListsTheUsageCommands checks that spork usage is a command of the
 // program, and that its help names requests.
 func TestHelpListsTheUsageCommands(t *testing.T) {
