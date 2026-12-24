@@ -89,6 +89,7 @@ func (b *builder) document(ops []api.Operation, events map[string]any) (map[stri
 		return nil, err
 	}
 	b.schemas["ServerEvent"] = event
+	b.schemas["GatewayError"] = gatewayError()
 	return map[string]any{
 		"openapi": "3.1.0",
 		"info": map[string]any{
@@ -145,7 +146,28 @@ func (b *builder) operation(op api.Operation) (map[string]any, error) {
 		if _, dup := responses[key]; dup {
 			return nil, fmt.Errorf("the status %d is both an answer and an error", status)
 		}
+		if op.GatewayErrors {
+			responses[key] = gatewayErrorResponse(status, codes)
+			continue
+		}
 		responses[key] = errorResponse(status, codes)
+	}
+	if op.GatewayErrors {
+		responses["default"] = map[string]any{
+			"description": "An error of the gateway or of an engine, in the shape of the OpenAI API.",
+			"content":     jsonContent(map[string]any{"$ref": "#/components/schemas/GatewayError"}),
+		}
+		// A stream that fails ends with an error event, which is not a chunk.
+		if ok, _ := responses["200"].(map[string]any); ok != nil && op.Stream != nil {
+			if content, _ := ok["content"].(map[string]any); content != nil {
+				if sse, _ := content["text/event-stream"].(map[string]any); sse != nil {
+					sse["x-spork-event-schema"] = map[string]any{"anyOf": []any{
+						sse["x-spork-event-schema"],
+						map[string]any{"$ref": "#/components/schemas/GatewayError"},
+					}}
+				}
+			}
+		}
 	}
 	out["responses"] = responses
 	out["security"] = securityOf(op.Access)
@@ -292,6 +314,42 @@ func commonRef(status int, codes []string) (string, bool) {
 		return "", false
 	}
 	return "#/components/responses/" + name, true
+}
+
+// gatewayErrorResponse returns the response of an error status of a route
+// that the gateway answers too. The body is either the body of this API with
+// one of the codes, or the body of the gateway.
+func gatewayErrorResponse(status int, codes []string) map[string]any {
+	return map[string]any{
+		"description": http.StatusText(status),
+		"content": jsonContent(map[string]any{"anyOf": []any{
+			errorSchema(codes),
+			map[string]any{"$ref": "#/components/schemas/GatewayError"},
+		}}),
+	}
+}
+
+// gatewayError is the body of an error that the gateway or an engine sends in
+// the shape of the OpenAI API. An engine passes its own refusal on unchanged,
+// so only the message is required. Other fields can be there.
+func gatewayError() map[string]any {
+	return map[string]any{
+		"type": "object",
+		"description": "An error in the shape of the OpenAI API, from the gateway or from an engine. " +
+			"Other fields can be there: the gateway sends param, and for a failed load failure_class, " +
+			"failure_code and failed_at. An engine can send its own type and code, or none.",
+		"required": []string{"error"},
+		"properties": map[string]any{
+			"error": map[string]any{
+				"type":        "object",
+				"description": "The error.",
+				"required":    []string{"message"},
+				"properties": map[string]any{
+					"message": map[string]any{"type": "string", "description": "The text for people."},
+				},
+			},
+		},
+	}
 }
 
 // errorSchema is the schema of an error body whose code is one of codes.

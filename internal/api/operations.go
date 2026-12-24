@@ -35,6 +35,13 @@ type operation struct {
 	// codes are derived.
 	errors map[int][]string
 	stream *Stream
+	// gatewayErrors says that the gateway answers the errors of the route, in
+	// the shape of the OpenAI API as well as in the shape of this API. The
+	// description allows both shapes on every error status.
+	gatewayErrors bool
+	// bodyByGateway says that the gateway reads the body, not the control
+	// API. The control API then gives no code of its own for a bad body.
+	bodyByGateway bool
 }
 
 // Parameter is one query parameter.
@@ -68,6 +75,9 @@ type Operation struct {
 	Stream       *Stream
 	// Errors holds every code that the route can answer, by status, sorted.
 	Errors map[int][]string
+	// GatewayErrors says that the errors of the route may be in the shape of
+	// the OpenAI API, as well as in the shape of this API.
+	GatewayErrors bool
 }
 
 // records holds the record of each route, by pattern. Each operations_*.go
@@ -80,6 +90,7 @@ func operationRecords() map[string]operation {
 	out := map[string]operation{}
 	for _, part := range []map[string]operation{
 		daemonOperations, authOperations, machineOperations, settingsOperations,
+		modelOperations, fleetOperations,
 	} {
 		for pattern, rec := range part {
 			if _, dup := out[pattern]; dup {
@@ -163,10 +174,14 @@ func join(pattern string, who access, rec operation) Operation {
 		add(status, codes...)
 	}
 	if rec.body != nil {
-		add(http.StatusBadRequest, apitypes.CodeInvalidJSON)
-		add(http.StatusRequestTimeout, apitypes.CodeRequestTimeout)
-		add(http.StatusRequestEntityTooLarge, apitypes.CodeBodyTooLarge)
+		// The content type is checked for every body. The gateway reads the
+		// body of a chat route, so the codes of reading it are its own.
 		add(http.StatusUnsupportedMediaType, apitypes.CodeUnsupportedMediaType)
+		if !rec.bodyByGateway {
+			add(http.StatusBadRequest, apitypes.CodeInvalidJSON)
+			add(http.StatusRequestTimeout, apitypes.CodeRequestTimeout)
+			add(http.StatusRequestEntityTooLarge, apitypes.CodeBodyTooLarge)
+		}
 	}
 	if len(rec.needs) > 0 {
 		add(http.StatusServiceUnavailable, apitypes.CodeNotAvailable)
@@ -185,20 +200,21 @@ func join(pattern string, who access, rec operation) Operation {
 		errs[status] = slices.Compact(codes)
 	}
 	return Operation{
-		Method:       method,
-		Path:         path,
-		ID:           rec.id,
-		Summary:      rec.summary,
-		Note:         rec.note,
-		Access:       accessName(who),
-		LocalOnly:    rec.localOnly,
-		Needs:        rec.needs,
-		Query:        rec.query,
-		Body:         rec.body,
-		BodyOptional: rec.bodyOptional,
-		Answers:      rec.answers,
-		Stream:       rec.stream,
-		Errors:       errs,
+		Method:        method,
+		Path:          path,
+		ID:            rec.id,
+		Summary:       rec.summary,
+		Note:          rec.note,
+		Access:        accessName(who),
+		LocalOnly:     rec.localOnly,
+		Needs:         rec.needs,
+		Query:         rec.query,
+		Body:          rec.body,
+		BodyOptional:  rec.bodyOptional,
+		Answers:       rec.answers,
+		Stream:        rec.stream,
+		Errors:        errs,
+		GatewayErrors: rec.gatewayErrors,
 	}
 }
 

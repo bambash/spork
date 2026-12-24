@@ -26,11 +26,11 @@ type ChatStreamOptions struct {
 // unchanged; these are the fields that the workbench sets.
 type ChatRequest struct {
 	// Model is the served name of the instance: Instance.ServedName.
-	Model string `json:"model"`
+	Model string `json:"model" openapi:"optional"`
 	// Messages is the conversation, oldest first. It is never empty.
 	Messages []ChatMessage `json:"messages"`
 	// Stream asks for the answer as server-sent events of ChatChunk.
-	Stream bool `json:"stream"`
+	Stream bool `json:"stream" openapi:"optional"`
 	// StreamOptions can be left out.
 	StreamOptions *ChatStreamOptions `json:"stream_options,omitempty"`
 	// Temperature is left out when the model chooses it.
