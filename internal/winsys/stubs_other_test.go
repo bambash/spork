@@ -48,6 +48,7 @@ func TestEveryMachineCallIsUnsupported(t *testing.T) {
 		"NetAdapters":             func() error { _, err := NetAdapters(); return err },
 		"GPUProcessMemories":      func() error { _, err := GPUProcessMemories(); return err },
 		"WorkingSetBytes":         func() error { _, err := process.WorkingSetBytes(); return err },
+		"ConsoleVirtualTerminal":  func() error { _, err := ConsoleVirtualTerminal(0); return err },
 	}
 	for name, call := range calls {
 		if err := call(); !errors.Is(err, ErrUnsupported) {

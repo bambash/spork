@@ -241,3 +241,14 @@ func TestLoadRecipeFlagWithoutValueIsAWrongUse(t *testing.T) {
 		t.Errorf("stderr = %q, want the flag error", stderr)
 	}
 }
+
+// TestHelpListsTop checks that spork top is a command of the program.
+func TestHelpListsTop(t *testing.T) {
+	code, out, _ := run(t, "--help")
+	if code != ExitOK {
+		t.Fatalf("exit code = %d, want %d", code, ExitOK)
+	}
+	if !strings.Contains(out, "\n  top ") {
+		t.Errorf("help lacks top:\n%s", out)
+	}
+}

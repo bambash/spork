@@ -22,4 +22,7 @@ func TestStubsOfUnsupportedSystems(t *testing.T) {
 	if _, err := HeldForWriting("/"); !errors.Is(err, ErrUnsupported) {
 		t.Errorf("HeldForWriting: error = %v, want ErrUnsupported", err)
 	}
+	if _, _, err := ConsoleSize(0); !errors.Is(err, ErrUnsupported) {
+		t.Errorf("ConsoleSize: error = %v, want ErrUnsupported", err)
+	}
 }
