@@ -248,6 +248,55 @@ describe("the notifications in the workbench", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "Models" })).toBeInTheDocument();
   });
 
+  test("View on a failed conversion focuses Prep, when both reads are cached from another page", async () => {
+    const daemon = withNotifications();
+    daemon.notifications = [
+      fakeNotification({
+        id: "n-prep",
+        kind: "prep_failed",
+        severity: "problem",
+        target: "models",
+        action: "",
+        params: { source: "Example-27B-NVFP4", code: "converter_failed", message: "The converter stopped with an error." },
+      }),
+    ];
+    // The browser's address is used, as in the browser: the link to #prep then routes by its path.
+    vi.stubGlobal("scrollTo", vi.fn());
+    current = await signedInApi(daemon);
+    window.history.replaceState(null, "", "/models");
+    render(<App api={current.api} />);
+    await waitFor(() => expect(current.api.stream.status()).toBe("open"), { timeout: 15_000 });
+    await screen.findByRole("table");
+    await screen.findByRole("button", { name: /^Prep/ });
+    // Leave Models for Home. Its reads stay cached, so the next mount has both at once.
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("link", { name: "Home" }));
+    await screen.findByRole("banner");
+    const scrolled: string[] = [];
+    const element = Element.prototype as { scrollIntoView?: unknown };
+    const original = element.scrollIntoView;
+    element.scrollIntoView = function (this: Element) {
+      scrolled.push(this.id);
+    };
+    try {
+      await user.click(await bell());
+      const dialog = await screen.findByRole("dialog", { name: "Notifications" });
+      await user.click(within(dialog).getByRole("link", { name: "View" }));
+      await screen.findByRole("table");
+      const prep = await screen.findByRole("button", { name: /^Prep/ });
+      await waitFor(() => expect(prep).toHaveFocus());
+      expect(prep).toHaveAttribute("aria-expanded", "true");
+      expect(scrolled.at(-1)).toBe("prep");
+    } finally {
+      window.history.replaceState(null, "", "/");
+      if (original === undefined) {
+        delete element.scrollIntoView;
+      } else {
+        element.scrollIntoView = original;
+      }
+    }
+  });
+
   test("the bell and the list work by keyboard", async () => {
     const daemon = withNotifications();
     daemon.notifications = [fakeNotification({ id: "n-k" })];

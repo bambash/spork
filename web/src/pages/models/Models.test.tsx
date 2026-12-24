@@ -13,6 +13,7 @@ import {
   ModelKindDraft,
   ModelKindOther,
   TopicPrepJob,
+  TopicPrepJobFinished,
   type Model,
   type PrepJob,
 } from "../../api/types.gen";
@@ -1439,12 +1440,104 @@ describe("Models", () => {
     }
   });
 
-  test("a failed read of the models with #prep still opens Prep", async () => {
+  test("a failed read of the models with #prep still opens Prep and moves the focus to it", async () => {
     window.history.replaceState(null, "", "#prep");
     const daemon = libraryDaemon();
     await renderModels(daemon, failModelsRead(daemon));
     const prep = await screen.findByRole("button", { name: /^Prep/ });
     expect(prep).toHaveAttribute("aria-expanded", "true");
+    await waitFor(() => expect(prep).toHaveFocus());
+  });
+
+  test("a hash change with #prep and a popstate with #prep each open Prep and move the focus to it", async () => {
+    const user = userEvent.setup();
+    await renderModels(libraryDaemon());
+    const prep = await screen.findByRole("button", { name: /^Prep/ });
+    for (const event of ["hashchange", "popstate"]) {
+      act(() => {
+        window.history.replaceState(null, "", "#prep");
+        window.dispatchEvent(new Event(event));
+      });
+      expect(prep).toHaveAttribute("aria-expanded", "true");
+      await waitFor(() => expect(prep).toHaveFocus());
+      // Close it, so that the next event has to open it again.
+      await user.click(prep);
+      expect(prep).toHaveAttribute("aria-expanded", "false");
+    }
+  });
+
+  test("Prep does not move for #prep until both reads have ended", async () => {
+    const scrolled = recordScrolls();
+    try {
+      window.history.replaceState(null, "", "#prep");
+      const daemon = libraryDaemon();
+      const hold = holding(daemon, (input) => /\/api\/v1\/prep$/.test(new URL(input, "http://localhost").pathname));
+      await renderModels(daemon, hold.fetch);
+      const prep = await screen.findByRole("button", { name: /^Prep/ });
+      await screen.findByRole("table", { name: LIST });
+      // The list has its read, but Prep has not: the page must not move yet.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(scrolled()).not.toContain("prep");
+      expect(prep).not.toHaveFocus();
+      act(() => hold.release());
+      await waitFor(() => expect(prep).toHaveFocus());
+      expect(scrolled()).toContain("prep");
+    } finally {
+      scrolled.restore();
+    }
+  });
+
+  test("a person who types while the reads are slow keeps the focus, and Prep does not scroll", async () => {
+    const user = userEvent.setup();
+    const scrolled = recordScrolls();
+    try {
+      window.history.replaceState(null, "", "#prep");
+      const daemon = libraryDaemon();
+      const hold = holding(daemon, (input) => /\/api\/v1\/prep$/.test(new URL(input, "http://localhost").pathname));
+      await renderModels(daemon, hold.fetch);
+      const search = await screen.findByRole("searchbox", { name: "Search models" });
+      await user.click(search);
+      await user.keyboard("tern");
+      act(() => hold.release());
+      await waitFor(() => expect(screen.getByRole("button", { name: /^Prep/ })).toHaveAttribute("aria-expanded", "true"));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(search).toHaveFocus();
+      expect(scrolled()).not.toContain("prep");
+    } finally {
+      scrolled.restore();
+    }
+  });
+
+  test("a refresh of the prep data after Prep is closed keeps it closed, with no scroll and no focus", async () => {
+    const user = userEvent.setup();
+    const daemon = libraryDaemon();
+    let prepReads = 0;
+    const counting: FetchOf = async (input, init) => {
+      if (/\/api\/v1\/prep$/.test(new URL(input, "http://localhost").pathname)) {
+        prepReads += 1;
+      }
+      return daemon.fetch(input, init);
+    };
+    const scrolled = recordScrolls();
+    try {
+      window.history.replaceState(null, "", "#prep");
+      await renderModels(daemon, counting);
+      const prep = await screen.findByRole("button", { name: /^Prep/ });
+      await waitFor(() => expect(prep).toHaveFocus());
+      await user.click(prep);
+      expect(prep).toHaveAttribute("aria-expanded", "false");
+      act(() => prep.blur());
+      const reads = prepReads;
+      const scrolls = scrolled().length;
+      act(() => daemon.publish(TopicPrepJobFinished, prepJob("done")));
+      await waitFor(() => expect(prepReads).toBeGreaterThan(reads));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(prep).toHaveAttribute("aria-expanded", "false");
+      expect(scrolled()).toHaveLength(scrolls);
+      expect(prep).not.toHaveFocus();
+    } finally {
+      scrolled.restore();
+    }
   });
 
   test("the search field shows for a list of models, and no list has a format or engine filter", async () => {

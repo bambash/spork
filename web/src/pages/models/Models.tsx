@@ -135,6 +135,22 @@ function scrollToFolders(): void {
   section.scrollIntoView({ block: "start", behavior: reduce ? "auto" : "smooth" });
 }
 
+/**
+ * True when the person has started something else: a field has the focus, or a dialog is open. The move
+ * to Prep then does not take the focus or scroll the page. The page title and the header are not
+ * counted: a notification that is closed by its link returns the focus to the bell.
+ */
+function personHasFocus(): boolean {
+  const focused = document.activeElement;
+  if (!(focused instanceof HTMLElement)) {
+    return false;
+  }
+  if (focused.isContentEditable || focused.matches("input, textarea, select")) {
+    return true;
+  }
+  return focused.closest('[role="dialog"], [role="alertdialog"]') !== null;
+}
+
 /** Scrolls Prep into view and moves the focus to its button. jsdom has no scrollIntoView. */
 function goToPrep(): void {
   const section = document.getElementById("prep");
@@ -404,8 +420,16 @@ export function Models() {
     if (!prepReady || !prepOpen || prepShown.current === prepAsked) {
       return;
     }
-    prepShown.current = prepAsked;
-    goToPrep();
+    // The focus hook of the shell runs after this effect, in the same commit: it scrolls to the top and
+    // focuses the title. The timer runs after that hook, so the move to Prep comes last.
+    const timer = window.setTimeout(() => {
+      prepShown.current = prepAsked;
+      if (personHasFocus()) {
+        return;
+      }
+      goToPrep();
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [prepReady, prepOpen, prepAsked]);
 
   // The hand-off to the folders: they are open, so the Main folder field takes the focus.
