@@ -4,7 +4,6 @@ import { useCallback, useEffect, useState } from "react";
 
 import { useApi, useSessionState } from "../../api/provider";
 import { OPEN_ROUTE_TIMEOUT_MS, type PasswordOutcome } from "../../api/session";
-import type { Ping } from "../../api/types.gen";
 
 /** Reports whether the daemon takes a password: the ping says so. It asks only while the browser is signed out. The answer is no data of a session, so it stays out of the query cache, which a sign-out empties. */
 export function usePasswordSignInOn(): boolean {
@@ -18,7 +17,7 @@ export function usePasswordSignInOn(): boolean {
     }
     const abort = new AbortController();
     client
-      .request<Ping>("GET", "/ping", { auth: false, signal: abort.signal, timeoutMs: OPEN_ROUTE_TIMEOUT_MS })
+      .call("ping", { auth: false, signal: abort.signal, timeoutMs: OPEN_ROUTE_TIMEOUT_MS })
       .then((ping) => {
         if (!abort.signal.aborted) {
           setOn(ping.password_sign_in === true);

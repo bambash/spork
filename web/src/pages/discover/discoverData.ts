@@ -136,7 +136,7 @@ export function useHubSearch(input: SearchInput | null): UseQueryResult<HubSearc
   return useQuery({
     queryKey: [...queryKeys.hubSearch, input],
     queryFn: ({ signal }) =>
-      client.request<HubSearchResponse>("GET", "/hub/search", { signal, query: searchQuery(input ?? EMPTY_SEARCH) }),
+      client.call("hubSearch", { signal, query: searchQuery(input ?? EMPTY_SEARCH) }),
     enabled: state.kind === "signedIn" && input !== null,
     staleTime: HUB_STALE_MS,
   });
@@ -148,7 +148,7 @@ export function useHubRepo(repo: string): UseQueryResult<HubRepo> {
   const state = useSessionState();
   return useQuery({
     queryKey: [...queryKeys.hubRepo, repo],
-    queryFn: ({ signal }) => client.request<HubRepo>("GET", "/hub/repo", { signal, query: { [HubRepoParameter]: repo } }),
+    queryFn: ({ signal }) => client.call("hubRepo", { signal, query: { [HubRepoParameter]: repo } }),
     enabled: state.kind === "signedIn",
     staleTime: HUB_STALE_MS,
   });
@@ -160,7 +160,7 @@ export function useHubCard(repo: string, enabled: boolean): UseQueryResult<HubCa
   const state = useSessionState();
   return useQuery({
     queryKey: [...queryKeys.hubCard, repo],
-    queryFn: ({ signal }) => client.request<HubCard>("GET", "/hub/card", { signal, query: { [HubRepoParameter]: repo } }),
+    queryFn: ({ signal }) => client.call("hubCard", { signal, query: { [HubRepoParameter]: repo } }),
     enabled: state.kind === "signedIn" && enabled,
     staleTime: HUB_STALE_MS,
   });

@@ -27,7 +27,7 @@ export function useGatewayKeys(): UseQueryResult<GatewayKeyList> {
   const state = useSessionState();
   return useQuery({
     queryKey: queryKeys.gatewayKeys,
-    queryFn: ({ signal }) => client.request<GatewayKeyList>("GET", "/gateway/keys", { signal }),
+    queryFn: ({ signal }) => client.call("gatewayKeys", { signal }),
     enabled: state.kind === "signedIn",
   });
 }
@@ -37,7 +37,7 @@ export function useCreateKey(): UseMutationResult<GatewayKeyCreated, unknown, Ga
   const client = useApiClient();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (body: GatewayKeyCreateRequest) => client.request<GatewayKeyCreated>("POST", "/gateway/keys", { body }),
+    mutationFn: (body: GatewayKeyCreateRequest) => client.call("gatewayKeyCreate", { body }),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: queryKeys.gatewayKeys }),
   });
 }
@@ -47,7 +47,7 @@ export function useRevokeKey(): UseMutationResult<GatewayKey, unknown, string> {
   const client = useApiClient();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => client.request<GatewayKey>("DELETE", `/gateway/keys/${encodeURIComponent(id)}`),
+    mutationFn: (id: string) => client.call("gatewayKeyRevoke", { params: { id } }),
     onSettled: () => void queryClient.invalidateQueries({ queryKey: queryKeys.gatewayKeys }),
   });
 }

@@ -47,11 +47,6 @@ export const ENGINE_INSTALL_FEATURE = "engine_install";
 /** The most other releases that the page offers. */
 const MAX_OTHER_RELEASES = 5;
 
-/** Returns the path of the routes of one engine, under /api/v1. */
-function enginePath(engineId: string): string {
-  return `/engines/${encodeURIComponent(engineId)}`;
-}
-
 /**
  * Reports whether the repository answer says that the daemon has a channel for the engine. Without the answer, nothing is asked:
  * a daemon without a channel answers 404 to the releases and the installs.
@@ -71,7 +66,7 @@ export function useEngineReleases(engineId: string, enabled = true): UseQueryRes
   const repo = useEngineRepository(engineId, enabled);
   return useQuery({
     queryKey: [...queryKeys.engineReleases, engineId],
-    queryFn: ({ signal }) => client.request<EngineReleases>("GET", `${enginePath(engineId)}/releases`, { signal }),
+    queryFn: ({ signal }) => client.call("engineReleases", { params: { engine: engineId }, signal }),
     enabled: enabled && state.kind === "signedIn" && hasChannel(repo.data),
     // A window that gets focus reads the cache again: the repository may have changed elsewhere.
     refetchOnWindowFocus: "always",
@@ -84,7 +79,7 @@ export function useCheckReleases(engineId: string): UseMutationResult<EngineRele
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: () =>
-      client.request<EngineReleases>("GET", `${enginePath(engineId)}/releases`, { query: { refresh: "true" } }),
+      client.call("engineReleases", { params: { engine: engineId }, query: { refresh: true } }),
     onSuccess: (data) => {
       queryClient.setQueryData([...queryKeys.engineReleases, engineId], data);
     },
@@ -98,7 +93,7 @@ export function useEngineInstalls(engineId: string, enabled = true): UseQueryRes
   const repo = useEngineRepository(engineId, enabled);
   return useQuery({
     queryKey: [...queryKeys.engineInstalls, engineId],
-    queryFn: ({ signal }) => client.request<EngineInstallList>("GET", `${enginePath(engineId)}/installs`, { signal }),
+    queryFn: ({ signal }) => client.call("engineInstalls", { params: { engine: engineId }, signal }),
     enabled: enabled && state.kind === "signedIn" && hasChannel(repo.data),
   });
 }
@@ -158,7 +153,7 @@ export function useStartInstall(engineId: string): UseMutationResult<EngineInsta
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (body: InstallStart) =>
-      client.request<EngineInstall>("POST", `${enginePath(engineId)}/installs`, { body }),
+      client.call("engineInstallStart", { params: { engine: engineId }, body }),
     onError: (error) => {
       // A refusal for a missing confirmation means the page held stale facts: the next read brings the current ones.
       if (error instanceof ApiError && error.code === CodeEngineInstallUnconfirmed) {
@@ -183,7 +178,7 @@ export function useCancelInstall(engineId: string): UseMutationResult<EngineInst
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (jobId: string) =>
-      client.request<EngineInstall>("DELETE", `${enginePath(engineId)}/installs/${encodeURIComponent(jobId)}`),
+      client.call("engineInstallCancel", { params: { engine: engineId, job: jobId } }),
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: [...queryKeys.engineInstalls, engineId] });
     },

@@ -28,7 +28,7 @@ export function useSetupState(): UseQueryResult<SetupState> {
   const state = useSessionState();
   return useQuery({
     queryKey: setupStateKey,
-    queryFn: ({ signal }) => client.request<SetupState>("GET", "/setup", { signal }),
+    queryFn: ({ signal }) => client.call("setup", { signal }),
     enabled: state.kind === "signedIn",
   });
 }
@@ -46,8 +46,8 @@ export function useSaveSetupState(): UseMutationResult<SetupState, unknown, Setu
   return useMutation({
     scope: { id: "setup-state" },
     mutationFn: async (change: SetupChange) => {
-      const before = await client.request<SetupState>("GET", "/setup");
-      return client.request<SetupState>("PUT", "/setup", { body: change(before) });
+      const before = await client.call("setup");
+      return client.call("setupPut", { body: change(before) });
     },
     onSuccess: (data) => {
       queryClient.setQueryData(setupStateKey, data);

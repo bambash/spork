@@ -97,7 +97,7 @@ export function useGatewaySettings(): UseQueryResult<GatewaySettings> {
   const state = useSessionState();
   return useQuery({
     queryKey: queryKeys.gatewaySettings,
-    queryFn: ({ signal }) => client.request<GatewaySettings>("GET", "/settings/gateway", { signal }),
+    queryFn: ({ signal }) => client.call("gatewaySettings", { signal }),
     enabled: state.kind === "signedIn",
   });
 }
@@ -108,7 +108,7 @@ export function useSaveGateway(): UseMutationResult<GatewaySettings, unknown, Ga
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (body: GatewaySettingsRequest) =>
-      client.request<GatewaySettings>("PUT", "/settings/gateway", { body }),
+      client.call("gatewaySettingsPut", { body }),
     onSuccess: (data) => {
       queryClient.setQueryData(queryKeys.gatewaySettings, data);
       void queryClient.invalidateQueries({ queryKey: queryKeys.meta });

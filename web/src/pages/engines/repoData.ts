@@ -115,16 +115,11 @@ export function unavailableKey(release: EngineRelease): StringKey {
   return release.checksum === "" ? "engines.release.blocked.noChecksum" : "engines.release.blocked.other";
 }
 
-/** Returns the path of the repository route of one engine, under /api/v1. */
-function repositoryPath(engineId: string): string {
-  return `/engines/${encodeURIComponent(engineId)}/repository`;
-}
-
 /** The one description of the read, so the hook of one engine and the hook of several share the cache. */
 function repositoryQuery(client: ApiClient, engineId: string, enabled: boolean) {
   return queryOptions({
     queryKey: [...queryKeys.engineRepository, engineId],
-    queryFn: ({ signal }) => client.request<EngineRepository>("GET", repositoryPath(engineId), { signal }),
+    queryFn: ({ signal }) => client.call("engineRepository", { params: { engine: engineId }, signal }),
     enabled,
     // A window that gets focus reads the saved repository again: it may have changed on another device.
     refetchOnWindowFocus: "always",
@@ -178,7 +173,7 @@ export function useSaveEngineRepository(
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (body: EngineRepositoryRequest) =>
-      client.request<EngineRepository>("PUT", repositoryPath(engineId), { body }),
+      client.call("engineRepositoryPut", { params: { engine: engineId }, body }),
     onSuccess: (data) => {
       queryClient.setQueryData([...queryKeys.engineRepository, engineId], data);
       void queryClient.invalidateQueries({ queryKey: [...queryKeys.engineReleases, engineId] });
