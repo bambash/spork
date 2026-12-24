@@ -12,6 +12,7 @@ import (
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/engine"
 	"github.com/bambash/spork/internal/enginemgr"
+	"github.com/bambash/spork/internal/machine"
 )
 
 // maxEvidenceProblems is the most problems that one engine check lists.
@@ -177,6 +178,7 @@ func copyResult(ctx context.Context, src *EngineSource, ref EngineRef, start eng
 	evidence := engineEvidence(start, all, installs)
 	drv := readDriver(ctx, profile, ref.ID)
 	evidence = append(evidence, apitypes.DoctorEvidence{Label: "driver", Value: drv.value})
+	evidence = append(evidence, drv.kept...)
 	var latest string
 	if start.Health == engine.HealthOK {
 		var note string
@@ -268,6 +270,10 @@ type driverFact struct {
 	old bool
 	// note is the field note of an old driver.
 	note string
+	// kept is the row that says how old the GPU facts are, when the profile
+	// holds the facts of an earlier read (D1560). It is nil for the facts of
+	// this read.
+	kept []apitypes.DoctorEvidence
 }
 
 // engineDriverFloor returns the oldest driver branch that the engine needs on
@@ -282,9 +288,18 @@ func engineDriverFloor(id engine.ID) int {
 
 // readDriver reads the NVIDIA driver from the shared machine profile. The
 // driver is checked on an RTX Spark and on Linux with an RTX GPU; the finding
-// of machine.identity says why another machine is not checked.
+// of machine.identity says why another machine is not checked. The kept row
+// of the GPU facts comes from the same profile, so every result shows it.
 func readDriver(ctx context.Context, profile *profileSource, id engine.ID) driverFact {
 	p, err := profile.get(ctx)
+	drv := driverOf(p, err, id)
+	drv.kept = keptGPUEvidence(p)
+	return drv
+}
+
+// driverOf gives the driver of an engine from the profile p, which holds the
+// error of its read. A profile that could not be read gives no kept row.
+func driverOf(p machine.Profile, err error, id engine.ID) driverFact {
 	if err == nil && onRTXLinux(p) {
 		return linuxDriverFact(p.GPU.DriverVersion, id)
 	}
