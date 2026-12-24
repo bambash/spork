@@ -86,6 +86,14 @@ func testSystem(clk clock) system {
 	return sys
 }
 
+// endedProcess returns the identity of a process that no system can have
+// alive. Process 1 always exists on Linux, and a small creation stamp can
+// be the stamp of process 1 there. No process has a stamp below zero: the
+// Linux stamp counts clock ticks and the Windows stamp is a FILETIME.
+func endedProcess() proc.Identity {
+	return proc.Identity{PID: 1, Created: -1}
+}
+
 func newFakeClock() *fakeClock {
 	return &fakeClock{now: time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)}
 }
@@ -554,7 +562,8 @@ func TestSessionsLiveThroughACleanStopAndEndAfterAStaleRunFile(t *testing.T) {
 	}
 
 	// A daemon that was stopped by force leaves its run file.
-	stale := client.RunInfo{PID: 1, Created: 7, StartedAt: time.Unix(1000, 0).UTC(), ControlAddr: "127.0.0.1:1", Version: "0.0.1"}
+	ended := endedProcess()
+	stale := client.RunInfo{PID: ended.PID, Created: ended.Created, StartedAt: time.Unix(1000, 0).UTC(), ControlAddr: "127.0.0.1:1", Version: "0.0.1"}
 	if err := client.WriteRunInfo(opts.Layout, stale); err != nil {
 		t.Fatal(err)
 	}
@@ -1011,7 +1020,8 @@ func TestAStaleRunFileBesideAHeldLockIsNotTrusted(t *testing.T) {
 	if err := opts.Layout.Ensure(); err != nil {
 		t.Fatal(err)
 	}
-	stale := client.RunInfo{PID: 1, Created: 7, StartedAt: time.Unix(1000, 0).UTC(), ControlAddr: "127.0.0.1:1", Version: "0.0.1"}
+	ended := endedProcess()
+	stale := client.RunInfo{PID: ended.PID, Created: ended.Created, StartedAt: time.Unix(1000, 0).UTC(), ControlAddr: "127.0.0.1:1", Version: "0.0.1"}
 	if err := client.WriteRunInfo(opts.Layout, stale); err != nil {
 		t.Fatal(err)
 	}
@@ -1140,7 +1150,8 @@ func TestAFailedStartKeepsAStaleRunFile(t *testing.T) {
 	if err := opts.Layout.Ensure(); err != nil {
 		t.Fatal(err)
 	}
-	stale := client.RunInfo{PID: 1, Created: 7, StartedAt: time.Unix(1000, 0).UTC(), ControlAddr: "127.0.0.1:1", Version: "0.0.1"}
+	ended := endedProcess()
+	stale := client.RunInfo{PID: ended.PID, Created: ended.Created, StartedAt: time.Unix(1000, 0).UTC(), ControlAddr: "127.0.0.1:1", Version: "0.0.1"}
 	if err := client.WriteRunInfo(opts.Layout, stale); err != nil {
 		t.Fatal(err)
 	}
