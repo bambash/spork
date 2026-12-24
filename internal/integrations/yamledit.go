@@ -10,9 +10,8 @@ import (
 	"unicode/utf8"
 )
 
-// yamlBOM is the UTF-8 byte-order mark. The editor keeps it and reads past
-// it.
-const yamlBOM = "\xef\xbb\xbf"
+// utf8BOM is the UTF-8 byte-order mark. The TOML and YAML editors keep it and read past it.
+const utf8BOM = "\xef\xbb\xbf"
 
 // yamlKeyRe matches a key line. Group 1 is the indent, group 2 the key, and
 // group 3 the text after the colon. A key that needs quotes does not match.
@@ -159,9 +158,9 @@ func checkYAMLFormat(doc []byte) error {
 // and characters that YAML does not allow in a line.
 func parseYAMLDoc(doc []byte) (yamlDoc, error) {
 	var d yamlDoc
-	if bytes.HasPrefix(doc, []byte(yamlBOM)) {
-		d.bom = yamlBOM
-		doc = doc[len(yamlBOM):]
+	if bytes.HasPrefix(doc, []byte(utf8BOM)) {
+		d.bom = utf8BOM
+		doc = doc[len(utf8BOM):]
 	}
 	if !utf8.Valid(doc) {
 		return d, errors.New("the file is not valid UTF-8")
@@ -203,7 +202,7 @@ func checkYAMLChars(text string) error {
 	}
 	for _, r := range text {
 		if (r < 0x20 && r != '\t') || yamlBadRune(r) {
-			return fmt.Errorf("the line holds the control or unusual character %U", r)
+			return errors.New("the line holds a control or an unusual character")
 		}
 	}
 	return nil
@@ -328,11 +327,11 @@ func findYAML(lines []yamlLine, path []string) (yamlFind, error) {
 			continue
 		}
 		if f.key >= 0 {
-			return f, fmt.Errorf("%q is set twice", path[0])
+			return f, fmt.Errorf("line %d sets %q a second time", i+1, path[0])
 		}
 		f.key = i
 		if s := yamlRestStart(t, m); s < len(t) && t[s] != '#' {
-			return f, fmt.Errorf("%q is not a block mapping", path[0])
+			return f, fmt.Errorf("line %d: %q is not a block mapping", i+1, path[0])
 		}
 	}
 	if f.key < 0 {
@@ -369,7 +368,7 @@ func findYAML(lines []yamlLine, path []string) (yamlFind, error) {
 			continue
 		}
 		if f.child >= 0 {
-			return f, fmt.Errorf("%q is set twice in %q", path[1], path[0])
+			return f, fmt.Errorf("line %d sets %q in %q a second time", i+1, path[1], path[0])
 		}
 		f.child = i
 	}
@@ -388,23 +387,23 @@ func yamlValue(lines []yamlLine, i, indent int, name string) (start, end int, er
 	}
 	start = yamlRestStart(t, m)
 	if start >= len(t) || t[start] == '#' {
-		return 0, 0, fmt.Errorf("%q is not a scalar", name)
+		return 0, 0, fmt.Errorf("line %d: %q is not a scalar", i+1, name)
 	}
 	switch t[start] {
 	case '{', '[', '|', '>', '&', '*', '!', '@', '`', '%', '?', ':':
-		return 0, 0, fmt.Errorf("%q is not a scalar", name)
+		return 0, 0, fmt.Errorf("line %d: %q is not a scalar", i+1, name)
 	case '"', '\'':
 		c, ok := yamlQuoteEnd(t, start)
 		if !ok {
-			return 0, 0, fmt.Errorf("%q has a value over more than one line", name)
+			return 0, 0, fmt.Errorf("line %d: %q has a value over more than one line", i+1, name)
 		}
 		if !yamlTailOK(t[c:]) {
-			return 0, 0, fmt.Errorf("%q is not a single scalar", name)
+			return 0, 0, fmt.Errorf("line %d: %q is not a single scalar", i+1, name)
 		}
 		end = c
 	default:
 		if t[start] == '-' && (start+1 == len(t) || t[start+1] == ' ' || t[start+1] == '\t') {
-			return 0, 0, fmt.Errorf("%q is not a scalar", name)
+			return 0, 0, fmt.Errorf("line %d: %q is not a scalar", i+1, name)
 		}
 		end = len(t)
 		for k := start + 1; k < len(t); k++ {
@@ -417,7 +416,7 @@ func yamlValue(lines []yamlLine, i, indent int, name string) (start, end int, er
 			end--
 		}
 		if v := t[start:end]; strings.Contains(v, ": ") || strings.HasSuffix(v, ":") {
-			return 0, 0, fmt.Errorf("%q is not a simple scalar", name)
+			return 0, 0, fmt.Errorf("line %d: %q is not a simple scalar", i+1, name)
 		}
 	}
 	for j := i + 1; j < len(lines); j++ {
@@ -426,7 +425,7 @@ func yamlValue(lines []yamlLine, i, indent int, name string) (start, end int, er
 			continue
 		}
 		if yamlIndent(u) > indent {
-			return 0, 0, fmt.Errorf("%q goes on more than one line", name)
+			return 0, 0, fmt.Errorf("line %d: %q goes on more than one line", i+1, name)
 		}
 		break
 	}

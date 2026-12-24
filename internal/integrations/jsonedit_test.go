@@ -1,6 +1,9 @@
 package integrations
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestSetJSON(t *testing.T) {
 	tests := []struct {
@@ -128,5 +131,60 @@ func TestGetJSON(t *testing.T) {
 	}
 	if _, ok := getJSON(doc, []string{"n"}); ok {
 		t.Error("a number was read as a string")
+	}
+}
+
+// TestSetJSONReplacesEscapedAndDoubleKeys checks that a key with an escape is
+// found, and that a key that is there twice gets its last value replaced, as
+// the readers of the files do.
+func TestSetJSONReplacesEscapedAndDoubleKeys(t *testing.T) {
+	tests := []struct {
+		name, doc, want string
+		path            []string
+	}{
+		{"escaped key", `{"mod\u0065l": "old", "x": 1}`, `{"mod\u0065l": "new", "x": 1}`, []string{"model"}},
+		{"key twice", `{"model":"a","model":"b"}`, `{"model":"a","model":"new"}`, []string{"model"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := setJSON([]byte(tt.doc), tt.path, `"new"`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != tt.want {
+				t.Fatalf("got %s\nwant %s", got, tt.want)
+			}
+			if v, ok := rawJSON(got, tt.path); !ok || v != `"new"` {
+				t.Fatalf("rawJSON = %q, %v; want the new value", v, ok)
+			}
+		})
+	}
+}
+
+// TestSetJSONRefusalNamesTheLine checks the text of each refusal. The text
+// names a line, and holds no text of the file.
+func TestSetJSONRefusalNamesTheLine(t *testing.T) {
+	tests := []struct {
+		name, doc, want string
+	}{
+		{"byte-order mark", "\xef\xbb\xbf{\"a\": 1}", "line 1 starts with a byte-order mark, which JSON does not allow"},
+		{"string without an end", "{\n  \"a\": 1,\n  \"b\": \"canary\n}\n", "line 3: a string does not end"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := setJSON([]byte(tt.doc), []string{"model"}, `"new"`)
+			if err == nil {
+				t.Fatalf("no error; file:\n%s", got)
+			}
+			if got != nil {
+				t.Fatalf("bytes with an error: %q", got)
+			}
+			if err.Error() != tt.want {
+				t.Fatalf("error = %q\nwant  %q", err.Error(), tt.want)
+			}
+			if strings.Contains(err.Error(), "canary") {
+				t.Fatalf("error holds text of the file: %q", err.Error())
+			}
+		})
 	}
 }

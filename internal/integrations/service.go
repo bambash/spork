@@ -259,22 +259,22 @@ func (s *Service) look(t Tool) (view, error) {
 		v.state, v.reason = apitypes.IntegrationManual, noRightsText+keyRemedy(t)
 		return v, nil
 	}
-	if err := checkFormat(t.Format, v.content); err != nil {
-		s.log.Debug("an integration cannot read its settings file", "integration", t.ID, "path", path, "error", err)
-		v.state, v.reason = apitypes.IntegrationManual,
-			fmt.Sprintf("Spork cannot read the settings file as %s, so it does not change it. Copy the settings below by hand.", formatName(t.Format))
-		return v, nil
-	}
 	// A trial edit with placeholder values shows whether the editors can
-	// change every table and key of the tool in this file.
-	if _, err := applyEdits(t.Format, v.content, t.Edits(Settings{Key: SnippetKey, Model: SnippetModel})); err != nil {
+	// change every table and key of the tool in this file. The context length
+	// is set, so the trial also writes the key that a real edit writes.
+	if _, err := applyEdits(t.Format, v.content, t.Edits(Settings{Key: SnippetKey, Model: SnippetModel, ContextLength: 1})); err != nil {
 		s.log.Debug("an integration cannot edit its settings file", "integration", t.ID, "path", path, "error", err)
-		v.state, v.reason = apitypes.IntegrationManual,
-			fmt.Sprintf("Spork cannot change this file: %v. Copy the settings below by hand.", err)
+		v.state, v.reason = apitypes.IntegrationManual, cannotChange(err)
 		return v, nil
 	}
 	v.state = apitypes.IntegrationReady
 	return v, nil
+}
+
+// cannotChange is the text of a refusal. err comes from the editors: it names
+// a line where it can, and holds no text of the file (D1662).
+func cannotChange(err error) string {
+	return fmt.Sprintf("Spork cannot change this file: %v. Copy the settings below by hand.", err)
 }
 
 // found reports whether the tool is on this machine: its program on the
@@ -417,7 +417,7 @@ func (s *Service) Preview(ctx context.Context, id string) (apitypes.IntegrationP
 	masked, err := applyEdits(t.Format, v.content, t.Edits(set))
 	if err != nil {
 		return apitypes.IntegrationPreview{}, &Error{Code: apitypes.CodeIntegrationCannotApply,
-			Message: fmt.Sprintf("Spork cannot change this file: %v. Copy the settings below by hand.", err)}
+			Message: cannotChange(err)}
 	}
 	diff, err := previewDiff(v.path, t.Format, v.content, v.exists, t.Edits(set))
 	if err != nil {

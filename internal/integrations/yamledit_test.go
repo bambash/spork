@@ -205,6 +205,16 @@ func yamlRefusalCases() []struct {
 		{"a line ending in a carriage return", block, "model:\r\n  default: a\rx\n"},
 		{"a tab indent in a comment line", block, "model:\n\t# note\n  default: a\n"},
 		{"append after a block scalar with no final newline", block, "notes: |\n  text"},
+		{"single-quoted top-level key", block, "'model':\n  default: a\n"},
+		{"escaped top-level key", block, "\"mod\\u0065l\":\n  default: a\n"},
+		{"complex key marker at the top level", block, "? model\n:\n  default: a\n"},
+		{"tag on a top-level key", block, "!!str model:\n  default: a\n"},
+		{"anchor on a top-level key", block, "&a model:\n  default: a\n"},
+		{"single-quoted key in the block", block, "model:\n  'default': a\n"},
+		{"tag on a key in the block", block, "model:\n  !!str default: a\n"},
+		{"anchor on a key in the block", block, "model:\n  &a default: a\n"},
+		{"byte-order mark before a quoted key", block, "\xef\xbb\xbf\"model\":\n  default: a\n"},
+		{"tag on a value", block, "model:\n  default: !!str a\n"},
 	}
 	// The same characters in a comment, in a value of another block, in a
 	// key, and in the block.
@@ -239,6 +249,12 @@ func TestSetYAMLRefusesAndChangesNothing(t *testing.T) {
 			}
 			if !bytes.Equal(doc, before) {
 				t.Errorf("the input changed: %q", doc)
+			}
+			// Two refusals name no line: the bytes are not UTF-8, and the
+			// block scalar at the end has no line to name.
+			noLine := tc.name == "invalid UTF-8" || tc.name == "append after a block scalar with no final newline"
+			if !noLine && !strings.Contains(err.Error(), "line ") {
+				t.Errorf("the error does not name a line: %q", err)
 			}
 		})
 	}
