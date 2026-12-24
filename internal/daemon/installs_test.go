@@ -489,6 +489,84 @@ func TestCheckRecordsTheNewProbe(t *testing.T) {
 	}
 }
 
+// checkDefaultAgreesWithList checks the copy with the ID and returns its
+// answer on default. It fails the test when the engine list names another
+// copy as the default for the same engine.
+func checkDefaultAgreesWithList(t *testing.T, f *foundInstalls, id engine.ID, copyID string) bool {
+	t.Helper()
+	_, isDefault, err := f.check(t.Context(), id, copyID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, listDefault := f.copiesOf(id)
+	if want := listDefault == copyID; isDefault != want {
+		t.Errorf("check of %s answers default %v, the list names %q as the default", copyID, isDefault, listDefault)
+	}
+	return isDefault
+}
+
+func TestCheckMarksTheDefaultByTheRuleOfTheList(t *testing.T) {
+	t.Run("two broken copies and no saved default", func(t *testing.T) {
+		d1, d2 := t.TempDir(), t.TempDir()
+		broken1, broken2 := okCopy(d1), okCopy(d2)
+		broken1.Health = engine.HealthBroken
+		broken2.Health = engine.HealthBroken
+		e := listed(engine.Basalt, "Basalt", engine.FormatBasaltPack, map[string]engine.Installation{d1: broken1, d2: broken2})
+		f := newFoundInstalls([]engine.Engine{e}, []string{d1, d2}, noEnv, testLogger(&syncBuffer{}))
+		if _, err := f.listCopies(t.Context(), e); err != nil {
+			t.Fatal(err)
+		}
+		id1, id2 := enginemgr.RecordID(engine.Basalt, d1), enginemgr.RecordID(engine.Basalt, d2)
+		if !checkDefaultAgreesWithList(t, f, engine.Basalt, id1) {
+			t.Errorf("check of the first copy answers default false, want true")
+		}
+		if checkDefaultAgreesWithList(t, f, engine.Basalt, id2) {
+			t.Errorf("check of the second copy answers default true, want false")
+		}
+	})
+
+	t.Run("a saved default that can run stays the default", func(t *testing.T) {
+		d1, d2 := t.TempDir(), t.TempDir()
+		e := listed(engine.Basalt, "Basalt", engine.FormatBasaltPack, map[string]engine.Installation{d1: okCopy(d1), d2: okCopy(d2)})
+		f := newFoundInstalls([]engine.Engine{e}, []string{d1, d2}, noEnv, testLogger(&syncBuffer{}))
+		if _, err := f.listCopies(t.Context(), e); err != nil {
+			t.Fatal(err)
+		}
+		id1, id2 := enginemgr.RecordID(engine.Basalt, d1), enginemgr.RecordID(engine.Basalt, d2)
+		if err := f.setDefault(engine.Basalt, id2); err != nil {
+			t.Fatal(err)
+		}
+		if checkDefaultAgreesWithList(t, f, engine.Basalt, id1) {
+			t.Errorf("check of the first copy answers default true, want false")
+		}
+		if !checkDefaultAgreesWithList(t, f, engine.Basalt, id2) {
+			t.Errorf("check of the saved default answers default false, want true")
+		}
+	})
+
+	t.Run("a saved default that the check finds broken", func(t *testing.T) {
+		d1, d2 := t.TempDir(), t.TempDir()
+		e := listed(engine.Basalt, "Basalt", engine.FormatBasaltPack, map[string]engine.Installation{d1: okCopy(d1), d2: okCopy(d2)})
+		f := newFoundInstalls([]engine.Engine{e}, []string{d1, d2}, noEnv, testLogger(&syncBuffer{}))
+		if _, err := f.listCopies(t.Context(), e); err != nil {
+			t.Fatal(err)
+		}
+		id1, id2 := enginemgr.RecordID(engine.Basalt, d1), enginemgr.RecordID(engine.Basalt, d2)
+		if err := f.setDefault(engine.Basalt, id1); err != nil {
+			t.Fatal(err)
+		}
+		broken := okCopy(d1)
+		broken.Health = engine.HealthBroken
+		e.copies[d1] = broken
+		if checkDefaultAgreesWithList(t, f, engine.Basalt, id1) {
+			t.Errorf("check of the broken default answers default true, want false")
+		}
+		if !checkDefaultAgreesWithList(t, f, engine.Basalt, id2) {
+			t.Errorf("check of the copy that can run answers default false, want true")
+		}
+	})
+}
+
 func TestCheckEndsAtItsTimeLimit(t *testing.T) {
 	ctx := t.Context()
 	d1 := t.TempDir()
