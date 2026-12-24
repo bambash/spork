@@ -168,6 +168,8 @@ These steps are for Linux x86-64. On Linux on Arm64, from version 0.7.0, write
 
    On a machine without a browser, see [Download a model from the terminal](first-run.md#download-a-model-from-the-terminal).
 
+On a machine without a browser, start Spork with `spork start`, then run `spork engines install basalt`.
+
 The release workflow scans only the Windows program for malware. To check that the workflow of
 Spork built a Linux archive, run this command with the [GitHub CLI](https://cli.github.com). Replace
 `spork-linux-amd64.tar.gz` with `spork-linux-arm64.tar.gz` for the Arm64 archive, from version 0.7.0.
