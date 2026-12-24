@@ -102,6 +102,12 @@ func TestAPortRangeIsHeldUntilItsRelease(t *testing.T) {
 	for port := p.first; port <= p.last; port++ {
 		ln, err := listen(port)
 		if err != nil {
+			// Where the hold does not keep a released port, another program
+			// can take it (D1672).
+			if !holdKeepsReleasedPort && addressInUse(err) {
+				t.Logf("the released port %d was taken by another program: %v", port, err)
+				continue
+			}
 			t.Errorf("the released port %d takes no listener: %v", port, err)
 			continue
 		}
