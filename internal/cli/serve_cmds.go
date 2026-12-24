@@ -754,7 +754,7 @@ func unloadRefs() refLister {
 			if !unloadable(in) {
 				continue
 			}
-			refs = append(refs, modelRef{ID: in.Model, Name: displayName(in)})
+			refs = append(refs, modelRef{ID: in.Model, Name: displayName(in), ServedName: in.ServedName})
 		}
 		return refs, nil
 	}

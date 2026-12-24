@@ -283,7 +283,7 @@ Or run:
 spork models rm <model>
 ```
 
-`<model>` is the model ID, or its name when no other model has that name. The command prints every
+`<model>` is the model ID, or its served name, short name, or display name when no other model has that name. The command prints every
 path that it deletes, then asks you to type `delete`. Spork must be running.
 
 A delete is final. There is no recycle bin and no undo.

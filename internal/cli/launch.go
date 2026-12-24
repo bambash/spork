@@ -118,7 +118,7 @@ func newLaunchCmd(deps *launchDeps) *cobra.Command {
 		Use:   "launch TOOL [--model MODEL] [-- ARGS...]",
 		Short: "Start a coding agent with the model on Spork",
 		Long: "Start a coding agent with the model that Spork serves. The tools are: " +
-			launchToolIDs(deps.tools()) + ".\n\n" +
+			launchToolIDs(deps.tools()) + ".\n\n" + modelArgHelp + "\n\n" +
 			"Spork makes sure that the model is loaded. It makes an API key for this start\n" +
 			"and passes it in the environment of the tool only. Nothing is written to the\n" +
 			"tool's own files. The key ends when the tool ends. The exit code of the tool\n" +
@@ -133,7 +133,7 @@ func newLaunchCmd(deps *launchDeps) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&model, "model", "",
-		"the model ID or the served name; the tool's settings file must already name it")
+		"the model, by any name that spork load takes; the tool's settings file must already name it")
 	return cmd
 }
 
@@ -310,9 +310,26 @@ func ensureModel(ctx context.Context, deps *launchDeps, api launchAPI, model str
 		return apitypes.Instance{}, launchError("No model is loaded. Pass --model, or load a model on the Models page.")
 	}
 
+	// The name is matched as spork load matches it. The start route takes
+	// only IDs, so the request holds the ID of the model that the name fits.
+	var list apitypes.ModelsResponse
+	if err := api.Do(ctx, http.MethodGet, "/api/v1/models", nil, &list); err != nil {
+		return apitypes.Instance{}, fmt.Errorf("list the models: %w", err)
+	}
+	ref, err := matchModel(modelRefs(list.Models, fleet.Instances), model)
+	if err != nil {
+		// The exit code of this command is the one of the tool, or 1.
+		return apitypes.Instance{}, launchError(err.Error())
+	}
+	for _, in := range fleet.Instances {
+		if in.State == apitypes.InstanceReady && in.Model == ref.ID {
+			return in, nil
+		}
+	}
+
 	fmt.Fprintf(stderr, "spork: loading %s...\n", model)
 	var started apitypes.Instance
-	req := apitypes.StartInstanceRequest{Model: model}
+	req := apitypes.StartInstanceRequest{Model: ref.ID}
 	if err := api.Do(ctx, http.MethodPost, "/api/v1/fleet/instances", req, &started); err != nil {
 		return apitypes.Instance{}, fmt.Errorf("start the model %s: %w", model, err)
 	}

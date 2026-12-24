@@ -361,6 +361,7 @@ source <(spork completion bash)
 To keep completion, add the same line to your profile: the file that `$PROFILE` names in PowerShell, or `~/.bashrc` in bash. For `zsh` and `fish`, use the same form with the shell name. Spork does not edit your profile.
 
 - `load` and `run` complete the model IDs of the library. `unload` and `logs` complete the model IDs of the instances.
+- Completion also offers the served names and the short names. For `unload` and `logs`, it offers no short name. It offers no name that two models share.
 - Each entry shows the name of its model when the name holds only letters, digits, spaces, and `.`, `_`, `-`, or `+`, in up to 80 characters.
 - Completion needs a running Spork. When Spork is not running, completion shows nothing, and it starts nothing.
 - Completion leaves out an ID that holds a character other than a letter, a digit, `.`, `_`, or `-`.
@@ -385,7 +386,7 @@ To keep completion, add the same line to your profile: the file that `$PROFILE` 
 | `--gateway-port PORT` | `serve` | The port of the gateway, in place of `gateway.port`. `0` lets the system choose. With `--demo`, the system chooses unless you name a port. |
 | `--json` | `cert show`, `config show`, `doctor`, `downloads`, `engines check`, `engines install`, `engines list`, `engines update`, `fit`, `load`, `logs`, `models list`, `ps`, `pull`, `report`, `status`, `unload`, `version` | Print JSON for a script. The keys of `status --json` are the same in every state. A control character or a bidirectional mark in a value is written as an escape, such as `\u009b`. |
 | `-n, --lines LINES` | `logs` | The number of lines to print, from 1 to 2000. The default is 200. |
-| `--model MODEL` | `launch` | The model ID or the served name. For every tool except Claude Code, it must be the model of the tool's settings file. |
+| `--model MODEL` | `launch` | Any name that `spork load` takes. For every tool except Claude Code, it must be the model of the tool's settings file. |
 | `--no-wait` | `load`, `pull`, `unload`, `engines install`, `engines update` | Return at once, without waiting for the model to load, stop, download, or install. |
 | `--now` | `stop`, `restart` | Stop at once and cut the replies in flight. |
 | `--pin` | `load` | Pin the model, so that Spork does not unload it by itself. |

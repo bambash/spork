@@ -94,6 +94,8 @@ Spork undoes the change only while the file still holds what Spork wrote. If you
 spork launch claude-code --model example-model-7b
 ```
 
+`--model` takes any name that `spork load` takes.
+
 The tools are `claude-code`, `codex`, `opencode`, `pi`, `openclaw`, and `hermes`. The agent must be installed and on your `Path`.
 
 The command:

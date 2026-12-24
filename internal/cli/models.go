@@ -111,8 +111,8 @@ func newModelsRmCmd(deps *modelsDeps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "rm MODEL",
 		Short: "Delete a model of the main models folder, after a preview",
-		Long: "Delete the files of a model of the main models folder. MODEL is the model ID,\n" +
-			"or the name of the model when no other model has that name.\n\n" +
+		Long: "Delete the files of a model of the main models folder. " + modelArgNames + ", when no other\n" +
+			"model has that name.\n\n" +
 			"The command prints every path that the delete removes, and the size. On a\n" +
 			"terminal it then asks you to type \"delete\". Without a terminal it needs --yes.\n" +
 			"The running Spork deletes the files; this command deletes nothing itself.\n" +
@@ -223,8 +223,11 @@ func rmError(err error) error {
 	return apiError(err)
 }
 
-// findModel returns the model whose ID is arg, or else the one model whose
-// name is arg without regard to case.
+// findModel returns the model whose ID is arg. Otherwise it returns the one
+// model that has arg as its display name without regard to case, as its
+// served name, or as its short name. The names are one set, with no order
+// between them: a delete is final, so a text that fits two models is refused
+// (D1698-2). A loaded model does not win, and no prefix counts.
 func findModel(list []apitypes.Model, arg string) (apitypes.Model, error) {
 	for _, m := range list {
 		if m.ID == arg {
@@ -233,7 +236,7 @@ func findModel(list []apitypes.Model, arg string) (apitypes.Model, error) {
 	}
 	var named []apitypes.Model
 	for _, m := range list {
-		if strings.EqualFold(m.Name, arg) {
+		if strings.EqualFold(m.Name, arg) || (m.ServedName != "" && m.ServedName == arg) || (m.Alias != "" && m.Alias == arg) {
 			named = append(named, m)
 		}
 	}

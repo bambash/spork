@@ -42,7 +42,7 @@ func instanceRefs(endedToo bool) refLister {
 			if !endedToo && isEnded(in) {
 				continue
 			}
-			refs = append(refs, modelRef{ID: in.Model, Name: displayName(in)})
+			refs = append(refs, modelRef{ID: in.Model, Name: displayName(in), ServedName: in.ServedName})
 		}
 		return refs, nil
 	}
@@ -87,16 +87,39 @@ func completeEntries(ctx context.Context, deps *serveDeps, list refLister) []str
 		return nil
 	}
 
-	entries := make([]string, 0, len(refs))
-	seen := map[string]bool{}
+	// A completion offers only what a load can take, and each ID once.
+	var unique []modelRef
+	seenID := map[string]bool{}
 	for _, r := range refs {
-		// A completion offers only what a load can take.
-		if r.Draft || seen[r.ID] {
+		if r.Draft || seenID[r.ID] {
 			continue
 		}
+		seenID[r.ID] = true
+		unique = append(unique, r)
+	}
+
+	// The IDs come first, in their order. The names follow.
+	entries := make([]string, 0, 2*len(unique))
+	seen := map[string]bool{}
+	for _, r := range unique {
 		seen[r.ID] = true
 		if e, ok := completionEntry(r); ok {
 			entries = append(entries, e)
+		}
+	}
+	for _, r := range unique {
+		for _, name := range []string{r.Alias, r.ServedName} {
+			if name == "" || seen[name] {
+				continue
+			}
+			// A name that two models share is not offered: the command refuses it.
+			if got, err := matchModel(unique, name); err != nil || got.ID != r.ID {
+				continue
+			}
+			seen[name] = true
+			if e, ok := completionEntry(modelRef{ID: name, Name: r.Name}); ok {
+				entries = append(entries, e)
+			}
 		}
 	}
 	return entries

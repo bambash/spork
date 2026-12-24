@@ -400,3 +400,62 @@ func assertNoAnswerNothingDeleted(t *testing.T, err error, f *fakeModels) {
 		t.Errorf("deletes = %+v, want none", f.deletes)
 	}
 }
+
+// TestModelsRmFindsAModelByItsServedNameOrShortName: a served name or a short
+// name of one model deletes that model after the preview.
+func TestModelsRmFindsAModelByItsServedNameOrShortName(t *testing.T) {
+	for _, tc := range []struct{ name, served, alias string }{
+		{name: "served name", served: "tern-served"},
+		{name: "short name", alias: "tern-coder"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newModelsRig(t, true)
+			r.fake.models[0].ServedName, r.fake.models[0].Alias = tc.served, tc.alias
+			arg := tc.served + tc.alias
+			if err := r.rm(arg, true, ""); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Contains(r.fake.calls, "POST "+rmPreviewRoute) || len(r.fake.deletes) != 1 {
+				t.Errorf("calls = %q, deletes = %+v, want the preview and one delete of %s", r.fake.calls, r.fake.deletes, rmTern.ID)
+			}
+		})
+	}
+}
+
+// TestModelsRmFindsADraftByItsServedName: a draft fits by its served name, as
+// it fits by its ID.
+func TestModelsRmFindsADraftByItsServedName(t *testing.T) {
+	draft := apitypes.Model{ID: "gguf-heron-draft-3c4d5e6f", Name: "Heron Draft", Engine: "llamacpp", Format: "gguf",
+		SizeBytes: 300 << 20, Path: "/models/main/heron-draft.gguf", Kind: apitypes.ModelKindDraft, ServedName: "heron-draft"}
+	r := newModelsRig(t, true)
+	r.fake.models = append(r.fake.models, draft)
+	r.fake.preview.Model, r.fake.preview.Name = draft.ID, draft.Name
+	if err := r.rm("heron-draft", true, ""); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"GET /api/v1/models",
+		"POST /api/v1/library/" + draft.ID + "/delete/preview",
+		"POST /api/v1/library/" + draft.ID + "/delete"}
+	if !slices.Equal(r.fake.calls, want) {
+		t.Errorf("calls = %q, want %q", r.fake.calls, want)
+	}
+}
+
+// TestModelsRmRefusesATextThatFitsTwoModelsByDifferentNames: the served name of
+// one model is the display name of another. The command deletes nothing, sends
+// no preview, and lists both models.
+func TestModelsRmRefusesATextThatFitsTwoModelsByDifferentNames(t *testing.T) {
+	r := newModelsRig(t, true)
+	r.fake.models[1].ServedName = "Tern 9B"
+	err := r.rm("Tern 9B", true, "")
+	wantModelsCode(t, err, codeModelAmbiguous)
+	if !strings.Contains(err.Error(), rmTern.ID) || !strings.Contains(err.Error(), rmPlover.ID) {
+		t.Errorf("error = %v, want both IDs", err)
+	}
+	if want := []string{"GET /api/v1/models"}; !slices.Equal(r.fake.calls, want) {
+		t.Errorf("calls = %q, want %q: no preview and no delete", r.fake.calls, want)
+	}
+	if len(r.fake.deletes) != 0 {
+		t.Errorf("deletes = %+v, want none", r.fake.deletes)
+	}
+}
