@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.8.2](https://github.com/bambash/spork/compare/v0.8.1...v0.8.2) (2026-12-24)
+
+
+### Fixes
+
+* **fleet:** try a load on demand again 5 minutes after memory ran out ([#708](https://github.com/bambash/spork/issues/708)) ([c446002](https://github.com/bambash/spork/commit/c4460026febf95337e4cd8a56b687acfc6ca3a71)), refs [#697](https://github.com/bambash/spork/issues/697)
+* **gateway:** end a failed /v1/responses stream with an error event ([#710](https://github.com/bambash/spork/issues/710)) ([17866ea](https://github.com/bambash/spork/commit/17866eafb23849977ae93b4e83ee781002b26da4)), refs [#696](https://github.com/bambash/spork/issues/696)
+
 ## [0.8.1](https://github.com/bambash/spork/compare/v0.8.0...v0.8.1) (2026-12-24)
 
 
