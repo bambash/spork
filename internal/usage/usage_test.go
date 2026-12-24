@@ -143,9 +143,12 @@ func TestRequestLogWireForm(t *testing.T) {
 		TokensKnown: true, PromptTokens: 40, CachedTokens: 10, OutputTokens: 21,
 		FirstByte: 3 * time.Second, Total: 5 * time.Second, WaitedForLoad: true, LoadWait: 2 * time.Second,
 	})
-	rec.Add(usage.Record{Time: base, Model: "m2", Route: "/v1/messages", Status: 500})
+	rec.Add(usage.Record{Time: base, Model: "m2", Route: "/v1/messages", Status: 500, Code: "engine_error"})
 	got := rec.Requests().Requests
 	stream, plain := got[1], got[0]
+	if plain.Code != "engine_error" || stream.Code != "" {
+		t.Errorf("codes = %q and %q, want engine_error and empty", plain.Code, stream.Code)
+	}
 	if *stream.PromptTokens != 40 || *stream.OutputTokens != 21 || *stream.CachedTokens != 10 {
 		t.Errorf("tokens = %v %v %v", *stream.PromptTokens, *stream.CachedTokens, *stream.OutputTokens)
 	}
@@ -174,7 +177,7 @@ func TestRecordHoldsNoTextOfARequest(t *testing.T) {
 			names = append(names, typ.Field(i).Name)
 		}
 	}
-	want := []string{"Model", "Engine", "Route", "KeyName"}
+	want := []string{"Model", "Engine", "Route", "Code", "KeyName"}
 	if !slices.Equal(names, want) {
 		t.Errorf("string fields of usage.Record = %v, want %v", names, want)
 	}

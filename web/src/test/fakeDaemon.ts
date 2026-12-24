@@ -348,7 +348,7 @@ export function fakeVitals(overrides: Partial<Vitals> = {}): Vitals {
 /** Returns one request of the request log. Invented values. */
 export function fakeUsageRequest(overrides: Partial<UsageRequest> = {}): UsageRequest {
   return {
-    at: "2026-01-01T00:09:00Z", model: "demo-chat", engine: "fake", api: "openai_chat", status: 200,
+    at: "2026-01-01T00:09:00Z", model: "demo-chat", engine: "fake", api: "openai_chat", status: 200, code: "",
     prompt_tokens: 120, cached_tokens: 100, output_tokens: 26, load_wait_seconds: null,
     first_token_seconds: 0.4, total_seconds: 2.4, decode_tokens_per_second: 12.5, key_name: "",
     ...overrides,

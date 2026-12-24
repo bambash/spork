@@ -1024,6 +1024,7 @@ func (u usageObserver) Observe(f gateway.Finished) {
 		Engine:        engineID,
 		Route:         f.Route,
 		Status:        f.Status,
+		Code:          f.Code,
 		Stream:        f.Stream,
 		TokensKnown:   f.Tokens.Known,
 		PromptTokens:  f.Tokens.Prompt,

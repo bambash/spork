@@ -79,3 +79,9 @@
   font: var(--type-data);
   font-variant-numeric: tabular-nums;
 }
+
+/* The code of a failed request, on its own line under the status. */
+.code {
+  display: block;
+  color: var(--ink-2);
+}
