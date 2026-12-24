@@ -2,9 +2,10 @@
 // conversion, the start and the cancel of a job, the job that runs or ended
 // last, and the history of the jobs.
 
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import {
+  CodePrepConverterMissing,
   PrepConverterDownload,
   PrepConverterNotSupported,
   PrepConverterReady,
@@ -194,6 +195,9 @@ function PrepBody({ overview, openedAt }: { readonly overview: PrepOverview; rea
   // A request in flight is never sent twice, even when two clicks land before the page re-renders.
   const startInFlight = useRef(false);
   const cancelInFlight = useRef(false);
+  // The notice takes the focus only after a Check of this page that meets a version with no recipe.
+  const noticeRef = useRef<HTMLDivElement>(null);
+  const focusNotice = useRef(false);
 
   const source = sources.find((entry) => entry.model_id === sourceId) ?? sources[0] ?? null;
   const recipes = source?.recipes ?? [];
@@ -208,6 +212,14 @@ function PrepBody({ overview, openedAt }: { readonly overview: PrepOverview; rea
       ? planned
       : undefined;
   const stale = !noRecipe && planned !== undefined && checked === undefined;
+
+  // The Check button leaves the page with the notice, so the focus moves to the notice.
+  useEffect(() => {
+    if (noRecipe && focusNotice.current) {
+      focusNotice.current = false;
+      noticeRef.current?.focus();
+    }
+  }, [noRecipe]);
   const confirmed = confirmFor !== null && checked === confirmFor ? confirmFor : null;
   const confirmedTitle =
     confirmed === null ? "" : (overview.sources.find((entry) => entry.model_id === confirmed.model_id)?.title ?? confirmed.model_id);
@@ -266,15 +278,17 @@ function PrepBody({ overview, openedAt }: { readonly overview: PrepOverview; rea
   return (
     <>
       {noRecipe ? (
-        <Notice
-          kind="caution"
-          live={planned !== undefined}
-          title={t("prep.version.noRecipe", {
-            version: overview.engine.version,
-            versions: recipeVersions(overview).join(", "),
-          })}
-          actions={<Link href="/models/engines">{t("prep.engine.open")}</Link>}
-        />
+        <div ref={noticeRef} tabIndex={-1}>
+          <Notice
+            kind="caution"
+            live={planned !== undefined}
+            title={t("prep.version.noRecipe", {
+              version: overview.engine.version,
+              versions: recipeVersions(overview).join(", "),
+            })}
+            actions={<Link href="/models/engines">{t("prep.engine.open")}</Link>}
+          />
+        </div>
       ) : sources.length === 0 ? (
         <EmptyState title={t("prep.empty")}>{t("prep.emptyHint")}</EmptyState>
       ) : (
@@ -300,7 +314,18 @@ function PrepBody({ overview, openedAt }: { readonly overview: PrepOverview; rea
             busy={plan.isPending}
             onClick={() => {
               if (source !== null) {
-                plan.mutate({ model_id: source.model_id, recipe_id: recipe });
+                focusNotice.current = true;
+                plan.mutate(
+                  { model_id: source.model_id, recipe_id: recipe },
+                  {
+                    onSuccess: (result) => {
+                      focusNotice.current = result.blockers.some((blocker) => blocker.code === CodePrepConverterMissing);
+                    },
+                    onError: () => {
+                      focusNotice.current = false;
+                    },
+                  },
+                );
               }
             }}
           >

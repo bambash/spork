@@ -580,13 +580,28 @@ describe("PrepSection", () => {
   });
 });
 
+/**
+ * The overview that the daemon sends for a version with no recipe: no source lists one.
+ * The supported versions are invented.
+ */
+function unsupported(overrides: Partial<PrepOverview> = {}): PrepOverview {
+  const base = overview();
+  return {
+    ...base,
+    engine: { version: "0.12.0", converter: "not_supported" },
+    recipes: base.recipes.map((recipe) => ({ ...recipe, engine_versions: ["0.8.0", "0.9.0"] })),
+    sources: base.sources.map((source) => ({ ...source, recipes: [] })),
+    ...overrides,
+  };
+}
+
 describe("PrepSection, a version of Basalt that no recipe supports", () => {
   const NOTICE_012 =
-    "This version of Spork cannot convert with Basalt 0.12.0, so make a copy with a supported version (0.10.0) the default, or update Spork.";
+    "This version of Spork cannot convert with Basalt 0.12.0. On the Engines tab, select Make default on a Basalt copy of a supported version (0.8.0, 0.9.0), or update Spork.";
 
   test("names the reason and the way out, and leaves out the form and the old lines", async () => {
     const prep = new PrepFake();
-    prep.overview = overview({ engine: { version: "0.12.0", converter: "not_supported" } });
+    prep.overview = unsupported();
     await renderPrep(prep);
     expect(await screen.findByText(NOTICE_012)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open Engines" })).toHaveAttribute("href", "/models/engines");
@@ -598,24 +613,35 @@ describe("PrepSection, a version of Basalt that no recipe supports", () => {
 
   test("keeps a running job beside the notice", async () => {
     const prep = new PrepFake();
-    prep.overview = overview({ engine: { version: "0.12.0", converter: "not_supported" }, jobs: [job()] });
+    prep.overview = unsupported({ jobs: [job()] });
     await renderPrep(prep);
     expect(await screen.findByText(NOTICE_012)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Cancel the prep of Tern 9B" })).toBeInTheDocument();
   });
 
-  test("a Check that meets the new version shows the notice, and no stale line", async () => {
+  test("a Check that meets the new version shows the notice, moves the focus to it, and shows no plan", async () => {
     const user = userEvent.setup();
     const prep = new PrepFake();
     await renderPrep(prep);
     // The page has read the overview with 0.10.0. The default copy changes before the check.
-    prep.overview = overview({ engine: { version: "0.12.0", converter: "not_supported" } });
+    prep.overview = unsupported();
     prep.blockers = [{ code: "prep_converter_missing", detail: { version: "0.12.0" } }];
     await user.click(await screen.findByRole("button", { name: "Check" }));
     expect(await screen.findByText(NOTICE_012)).toBeInTheDocument();
     expect(roleOf(NOTICE_012)).toBe("alert");
     expect(screen.queryByText("The choice changed. Check again before you start.")).not.toBeInTheDocument();
     expect(screen.queryByRole("combobox", { name: "Model" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Start prep" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Spork has no converter for Basalt 0.12.0.")).not.toBeInTheDocument();
+    expect(screen.getByText(NOTICE_012).closest('[tabindex="-1"]')).toBe(document.activeElement);
+  });
+
+  test("the focus does not move on the first load", async () => {
+    const prep = new PrepFake();
+    prep.overview = unsupported();
+    await renderPrep(prep);
+    expect(await screen.findByText(NOTICE_012)).toBeInTheDocument();
+    expect(document.activeElement).toBe(document.body);
   });
 
   test("reads the overview again on each visit", async () => {
@@ -625,7 +651,7 @@ describe("PrepSection, a version of Basalt that no recipe supports", () => {
     first.unmount();
 
     // Another copy became the default while the page was away.
-    prep.overview = overview({ engine: { version: "0.12.0", converter: "not_supported" } });
+    prep.overview = unsupported();
     const { hook } = memoryLocation({ path: "/models" });
     const api = first.api;
     render(

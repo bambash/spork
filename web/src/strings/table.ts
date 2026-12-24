@@ -886,7 +886,7 @@ export const table = {
   "prep.converter.ready": "The converter is on this machine.",
   "prep.converter.download": "Spork downloads the converter of Basalt {version} from GitHub when the first prep starts, and checks each file against the hash that Spork ships with.",
   "prep.converter.notSupported": "Spork has no converter for Basalt {version}.",
-  "prep.version.noRecipe": "This version of Spork cannot convert with Basalt {version}, so make a copy with a supported version ({versions}) the default, or update Spork.",
+  "prep.version.noRecipe": "This version of Spork cannot convert with Basalt {version}. On the Engines tab, select Make default on a Basalt copy of a supported version ({versions}), or update Spork.",
   "prep.source": "Model",
   "prep.source.hint": "A GGUF model or a checkpoint in the library.",
   "prep.recipe": "Recipe",
