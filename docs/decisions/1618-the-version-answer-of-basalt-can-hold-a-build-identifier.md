@@ -10,8 +10,9 @@ version of the copy is the version without the identifier. Any other answer
 is still refused.
 
 When Spork removes a version folder that holds a marker, it removes the marker
-last, so a folder that cannot be removed keeps its marker. The next install or
-the next start of the daemon then removes what is left.
+last, so a folder that still holds files keeps its marker. The next install or
+the next start of the daemon then removes what is left. A version folder that
+holds nothing is no copy, and an install removes it.
 
 ## Why
 
@@ -23,8 +24,8 @@ The archive is checked against the signed manifest before the probe. So the
 check of the answer only guards against a wrong program in the folder.
 
 A folder without a marker reads as a copy that a person put there. Spork does
-not delete such a folder. Without the marker, a failed install blocks every
-later install of the same version.
+not delete such a folder unless it is empty. Without the marker, a failed
+install blocks every later install of the same version.
 
 ## Rejected
 

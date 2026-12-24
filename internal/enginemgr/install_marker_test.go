@@ -86,3 +86,20 @@ func TestCleanupAtStartKeepsTheMarkerOfALeftoverThatStays(t *testing.T) {
 		t.Error("the folder that stays holds no marker")
 	}
 }
+
+// TestAnEmptyVersionFolderIsNoCopy: an empty version folder without a marker
+// holds no copy, so the install goes on instead of refusing the version. A
+// folder with one file and no marker is still refused by
+// TestAVersionThatExistsIsRefused.
+func TestAnEmptyVersionFolderIsNoCopy(t *testing.T) {
+	fx := newFixture(t)
+	if err := os.MkdirAll(fx.finalDir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fx.installer().Install(t.Context(), "basalt", apitypes.EngineInstallRequest{Version: testVersion}); err != nil {
+		t.Fatalf("Install = %v, want the install to go on", err)
+	}
+	if end := fx.wait(); end.State != apitypes.EngineInstallDone {
+		t.Errorf("state = %s, code %s: %s", end.State, end.Code, end.Message)
+	}
+}

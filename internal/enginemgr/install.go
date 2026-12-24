@@ -499,6 +499,13 @@ func (in *Installer) Install(ctx context.Context, engineID string, req apitypes.
 				Detail:  map[string]any{"job": j.id}}
 		}
 	}
+	// An empty version folder holds no copy. A removal that failed earlier can
+	// leave one with no marker, so it is removed here and the install goes on.
+	if emptyFolder(final) {
+		if err := os.Remove(final); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return apitypes.EngineInstall{}, fmt.Errorf("remove what an earlier install left in %s: %w", final, err)
+		}
+	}
 	if _, err := os.Lstat(final); err == nil {
 		if !hasMarker(final) {
 			return apitypes.EngineInstall{}, &Error{Code: apitypes.CodeEngineVersionInstalled, Message: fmt.Sprintf(

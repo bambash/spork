@@ -1248,6 +1248,16 @@ func copyFile(ctx context.Context, src, dst string, limit int64) (string, error)
 	return hex.EncodeToString(sum.Sum(nil)), nil
 }
 
+// emptyFolder reports whether dir is a folder, not a link, that has no entry.
+func emptyFolder(dir string) bool {
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() {
+		return false
+	}
+	entries, err := os.ReadDir(dir)
+	return err == nil && len(entries) == 0
+}
+
 // hasMarker reports whether dir holds the marker of an install.
 func hasMarker(dir string) bool {
 	info, err := os.Lstat(filepath.Join(dir, markerName))
