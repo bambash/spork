@@ -8744,9 +8744,11 @@ export interface UsageRequest {
    */
   load_wait_seconds: number | null;
   /**
-   * FirstTokenSeconds is the time from the start of the request to the
-   * first byte of a streamed reply. It is null for a reply that was not a
-   * stream: its first byte comes with the whole reply.
+   * FirstTokenSeconds is the time from the start of the request to the first
+   * token of a streamed reply: its first text, reasoning text or tool call.
+   * It is null for a reply that was not a stream, and for a stream that held
+   * none of them. A reply whose first token is a tool call has a first-token
+   * time and no reply speed.
    */
   first_token_seconds: number | null;
   /**
@@ -8756,8 +8758,9 @@ export interface UsageRequest {
   total_seconds: number /* float64 */;
   /**
    * DecodeTokensPerSecond is the output tokens after the first, over the
-   * time from the first byte to the end of a streamed reply, as the
-   * gateway measured it. It is null when it cannot be known.
+   * time from the first token to the end of a streamed reply, as the
+   * gateway measured it. A reply whose first token is a tool call has no
+   * speed. It is null when it cannot be known.
    */
   decode_tokens_per_second: number | null;
   /**
@@ -8834,8 +8837,10 @@ export interface UsageHour {
    */
   decode_tokens: number /* int64 */;
   /**
-   * DecodeSeconds is the sum of the times from the first byte to the end
-   * of each of these replies, as the gateway measured them.
+   * DecodeSeconds is the sum of the times from the first token to the end
+   * of each of these replies, as the gateway measured them. In hours that
+   * an earlier version of Spork wrote, the time can start at an earlier
+   * event of the stream.
    */
   decode_seconds: number /* float64 */;
 }

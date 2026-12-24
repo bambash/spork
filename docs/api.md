@@ -522,9 +522,11 @@ when the list is empty.
 | `uncounted_requests` | The requests with a status below 400 and no usage object, except a token count request (`/v1/messages/count_tokens`). Their tokens are in no total. |
 | `decode_requests` | The streamed replies that `decode_tokens` and `decode_seconds` cover. |
 | `decode_tokens` | The output tokens after the first token of each of those replies. |
-| `decode_seconds` | The time from the first byte to the end of each of those replies. |
+| `decode_seconds` | The time from the first token to the end of each of those replies. In hours from an earlier version, the time can include the reading of the prompt. |
 
 The reply speed is `decode_tokens` divided by `decode_seconds`, over any set of hours. Divide the sums once. Do not average the speeds of the hours.
+
+A reply whose first token is a tool call has no speed. It adds to neither `decode_tokens` nor `decode_seconds`.
 
 ### Fields of the machine profile
 
