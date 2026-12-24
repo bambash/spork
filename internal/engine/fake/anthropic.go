@@ -137,7 +137,7 @@ func (a *anthropicWriter) message(u usage) anthropicMessage {
 }
 
 func (a *anthropicWriter) begin(u usage) error {
-	if !a.stream {
+	if !a.stream || a.events != nil {
 		return nil
 	}
 	a.events = startEventStream(a.w)

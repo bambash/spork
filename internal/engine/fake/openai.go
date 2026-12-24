@@ -33,6 +33,9 @@ type chatRequest struct {
 	// ReturnProgress asks for the reports of the prompt. The fake engine
 	// sends them only when its Config.PromptProgress is set too.
 	ReturnProgress bool `json:"return_progress"`
+	// Tools is the list of tools that the request offers. The fake engine reads
+	// only whether there is one.
+	Tools json.RawMessage `json:"tools"`
 }
 
 // completionRequest is what the fake engine reads of a text completion
@@ -84,8 +87,9 @@ func (s *Server) serveChat(w http.ResponseWriter, r *http.Request) {
 	p.think = s.cfg.Thinking && req.ReasoningEffort != engine.EffortNone
 	out := &openAIWriter{
 		w: w, chat: true, stream: req.Stream, includeUsage: req.StreamOptions.IncludeUsage,
-		progress: req.Stream && req.ReturnProgress && s.cfg.PromptProgress,
-		id:       s.newID("chatcmpl-fake-"), model: s.cfg.Model, created: s.cfg.Clock.Now().Unix(),
+		progress:  req.Stream && req.ReturnProgress && s.cfg.PromptProgress,
+		toolCalls: req.Stream && s.cfg.ToolCalls && len(req.Tools) > 0 && string(req.Tools) != "null",
+		id:        s.newID("chatcmpl-fake-"), model: s.cfg.Model, created: s.cfg.Clock.Now().Unix(),
 	}
 	s.generate(w, r, "chat", p, limit, req.Stream, out)
 }
@@ -186,9 +190,18 @@ func openAIUsageOf(u usage) openAIUsage {
 
 // chatDelta is the "delta" of a chat chunk.
 type chatDelta struct {
-	Role             string  `json:"role,omitempty"`
-	Content          *string `json:"content,omitempty"`
-	ReasoningContent *string `json:"reasoning_content,omitempty"`
+	Role             string      `json:"role,omitempty"`
+	Content          *string     `json:"content,omitempty"`
+	ReasoningContent *string     `json:"reasoning_content,omitempty"`
+	ToolCalls        []toolDelta `json:"tool_calls,omitempty"`
+}
+
+// toolDelta is one tool call of a chat delta. Only its arguments are set.
+type toolDelta struct {
+	Index    int `json:"index"`
+	Function struct {
+		Arguments string `json:"arguments"`
+	} `json:"function"`
 }
 
 // chatMessage is the "message" of a whole chat reply. The reasoning is left
@@ -243,7 +256,10 @@ type openAIWriter struct {
 	includeUsage bool
 	// progress says that the client asked for the reports of the prompt,
 	// and that the engine sends them.
-	progress  bool
+	progress bool
+	// toolCalls says that each token of the text is sent as the arguments of
+	// a tool call (Config.ToolCalls).
+	toolCalls bool
 	id, model string
 	created   int64
 	text      strings.Builder
@@ -307,6 +323,11 @@ func (o *openAIWriter) token(text string) error {
 	case !o.stream:
 		o.text.WriteString(text)
 		return nil
+	case o.chat && o.toolCalls:
+		var d chatDelta
+		d.ToolCalls = []toolDelta{{}}
+		d.ToolCalls[0].Function.Arguments = text
+		return o.events.send("", o.reply(openAIChoice{Delta: &d}))
 	case o.chat:
 		return o.events.send("", o.reply(openAIChoice{Delta: &chatDelta{Content: &text}}))
 	default:

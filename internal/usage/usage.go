@@ -59,8 +59,13 @@ type Record struct {
 	CachedTokens int64
 	// OutputTokens counts the tokens of the reply.
 	OutputTokens int64
-	// FirstByte is the time from Time to the first byte of the reply.
+	// FirstByte is the time from Time to the first token of the reply, or 0
+	// when a stream held none (D1544).
 	FirstByte time.Duration
+	// ToolCallFirst says that the first token is a tool call with no text in
+	// the same event. The reply then has no speed, because such a call can
+	// come whole at the end of the stream (D1544). It is not saved.
+	ToolCallFirst bool
 	// Total is the time from Time to the end of the reply.
 	Total time.Duration
 	// WaitedForLoad says whether the request waited for a load on demand.
@@ -89,12 +94,12 @@ func APIOf(route string) apitypes.UsageAPI {
 }
 
 // Speed returns the decode speed of a streamed reply in tokens per second:
-// the output tokens after the first, over the time from the first byte to
+// the output tokens after the first, over the time from the first token to
 // the end of the reply. The time from the first token to the last covers
 // one token fewer than the reply holds (field note FN-76). It returns false
 // when the speed cannot be known: the reply was not a stream, it had no
-// usage object, it had fewer than two output tokens, or it took no time
-// after its first byte.
+// usage object, it had fewer than two output tokens, it held no content, its
+// first token was a tool call, or it took no time after its first token.
 func (r Record) Speed() (float64, bool) {
 	tokens, seconds, ok := r.decode()
 	if !ok {
@@ -104,10 +109,10 @@ func (r Record) Speed() (float64, bool) {
 }
 
 // decode returns the output tokens after the first, and the time from the
-// first byte to the end, of a streamed reply that has a speed. The request
+// first token to the end, of a streamed reply that has a speed. The request
 // log and the history use this one rule, so their numbers agree.
 func (r Record) decode() (tokens int64, seconds float64, ok bool) {
-	if !r.Stream || !r.TokensKnown || r.OutputTokens < 2 || r.FirstByte <= 0 {
+	if !r.Stream || !r.TokensKnown || r.OutputTokens < 2 || r.FirstByte <= 0 || r.ToolCallFirst {
 		return 0, 0, false
 	}
 	seconds = (r.Total - r.FirstByte).Seconds()

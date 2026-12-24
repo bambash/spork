@@ -1032,6 +1032,7 @@ func (u usageObserver) Observe(f gateway.Finished) {
 		CachedTokens:  f.Tokens.Cached,
 		OutputTokens:  f.Tokens.Output,
 		FirstByte:     f.FirstByte,
+		ToolCallFirst: f.ToolCallFirst,
 		Total:         f.Total,
 		WaitedForLoad: f.WaitedForLoad,
 		LoadWait:      f.LoadWait,

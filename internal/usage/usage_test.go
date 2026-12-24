@@ -97,6 +97,7 @@ func TestSpeedFollowsTheFieldNoteFormula(t *testing.T) {
 		{"tokens unknown", func(r *usage.Record) { r.TokensKnown = false }, 0, false},
 		{"one output token", func(r *usage.Record) { r.OutputTokens = 1 }, 0, false},
 		{"no time after the first byte", func(r *usage.Record) { r.Total = r.FirstByte }, 0, false},
+		{"a stream with no content", func(r *usage.Record) { r.FirstByte = 0 }, 0, false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -180,5 +181,48 @@ func TestRecordHoldsNoTextOfARequest(t *testing.T) {
 	want := []string{"Model", "Engine", "Route", "Code", "KeyName"}
 	if !slices.Equal(names, want) {
 		t.Errorf("string fields of usage.Record = %v, want %v", names, want)
+	}
+}
+
+// TestAToolCallFirstKeepsItsFirstTokenButNoSpeed checks a stream whose first
+// token is a tool call. Its first-token time is in the request log, but it has
+// no speed there, and the hour does not count its tokens (D1544).
+func TestAToolCallFirstKeepsItsFirstTokenButNoSpeed(t *testing.T) {
+	plain := usage.Record{Time: base, Model: "m", Route: "/v1/chat/completions", Status: 200,
+		Stream: true, TokensKnown: true, OutputTokens: 11, FirstByte: 3 * time.Second, Total: 5 * time.Second}
+	tool := plain
+	tool.ToolCallFirst = true
+
+	rec := newRecorder(t, t.TempDir(), true, 400, &clock{now: base})
+	rec.Add(tool)
+	rec.Add(plain)
+
+	got := rec.Requests().Requests
+	var toolRow, plainRow *apitypes.UsageRequest
+	for i := range got {
+		if got[i].FirstTokenSeconds != nil && *got[i].FirstTokenSeconds == 3 && got[i].DecodeTokensPerSecond == nil {
+			toolRow = &got[i]
+		}
+	}
+	for i := range got {
+		if got[i].DecodeTokensPerSecond != nil {
+			plainRow = &got[i]
+		}
+	}
+	if toolRow == nil {
+		t.Fatalf("no request-log row with the first token and no speed: %+v", got)
+	}
+	if plainRow == nil || *plainRow.DecodeTokensPerSecond != 5 {
+		t.Errorf("the plain reply has no speed of 5 tokens a second: %+v", got)
+	}
+
+	h, err := rec.History(base.Add(-time.Hour), base.Add(time.Hour))
+	if err != nil {
+		t.Fatalf("History: %v", err)
+	}
+	row := h.Hours[0]
+	if row.DecodeRequests != 1 || row.DecodeTokens != 10 || row.DecodeSeconds != 2 {
+		t.Errorf("hour decode = %d requests, %d tokens, %v seconds; want only the plain reply: 1, 10, 2",
+			row.DecodeRequests, row.DecodeTokens, row.DecodeSeconds)
 	}
 }

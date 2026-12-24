@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bambash/spork/internal/engine"
 )
@@ -245,5 +246,144 @@ func TestCloseDuringThePromptEndsAReportedStream(t *testing.T) {
 	}
 	if strings.Contains(string(rest), "[DONE]") || strings.Contains(string(rest), `"error"`) {
 		t.Errorf("the rest of the stream = %q, want neither the end marker nor an error", rest)
+	}
+}
+
+// readOneEvent reads the lines of the first event of a stream, up to its blank
+// line.
+func readOneEvent(t *testing.T, r *bufio.Reader) string {
+	t.Helper()
+	var event strings.Builder
+	for {
+		line, err := r.ReadString('\n')
+		event.WriteString(line)
+		if err != nil {
+			t.Fatalf("read the first event: %v (read so far: %q)", err, event.String())
+		}
+		if line == "\n" && strings.Contains(event.String(), "data:") {
+			return event.String()
+		}
+	}
+}
+
+// TestAStreamOpensBeforeThePrompt checks that with Config.OpenFirst a stream
+// sends its first event before the engine reads the prompt. The prompt here
+// takes about a minute, so the first event must arrive long before the end,
+// and the rest of the stream, after the close, holds no text and no end.
+func TestAStreamOpensBeforeThePrompt(t *testing.T) {
+	prompt := strings.Repeat("alpha beta gamma ", 430)
+	cases := []struct {
+		name, path, opening string
+		body                map[string]any
+	}{
+		{"chat", "/v1/chat/completions", `"role":"assistant"`, chat(prompt, map[string]any{"stream": true})},
+		{"messages", "/v1/messages", "message_start", message(prompt, map[string]any{"stream": true})},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, ts := realServer(t, func(c *Config) {
+				c.OpenFirst = true
+				c.PromptSpeed = 20
+			})
+			// A guard, not a wait: the first event is written before the prompt
+			// is read, so it comes at once. A fault cancels the request instead of
+			// hanging the test.
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			guard := time.AfterFunc(10*time.Second, cancel)
+			defer guard.Stop()
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, ts.URL+tc.path, bodyReader(t, tc.body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Authorization", "Bearer "+testKey)
+			resp, err := ts.Client().Do(req)
+			if err != nil {
+				t.Fatalf("start a stream: %v", err)
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("start a stream: status %d", resp.StatusCode)
+			}
+
+			r := bufio.NewReader(resp.Body)
+			if first := readOneEvent(t, r); !strings.Contains(first, tc.opening) {
+				t.Fatalf("the first event = %q, want the opening event %s", first, tc.opening)
+			}
+			srv.Close()
+			rest, err := io.ReadAll(r)
+			if err != nil {
+				t.Fatalf("read the rest of the stream: %v", err)
+			}
+			// The opening events of the Messages API also hold the start of its
+			// text block, so the check is for text, the end and an error.
+			for _, marker := range []string{"choices", "content_block_delta", "message_delta", "message_stop", "[DONE]", "error"} {
+				if strings.Contains(string(rest), marker) {
+					t.Errorf("the rest of the stream = %q, want no %s after the close", rest, marker)
+				}
+			}
+		})
+	}
+}
+
+// TestOpenFirstChangesNoTime checks that an opening event before the prompt
+// adds no time and no second opening event: the reply takes the prompt time
+// and the tokens, as without the option.
+func TestOpenFirstChangesNoTime(t *testing.T) {
+	prompt := strings.Repeat("alpha beta gamma ", 430)
+	wantPrompt := messageOverhead + CountTokens(prompt)
+	want := NewReply(prompt, 0)
+	cases := []struct {
+		name, path, opening string
+		body                map[string]any
+	}{
+		{"chat", "/v1/chat/completions", `"role":"assistant"`, chat(prompt, map[string]any{"stream": true})},
+		{"messages", "/v1/messages", "message_start", message(prompt, map[string]any{"stream": true})},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, clock := readyServer(t, func(c *Config) { c.OpenFirst = true })
+			ts := listen(t, srv)
+			before := clock.Now()
+
+			events := stream(t, ts, tc.path, tc.body)
+			opened := 0
+			for _, ev := range events {
+				if strings.Contains(ev.data, tc.opening) || strings.Contains(ev.name, tc.opening) {
+					opened++
+				}
+			}
+			if opened != 1 {
+				t.Errorf("the stream has %d opening events, want 1", opened)
+			}
+			wantTime := seconds(float64(wantPrompt)/DefaultPromptSpeed) + seconds(float64(len(want.Tokens)-1)/50)
+			if got := clock.Now().Sub(before); absDuration(got-wantTime) > time.Microsecond {
+				t.Errorf("the reply took %v on the clock, want %v", got, wantTime)
+			}
+		})
+	}
+}
+
+// TestAFailedStreamOpensBeforeTheError checks that a stream which fails on
+// its first request is open already: 200, the opening event, the error and
+// the end marker.
+func TestAFailedStreamOpensBeforeTheError(t *testing.T) {
+	srv, _ := readyServer(t, func(c *Config) {
+		c.OpenFirst = true
+		c.Fail = FailRequest
+	})
+	ts := listen(t, srv)
+	events := stream(t, ts, "/v1/chat/completions", chat("hello", map[string]any{"stream": true}))
+	if len(events) != 3 {
+		t.Fatalf("the stream has %d events, want 3: %+v", len(events), events)
+	}
+	if !strings.Contains(events[0].data, `"role":"assistant"`) {
+		t.Errorf("the first event = %q, want the opening event", events[0].data)
+	}
+	if !strings.Contains(events[1].data, "server_error") {
+		t.Errorf("the second event = %q, want the error", events[1].data)
+	}
+	if events[2].data != "[DONE]" {
+		t.Errorf("the last event = %q, want the end marker", events[2].data)
 	}
 }

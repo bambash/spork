@@ -18,7 +18,9 @@ type usage struct {
 // replyWriter turns the steps of one generation into the reply of one API,
 // as a stream or as one body.
 type replyWriter interface {
-	// begin is called when the prompt is read, before the first token.
+	// begin is called when the prompt is read, before the first token. With
+	// Config.OpenFirst it is also called before the prompt is read. A second
+	// call does nothing.
 	begin(u usage) error
 	// token is called for each token.
 	token(text string) error
@@ -95,7 +97,7 @@ func (s *Server) generate(w http.ResponseWriter, r *http.Request, route string, 
 
 	u := usage{prompt: tokens, cached: s.cachedPrefix(p.tokens)}
 	promptSeconds := s.promptTime(u)
-	started, err := s.readPrompt(ctx, u, out)
+	started, err := s.readPrompt(ctx, u, stream, out)
 	if err != nil {
 		s.count(func(st *Stats) { st.Cancelled++ })
 		// A stream that has begun cannot take a refusal: it just ends.
@@ -188,11 +190,18 @@ func (s *Server) promptTime(u usage) float64 {
 // readPrompt takes the time of the prompt, and reports it when the client
 // asked for that. The reports come at the due time of each step, counted from
 // the start, so the total time is the same with and without them. started
-// says that a part of the reply was written.
-func (s *Server) readPrompt(ctx context.Context, u usage, out replyWriter) (started bool, err error) {
+// says that a part of the reply was written. With Config.OpenFirst a stream
+// opens before the read.
+func (s *Server) readPrompt(ctx context.Context, u usage, stream bool, out replyWriter) (started bool, err error) {
+	if stream && s.cfg.OpenFirst {
+		started = true
+		if err := out.begin(u); err != nil {
+			return started, err
+		}
+	}
 	rep, ok := out.(promptReporter)
 	if !ok || !rep.reportsPrompt() {
-		return false, s.cfg.Clock.Sleep(ctx, seconds(s.promptTime(u)))
+		return started, s.cfg.Clock.Sleep(ctx, seconds(s.promptTime(u)))
 	}
 	start := s.cfg.Clock.Now()
 	read := u.cached
