@@ -208,6 +208,7 @@ These parts do not work, or work with a limit:
 |---|---|---|
 | RTX Spark | Versions 0.6.0 and older do not recognize an RTX Spark under WSL2. From version 0.7.0, Doctor checks the libraries of Basalt there. It checks that the files exist and that their folder is safe. It does not load them, so a load can still fail. | Update Spork. |
 | Launch settings | Spork proposes no launch settings on this system. Basalt starts with its own defaults. | Enter the settings that you want. Issue [#573](https://github.com/bambash/spork/issues/573) covers a proposal. |
+| Memory of WSL2 | Basalt can take more RAM than Windows can spare. Doctor warns when Spork has no memory limit and 45% of the RAM that Linux reports is 8 GiB or more. | Lower the RAM. See [Memory under WSL2](#memory-under-wsl2). |
 | cuBLAS | From version 0.7.0, an install of Basalt downloads the cuBLAS libraries when the system has none, up to 520 MB. The pinned package was checked against its sizes and SHA-256 values. An install with the download, and a load with the downloaded libraries, are not measured on Arm64 yet. | Put both libraries into a folder that no other account can change, and name it with `spork config set engines.cublas_dir <folder>`. See [`engines.cublas_dir`](cli.md#settings). To run the install again with the download, remove the copy of Basalt and install it again. Issue [#574](https://github.com/bambash/spork/issues/574) tracks the measurement. |
 | Engines | Spork installs Basalt only. It refuses an install of llama.cpp and vLLM. | Install Basalt. |
 | Models on a Windows drive | A load is slow. See [Loads and speeds](#loads-and-speeds). | Keep the models folder on the Linux disk. |
@@ -250,8 +251,18 @@ Spork changes no setting of Windows. Spork proposes no memory value for WSL2. Is
 
 No memory value below 12 GB was tried, and long prompts were not tried, so this guide names no value.
 
-A memory limit on a systemd user unit also counts the page cache. Its numbers are in
-[FN-89](../field-notes.md). This guide does not recommend it.
+Basalt locks one buffer of up to 45% of the RAM that Linux reports, when no `resident-budget-gib` is set.
+On an RTX Spark under WSL2 with no memory limit on Spork, Doctor warns when 45% of the RAM that Linux
+reports, the most that the buffer can be, is 8 GiB or more.
+To lower the RAM, choose one of these, in this order:
+
+1. Set `resident-budget-gib` in the launch settings of the model.
+2. Set a lower `memory` value in `.wslconfig` on Windows.
+3. Set `MemoryMax` on the systemd unit that runs Spork. A value that is too low makes a load fail
+   ([FN-89](../field-notes.md)).
+
+Spork changes none of these settings. A memory limit on a systemd unit also bounds the page cache of
+Spork, and the launch setting does not ([FN-89](../field-notes.md)).
 
 ### Reach Spork under WSL2 from another device
 

@@ -272,7 +272,7 @@ func Registry(deps Deps) []Check {
 	if !linux {
 		checks = append(checks, memoryPagefile(profile))
 	}
-	checks = append(checks, memoryHeadroom(deps.Memory, linux))
+	checks = append(checks, memoryHeadroom(profile, deps.Memory, linux))
 	if linux {
 		checks = append(checks, basaltNeeds(profile, deps.Env, cublasReadOf(deps.Config, deps.Engines)))
 	} else {
