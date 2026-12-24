@@ -326,7 +326,7 @@ func TestModelsListEscapes(t *testing.T) {
 	api := listFixture(t)
 	api.models[0].ID = "basalt-tern-\x1b[0m9b"
 	api.models[0].Engine = "bas\x1bal"
-	api.models[0].Name = "Tern\x1b[31m 9B"
+	api.models[0].Name = "Tern\x1b[31m 9B\u009b\u007f\u202e"
 	got := runList(t, api)
 	got.wantCode(t, ExitOK)
 	assertNoEscape(t, got.stdout)
@@ -340,6 +340,11 @@ func TestModelsListEscapes(t *testing.T) {
 	js := runList(t, api, "--json")
 	js.wantCode(t, ExitOK)
 	assertNoEscape(t, js.stdout)
+	for _, r := range js.stdout {
+		if r != '\n' && unsafeRune(r) {
+			t.Fatalf("the JSON holds the raw character %U: %q", r, js.stdout)
+		}
+	}
 }
 
 // TestModelsListLeavesFilesOfAnUnknownTypeOutOfTheFitRead checks that a file

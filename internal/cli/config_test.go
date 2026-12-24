@@ -1099,3 +1099,49 @@ func TestConfigSetNetworkAddresses(t *testing.T) {
 		}
 	}
 }
+
+// TestSetupErrorOfTheConfigFileHoldsNoPath checks that a command other than
+// the config commands names the config file without its path, and points to
+// spork config path. A broken file and a folder in its place both count.
+func TestSetupErrorOfTheConfigFileHoldsNoPath(t *testing.T) {
+	const fileText = "[gateway]\nhost = \"127.0.0.1\"\nprot = 9000\n"
+	t.Run("a broken file", func(t *testing.T) {
+		home := configHome(t)
+		writeConfigFile(t, home, fileText)
+		checkConfigSetupError(t, home, "[invalid_file]")
+	})
+	t.Run("a folder in place of the file", func(t *testing.T) {
+		home := configHome(t)
+		if err := os.MkdirAll(filepath.Join(home, "config.toml"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		checkConfigSetupError(t, home, "[file_unreadable]")
+	})
+}
+
+func checkConfigSetupError(t *testing.T, home, code string) {
+	t.Helper()
+	_, _, err := loadConfig()
+	if err == nil {
+		t.Fatal("loadConfig read the broken config file")
+	}
+	text := err.Error()
+	if strings.Contains(text, home) {
+		t.Errorf("error holds the home: %q", text)
+	}
+	for _, want := range []string{"spork config path", code} {
+		if !strings.Contains(text, want) {
+			t.Errorf("error = %q, want it to hold %q", text, want)
+		}
+	}
+	code2, out, errOut := run(t, "keys", "list")
+	if code2 == 0 || out != "" {
+		t.Errorf("keys list: exit %d, output %q; want a failure with no output", code2, out)
+	}
+	if strings.Contains(errOut, home) {
+		t.Errorf("keys list holds the home: %q", errOut)
+	}
+	if !strings.Contains(errOut, "spork config path") {
+		t.Errorf("keys list = %q, want it to point to spork config path", errOut)
+	}
+}
