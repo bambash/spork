@@ -117,6 +117,9 @@ func TestRecipeFamilyRowsReturnACopy(t *testing.T) {
 	first.Pinned.Vision.ModelTypes[0] = "changed"
 	first.Pinned.Vision.Counts[0] = "changed"
 	first.Pinned.Vision.NumberLists[0] = "changed"
+	first.Pinned.Vision.BlockTensors[0] = "changed"
+	first.Pinned.Vision.Tensors[0] = "changed"
+	first.Pinned.Vision.Types[0] = "changed"
 	second := mustRecipe(t, "checkpoint-qwen35")
 	if second.Config.TextInts["linear_num_value_heads"] != 48 || second.Config.TextAbsent[0] != "num_experts" || second.GGUFArchitectures[0] != "qwen35" {
 		t.Errorf("a change to the result changed the table: %+v", second.Config)
@@ -124,7 +127,8 @@ func TestRecipeFamilyRowsReturnACopy(t *testing.T) {
 	if second.Pinned.Versions[0] != "0.10.0" || second.Pinned.WithVision[0] != "preprocessor_config.json" {
 		t.Errorf("a change to the result changed the pinned rule: %+v", second.Pinned)
 	}
-	if v := second.Pinned.Vision; v.ModelTypes[0] != "qwen3_5_vision" || v.Counts[0] != "out_hidden_size" || v.NumberLists[0] != "image_mean" {
+	if v := second.Pinned.Vision; v.ModelTypes[0] != "qwen3_5_vision" || v.Counts[0] != "out_hidden_size" || v.NumberLists[0] != "image_mean" ||
+		v.BlockTensors[0] != "attn.qkv.weight" || v.Tensors[0] != "merger.norm.weight" || v.Types[0] != "BF16" {
 		t.Errorf("a change to the result changed the vision rule: %+v", v)
 	}
 }
@@ -181,6 +185,7 @@ func TestPinnedRulesFollowThePins(t *testing.T) {
 		"tools/convert/checkpoint_file.py":   "aa4366e5af4483ac25945a3a8895229cff508c32c4e485f0a89e442ae0898fa7",
 		"tools/convert/checkpoint_qwen35.py": "f3f0b7c14e714af9c8609b5728118c4a7aba02cdcfc2ff890b04d5810c424313",
 		"tools/convert/convert.py":           "cc5a16506a3157f37af871528be970f3c0bef326d2cfae78f872d1e73650b557",
+		"tools/convert/model_sections.py":    "a908cbfff970a5fa015fbdb26aaddf5d4d4daef145bdf167d1f6e08c2ebd9e02",
 		"tools/gguf_writer.py":               "de725e401836f37f56702c3e0583185532045081f5602f00d853c882ce0e55dc",
 	}}
 	const again = "Read Checkpoint, _check_complete, build, mmproj and the options of this converter again. Then update the pinned rule of the recipe and this table."
@@ -213,9 +218,10 @@ func TestPinnedRulesFollowThePins(t *testing.T) {
 				}
 			}
 			// The vision rule is read from mmproj, which build calls for every checkpoint, and
-			// from the options that the converter takes, so these files must be in the table.
+			// from the options that the converter takes, and the vision tensors are read by the
+			// header reader of model_sections.py, so these files must be in the table.
 			if !r.Pinned.Vision.isZero() {
-				for _, path := range []string{"tools/convert/convert.py", "tools/gguf_writer.py", "tools/convert/checkpoint_qwen35.py"} {
+				for _, path := range []string{"tools/convert/convert.py", "tools/gguf_writer.py", "tools/convert/checkpoint_qwen35.py", "tools/convert/model_sections.py"} {
 					if _, ok := reviewed[v][path]; !ok {
 						t.Errorf("recipe %s has a vision rule, and the converter file %s of %s was not read for it. %s", r.ID, path, v, again)
 					}

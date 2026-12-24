@@ -188,6 +188,7 @@ func TestPrepErrorStatuses(t *testing.T) {
 		apitypes.CodePrepSourceVisionMissing:       http.StatusConflict,
 		apitypes.CodePrepSourceVisionUnsupported:   http.StatusConflict,
 		apitypes.CodePrepSourcePreprocessorInvalid: http.StatusConflict,
+		apitypes.CodePrepSourceVisionTensor:        http.StatusConflict,
 	}
 	stub := &stubPrep{}
 	h := newHarness(t, func(o *Options) { o.Services.Prep = stub })

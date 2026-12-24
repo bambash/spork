@@ -2,6 +2,7 @@ package prep
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -616,5 +617,135 @@ func TestDraftHeadRulePassesAtTheVersionOfItsCode(t *testing.T) {
 	}
 	if code, detail, err := checkSource(context.Background(), dir, r, visionCheckpoint(t), "0.11.0", false); code != "" || detail != nil || err != nil {
 		t.Errorf("0.11.0: checkSource = (%q, %v, %v), want a pass: its converter code was not read", code, detail, err)
+	}
+}
+
+// visionTensorFolder makes the checkpoint of the harness for the Qwen3.5 recipe, with the
+// header texts of its weights files. The header of the shard is the vision header that edit
+// gives.
+func visionTensorFolder(t *testing.T, h *harness, edit func(tensors map[string]map[string]any)) apitypes.PrepRequest {
+	t.Helper()
+	return draftHeadFolder(t, h, withVision(qwen35Config(48, "qwen3_5_text", "", quantModelOptMixed)), map[string]string{
+		"model-00001-of-00001.safetensors": visionHeader(t, edit),
+	})
+}
+
+// TestPlanAcceptsACheckpointWithItsVisionTensors checks that a checkpoint whose vision tensors
+// the converter reads has no source refusal, with each type that it reads.
+func TestPlanAcceptsACheckpointWithItsVisionTensors(t *testing.T) {
+	tests := []struct {
+		name  string
+		dtype string
+	}{
+		{name: "BF16", dtype: "BF16"},
+		{name: "F32", dtype: "F32"},
+		{name: "I64", dtype: "I64"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHarness(t, nil, nil)
+			plan, err := h.svc.Plan(context.Background(), visionTensorFolder(t, h, setDType(tt.dtype)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, b := range plan.Blockers {
+				if strings.HasPrefix(b.Code, "prep_source_") {
+					t.Errorf("blockers = %+v, want no source refusal", plan.Blockers)
+				}
+			}
+		})
+	}
+}
+
+// TestPlanRefusesAMissingVisionTensor checks that a checkpoint without one vision tensor is
+// refused by the plan, with the name of the tensor and no file.
+func TestPlanRefusesAMissingVisionTensor(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	req := visionTensorFolder(t, h, func(tensors map[string]map[string]any) {
+		delete(tensors, "model.visual.blocks.1.mlp.linear_fc2.bias")
+	})
+	plan, err := h.svc.Plan(context.Background(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	detail := onlyBlocker(t, plan, apitypes.CodePrepSourceVisionTensor)
+	want := map[string]any{"tensor": "model.visual.blocks.1.mlp.linear_fc2.bias", "problem": apitypes.PrepTensorMissing, "file": ""}
+	if !reflect.DeepEqual(detail, want) {
+		t.Errorf("detail = %v, want %v", detail, want)
+	}
+}
+
+// TestPlanRefusesAVisionTensorOfAnotherType checks that the plan names the tensor, its type and
+// its file, when the converter does not read the type of a vision tensor.
+func TestPlanRefusesAVisionTensorOfAnotherType(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	req := visionTensorFolder(t, h, func(tensors map[string]map[string]any) {
+		tensors["model.visual.patch_embed.proj.weight"]["dtype"] = "F16"
+	})
+	plan, err := h.svc.Plan(context.Background(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	detail := onlyBlocker(t, plan, apitypes.CodePrepSourceVisionTensor)
+	want := map[string]any{"tensor": "model.visual.patch_embed.proj.weight", "problem": apitypes.PrepTensorType, "file": "model-00001-of-00001.safetensors"}
+	if !reflect.DeepEqual(detail, want) {
+		t.Errorf("detail = %v, want %v", detail, want)
+	}
+}
+
+// TestPlanRefusesAPatchTensorOfAnotherShape checks that the plan refuses a patch tensor whose
+// shape the converter does not take, and names the tensor and its file.
+func TestPlanRefusesAPatchTensorOfAnotherShape(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	req := visionTensorFolder(t, h, func(tensors map[string]map[string]any) {
+		tensors["model.visual.patch_embed.proj.weight"]["shape"] = []int{32, 3, 1, 16, 16}
+	})
+	plan, err := h.svc.Plan(context.Background(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	detail := onlyBlocker(t, plan, apitypes.CodePrepSourceVisionTensor)
+	want := map[string]any{"tensor": "model.visual.patch_embed.proj.weight", "problem": apitypes.PrepTensorShape, "file": "model-00001-of-00001.safetensors"}
+	if !reflect.DeepEqual(detail, want) {
+		t.Errorf("detail = %v, want %v", detail, want)
+	}
+}
+
+// TestStartRefusesAMissingVisionTensor checks that the refusal stops the start before any
+// converter process runs.
+func TestStartRefusesAMissingVisionTensor(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	req := visionTensorFolder(t, h, func(tensors map[string]map[string]any) {
+		delete(tensors, "model.visual.merger.norm.weight")
+	})
+	_, err := h.svc.Start(context.Background(), req)
+	if got := errorCode(err); got != apitypes.CodePrepSourceVisionTensor {
+		t.Fatalf("Start code = %q, want %s (err %v)", got, apitypes.CodePrepSourceVisionTensor, err)
+	}
+	if n := len(h.procs.startedSpecs()); n != 0 {
+		t.Errorf("%d converter processes started, want none", n)
+	}
+}
+
+// TestPlanAndStartStopWhenTheRequestIsCanceled checks that a canceled request during the source
+// check is an error for Plan and for Start, and that Start starts no job. The checkpoint is a
+// good one, so only the cancellation can stop the check.
+func TestPlanAndStartStopWhenTheRequestIsCanceled(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	req := visionTensorFolder(t, h, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	if _, err := h.svc.Plan(ctx, req); !errors.Is(err, context.Canceled) {
+		t.Errorf("Plan err = %v, want context.Canceled", err)
+	}
+	if _, err := h.svc.Start(ctx, req); !errors.Is(err, context.Canceled) {
+		t.Errorf("Start err = %v, want context.Canceled", err)
+	}
+	if n := len(h.procs.startedSpecs()); n != 0 {
+		t.Errorf("%d converter processes started, want none", n)
+	}
+	if h.svc.cur != nil {
+		t.Errorf("a job exists after the canceled start")
 	}
 }

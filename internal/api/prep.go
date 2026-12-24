@@ -53,7 +53,8 @@ func prepStatus(code string) (int, bool) {
 		apitypes.CodePrepSourceDraftHeadUnused,
 		apitypes.CodePrepSourceVisionMissing,
 		apitypes.CodePrepSourceVisionUnsupported,
-		apitypes.CodePrepSourcePreprocessorInvalid:
+		apitypes.CodePrepSourcePreprocessorInvalid,
+		apitypes.CodePrepSourceVisionTensor:
 		return http.StatusConflict, true
 	}
 	return 0, false

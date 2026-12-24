@@ -110,8 +110,9 @@ type sourceFolder struct {
 	// openFile opens a weights file for its header. It is openWeight, and a test replaces
 	// it to see which files are read.
 	openFile func(path string) (io.ReadCloser, int64, error)
-	// headerBudget is the header bytes that the draft-head check may read for this folder. It
-	// is maxTensorHeaders, and a test lowers it to see the budget run out.
+	// headerBudget is the header bytes that the header checks may read for this folder. The
+	// checks of one folder share it, and each read lowers it. It starts at maxTensorHeaders,
+	// and a test lowers it to see the budget run out.
 	headerBudget int64
 }
 
@@ -269,7 +270,8 @@ func checkSource(ctx context.Context, dir string, r Recipe, cfg checkpointConfig
 // checkPinned returns the code of the first part of the pinned rule that the folder
 // fails. A part that depends on config.json is checked only when config.json has it. The
 // settings of the vision part come first, because they need no weight file, so a refusal
-// for them stops the check before any header is read.
+// for them stops the check before any header is read. The vision tensors come last, because
+// they are the only part that reads every header.
 func checkPinned(ctx context.Context, f *sourceFolder, rule PinnedRule, cfg checkpointConfig) (string, map[string]any, error) {
 	if code, detail := checkVisionConfig(rule.Vision, cfg.Vision); code != "" {
 		return code, detail, nil
@@ -288,5 +290,9 @@ func checkPinned(ctx context.Context, f *sourceFolder, rule PinnedRule, cfg chec
 	if code, detail := checkPreprocessor(f.dir, rule.Vision); code != "" {
 		return code, detail, nil
 	}
-	return checkDraftHead(ctx, f, rule.DraftHead)
+	code, detail, err := checkDraftHead(ctx, f, rule.DraftHead)
+	if err != nil || code != "" {
+		return code, detail, err
+	}
+	return checkVisionTensors(ctx, f, rule.Vision, cfg.Vision)
 }
