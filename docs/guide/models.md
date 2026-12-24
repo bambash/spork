@@ -176,6 +176,8 @@ Spork checks each file when it arrives: its size, and its SHA-256 when the Hub s
 that fails the check is deleted, and **Retry** downloads it again. The model shows in the library
 once every file has passed its check.
 
+Or run `spork pull`. See [List and download models](cli.md#list-and-download-models).
+
 ## Convert a model to a Basalt pack
 
 Prep converts a model into a Basalt pack. It adds the pack to the main models folder. The source

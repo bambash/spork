@@ -100,6 +100,7 @@ func newModelsCmd(deps *modelsDeps) *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE:  func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
+	cmd.AddCommand(newModelsListCmd(nil))
 	cmd.AddCommand(newModelsRmCmd(deps))
 	return cmd
 }

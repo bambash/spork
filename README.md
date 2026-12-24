@@ -98,6 +98,7 @@ spork serve --demo            # try Spork with pretend models; needs no GPU
 spork doctor                  # check the machine; works while Spork is stopped
 spork start                   # run Spork in the background
 spork open                    # open the workbench in your browser
+spork pull                    # choose a model and download it
 # make an API key that can load a model on demand; it is shown once
 spork keys create my-agent --scope inference+models
 spork stop                    # stop Spork

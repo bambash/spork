@@ -155,7 +155,7 @@ func runModelsList(ctx context.Context, deps *listDeps, asJSON bool, stdout, std
 		return writeJSON(stdout, map[string][]modelEntry{"models": entries})
 	}
 	if len(rows) == 0 {
-		_, err := fmt.Fprintln(stdout, "No model is installed.")
+		_, err := fmt.Fprintln(stdout, "No model is installed. Download one with spork pull.")
 		return err
 	}
 	tw := newTable(stdout)
