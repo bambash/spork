@@ -116,7 +116,7 @@ func watchEnd(res *http.Response) error {
 	maps.DeleteFunc(res.Header, func(name string, _ []string) bool {
 		return strings.HasPrefix(name, "Access-Control-")
 	})
-	failed := codeEngineReply(res)
+	failed := codeEngineReply(res, res.Request.URL.Path)
 	if f, ok := res.Request.Context().Value(flowKey{}).(*flow); ok {
 		if failed {
 			f.call.code = codeEngineError
@@ -187,6 +187,9 @@ type eventWriter struct {
 	complete bool
 	// failed says that an event of the stream is a failure of the engine.
 	failed bool
+	// responses says that the stream is one of the Responses API. Its events
+	// are read for a failure and never changed.
+	responses bool
 }
 
 // WriteHeader notes the head and sends it.
@@ -226,9 +229,13 @@ func (e *eventWriter) Write(b []byte) (int, error) {
 	// An error event of a status from 400 to 499 is a wrong request, not a
 	// failure of the engine, so it gets no code.
 	if e.status < http.StatusBadRequest || e.status >= http.StatusInternalServerError {
-		coded, failed := codeEngineEvents(whole)
-		whole = coded
-		e.failed = e.failed || failed
+		if e.responses {
+			e.failed = e.failed || failedResponse(whole)
+		} else {
+			coded, failed := codeEngineEvents(whole)
+			whole = coded
+			e.failed = e.failed || failed
+		}
 	}
 	_, err := e.ResponseWriter.Write(whole)
 	e.held = append(e.held[:0], e.held[end:]...)
