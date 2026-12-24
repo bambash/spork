@@ -2163,3 +2163,84 @@ func TestClientWorksAfterClose(t *testing.T) {
 	}
 	wantProofFirst(t, program.seen())
 }
+
+// TestSetupErrorsHoldNoPath checks that the errors about the run file and the
+// admin token file name the kind of file and not its path. The cause stays
+// for errors.Is.
+func TestSetupErrorsHoldNoPath(t *testing.T) {
+	cases := map[string]struct {
+		setup func(t *testing.T, layout config.Layout)
+		want  string
+		is    error
+		load  func(layout config.Layout) error
+	}{
+		"a damaged run file": {
+			setup: func(t *testing.T, layout config.Layout) {
+				if err := os.WriteFile(layout.DaemonFile(), []byte("{"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: "read the run file",
+			load: func(layout config.Layout) error { _, err := client.ReadRunInfo(layout); return err },
+		},
+		"a folder in place of the run file": {
+			setup: func(t *testing.T, layout config.Layout) {
+				if err := os.Mkdir(layout.DaemonFile(), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: "read the run file",
+			load: func(layout config.Layout) error { _, err := client.ReadRunInfo(layout); return err },
+		},
+		"no run file": {
+			setup: func(t *testing.T, layout config.Layout) {},
+			want:  "no run file",
+			is:    fs.ErrNotExist,
+			load:  func(layout config.Layout) error { _, err := client.ReadRunInfo(layout); return err },
+		},
+		"no token file": {
+			setup: writeRunFileForTest,
+			want:  "read the admin token file",
+			is:    fs.ErrNotExist,
+			load:  func(layout config.Layout) error { _, err := client.New(layout); return err },
+		},
+		"a folder in place of the token file": {
+			setup: func(t *testing.T, layout config.Layout) {
+				writeRunFileForTest(t, layout)
+				if err := os.Mkdir(layout.AdminTokenFile(), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: "read the admin token file",
+			load: func(layout config.Layout) error { _, err := client.New(layout); return err },
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			layout := newLayout(t)
+			tc.setup(t, layout)
+			err := tc.load(layout)
+			if err == nil {
+				t.Fatal("no error")
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("error = %q, want it to hold %q", err, tc.want)
+			}
+			if strings.Contains(err.Error(), layout.Home) {
+				t.Errorf("error = %q, holds the path of the home", err)
+			}
+			if tc.is != nil && !errors.Is(err, tc.is) {
+				t.Errorf("error = %v, want one that is %v", err, tc.is)
+			}
+		})
+	}
+}
+
+// writeRunFileForTest writes a run file that names a loopback address, so a
+// client gets as far as the admin token file.
+func writeRunFileForTest(t *testing.T, layout config.Layout) {
+	t.Helper()
+	if err := client.WriteRunInfo(layout, client.RunInfo{PID: 4242, ControlAddr: "127.0.0.1:9", Version: "test"}); err != nil {
+		t.Fatal(err)
+	}
+}

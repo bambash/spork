@@ -72,7 +72,7 @@ func newConfigShowCmd() *cobra.Command {
 			"This command prints them all.",
 		Args: configArgs(0, 0),
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			_, cfg, err := loadConfig()
+			cfg, err := loadConfigWithPath()
 			if err != nil {
 				return err
 			}
@@ -105,7 +105,7 @@ func newConfigGetCmd() *cobra.Command {
 		Example: "  spork config get gateway.port",
 		Args:    configArgs(1, 1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			_, cfg, err := loadConfig()
+			cfg, err := loadConfigWithPath()
 			if err != nil {
 				return err
 			}
@@ -272,18 +272,55 @@ func resolveLayout() (config.Layout, error) {
 	return config.Layout{Home: home}, nil
 }
 
-// loadConfig reads the config file of this user. A missing file gives the
-// defaults.
+// loadConfigWithPath reads the config file of this user. A missing file gives
+// the defaults. Its errors keep the path of the file, because a person who
+// runs spork config show or get needs it to correct the file.
+func loadConfigWithPath() (config.Config, error) {
+	layout, err := resolveLayout()
+	if err != nil {
+		return config.Config{}, err
+	}
+	cfg, err := config.Load(layout.ConfigFile())
+	if err != nil {
+		return config.Config{}, withCode(err)
+	}
+	return cfg, nil
+}
+
+// loadConfig reads the config file of this user, as loadConfigWithPath does.
+// Its errors name the config file without its path (D1635-2).
 func loadConfig() (config.Layout, config.Config, error) {
 	layout, err := resolveLayout()
 	if err != nil {
 		return config.Layout{}, config.Config{}, err
 	}
-	cfg, err := config.Load(layout.ConfigFile())
+	path := layout.ConfigFile()
+	cfg, err := config.Load(path)
 	if err != nil {
-		return config.Layout{}, config.Config{}, withCode(err)
+		return config.Layout{}, config.Config{}, withCode(hidePath(err, path))
 	}
 	return layout, cfg, nil
+}
+
+// hiddenPathError is an error with a text that holds no path.
+type hiddenPathError struct {
+	text string
+	err  error
+}
+
+func (e *hiddenPathError) Error() string { return e.text }
+func (e *hiddenPathError) Unwrap() error { return e.err }
+
+// hidePath words an error of the config file without its path. errors.As
+// still finds the config problem under it.
+func hidePath(err error, path string) error {
+	text := err.Error()
+	if rest, ok := strings.CutPrefix(text, path+": "); ok {
+		text = "The config file is not valid: " + rest
+	} else {
+		text = strings.ReplaceAll(text, "the config file "+path, "the config file")
+	}
+	return &hiddenPathError{text: strings.TrimSuffix(text, ".") + ". Find the file with spork config path.", err: err}
 }
 
 // withCode puts the stable code of a config problem after its message, so a

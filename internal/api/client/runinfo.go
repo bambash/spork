@@ -75,10 +75,10 @@ func readRunInfo(layout config.Layout, bootID func() (string, error)) (RunInfo, 
 	var info RunInfo
 	err := store.ReadJSON(layout.DaemonFile(), &info)
 	if errors.Is(err, fs.ErrNotExist) {
-		return RunInfo{}, fmt.Errorf("%w: there is no run file: %w", ErrNotRunning, err)
+		return RunInfo{}, fmt.Errorf("%w: there is no run file: %w", ErrNotRunning, noPath(err))
 	}
 	if err != nil {
-		return RunInfo{}, fmt.Errorf("read the run file: %w", err)
+		return RunInfo{}, fmt.Errorf("read the run file: %w", noPath(err))
 	}
 	if info.Boot == "" {
 		return info, nil
@@ -88,4 +88,18 @@ func readRunInfo(layout config.Layout, bootID func() (string, error)) (RunInfo, 
 		return info, fmt.Errorf("%w: the run file is of an earlier run of the system", ErrNotRunning)
 	}
 	return info, nil
+}
+
+// noPath returns the cause of a file error without the path of the file. The
+// path often holds the name of the user. errors.Is still finds the cause.
+func noPath(err error) error {
+	var decode *store.DecodeError
+	if errors.As(err, &decode) {
+		return decode.Err
+	}
+	var file *fs.PathError
+	if errors.As(err, &file) {
+		return file.Err
+	}
+	return err
 }

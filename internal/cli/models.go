@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -79,15 +80,15 @@ func defaultModelsDeps() *modelsDeps {
 	}
 }
 
-// isTerminal reports whether r is a terminal or a console. A pipe, a file
-// and a reader that is not a file are not.
+// isTerminal reports whether r is a terminal or a console. A pipe, a file,
+// the null device and a reader that is not a file are not.
 func isTerminal(r io.Reader) bool {
 	f, ok := r.(*os.File)
 	if !ok {
 		return false
 	}
 	info, err := f.Stat()
-	return err == nil && info.Mode()&os.ModeCharDevice != 0
+	return err == nil && info.Mode()&os.ModeCharDevice != 0 && isConsole(f)
 }
 
 func newModelsCmd(deps *modelsDeps) *cobra.Command {
@@ -144,23 +145,30 @@ func runModelsRm(ctx context.Context, deps *modelsDeps, arg string, yes bool, in
 	}
 	api, err := deps.api(layout)
 	if err != nil {
-		return modelsError{code: codeNotRunning,
-			message: "Spork is not running, so it cannot delete a model. Start Spork with spork start, then run this command again."}
+		return apiError(err)
 	}
 	defer api.Close()
 
-	var list apitypes.ModelsResponse
-	if err := api.Do(ctx, http.MethodGet, "/api/v1/models", nil, &list); err != nil {
-		return fmt.Errorf("list the models: %w", err)
+	list, err := bounded(ctx, func(c context.Context) (apitypes.ModelsResponse, error) {
+		var out apitypes.ModelsResponse
+		err := api.Do(c, http.MethodGet, "/api/v1/models", nil, &out)
+		return out, err
+	})
+	if err != nil {
+		return rmError(err)
 	}
 	model, err := findModel(list.Models, arg)
 	if err != nil {
 		return err
 	}
 	route := "/api/v1/library/" + url.PathEscape(model.ID) + "/delete"
-	var preview apitypes.ModelDeletePreview
-	if err := api.Do(ctx, http.MethodPost, route+"/preview", nil, &preview); err != nil {
-		return daemonRefusal(err)
+	preview, err := bounded(ctx, func(c context.Context) (apitypes.ModelDeletePreview, error) {
+		var out apitypes.ModelDeletePreview
+		err := api.Do(c, http.MethodPost, route+"/preview", nil, &out)
+		return out, err
+	})
+	if err != nil {
+		return rmError(err)
 	}
 	if preview.Model != model.ID {
 		return modelsError{code: codePreviewMismatch, message: fmt.Sprintf(
@@ -175,12 +183,36 @@ func runModelsRm(ctx context.Context, deps *modelsDeps, arg string, yes bool, in
 			return err
 		}
 	}
+	// The daemon goes on with the delete when this request ends, so the time
+	// limit is long. A delete that runs out of it may still finish.
+	dctx, cancel := context.WithTimeout(ctx, modelDeleteTimeout)
+	defer cancel()
 	var res apitypes.ModelDeleteResult
-	if err := api.Do(ctx, http.MethodPost, route, apitypes.ModelDeleteRequest{Token: preview.Token}, &res); err != nil {
-		return daemonRefusal(err)
+	if err := api.Do(dctx, http.MethodPost, route, apitypes.ModelDeleteRequest{Token: preview.Token}, &res); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return serveError{exit: exitNoAnswer, code: codeNoAnswer,
+				message: "Spork did not answer in time. The delete may still run. See spork models list."}
+		}
+		return rmError(err)
 	}
 	_, err = fmt.Fprintf(out, "Deleted %d paths. %s of disk space is free again.\n", len(res.Deleted), bytesText(res.FreedBytes))
 	return err
+}
+
+// modelDeleteTimeout bounds the delete of a model. It is long on purpose: the
+// daemon no longer waits for a file that a request holds, and a deleted
+// download can stay in the download list.
+const modelDeleteTimeout = 2 * time.Minute
+
+// rmError turns an error of a call of spork models rm into its error. A
+// refusal of the daemon keeps its code, and every other error is worded as in
+// the other commands.
+func rmError(err error) error {
+	var ce *client.Error
+	if errors.As(err, &ce) && ce.Code != "" {
+		return daemonRefusal(err)
+	}
+	return apiError(err)
 }
 
 // findModel returns the model whose ID is arg, or else the one model whose

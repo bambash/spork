@@ -233,12 +233,12 @@ func New(layout config.Layout) (*Client, error) {
 func readToken(path string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return "", fmt.Errorf("read the admin token file: %w", err)
+		return "", fmt.Errorf("read the admin token file: %w", noPath(err))
 	}
 	defer f.Close()
 	data, err := io.ReadAll(io.LimitReader(f, maxTokenFile+1))
 	if err != nil {
-		return "", fmt.Errorf("read the admin token file: %w", err)
+		return "", fmt.Errorf("read the admin token file: %w", noPath(err))
 	}
 	token := strings.TrimSpace(string(data))
 	notForHeader := func(r rune) bool { return r <= ' ' || r > '~' }

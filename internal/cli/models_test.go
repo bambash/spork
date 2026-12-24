@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -284,5 +285,84 @@ func TestModelsRmExitsNonZeroOnARefusal(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "[model_in_use]") {
 		t.Errorf("stderr = %q, want the code", stderr.String())
+	}
+}
+
+// serveExit returns the exit code and the code of a serve error, or -1 when
+// the error is not one.
+func serveExit(err error) (int, string) {
+	var se serveError
+	if errors.As(err, &se) {
+		return se.exit, se.code
+	}
+	return -1, ""
+}
+
+func TestModelsRmWithTheNullDevice(t *testing.T) {
+	f, err := os.OpenFile(os.DevNull, os.O_RDONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	r := newModelsRig(t, false)
+	r.deps.isTerminal = isTerminal
+	err = runModelsRm(context.Background(), r.deps, rmTern.ID, false, f, &r.out)
+	wantModelsCode(t, err, codeConfirmNeeded)
+	if len(r.fake.calls) != 0 {
+		t.Errorf("calls = %q, want none", r.fake.calls)
+	}
+}
+
+func TestModelsRmWhenSporkIsStopped(t *testing.T) {
+	t.Run("the connection", func(t *testing.T) {
+		r := newModelsRig(t, true)
+		r.deps.api = func(config.Layout) (modelsAPI, error) { return nil, client.ErrNotRunning }
+		err := r.rm(rmTern.ID, true, "")
+		if exit, code := serveExit(err); exit != exitNotRunning || code != codeNotRunning {
+			t.Fatalf("error = %v, want exit %d and [%s]", err, exitNotRunning, codeNotRunning)
+		}
+	})
+	t.Run("the preview", func(t *testing.T) {
+		r := newModelsRig(t, true)
+		r.fake.previewErr = client.ErrNotRunning
+		err := r.rm(rmTern.ID, true, "")
+		if exit, code := serveExit(err); exit != exitNotRunning || code != codeNotRunning {
+			t.Fatalf("error = %v, want exit %d and [%s]", err, exitNotRunning, codeNotRunning)
+		}
+	})
+}
+
+func TestModelsRmKeepsTheReasonOfASetupError(t *testing.T) {
+	r := newModelsRig(t, true)
+	r.deps.api = func(config.Layout) (modelsAPI, error) {
+		return nil, errors.New("read the admin token file: test")
+	}
+	err := r.rm(rmTern.ID, true, "")
+	if err == nil || !strings.Contains(err.Error(), "read the admin token file: test") {
+		t.Fatalf("error = %v, want the reason of the setup error", err)
+	}
+	if strings.Contains(err.Error(), "is not running") {
+		t.Errorf("error = %v, must not say that Spork is not running", err)
+	}
+}
+
+func TestModelsRmDeleteWithoutAnAnswer(t *testing.T) {
+	r := newModelsRig(t, true)
+	r.fake.deleteErr = context.DeadlineExceeded
+	err := r.rm(rmTern.ID, true, "")
+	if exit, code := serveExit(err); exit != exitNoAnswer || code != codeNoAnswer {
+		t.Fatalf("error = %v, want exit %d and [%s]", err, exitNoAnswer, codeNoAnswer)
+	}
+	if !strings.Contains(err.Error(), "The delete may still run.") {
+		t.Errorf("error = %v, want the words that the delete may still run", err)
+	}
+}
+
+func TestModelsRmPreviewWithoutAnAnswer(t *testing.T) {
+	r := newModelsRig(t, true)
+	r.fake.previewErr = client.ErrNoAnswer
+	err := r.rm(rmTern.ID, true, "")
+	if exit, code := serveExit(err); exit != exitNoAnswer || code != codeNoAnswer {
+		t.Fatalf("error = %v, want exit %d and [%s]", err, exitNoAnswer, codeNoAnswer)
 	}
 }
