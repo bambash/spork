@@ -6,8 +6,8 @@ Date: 2026-12-23
 
 Adds to D77. The fit API still sends codes only. The command line holds its own copy of the words
 of the fit, for the terminal. A test compares each text with the string table of the workbench,
-for Windows and for Linux. A text that names a part of a page has its own words in the command
-line and is marked in the code.
+for Windows and for Linux. A text that tells the person to act on the workbench page, or on a tab,
+row or section named in it, has its own words in the command line and is marked in the code.
 
 ## Why
 

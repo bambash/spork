@@ -16,9 +16,9 @@ const fitTableFile = "../../web/src/strings/table.ts"
 // line after its key.
 var fitTableLine = regexp.MustCompile(`(?m)^  "([^"]+)":\s*("(?:[^"\\]|\\.)*"),$`)
 
-// fitTableUnused lists the keys of the fit that the command does not show in
-// this pull request. A later pull request can use them and then removes them
-// from this list.
+// fitTableUnused lists the keys of the fit that the command does not show. The
+// command line does not use them, so the coverage test skips them. Remove a
+// key when the command gets its text.
 var fitTableUnused = map[string]bool{
 	"serve.fit.checking":         true,
 	"serve.fit.trail.title":      true,

@@ -12,7 +12,7 @@ type fitWord struct {
 	// text is the text, and linux the text on Linux when it differs.
 	text, linux string
 	// own marks a text that differs from the workbench on purpose, because
-	// the workbench names a part of a page there.
+	// the workbench tells the person to act on a part of the page there.
 	own bool
 }
 
@@ -177,7 +177,7 @@ var fitSettingSources = map[string]fitWord{
 	"default_context": {key: "serve.launch.source.defaultContext", text: "full context of the model"},
 	"proposal":        {key: "serve.launch.source.proposal", text: "proposed for this machine"},
 	"request":         {key: "serve.launch.source.request", text: "set for this load"},
-	"recipe":          {key: "serve.launch.source.recipe", text: "recipe", own: true},
+	"recipe":          {key: "serve.launch.source.recipe", text: "recipe"},
 }
 
 // fitLines holds the sentences of one line each. Its keys name the table entry without its prefix.
