@@ -60,3 +60,22 @@ func TestMatchModelRecipe(t *testing.T) {
 		})
 	}
 }
+
+// TestMatchModelRecipeSharedName checks a served name that two models share,
+// with a colon and without one. A loaded model owns the name only without the
+// colon, because the part before the colon does not count a loaded model (D1440-3).
+func TestMatchModelRecipeSharedName(t *testing.T) {
+	cands := []modelRef{
+		{ID: "demo-1", Name: "Demo One", ServedName: "shared"},
+		{ID: "demo-2", Name: "Demo Two", ServedName: "shared", Loaded: true},
+	}
+	ref, recipe, err := matchModelRecipe(cands, "shared", "")
+	if err != nil || ref.ID != "demo-2" || recipe != "" {
+		t.Errorf("without a colon: got %q %q, %v; want the loaded demo-2", ref.ID, recipe, err)
+	}
+	_, _, err = matchModelRecipe(cands, "shared:long", "")
+	var se serveError
+	if !errors.As(err, &se) || se.code != codeModelAmbiguous {
+		t.Errorf("with a colon: error = %v, want %s", err, codeModelAmbiguous)
+	}
+}

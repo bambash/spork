@@ -91,8 +91,8 @@ func newRunCmd(deps *runDeps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "run MODEL [PROMPT...]",
 		Short: "Chat with a model from the terminal",
-		Long: "Send a prompt to a model and print the reply. MODEL is matched as it is for\n" +
-			"spork load. The command loads the model first when it is not loaded.\n\n" +
+		Long: "Send a prompt to a model and print the reply. " + modelArgHelp + "\n" +
+			"The command loads the model first when it is not loaded.\n\n" +
 			"Give the prompt as words, or on standard input, or type it in a session. A session\n" +
 			"starts when the command has no prompt and runs in a terminal. Type /clear to start\n" +
 			"again, and /exit to leave.\n\n" +
@@ -189,15 +189,20 @@ func runChat(ctx context.Context, deps *runDeps, arg string, words []string, std
 }
 
 // chooseModel matches arg against the models that the daemon can serve. It
-// makes the one call of the library that the match needs.
+// reads the library once, and the instances only when the library alone does
+// not decide.
 func chooseModel(ctx context.Context, api fleetAPI, arg string) (modelRef, error) {
-	cands, err := bounded(ctx, func(c context.Context) ([]modelRef, error) {
-		return libraryRefs(c, api)
-	})
+	models, err := bounded(ctx, api.Models)
 	if err != nil {
 		return modelRef{}, apiError(err)
 	}
-	return matchModel(cands, arg)
+	var ref modelRef
+	err = matchLibrary(ctx, models, api.Fleet, func(cands []modelRef) error {
+		var merr error
+		ref, merr = matchModel(cands, arg)
+		return merr
+	})
+	return ref, err
 }
 
 // readyInstance returns the ready instance of the model. The served name of

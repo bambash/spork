@@ -19,6 +19,7 @@ import (
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/api/client"
 	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/modelname"
 )
 
 // Exit codes of the commands that serve models. The codes 2, 3, 4, and 130
@@ -242,29 +243,93 @@ func entryOf(in apitypes.Instance, pinned bool) psEntry {
 	return e
 }
 
-// modelRef is a model that a command can name: its ID, its name, and, for an
-// instance, the name that the engine serves it under. Draft marks a draft
-// model of the library, which runs only beside another model.
+// modelArgNames and modelArgHelp say which names a MODEL takes. Every command
+// that takes a MODEL of the library shows one of them.
+const (
+	modelArgNames = "MODEL is the model ID, the served name, the short name, or the display name of\na model"
+	modelArgHelp  = modelArgNames + ", or the start of the ID or of the display name when only one\nmodel fits."
+)
+
+// modelRef is a model that a command can name: its ID, the name that people
+// read, the name that an engine serves it under, and the short name that the
+// owner set. Draft marks a draft model of the library, which runs only beside
+// another model. Loaded says that spork ps lists the model without --all.
 type modelRef struct {
-	ID, Name, ServedName string
-	Draft                bool
+	ID, Name, ServedName, Alias string
+	Draft, Loaded               bool
 }
 
-// matchModel finds the model that arg names. The first step with exactly one
-// match wins. A step with two or more matches ends the search as ambiguous.
+// modelRefs returns the models that a command can name: the models of the
+// library, and the models of the instances that spork ps lists. A file of an
+// unknown type is left out: no command can load it. Only the kind draft marks
+// a draft: an empty kind, from an older daemon, is a model. A draft with an
+// instance counts as any other model, so that unload can name it.
+func modelRefs(models []apitypes.Model, fleet []apitypes.Instance) []modelRef {
+	refs := make([]modelRef, 0, len(models))
+	index := map[string]int{}
+	for _, m := range models {
+		if m.Kind == apitypes.ModelKindOther {
+			continue
+		}
+		index[m.ID] = len(refs)
+		refs = append(refs, modelRef{ID: m.ID, Name: m.Name, ServedName: m.ServedName, Alias: m.Alias,
+			Draft: m.Kind == apitypes.ModelKindDraft})
+	}
+	for _, in := range fleet {
+		if !unloadable(in) {
+			continue
+		}
+		i, ok := index[in.Model]
+		if !ok {
+			i = len(refs)
+			index[in.Model] = i
+			refs = append(refs, modelRef{ID: in.Model, Name: displayName(in)})
+		}
+		refs[i].Loaded, refs[i].Draft = true, false
+		if in.ServedName != "" {
+			refs[i].ServedName = in.ServedName
+		}
+	}
+	return refs
+}
+
+// matchModel finds the model that arg names. The first step with a match wins.
+// A step with two or more matches ends the search as ambiguous, except that
+// one loaded model wins a served name that two models share (see loadedOwner).
 //
-// The steps are: the ID equals arg; the served name equals arg; the name
-// equals arg without regard to case; the ID or the name starts with arg
-// without regard to case.
+// The steps are: the model ID; the served name or the short name, by the rule
+// of internal/modelname; the name equals arg without regard to case; the ID or
+// the name starts with arg without regard to case. The rule of D1698 gives
+// this order.
 //
-// A draft counts only in the first step. A draft never makes a name
-// ambiguous and is never picked by a prefix, and its exact ID reaches the
-// daemon, which refuses it with its own code.
+// A draft counts only by its exact ID, so it never makes a name ambiguous and
+// is never picked by a name or a prefix. Its exact ID reaches the daemon, which
+// refuses it with its own code.
 func matchModel(cands []modelRef, arg string) (modelRef, error) {
+	entries := make([]modelname.Entry, len(cands))
+	for i, c := range cands {
+		entries[i] = modelname.Entry{ID: c.ID, Served: c.ServedName, Alias: c.Alias, Draft: c.Draft}
+	}
+	var exact []modelRef
+	for _, i := range modelname.Resolve(entries, arg) {
+		// Resolve also gives a draft by its served name. Here a draft counts
+		// only by its ID.
+		if cands[i].Draft && cands[i].ID != arg {
+			continue
+		}
+		exact = append(exact, cands[i])
+	}
+	if len(exact) == 1 {
+		return exact[0], nil
+	}
+	if len(exact) > 1 {
+		if ref, ok := loadedOwner(exact, arg); ok {
+			return ref, nil
+		}
+		return modelRef{}, sharedName(arg, exact)
+	}
 	lower := strings.ToLower(arg)
 	steps := []func(modelRef) bool{
-		func(m modelRef) bool { return m.ID == arg },
-		func(m modelRef) bool { return !m.Draft && m.ServedName != "" && m.ServedName == arg },
 		func(m modelRef) bool { return !m.Draft && strings.EqualFold(m.Name, arg) },
 		func(m modelRef) bool {
 			return !m.Draft && (strings.HasPrefix(strings.ToLower(m.ID), lower) || strings.HasPrefix(strings.ToLower(m.Name), lower))
@@ -314,6 +379,51 @@ func ambiguousModel(arg string, hits []modelRef) error {
 	return serveError{exit: exitNotFound, code: codeModelAmbiguous,
 		message: fmt.Sprintf("%q fits %d models. Pass more of the ID.", arg, len(hits)),
 		detail:  listModels(hits)}
+}
+
+// loadedOwner returns the one loaded model whose served name is name, among
+// the models that have the name. It returns false when another of them has the
+// name as its short name, or when no model or more than one is loaded (D1698).
+func loadedOwner(hits []modelRef, name string) (modelRef, bool) {
+	var owner modelRef
+	n := 0
+	for _, h := range hits {
+		switch {
+		case h.Loaded && h.ServedName == name:
+			owner = h
+			n++
+		case h.Alias == name:
+			return modelRef{}, false
+		}
+	}
+	return owner, n == 1
+}
+
+// sharedName is the refusal for a served name or a short name that two or more
+// models have.
+func sharedName(arg string, hits []modelRef) error {
+	return serveError{exit: exitNotFound, code: codeModelAmbiguous,
+		message: fmt.Sprintf("%q is a name of %d models. Pass the ID of one of them.", arg, len(hits)),
+		detail:  listModels(hits)}
+}
+
+// matchLibrary runs match on the models of the library. When the name fits no
+// model or more than one, it reads the instances once and runs match again: a
+// loaded model can own a shared name. The first refusal stays when the
+// instances cannot be read or none is listed, so a command that matches by the
+// library makes no extra call.
+func matchLibrary(ctx context.Context, models []apitypes.Model,
+	readFleet func(context.Context) ([]apitypes.Instance, error), match func([]modelRef) error) error {
+	err := match(modelRefs(models, nil))
+	var se serveError
+	if !errors.As(err, &se) || se.exit != exitNotFound {
+		return err
+	}
+	fleet, ferr := bounded(ctx, readFleet)
+	if ferr != nil || len(fleet) == 0 {
+		return err
+	}
+	return match(modelRefs(models, fleet))
 }
 
 // apiError turns an error of a call to the daemon into the error of the
@@ -556,9 +666,8 @@ func newLoadCmd(deps *serveDeps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "load MODEL",
 		Short: "Load a model and wait until Spork serves it",
-		Long: "Load a model. MODEL is the model ID, or its name, or the start of either when\n" +
-			"only one model fits. A draft model for speculative decoding fits only by its\n" +
-			"ID, and Spork refuses to load it alone. The command waits until the model is\n" +
+		Long: "Load a model. " + modelArgHelp + " A draft model for speculative decoding fits only\n" +
+			"by its ID, and Spork refuses to load it alone. The command waits until the model is\n" +
 			"ready, and shows the progress on standard error. Spork loads one model at a\n" +
 			"time: pass --replace to unload the loaded model first, after its replies end.\n\n" +
 			"Ctrl+C ends the wait only, and Spork goes on loading the model. The one exception: " +
@@ -608,8 +717,8 @@ func newUnloadCmd(deps *serveDeps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "unload [MODEL] [--all]",
 		Short: "Unload a model, or every loaded model",
-		Long: "Unload a model. MODEL is matched against the loaded models first, then against\n" +
-			"the models that Spork knows. Pass --all to unload every loaded model.\n\n" +
+		Long: "Unload a model. " + modelArgHelp + "\n" +
+			"Pass --all to unload every loaded model.\n\n" +
 			"The command waits until the model has stopped. Ctrl+C ends the wait, and the\n" +
 			"unload goes on.",
 		Args:              usageArgs(0, 1),
@@ -1327,28 +1436,7 @@ func resolveModel(ctx context.Context, api fleetAPI, fleet []apitypes.Instance, 
 	if err != nil {
 		return loadedTarget{}, apiError(err)
 	}
-	var cands []modelRef
-	index := map[string]int{}
-	for _, m := range models {
-		// A file of an unknown type is left out: no command can load it.
-		if m.Kind == apitypes.ModelKindOther {
-			continue
-		}
-		index[m.ID] = len(cands)
-		cands = append(cands, modelRef{ID: m.ID, Name: m.Name})
-	}
-	for _, in := range fleet {
-		if !unloadable(in) {
-			continue
-		}
-		if i, ok := index[in.Model]; ok {
-			cands[i].ServedName = in.ServedName
-			continue
-		}
-		index[in.Model] = len(cands)
-		cands = append(cands, modelRef{ID: in.Model, Name: displayName(in), ServedName: in.ServedName})
-	}
-	ref, err := matchModel(cands, arg)
+	ref, err := matchModel(modelRefs(models, fleet), arg)
 	if err != nil {
 		return loadedTarget{}, err
 	}
@@ -1891,9 +1979,9 @@ func newLogsCmd(deps *serveDeps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "logs MODEL",
 		Short: "Print the engine log of a model",
-		Long: "Print the last lines of the engine log of the newest instance of a model. MODEL is\n" +
-			"matched against the models that have an instance, ended or not. A model that\n" +
-			"failed to load prints the last lines of its failure.\n\n" +
+		Long: "Print the last lines of the engine log of the newest instance of a model.\n" +
+			modelArgHelp + "\n" +
+			"A model that failed to load prints the last lines of its failure.\n\n" +
 			"The lines come from the engine. The command writes them nowhere else.\n" +
 			"With -f, the command keeps printing the new lines until the instance ends.",
 		Args:              usageArgs(1, 1),

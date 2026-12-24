@@ -959,3 +959,62 @@ func TestReadChatStreamJoinsDataLines(t *testing.T) {
 		t.Errorf("plain JSON: error = %v", err)
 	}
 }
+
+// TestRunTakesTheServedNameOfALoadedModel: the served name of a loaded model
+// sends one chat and no start.
+func TestRunTakesTheServedNameOfALoadedModel(t *testing.T) {
+	loaded := readyInst("i-1", "demo-mirepoix-9b")
+	loaded.ServedName = "mirepoix-9b"
+	f := &fakeFleet{models: demoModels(), steps: []fleetStep{{insts: []apitypes.Instance{loaded}}}}
+	c := &fakeChat{fakeFleet: f, body: scripted(textEvent("hi back") + done)}
+	got := runWithInput(t, newRunCmd(chatDeps(c, nil)), strings.NewReader(""), "mirepoix-9b", "hi")
+	got.wantCode(t, ExitOK)
+	if started, _, _ := f.calls(); len(started) != 0 {
+		t.Errorf("starts = %+v, want none", started)
+	}
+	if n := len(c.sent()); n != 1 {
+		t.Errorf("chats = %d, want 1", n)
+	}
+}
+
+// TestRunTakesTheServedNameOfAModelNotLoaded: the served name of a model that is
+// not loaded starts the model by its ID, and then chats.
+func TestRunTakesTheServedNameOfAModelNotLoaded(t *testing.T) {
+	models := demoModels()
+	models[0].ServedName = "mirepoix-9b"
+	f := &fakeFleet{models: models,
+		startAnswer: fleetInst("i-1", "demo-mirepoix-9b", apitypes.InstanceStarting),
+		steps: []fleetStep{
+			{},
+			{insts: []apitypes.Instance{readyInst("i-1", "demo-mirepoix-9b")}},
+		}}
+	c := &fakeChat{fakeFleet: f, body: scripted(textEvent("hi back") + done)}
+	got := runWithInput(t, newRunCmd(chatDeps(c, nil)), strings.NewReader(""), "mirepoix-9b", "hi")
+	got.wantCode(t, ExitOK)
+	if started, _, _ := f.calls(); len(started) != 1 || started[0].Model != "demo-mirepoix-9b" {
+		t.Errorf("starts = %+v, want one start with the ID", started)
+	}
+}
+
+// TestRunSharedNameSendsNothing: a served name that two models share starts
+// nothing and sends no chat.
+func TestRunSharedNameSendsNothing(t *testing.T) {
+	models := []apitypes.Model{
+		{ID: "demo-garnish-2b-vision", Name: "Garnish 2B Vision", ServedName: "garnish-2b"},
+		{ID: "demo-garnish-2b", Name: "Garnish 2B", ServedName: "garnish-2b"},
+	}
+	f := &fakeFleet{models: models, steps: []fleetStep{{}}}
+	c := &fakeChat{fakeFleet: f, body: scripted(textEvent("hi back") + done)}
+	got := runWithInput(t, newRunCmd(chatDeps(c, nil)), strings.NewReader(""), "garnish-2b", "hi")
+	got.wantCode(t, exitNotFound)
+	if !strings.Contains(got.stderr, codeModelAmbiguous) || !strings.Contains(got.stderr, "demo-garnish-2b-vision") ||
+		!strings.Contains(got.stderr, "  demo-garnish-2b  ") {
+		t.Errorf("stderr = %q, want model_ambiguous and both IDs", got.stderr)
+	}
+	if started, _, _ := f.calls(); len(started) != 0 {
+		t.Errorf("starts = %+v, want none", started)
+	}
+	if n := len(c.sent()); n != 0 {
+		t.Errorf("chats = %d, want none", n)
+	}
+}

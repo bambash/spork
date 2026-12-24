@@ -2,6 +2,7 @@ package cli
 
 import (
 	"errors"
+	"slices"
 
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/modelname"
@@ -24,7 +25,12 @@ func matchModelRecipe(cands []modelRef, arg, flag string) (modelRef, string, err
 	if !ok {
 		return modelRef{}, "", err
 	}
-	ref, err = matchModel(cands, base)
+	// The loaded model does not own the name before a colon (D1440-3).
+	plainRefs := slices.Clone(cands)
+	for i := range plainRefs {
+		plainRefs[i].Loaded = false
+	}
+	ref, err = matchModel(plainRefs, base)
 	if err != nil {
 		return modelRef{}, "", err
 	}

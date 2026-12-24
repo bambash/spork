@@ -2155,3 +2155,272 @@ func TestPsShowsAnEngineThatFailedInARequest(t *testing.T) {
 		})
 	}
 }
+
+// TestMatchModelByName checks the names of a model: the served name and the
+// short name, and how a shared name is decided (D1698).
+func TestMatchModelByName(t *testing.T) {
+	mirepoix := modelRef{ID: "demo-mirepoix-9b", Name: "Mirepoix 9B", ServedName: "mirepoix-9b", Alias: "coder"}
+	brioche := modelRef{ID: "demo-brioche-27b", Name: "Brioche 27B", ServedName: "brioche-27b"}
+	tests := []struct {
+		name     string
+		cands    []modelRef
+		arg      string
+		wantID   string
+		wantCode string
+	}{
+		{name: "a short name", cands: []modelRef{mirepoix, brioche}, arg: "coder", wantID: "demo-mirepoix-9b"},
+		{name: "an ID that is the served name of another model",
+			cands: []modelRef{
+				{ID: "demo-brioche-27b", Name: "Brioche 27B", ServedName: "demo-mirepoix-9b"},
+				{ID: "demo-mirepoix-9b", Name: "Mirepoix 9B", ServedName: "mirepoix-9b"},
+			},
+			arg: "demo-mirepoix-9b", wantID: "demo-mirepoix-9b"},
+		{name: "a served name of two models, none loaded",
+			cands: []modelRef{
+				{ID: "demo-garnish-2b-vision", Name: "Garnish 2B Vision", ServedName: "garnish-2b"},
+				{ID: "demo-garnish-2b", Name: "Garnish 2B", ServedName: "garnish-2b"},
+			},
+			arg: "garnish-2b", wantCode: codeModelAmbiguous},
+		{name: "a served name of two models, one loaded",
+			cands: []modelRef{
+				{ID: "demo-garnish-2b-vision", Name: "Garnish 2B Vision", ServedName: "garnish-2b"},
+				{ID: "demo-garnish-2b", Name: "Garnish 2B", ServedName: "garnish-2b", Loaded: true},
+			},
+			arg: "garnish-2b", wantID: "demo-garnish-2b"},
+		{name: "a served name of two models, both loaded",
+			cands: []modelRef{
+				{ID: "demo-garnish-2b-vision", Name: "Garnish 2B Vision", ServedName: "garnish-2b", Loaded: true},
+				{ID: "demo-garnish-2b", Name: "Garnish 2B", ServedName: "garnish-2b", Loaded: true},
+			},
+			arg: "garnish-2b", wantCode: codeModelAmbiguous},
+		{name: "a served name of a loaded model that is the short name of another",
+			cands: []modelRef{
+				{ID: "demo-mirepoix-9b", Name: "Mirepoix 9B", ServedName: "mirepoix-9b", Loaded: true},
+				{ID: "demo-brioche-27b", Name: "Brioche 27B", ServedName: "brioche-27b", Alias: "mirepoix-9b"},
+			},
+			arg: "mirepoix-9b", wantCode: codeModelAmbiguous},
+		{name: "a served name that is the display name of another model",
+			cands: []modelRef{
+				{ID: "demo-mirepoix-9b", Name: "Mirepoix 9B", ServedName: "mirepoix-9b"},
+				{ID: "demo-other", Name: "mirepoix-9b"},
+			},
+			arg: "mirepoix-9b", wantID: "demo-mirepoix-9b"},
+		{name: "a served name in another case", cands: []modelRef{mirepoix, brioche},
+			arg: "MIREPOIX-9B", wantCode: apitypes.CodeModelNotFound},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := matchModel(tt.cands, tt.arg)
+			if tt.wantCode != "" {
+				var se serveError
+				if !errors.As(err, &se) || se.exit != exitNotFound || se.code != tt.wantCode {
+					t.Fatalf("matchModel(%q) error = %v, want code %s and exit 5", tt.arg, err, tt.wantCode)
+				}
+				if tt.wantCode == codeModelAmbiguous {
+					for _, c := range tt.cands {
+						if !strings.Contains(se.detail, c.ID) {
+							t.Errorf("detail = %q, want the ID %s", se.detail, c.ID)
+						}
+					}
+				}
+				return
+			}
+			if err != nil || got.ID != tt.wantID {
+				t.Fatalf("matchModel(%q) = %+v, %v; want %s", tt.arg, got, err, tt.wantID)
+			}
+		})
+	}
+}
+
+// TestModelRefs checks which models a command can name, and which of them are
+// loaded. A file of an unknown kind is left out, and an ended instance counts
+// for nothing.
+func TestModelRefs(t *testing.T) {
+	models := []apitypes.Model{
+		{ID: "demo-mirepoix-9b", Name: "Mirepoix 9B", ServedName: "mirepoix-9b", Alias: "coder"},
+		{ID: "demo-heron-draft", Name: "Heron Draft", Kind: apitypes.ModelKindDraft},
+		{ID: "demo-brioche-27b", Name: "Brioche 27B"},
+		{ID: "demo-old-file", Name: "Old File", Kind: apitypes.ModelKindOther},
+	}
+	fleet := []apitypes.Instance{
+		readyInst("i-1", "demo-mirepoix-9b"),
+		readyInst("i-2", "demo-heron-draft"),
+		fleetInst("i-3", "demo-brioche-27b", apitypes.InstanceStopped),
+		readyInst("i-4", "demo-garnish-2b-vision"),
+	}
+	byID := map[string]modelRef{}
+	for _, r := range modelRefs(models, fleet) {
+		byID[r.ID] = r
+	}
+	if _, ok := byID["demo-old-file"]; ok {
+		t.Errorf("the file of an unknown kind is listed")
+	}
+	if r := byID["demo-brioche-27b"]; r.Loaded {
+		t.Errorf("a model with an ended instance is loaded: %+v", r)
+	}
+	if r := byID["demo-mirepoix-9b"]; !r.Loaded || r.ServedName != "mirepoix-9b" || r.Alias != "coder" {
+		t.Errorf("loaded model = %+v, want loaded with its served name and alias", r)
+	}
+	if r := byID["demo-heron-draft"]; !r.Loaded || r.Draft {
+		t.Errorf("a draft with an instance = %+v, want loaded and not a draft", r)
+	}
+	if r := byID["demo-garnish-2b-vision"]; !r.Loaded || r.Name != "Garnish 2B Vision" || r.ServedName != "garnish-2b-vision" {
+		t.Errorf("an instance without a library model = %+v, want it added", r)
+	}
+}
+
+// TestLoadTakesTheNamesOfAModel: load takes the served name and the short name
+// of a model that is not loaded, and starts the model by its ID.
+func TestLoadTakesTheNamesOfAModel(t *testing.T) {
+	for _, name := range []string{"mirepoix-9b", "coder"} {
+		t.Run(name, func(t *testing.T) {
+			models := []apitypes.Model{
+				{ID: "demo-mirepoix-9b", Name: "Mirepoix 9B", Engine: "basalt", Demo: true, ServedName: "mirepoix-9b", Alias: "coder"},
+			}
+			f := &fakeFleet{models: models,
+				startAnswer: fleetInst("i-1", "demo-mirepoix-9b", apitypes.InstanceStarting),
+				steps:       []fleetStep{{}, {insts: []apitypes.Instance{readyInst("i-1", "demo-mirepoix-9b")}}}}
+			got := runCmd(t, newLoadCmd(fakeServeDeps(f)), name)
+			got.wantCode(t, ExitOK)
+			started, _, _ := f.calls()
+			if len(started) != 1 || started[0].Model != "demo-mirepoix-9b" {
+				t.Errorf("starts = %+v, want one start with the ID", started)
+			}
+		})
+	}
+}
+
+// TestLoadOfASharedNameLoadsNothing: a served name that two models share, with
+// none loaded, refuses, lists both IDs, and starts nothing.
+func TestLoadOfASharedNameLoadsNothing(t *testing.T) {
+	models := []apitypes.Model{
+		{ID: "demo-garnish-2b-vision", Name: "Garnish 2B Vision", ServedName: "garnish-2b"},
+		{ID: "demo-garnish-2b", Name: "Garnish 2B", ServedName: "garnish-2b"},
+	}
+	f := &fakeFleet{models: models, steps: []fleetStep{{}}}
+	got := runCmd(t, newLoadCmd(fakeServeDeps(f)), "garnish-2b")
+	got.wantCode(t, exitNotFound)
+	if !strings.Contains(got.stderr, "model_ambiguous") || !strings.Contains(got.stderr, "demo-garnish-2b-vision") ||
+		!strings.Contains(got.stderr, "  demo-garnish-2b  ") {
+		t.Errorf("stderr = %q, want the code and both IDs", got.stderr)
+	}
+	if started, _, _ := f.calls(); len(started) != 0 {
+		t.Errorf("starts = %+v, want none", started)
+	}
+}
+
+// TestUnloadOfASharedNameStopsTheLoadedModel: one model with a shared served name
+// is loaded, so the name means that model and unload stops it. This is the
+// behaviour that unload has today.
+func TestUnloadOfASharedNameStopsTheLoadedModel(t *testing.T) {
+	models := []apitypes.Model{
+		{ID: "demo-garnish-2b-vision", Name: "Garnish 2B Vision", ServedName: "garnish-2b"},
+		{ID: "demo-garnish-2b", Name: "Garnish 2B", ServedName: "garnish-2b"},
+	}
+	ready := readyInst("i-1", "demo-garnish-2b-vision")
+	ready.ServedName = "garnish-2b"
+	stopped := fleetInst("i-1", "demo-garnish-2b-vision", apitypes.InstanceStopped)
+	f := &fakeFleet{models: models, steps: []fleetStep{
+		{insts: []apitypes.Instance{ready}}, {insts: []apitypes.Instance{stopped}},
+	}}
+	got := runCmd(t, newUnloadCmd(fakeServeDeps(f)), "garnish-2b")
+	got.wantCode(t, ExitOK)
+	if _, stopped, _ := f.calls(); len(stopped) != 1 || stopped[0] != "i-1" {
+		t.Errorf("stops = %v, want [i-1]", stopped)
+	}
+}
+
+// TestLogsTakesTheNamesOfAModel: logs takes the served name and the short name of
+// a model whose instance has ended.
+func TestLogsTakesTheNamesOfAModel(t *testing.T) {
+	for _, name := range []string{"mirepoix-9b", "coder"} {
+		t.Run(name, func(t *testing.T) {
+			models := []apitypes.Model{
+				{ID: "demo-mirepoix-9b", Name: "Mirepoix 9B", ServedName: "mirepoix-9b", Alias: "coder"},
+			}
+			f := &fakeFleet{models: models,
+				steps:    []fleetStep{{insts: logsFleet(apitypes.InstanceStopped)}},
+				logSteps: [][]string{{"one"}}}
+			got := runCmd(t, newLogsCmd(fakeServeDeps(f)), name)
+			got.wantCode(t, ExitOK)
+			if got.stdout != "one\n" {
+				t.Errorf("stdout = %q, want the log line", got.stdout)
+			}
+		})
+	}
+}
+
+// TestModelHelpNamesEveryName: the long help of each command that takes a MODEL
+// names the names that the command takes.
+func TestModelHelpNamesEveryName(t *testing.T) {
+	deps := fakeServeDeps(&fakeFleet{})
+	cmds := map[string]*cobra.Command{
+		"load":   newLoadCmd(deps),
+		"unload": newUnloadCmd(deps),
+		"logs":   newLogsCmd(deps),
+		"run":    newRunCmd(&runDeps{serveDeps: deps}),
+		"fit":    newFitCmd(&fitDeps{serve: deps}),
+	}
+	for name, cmd := range cmds {
+		if !strings.Contains(cmd.Long, modelArgHelp) {
+			t.Errorf("%s: the long help does not hold modelArgHelp:\n%s", name, cmd.Long)
+		}
+	}
+}
+
+// TestMatchLibraryReadsTheInstancesOnlyAfterARefusal: the instances are read
+// once, and only when the library alone does not decide.
+func TestMatchLibraryReadsTheInstancesOnlyAfterARefusal(t *testing.T) {
+	models := []apitypes.Model{{ID: "demo-mirepoix-9b", Name: "Mirepoix 9B"}}
+	loaded := []apitypes.Instance{readyInst("i-1", "demo-mirepoix-9b")}
+	loaded[0].ServedName = "mirepoix-9b"
+	match := func(cands []modelRef) error {
+		_, err := matchModel(cands, "mirepoix-9b")
+		return err
+	}
+	tests := []struct {
+		name      string
+		readErr   error
+		fleet     []apitypes.Instance
+		wantErr   bool
+		wantReads int
+	}{
+		{name: "a loaded model owns the name", fleet: loaded, wantReads: 1},
+		{name: "the instances cannot be read", readErr: errors.New("no answer"), wantReads: 1, wantErr: true},
+		{name: "no instance is listed", wantReads: 1, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			reads := 0
+			read := func(context.Context) ([]apitypes.Instance, error) {
+				reads++
+				return tt.fleet, tt.readErr
+			}
+			err := matchLibrary(context.Background(), models, read, match)
+			if (err != nil) != tt.wantErr {
+				t.Errorf("error = %v, want an error: %v", err, tt.wantErr)
+			}
+			if reads != tt.wantReads {
+				t.Errorf("reads = %d, want %d", reads, tt.wantReads)
+			}
+		})
+	}
+}
+
+// TestMatchLibraryMakesNoCallWhenTheLibraryMatches: a name that the library
+// decides on its own reads no instance.
+func TestMatchLibraryMakesNoCallWhenTheLibraryMatches(t *testing.T) {
+	models := []apitypes.Model{{ID: "demo-mirepoix-9b", Name: "Mirepoix 9B", ServedName: "mirepoix-9b"}}
+	reads := 0
+	read := func(context.Context) ([]apitypes.Instance, error) {
+		reads++
+		return nil, nil
+	}
+	err := matchLibrary(context.Background(), models, read, func(cands []modelRef) error {
+		_, err := matchModel(cands, "mirepoix-9b")
+		return err
+	})
+	if err != nil || reads != 0 {
+		t.Errorf("error = %v, reads = %d; want no error and no read", err, reads)
+	}
+}
