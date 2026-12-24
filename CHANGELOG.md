@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.10.0](https://github.com/bambash/spork/compare/v0.9.0...v0.10.0) (2026-12-24)
+
+
+### Features
+
+* **cli:** follow the model list live with spork ps --watch ([#742](https://github.com/bambash/spork/issues/742)) ([d2f6de4](https://github.com/bambash/spork/commit/d2f6de4f029dfbc76a312ea71e13926c155cb6a6)), refs [#611](https://github.com/bambash/spork/issues/611)
+* **cli:** list, read, and dismiss notifications from the terminal ([#741](https://github.com/bambash/spork/issues/741)) ([8af619a](https://github.com/bambash/spork/commit/8af619aa82bb7eadc1518ab0ab019b35638346f5))
+* **cli:** print requests and tokens by model and key ([#730](https://github.com/bambash/spork/issues/730)) ([877659a](https://github.com/bambash/spork/commit/877659a468c353991a6694a4b864a40db71330a7)), refs [#610](https://github.com/bambash/spork/issues/610)
+* **cli:** run a benchmark from the terminal ([#740](https://github.com/bambash/spork/issues/740)) ([d7ca991](https://github.com/bambash/spork/commit/d7ca991679ed006a5573a762adc5c756003eb896)), refs [#608](https://github.com/bambash/spork/issues/608)
+* **cli:** show the machine and the loaded model live in the terminal ([#736](https://github.com/bambash/spork/issues/736)) ([2c8f704](https://github.com/bambash/spork/commit/2c8f7040d12076e95e653b8973abda969f7aebf9)), refs [#609](https://github.com/bambash/spork/issues/609)
+
+
+### Fixes
+
+* **bench:** show the age of kept GPU facts in the device report ([#724](https://github.com/bambash/spork/issues/724)) ([3a69402](https://github.com/bambash/spork/commit/3a6940212de401c341648d59ba392868ebac4b52)), refs [#715](https://github.com/bambash/spork/issues/715)
+* **bench:** withhold more variables, home folders, and keys in the device report ([#728](https://github.com/bambash/spork/issues/728)) ([62d0d88](https://github.com/bambash/spork/commit/62d0d888a9b85dbe99889582161283c614f2fd21)), refs [#535](https://github.com/bambash/spork/issues/535)
+* **fleet:** update the failure message when a later unload fails ([#726](https://github.com/bambash/spork/issues/726)) ([0da61e9](https://github.com/bambash/spork/commit/0da61e908b05cb2ae181dd0c8d9d170dc6c1fe63)), refs [#543](https://github.com/bambash/spork/issues/543)
+* **gateway:** take the first token from the first chunk that holds content ([#731](https://github.com/bambash/spork/issues/731)) ([865949e](https://github.com/bambash/spork/commit/865949e76b0d55abd1243a091b4cea9bd911ea45))
+* **web:** read the fit labels again after an engine change ([#727](https://github.com/bambash/spork/issues/727)) ([5b44f00](https://github.com/bambash/spork/commit/5b44f0060d2cd39b2c5de46e309e5cc0c79f7bcb)), refs [#437](https://github.com/bambash/spork/issues/437)
+
 ## [0.9.0](https://github.com/bambash/spork/compare/v0.8.2...v0.9.0) (2026-12-24)
 
 
