@@ -17,20 +17,34 @@ import (
 // portRange is a range of ports that a test holds. The system gives a held
 // port to nobody.
 type portRange struct {
+	t           *testing.T
 	first, last int
-	held        []net.Listener
+	held        []*portHold
 }
 
-// release frees the ports of the range for the engines.
+// release lets the programs of the test listen on the ports of the range. On
+// Linux the test still keeps the ports from everyone else until it ends
+// (D1644).
 func (p *portRange) release() {
-	for _, ln := range p.held {
-		_ = ln.Close()
+	p.t.Helper()
+	for _, h := range p.held {
+		if err := h.share(); err != nil {
+			p.t.Errorf("release the port %d: %v", h.port, err)
+		}
+	}
+}
+
+// free gives the ports back to the system.
+func (p *portRange) free() {
+	for _, h := range p.held {
+		h.free()
 	}
 	p.held = nil
 }
 
 // holdPortRange holds n ports in a row. It asks the system for a port, and
-// tries again when a port after it is taken.
+// tries again when a port after it is taken. The test gives the ports back
+// when it ends.
 //
 // Windows gives the ports of port 0 in rising order, so the ports after a free
 // port are the ones that the next listeners get. A test that starts a daemon
@@ -39,32 +53,66 @@ func (p *portRange) release() {
 func holdPortRange(t *testing.T, n int) *portRange {
 	t.Helper()
 	for range 50 {
-		first := freePort(t)
-		p := &portRange{first: first, last: first + n - 1}
-		for port := p.first; port <= p.last; port++ {
-			ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+		one, err := holdPortNumber(0)
+		if err != nil {
+			t.Fatalf("hold a port: %v", err)
+		}
+		p := &portRange{t: t, first: one.port, last: one.port + n - 1, held: []*portHold{one}}
+		for port := p.first + 1; port <= p.last && port <= 65535; port++ {
+			h, err := holdPortNumber(port)
 			if err != nil {
 				break
 			}
-			p.held = append(p.held, ln)
+			p.held = append(p.held, h)
 		}
 		if len(p.held) == n {
-			t.Cleanup(p.release)
+			t.Cleanup(p.free)
 			return p
 		}
-		p.release()
+		p.free()
 	}
 	t.Fatal("no range of free ports was found")
 	return nil
 }
 
-// freePortRange returns the first port of n ports in a row that are all free
-// now. Another listener can take one of them at once.
+// freePortRange returns the first port of n ports in a row that the programs
+// of the test can listen on. On Linux the system gives them to nobody else
+// until the test ends. On other systems, another listener can take one.
 func freePortRange(t *testing.T, n int) int {
 	t.Helper()
 	p := holdPortRange(t, n)
 	p.release()
 	return p.first
+}
+
+// TestAPortRangeIsHeldUntilItsRelease: nobody can listen on a held port, and
+// the programs of the test can listen on each port after the release.
+func TestAPortRangeIsHeldUntilItsRelease(t *testing.T) {
+	p := holdPortRange(t, 3)
+	listen := func(port int) (net.Listener, error) {
+		return net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	}
+	for port := p.first; port <= p.last; port++ {
+		if ln, err := listen(port); err == nil {
+			_ = ln.Close()
+			t.Errorf("the held port %d took a listener", port)
+		}
+	}
+	p.release()
+	for port := p.first; port <= p.last; port++ {
+		ln, err := listen(port)
+		if err != nil {
+			t.Errorf("the released port %d takes no listener: %v", port, err)
+			continue
+		}
+		// A second listener fails, so the port check of the fleet still
+		// sees a port that an engine has.
+		if second, err := listen(port); err == nil {
+			_ = second.Close()
+			t.Errorf("the port %d took two listeners", port)
+		}
+		_ = ln.Close()
+	}
 }
 
 // TestDemoReplaceCutsNoReply: a reply that runs when a replacement is asked
