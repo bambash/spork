@@ -1057,15 +1057,18 @@ func (s *Service) preflight(ctx context.Context, req apitypes.PrepRequest, v sta
 	if state == apitypes.PrepConverterDownload {
 		p.Notices = append(p.Notices, apitypes.PrepNoticeConverterDownload)
 	}
-	// The copy and the recipe. A GGUF file that the recipe refuses gets its own
-	// blocker above, so it gets no second one here.
-	if !usable(eng) {
+	// The copy, its version and the recipe. When no recipe of this kind supports the version,
+	// the version is the reason, and the model is not. A GGUF file that the recipe refuses gets
+	// its own blocker above, so it gets no second one here.
+	known := slices.Contains(r.EngineVersions, eng.Version)
+	switch {
+	case !usable(eng):
 		block(p, apitypes.CodePrepNoEngine, nil)
-	} else if !r.Applies(src, eng.Version) && !r.refusesGGUF(src, eng.Version) {
+	case known && !fits && !r.refusesGGUF(src, eng.Version):
 		block(p, apitypes.CodePrepRecipeNotForSource, nil)
 	}
 	// The converter. It is not checked without a copy.
-	if usable(eng) && state == apitypes.PrepConverterNotSupported {
+	if usable(eng) && (!known || state == apitypes.PrepConverterNotSupported) {
 		block(p, apitypes.CodePrepConverterMissing, map[string]any{"version": eng.Version})
 	}
 	// One job at a time. A pending entry whose process may still run counts too.

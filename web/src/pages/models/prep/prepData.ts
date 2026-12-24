@@ -90,15 +90,24 @@ export function usePrep(): UseQueryResult<PrepOverview> {
     queryKey: PREP_KEY,
     queryFn: ({ signal }) => client.request<PrepOverview>("GET", "/prep", { signal }),
     enabled: state.kind === "signedIn",
+    // No event says that another copy became the default, so each visit reads again.
+    refetchOnMount: "always",
   });
 }
 
 /** POST /api/v1/prep/plan. It changes nothing: it says what a start would do and what blocks it. */
 export function usePrepPlan(): UseMutationResult<PrepPlan, unknown, PrepRequest> {
   const client = useApiClient();
+  const queryClient = useQueryClient();
   return useMutation({
     mutationKey: ["prep.plan"],
     mutationFn: (body: PrepRequest) => client.request<PrepPlan>("POST", "/prep/plan", { body }),
+    onSuccess: (plan) => {
+      // The default copy changed after the page read the overview.
+      if (plan.blockers.some((blocker) => blocker.code === CodePrepConverterMissing)) {
+        void queryClient.invalidateQueries({ queryKey: PREP_KEY });
+      }
+    },
   });
 }
 
@@ -200,6 +209,18 @@ export function recipeLabel(t: Translate, id: string, recipes: readonly PrepReci
 /** The sources that a recipe covers. A source without a recipe is not offered. */
 export function sourcesWithRecipes(overview: PrepOverview): PrepSource[] {
   return overview.sources.filter((source) => source.recipes.length > 0);
+}
+
+/** The Basalt versions that the recipes support, each one once, in the order of the daemon. */
+export function recipeVersions(overview: PrepOverview): string[] {
+  return [...new Set(overview.recipes.flatMap((recipe) => recipe.engine_versions))];
+}
+
+/** Reports whether the default copy of Basalt has a version that no recipe supports. */
+export function versionWithoutRecipe(overview: PrepOverview): boolean {
+  const { version } = overview.engine;
+  const versions = recipeVersions(overview);
+  return version !== "" && versions.length > 0 && !versions.includes(version);
 }
 
 /** Returns the text of a value of a blocker's detail: a string as it is, a number as digits, and "not known" for the rest. */
