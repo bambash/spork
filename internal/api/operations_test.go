@@ -12,27 +12,12 @@ import (
 	"testing"
 )
 
-// notDescribedYet lists the routes of routes.go that have no record yet. A
-// record removes its route from this list, so the list only shrinks.
-var notDescribedYet = []string{}
-
-// TestEveryRouteIsDescribedOrListed holds each route of routes.go to one of
-// two states: it has a record, or it is listed in notDescribedYet.
-func TestEveryRouteIsDescribedOrListed(t *testing.T) {
+// TestEveryRouteIsDescribed holds the routes of routes.go and the records of
+// operations_*.go to each other, in both directions.
+func TestEveryRouteIsDescribed(t *testing.T) {
 	registered := registeredRoutes()
-	listed := map[string]bool{}
-	for _, pattern := range notDescribedYet {
-		if listed[pattern] {
-			t.Errorf("notDescribedYet lists %s twice", pattern)
-		}
-		listed[pattern] = true
-	}
 	for pattern := range registered {
-		_, described := records[pattern]
-		switch {
-		case described && listed[pattern]:
-			t.Errorf("the route %s has a record and is also in notDescribedYet: remove it from the list", pattern)
-		case !described && !listed[pattern]:
+		if _, ok := records[pattern]; !ok {
 			t.Errorf("the route %s has no record: add one to an operations_*.go file, "+
 				"then run go generate ./internal/api/... and commit openapi.json", pattern)
 		}
@@ -42,10 +27,20 @@ func TestEveryRouteIsDescribedOrListed(t *testing.T) {
 			t.Errorf("the record of %s names no route of routes.go", pattern)
 		}
 	}
-	for pattern := range listed {
-		if _, ok := registered[pattern]; !ok {
-			t.Errorf("notDescribedYet lists %s, which is no route of routes.go", pattern)
-		}
+}
+
+// TestARouteWithoutARecordPanics proves the check at start: requireRecords
+// panics with the pattern of a route that has no record.
+func TestARouteWithoutARecordPanics(t *testing.T) {
+	const pattern = "GET /api/v1/test/without-a-record"
+	var got any
+	func() {
+		defer func() { got = recover() }()
+		requireRecords(map[string]access{pattern: open})
+	}()
+	msg, _ := got.(string)
+	if !strings.Contains(msg, pattern) {
+		t.Fatalf("requireRecords panicked with %v, want a panic that names %s", got, pattern)
 	}
 }
 
