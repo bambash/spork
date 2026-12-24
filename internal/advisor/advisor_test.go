@@ -33,7 +33,7 @@ func excerpt(t *testing.T, code Code) []string {
 var allCodes = []Code{
 	"library_wrong_processor", "model_not_supported", "ready_timeout", "engine_fault", "model_file",
 	"architecture_unknown", "expert_cache_memory", "gpu_memory", "weights_over_gpu_memory", "vllm_host_memory", "locked_ram", "commit_limit",
-	"windows_ram", "python_module_missing", "cublas_missing", "driver_too_old",
+	"ram_tier_too_large", "ram_ran_out", "windows_ram", "python_module_missing", "cublas_missing", "driver_too_old",
 	"basalt_ram_tier", "out_of_memory", "cuda_runtime_missing", "library_missing",
 	"setting_refused", "port_in_use", "crash", "unknown",
 }
@@ -61,6 +61,8 @@ func ruleCases() []ruleCase {
 		{"vllm_host_memory", Input{Engine: engine.VLLM, Class: engine.ExitOutOfMemory, ExitCode: 1, ExitKnown: true}, false},
 		{"locked_ram", Input{Engine: engine.Basalt, Class: engine.ExitOutOfMemory, ExitCode: 1, ExitKnown: true}, true},
 		{"commit_limit", Input{Engine: engine.Basalt, Class: engine.ExitOutOfMemory, ExitCode: 1, ExitKnown: true}, true},
+		{"ram_tier_too_large", Input{Engine: engine.Basalt, Class: engine.ExitOutOfMemory, ExitCode: 1, ExitKnown: true}, true},
+		{"ram_ran_out", Input{Engine: engine.Basalt, Class: engine.ExitOutOfMemory, ExitCode: 1, ExitKnown: true}, true},
 		{"windows_ram", Input{Engine: engine.LlamaCpp, Class: engine.ExitOutOfMemory, ExitCode: 1, ExitKnown: true}, false},
 		{"python_module_missing", Input{Engine: engine.VLLM, Class: engine.ExitMissingLibrary, ExitCode: 1, ExitKnown: true}, false},
 		{"cublas_missing", Input{Engine: engine.Basalt, Class: engine.ExitMissingLibrary, ExitCode: 1, ExitKnown: true}, true},
@@ -709,6 +711,79 @@ func TestTheTextOfWeightsThatFillTheGPUMemory(t *testing.T) {
 		if got := textOf(ruleOf(Rules(), want.code).on(goos)); got != want {
 			t.Errorf("%s:\n got  %+v\n want %+v", goos, got, want)
 		}
+	}
+}
+
+// TestTheTextsOfRAMThatRanOut pins the advice for RAM that ran out. It is the
+// same on both systems, and it promises no value that Spork may not propose.
+func TestTheTextsOfRAMThatRanOut(t *testing.T) {
+	want := []textCase{
+		{
+			code:      "ram_tier_too_large",
+			cause:     "Basalt kept so much of the model in RAM that the RAM ran out, so it stopped the load.",
+			nextStep:  "Set the RAM tier (resident-budget-gib) in the launch settings to the value that the engine log names, and load again.",
+			action:    ActionLaunchSettings,
+			fieldNote: "FN-97",
+		},
+		{
+			code:      "ram_ran_out",
+			cause:     "The free RAM ran out while the engine loaded the model, so the engine stopped the load.",
+			nextStep:  "Close programs that use much RAM, and load the model again. If the RAM runs out again, choose a smaller model.",
+			action:    ActionLoadAgain,
+			fieldNote: "FN-97",
+		},
+		{
+			code:      "basalt_ram_tier",
+			cause:     "Basalt probably kept too much of the model in RAM. A large pack needs a cap on the RAM that Basalt keeps.",
+			nextStep:  "Set the RAM tier (resident-budget-gib) in the launch settings, and load again. If Spork proposes a value there, use it.",
+			action:    ActionLaunchSettings,
+			fieldNote: "FN-39",
+		},
+	}
+	for _, w := range want {
+		for _, goos := range []string{"windows", "linux"} {
+			if got := textOf(ruleOf(Rules(), w.code).on(goos)); got != w {
+				t.Errorf("%s on %s:\n got  %+v\n want %+v", w.code, goos, got, w)
+			}
+		}
+	}
+}
+
+// TestEachFormOfTheRAMLine gives the advisor each line that Basalt prints when
+// memory runs out during a load.
+func TestEachFormOfTheRAMLine(t *testing.T) {
+	const (
+		options = "basalt: error: RAM ran out loading (412 MiB free); use --resident-experts or --mmap-experts"
+		budget  = "basalt: error: RAM ran out loading (730 MiB free); use --resident-budget-gib 11"
+		other   = "basalt: error: RAM ran out loading (655 MiB free); the resident copy is only 96 MiB, so something else is holding the memory (other programs, or file pages read while loading)"
+		commit  = "basalt: error: commit charge used up while loading; 0.0 GiB of commit charge free out of 40.0 GiB (RAM plus page file), 24.0 GiB of RAM; make the page file larger"
+	)
+	tests := []struct {
+		name     string
+		log      []string
+		settings []string
+		want     Code
+	}{
+		{"the expert options", []string{options}, nil, "ram_ran_out"},
+		{"the expert options with a RAM tier that was sent", []string{options}, []string{"resident-budget-gib"}, "ram_ran_out"},
+		{"a budget", []string{budget}, nil, "ram_tier_too_large"},
+		{"something else holds the memory", []string{other}, nil, "ram_ran_out"},
+		{"the commit charge", []string{commit}, nil, "commit_limit"},
+		{"a later GPU line wins", []string{options, "cudaMalloc failed: out of memory"}, nil, "gpu_memory"},
+		{"the check line alone is no proof", []string{"basalt: RAM load check: 940 MiB available, 1024 MiB required"}, nil, "unknown"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := Advise(Input{Engine: engine.Basalt, Class: engine.ExitOutOfMemory, ExitCode: 1, ExitKnown: true, LogTail: tc.log, Settings: tc.settings})
+			if got.Code != tc.want {
+				t.Fatalf("code = %q, want %q", got.Code, tc.want)
+			}
+			for _, leak := range []string{"412", "730", "655", "mmap-experts", "resident-experts"} {
+				if strings.Contains(got.Cause+got.NextStep, leak) {
+					t.Errorf("the advice holds %q of the log: %q %q", leak, got.Cause, got.NextStep)
+				}
+			}
+		})
 	}
 }
 

@@ -24,6 +24,7 @@ const (
 	CauseRefusedSetting = "setting_refused"
 	CauseNoModel        = "no_model_passed"
 	CauseOutOfMemory    = "out_of_memory"
+	CauseRAMRanOut      = "ram_ran_out"
 	CauseCublasMissing  = "cublas_missing"
 	CauseDriverTooOld   = "driver_too_old"
 	CausePortInUse      = "port_in_use"
@@ -120,10 +121,15 @@ type logCause struct {
 
 func causes() []logCause {
 	return []logCause{
+		// The engine watches the free RAM during a load and ends itself before
+		// the system starts to swap. Every form of its line starts with these words.
+		{CauseRAMRanOut, engine.ExitOutOfMemory, []string{"ram ran out loading"},
+			"The free RAM ran out while Basalt loaded the model, so Basalt stopped the load. Close programs that use much RAM. " +
+				"If the RAM runs out again, lower the RAM tier (resident-budget-gib) or choose a smaller model."},
 		{CauseOutOfMemory, engine.ExitOutOfMemory, []string{
 			"out of memory", "out_of_memory", "outofmemory", "bad_alloc", "failed to allocate", "cannot allocate memory",
 			"not enough memory", "insufficient memory", "paging file is too small", "free commit", "commit limit",
-			"cannot pin", "failed to pin", "page-lock",
+			"commit charge used up while loading", "cannot pin", "failed to pin", "page-lock",
 		}, "Basalt ran out of memory while it loaded the model. Lower the RAM tier (resident-budget-gib), the context (max-context) or the cache sizes, " +
 			"close other programs, or reduce the memory that the engine reserves. On Windows, enlarging the page file can also help."},
 		{CausePortInUse, engine.ExitPortInUse, []string{
