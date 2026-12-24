@@ -406,6 +406,7 @@ func TestPatchTensorOfAnotherShapeIsRefused(t *testing.T) {
 // the converter takes is never refused.
 func TestVisionTensorsAreNotJudged(t *testing.T) {
 	const shard = "model-00001-of-00001.safetensors"
+	const patchTensor = "model.visual.patch_embed.proj.weight"
 	// missingMerger is a shard that lacks one vision tensor, so a judged check would refuse it.
 	missingMerger := visionHeader(t, func(tensors map[string]map[string]any) {
 		delete(tensors, "model.visual.merger.norm.weight")
@@ -428,6 +429,20 @@ func TestVisionTensorsAreNotJudged(t *testing.T) {
 			f.headerBudget = int64(len(missingMerger)) - 1
 		}},
 		{name: "a depth that is a string", files: map[string]string{shard: missingMerger}, vision: visionOf(t, `"depth":"2"`)},
+		// A tensor entry that cannot be read as a tensor of the header is not judged, so the
+		// checkpoint passes. The patch tensor carries each defect, because its shape is read.
+		{name: "a tensor without a dtype", files: map[string]string{shard: visionHeader(t, func(ts map[string]map[string]any) {
+			delete(ts[patchTensor], "dtype")
+		})}},
+		{name: "a tensor without a shape", files: map[string]string{shard: visionHeader(t, func(ts map[string]map[string]any) {
+			delete(ts[patchTensor], "shape")
+		})}},
+		{name: "a dtype that is a number", files: map[string]string{shard: visionHeader(t, func(ts map[string]map[string]any) {
+			ts[patchTensor]["dtype"] = 16
+		})}},
+		{name: "a shape that is a string", files: map[string]string{shard: visionHeader(t, func(ts map[string]map[string]any) {
+			ts[patchTensor]["shape"] = "32,3,2,16,16"
+		})}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

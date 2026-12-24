@@ -244,7 +244,7 @@ not read.
   `tokenizer_config.json`. The `tokenizer.json` can also be in the `tokenizer-compat` folder.
 - **The vision part** of a Qwen3.5-family checkpoint is required. The converter has no option that
   leaves it out, so **Check** refuses a text-only checkpoint. The weight files must hold every tensor
-  of the vision part in BF16 or F32.
+  of the vision part in BF16, F32, or I64.
 - **`preprocessor_config.json`** needs `image_mean` and `image_std`. If **Check** refuses the file,
   get it from the base model.
 

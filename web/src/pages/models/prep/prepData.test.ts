@@ -357,7 +357,7 @@ describe("blockerText", () => {
         detail: { tensor: "model.visual.patch_embed.proj.weight", problem: PrepTensorType, file: "model-00001-of-00001.safetensors" },
       }),
     ).toBe(
-      "The converter does not read the type of the vision tensor model.visual.patch_embed.proj.weight in model-00001-of-00001.safetensors, so use a checkpoint that keeps the vision part in BF16 or F32.",
+      "The converter does not read the type of the vision tensor model.visual.patch_embed.proj.weight in model-00001-of-00001.safetensors, so use a checkpoint that keeps the vision part in BF16, F32, or I64.",
     );
   });
 

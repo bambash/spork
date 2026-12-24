@@ -2,6 +2,7 @@ package prep
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -723,5 +724,28 @@ func TestStartRefusesAMissingVisionTensor(t *testing.T) {
 	}
 	if n := len(h.procs.startedSpecs()); n != 0 {
 		t.Errorf("%d converter processes started, want none", n)
+	}
+}
+
+// TestPlanAndStartStopWhenTheRequestIsCanceled checks that a canceled request during the source
+// check is an error for Plan and for Start, and that Start starts no job. The checkpoint is a
+// good one, so only the cancellation can stop the check.
+func TestPlanAndStartStopWhenTheRequestIsCanceled(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	req := visionTensorFolder(t, h, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	if _, err := h.svc.Plan(ctx, req); !errors.Is(err, context.Canceled) {
+		t.Errorf("Plan err = %v, want context.Canceled", err)
+	}
+	if _, err := h.svc.Start(ctx, req); !errors.Is(err, context.Canceled) {
+		t.Errorf("Start err = %v, want context.Canceled", err)
+	}
+	if n := len(h.procs.startedSpecs()); n != 0 {
+		t.Errorf("%d converter processes started, want none", n)
+	}
+	if h.svc.cur != nil {
+		t.Errorf("a job exists after the canceled start")
 	}
 }

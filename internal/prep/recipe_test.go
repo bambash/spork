@@ -117,6 +117,9 @@ func TestRecipeFamilyRowsReturnACopy(t *testing.T) {
 	first.Pinned.Vision.ModelTypes[0] = "changed"
 	first.Pinned.Vision.Counts[0] = "changed"
 	first.Pinned.Vision.NumberLists[0] = "changed"
+	first.Pinned.Vision.BlockTensors[0] = "changed"
+	first.Pinned.Vision.Tensors[0] = "changed"
+	first.Pinned.Vision.Types[0] = "changed"
 	second := mustRecipe(t, "checkpoint-qwen35")
 	if second.Config.TextInts["linear_num_value_heads"] != 48 || second.Config.TextAbsent[0] != "num_experts" || second.GGUFArchitectures[0] != "qwen35" {
 		t.Errorf("a change to the result changed the table: %+v", second.Config)
@@ -124,7 +127,8 @@ func TestRecipeFamilyRowsReturnACopy(t *testing.T) {
 	if second.Pinned.Versions[0] != "0.10.0" || second.Pinned.WithVision[0] != "preprocessor_config.json" {
 		t.Errorf("a change to the result changed the pinned rule: %+v", second.Pinned)
 	}
-	if v := second.Pinned.Vision; v.ModelTypes[0] != "qwen3_5_vision" || v.Counts[0] != "out_hidden_size" || v.NumberLists[0] != "image_mean" {
+	if v := second.Pinned.Vision; v.ModelTypes[0] != "qwen3_5_vision" || v.Counts[0] != "out_hidden_size" || v.NumberLists[0] != "image_mean" ||
+		v.BlockTensors[0] != "attn.qkv.weight" || v.Tensors[0] != "merger.norm.weight" || v.Types[0] != "BF16" {
 		t.Errorf("a change to the result changed the vision rule: %+v", v)
 	}
 }
