@@ -410,6 +410,39 @@ func TestCloseCancelsTheRunningJob(t *testing.T) {
 	}
 }
 
+// TestACloseThenAStartSendsNoEndEvent: an orderly stop records the running job as
+// cancelled, and a start after it settles nothing that sends an end event. The
+// first service sends the event of the cancel itself, as it does for any job.
+func TestACloseThenAStartSendsNoEndEvent(t *testing.T) {
+	h := newHarness(t, blockConverter, nil)
+	if _, err := h.svc.Start(context.Background(), h.request()); err != nil {
+		t.Fatal(err)
+	}
+	<-h.procs.started
+	if err := h.svc.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	o := h.opts
+	o.Events = &fakeEvents{}
+	again, err := New(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := again.Recover(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if n := o.Events.(*fakeEvents).count(apitypes.TopicPrepJobFinished); n != 0 {
+		t.Errorf("a start after a stop sent %d finished events, want none", n)
+	}
+	list, err := again.Jobs(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Jobs) != 1 || list.Jobs[0].State != apitypes.PrepJobCancelled {
+		t.Errorf("jobs after the stop and a start = %+v, want one cancelled job", list.Jobs)
+	}
+}
+
 // writeFile writes a small file, and makes its folder first. It fails the test when it
 // cannot write.
 func writeFile(t *testing.T, path, content string) {

@@ -151,10 +151,17 @@ func (c *Center) raiseLogged(ctx context.Context, n Notice) {
 func prepKey(jobID string) string { return "prep_ended|" + jobID }
 
 // NotePrepFinished raises the notification of a conversion that ended:
-// prep_finished or prep_failed. A job that was cancelled raises nothing.
-// Nothing withdraws the notification.
+// prep_finished, prep_failed, or prep_interrupted for a job that Spork settles
+// while it was still running. A job that was cancelled raises nothing. Nothing
+// withdraws the notification.
 func (c *Center) NotePrepFinished(ctx context.Context, job apitypes.PrepJob) {
 	switch job.State {
+	case apitypes.PrepJobInterrupted:
+		c.raiseLogged(ctx, Notice{
+			Kind:   apitypes.NotifyKindPrepInterrupted,
+			Key:    prepKey(job.ID),
+			Params: map[string]string{apitypes.NotifyParamSource: prepSource(job)},
+		})
 	case apitypes.PrepJobDone:
 		c.raiseLogged(ctx, Notice{
 			Kind:   apitypes.NotifyKindPrepFinished,

@@ -439,7 +439,10 @@ func (f *foundInstalls) check(ctx context.Context, id engine.ID, copyID string) 
 	if err != nil {
 		return enginemgr.Record{}, false, fmt.Errorf("save the check of the copy %s of the engine %q: %w", copyID, id, err)
 	}
-	return saved, f.records.Default(id) == saved.ID, nil
+	// The default is the copy that a start uses after this save, so it
+	// agrees with the engine list, which reads the same rule.
+	isDefault := startCopyID(f.recordsLocked(id), f.records.Default(id)) == saved.ID
+	return saved, isDefault, nil
 }
 
 // setDefault makes the copy with the ID the default copy of the engine. A

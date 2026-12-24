@@ -137,6 +137,60 @@ func TestRecoverKeepsAPublishedPack(t *testing.T) {
 	if len(st.History) != 1 || st.History[0].State != apitypes.PrepJobDone || len(st.History[0].OutputFiles) != 1 {
 		t.Errorf("history = %+v, want one done record with the output", st.History)
 	}
+	if len(h.events.jobs) != 1 || h.events.jobs[0].State != apitypes.PrepJobDone {
+		t.Errorf("finished events = %+v, want one event with the state done", h.events.jobs)
+	}
+}
+
+// TestRecoverSendsTheEndOfTheJobThatRan: a job that was running when the daemon
+// stopped ends with one event, with the state interrupted. A second start on the
+// same state file sends none.
+func TestRecoverSendsTheEndOfTheJobThatRan(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	const jobID = "p-0123456789ab"
+	saveRunning(t, h, runningFor(h, jobID))
+
+	if err := h.svc.Recover(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.events.jobs) != 1 {
+		t.Fatalf("finished events = %d, want one", len(h.events.jobs))
+	}
+	if got := h.events.jobs[0]; got.ID != jobID || got.State != apitypes.PrepJobInterrupted {
+		t.Errorf("event = %s with state %q, want %s with state interrupted", got.ID, got.State, jobID)
+	}
+
+	o := h.opts
+	o.Events = &fakeEvents{}
+	again, err := New(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := again.Recover(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if n := o.Events.(*fakeEvents).count(apitypes.TopicPrepJobFinished); n != 0 {
+		t.Errorf("a second start sent %d finished events, want none", n)
+	}
+}
+
+// TestRecoverSendsNothingForEndedJobs: a state with an ended job and a pending
+// entry sends no event at a start.
+func TestRecoverSendsNothingForEndedJobs(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	pending := runningFor(h, "p-0123456789ab")
+	if err := saveStateAt(filepath.Join(h.home, "state", "prep.json"), stateFile{
+		History: []Record{{JobID: "p-aaaaaaaaaaaa", State: apitypes.PrepJobFailed, Code: "x"}},
+		Pending: []*running{pending},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.Recover(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if n := h.events.count(apitypes.TopicPrepJobFinished); n != 0 {
+		t.Errorf("finished events = %d, want none", n)
+	}
 }
 
 // TestRecoverLeavesAnUnnamedFolder: a folder under .spork-prep that the state does
