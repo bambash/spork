@@ -214,6 +214,18 @@ func markAgeOf(class string) time.Duration {
 	return markAge
 }
 
+// retryLeft returns the time until the fleet tries a load of the class again.
+// It is never more than the age of the class: a clock that moved back after
+// the failure must not hold the load longer than the rule says.
+func retryLeft(class string, failedAt, now time.Time) time.Duration {
+	age := markAgeOf(class)
+	left := age - now.Sub(failedAt)
+	if left > age {
+		left = age
+	}
+	return left
+}
+
 // CheckLoad reports whether a load on demand of the model is tried now. It
 // returns a *LoadError with Marked set when the last load on demand of the
 // model failed less than markAgeOf its class ago, and the model files, the
@@ -298,7 +310,7 @@ func (m *Manager) checkMark(ctx context.Context, want Want) error {
 	if !ok {
 		return nil
 	}
-	left := markAgeOf(mark.failure.Class) - now.Sub(mark.failure.FailedAt)
+	left := retryLeft(mark.failure.Class, mark.failure.FailedAt, now)
 	if left <= 0 || !mark.basis.same(current) {
 		delete(m.marks, want)
 		return nil

@@ -376,6 +376,23 @@ func TestAClientThatRetriesEverySecondStartsFewLoads(t *testing.T) {
 	h.wantStarts(3)
 }
 
+// TestARetryTimeNeverPassesTheAgeOfItsClass: the harness clock moves forward
+// only, so a clock that was corrected back after a failure is tested on the
+// computation. The time left stays at the age of the class.
+func TestARetryTimeNeverPassesTheAgeOfItsClass(t *testing.T) {
+	failedAt := testStart()
+	backAnHour := failedAt.Add(-time.Hour)
+	if got := retryLeft(string(engine.ExitOutOfMemory), failedAt, backAnHour); got != memoryMarkAge {
+		t.Errorf("time left after the clock moved back = %v, want %v", got, memoryMarkAge)
+	}
+	if got := retryLeft(string(engine.ExitRefusedSetting), failedAt, backAnHour); got != markAge {
+		t.Errorf("time left of another class after the clock moved back = %v, want %v", got, markAge)
+	}
+	if got := retryLeft(string(engine.ExitOutOfMemory), failedAt, failedAt.Add(time.Minute)); got != memoryMarkAge-time.Minute {
+		t.Errorf("time left one minute after the failure = %v, want %v", got, memoryMarkAge-time.Minute)
+	}
+}
+
 func TestTheOtherFailureClassesKeepTheirTime(t *testing.T) {
 	tests := []struct {
 		class engine.ExitClass

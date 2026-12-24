@@ -70,8 +70,10 @@
 // fit check refuses gets the class model_wont_fit and no Retry-After, and the
 // loaded model stays. While the fleet remembers that the last load of the
 // model failed and nothing has changed, a request for it gets that answer at
-// once, without Retry-After, and nothing is loaded or unloaded. A request for
-// the loaded model, or with no model field, is routed as before.
+// once, without Retry-After, and nothing is loaded or unloaded. A refusal of
+// the class out_of_memory is the exception: it has a Retry-After with the
+// seconds until the next try. A request for the loaded model, or with no model
+// field, is routed as before.
 //
 // A name after the last colon, such as coder:long, names a recipe of the model
 // before the colon. The whole text is tried as a model name first, and the

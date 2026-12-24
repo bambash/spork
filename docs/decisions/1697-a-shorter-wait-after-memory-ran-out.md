@@ -11,8 +11,9 @@ minutes.
 
 The rule covers RAM, GPU memory, locked RAM, and commit, for every engine. It reads no memory number.
 
-For one model and recipe, at least 5 minutes pass between a failure and the next load, and at most 3
-loads start in any 15 minutes.
+For one model and recipe, at least 5 minutes pass between a failed load on demand and the next load
+on demand, and at most 3 loads on demand start in any 15 minutes. A load from the workbench always
+tries, and its failure does not set the mark again.
 
 While the record holds, the refusal of this class has a `Retry-After` with the seconds that are left,
 and its message gives the same number.
