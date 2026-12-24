@@ -523,9 +523,11 @@ func TestNewWorksWithTheLeastOptions(t *testing.T) {
 	}
 	defer srv.Close()
 
+	req := request(http.MethodGet, "/api/v1/meta", withBearer(readToken(t, layout)))
 	rec := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rec, request(http.MethodGet, "/api/v1/meta", withBearer(readToken(t, layout))))
+	srv.Handler().ServeHTTP(rec, req)
 	wantStatus(t, rec, http.StatusOK)
+	wantDescribed(t, srv, req, rec)
 	// A list with nothing in it is a list on the wire, not null.
 	if !strings.Contains(rec.Body.String(), `"features":[]`) {
 		t.Errorf("body = %s, want an empty feature list", rec.Body.String())
@@ -537,16 +539,20 @@ func TestNewWorksWithTheLeastOptions(t *testing.T) {
 	wantError(t, rec, http.StatusNotFound, apitypes.CodeNotFound)
 
 	// Without a hub there is no event stream.
+	req = request(http.MethodGet, "/api/v1/events", withBearer(readToken(t, layout)))
 	rec = httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rec, request(http.MethodGet, "/api/v1/events", withBearer(readToken(t, layout))))
+	srv.Handler().ServeHTTP(rec, req)
+	wantDescribed(t, srv, req, rec)
 	info := wantError(t, rec, http.StatusServiceUnavailable, apitypes.CodeNotAvailable)
 	if info.Detail["feature"] != "events" {
 		t.Errorf("detail = %v, want the feature events", info.Detail)
 	}
 
 	// Without the daemon service its route is not available.
+	req = request(http.MethodPost, "/api/v1/daemon/stop", withBearer(readToken(t, layout)))
 	rec = httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rec, request(http.MethodPost, "/api/v1/daemon/stop", withBearer(readToken(t, layout))))
+	srv.Handler().ServeHTTP(rec, req)
+	wantDescribed(t, srv, req, rec)
 	info = wantError(t, rec, http.StatusServiceUnavailable, apitypes.CodeNotAvailable)
 	if info.Detail["feature"] != "daemon" {
 		t.Errorf("detail = %v, want the feature daemon", info.Detail)
@@ -655,7 +661,9 @@ func TestDaemonStopAnswersWithItsDecision(t *testing.T) {
 	// The answer carries the decision of the stop, so the stop is asked
 	// before the answer is written. The daemon's graceful shutdown waits for
 	// this handler to return, so the answer still leaves.
-	h.srv.Handler().ServeHTTP(rec, request(http.MethodPost, "/api/v1/daemon/stop", withBearer(h.token)))
+	req := request(http.MethodPost, "/api/v1/daemon/stop", withBearer(h.token))
+	h.srv.Handler().ServeHTTP(rec, req)
+	wantDescribed(t, h.srv, req, rec)
 
 	wantStatus(t, rec, http.StatusAccepted)
 	if got := h.daemon.Stops(); got != 1 {

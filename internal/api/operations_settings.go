@@ -34,7 +34,7 @@ var settingsOperations = map[string]operation{
 		errors: map[int][]string{
 			http.StatusBadRequest: {
 				string(gateway.CodeHostRefused), string(gateway.CodePortInvalid), string(gateway.CodeKeyRequired),
-				config.CodeInvalidHost, config.CodeLANRequiredForHost, config.CodePortOutOfRange,
+				config.CodeInvalidHost, config.CodePortOutOfRange,
 				config.CodePortHTTPDefault, config.CodePortsEqual, config.CodePortRangeInvalid,
 				config.CodeInvalidChoice, config.CodeRepeatedEntry,
 			},
@@ -124,7 +124,7 @@ var settingsOperations = map[string]operation{
 		answers:   map[int]any{http.StatusOK: apitypes.ControlSettings{}},
 		errors: map[int][]string{
 			http.StatusBadRequest: {
-				config.CodeInvalidHost, config.CodeLANRequiredForHost, config.CodePortOutOfRange,
+				config.CodeInvalidHost, config.CodePortOutOfRange,
 				config.CodePortHTTPDefault, config.CodePortHTTPSDefault, config.CodePortsEqual,
 				config.CodePortRangeInvalid, config.CodeInvalidAddress, config.CodeTooManyEntries,
 				config.CodeRepeatedEntry,

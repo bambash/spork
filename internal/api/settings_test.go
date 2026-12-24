@@ -179,11 +179,6 @@ func TestGatewaySettingsErrors(t *testing.T) {
 			http.StatusBadRequest, "port_out_of_range", "port",
 		},
 		{
-			"a host that needs the LAN switch",
-			config.Problem{Code: config.CodeLANRequiredForHost, Key: "gateway.host", Message: "m"},
-			http.StatusBadRequest, "lan_required_for_host", "host",
-		},
-		{
 			"an engine that the load on demand does not take",
 			config.Problem{Code: config.CodeInvalidChoice, Key: "gateway.on_demand_engines", Message: "m"},
 			http.StatusBadRequest, "invalid_choice", "on_demand_engines",
@@ -234,6 +229,40 @@ func TestGatewaySettingsErrors(t *testing.T) {
 				t.Errorf("detail.field = %v, want no field", field)
 			}
 		})
+	}
+}
+
+// TestTheSwitchForOtherMachinesFollowsTheHost shows why no settings route
+// lists lan_required_for_host: the routes set the switch from the host, and
+// the rules then never miss it. The command line sets the two apart.
+func TestTheSwitchForOtherMachinesFollowsTheHost(t *testing.T) {
+	missesSwitch := func(cfg config.Config) bool {
+		for _, p := range cfg.Validate() {
+			if p.Code == config.CodeLANRequiredForHost {
+				return true
+			}
+		}
+		return false
+	}
+	apart := config.Default()
+	apart.Gateway.Host, apart.Gateway.LAN = "0.0.0.0", false
+	if !missesSwitch(apart) {
+		t.Fatal("the rules take 0.0.0.0 without the switch, so the test proves nothing")
+	}
+	h := newHarness(t)
+	for _, host := range []string{
+		"127.0.0.1", "::1", "0.0.0.0", "::", "192.0.2.10", "2001:db8::5",
+		"::ffff:127.0.0.1", "::ffff:192.0.2.10", "fe80::1%eth0", "localhost", "",
+	} {
+		cfg := config.Default()
+		cfg.Gateway.Host, cfg.Gateway.LAN = host, gateway.IsLANHost(host)
+		cfg.Control.Host, cfg.Control.LAN = host, gateway.IsLANHost(host)
+		if missesSwitch(cfg) {
+			t.Errorf("the host %q misses its switch", host)
+		}
+		// The harness checks the code of the answer against the record.
+		h.serve(request(http.MethodPut, "/api/v1/settings/control", withBearer(h.token), withHost(h.host),
+			withJSON(fmt.Sprintf(`{"host":%q,"port":7780}`, host))))
 	}
 }
 
