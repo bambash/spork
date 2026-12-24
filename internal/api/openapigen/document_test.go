@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 )
@@ -73,6 +74,19 @@ func collectRefs(v any, out *[]string) {
 		for _, value := range node {
 			collectRefs(value, out)
 		}
+	}
+}
+
+// TestTheCheckedInFileIsFresh holds internal/api/openapi.json to the description
+// that the code makes now. A change of a route, a record or a type shows here.
+func TestTheCheckedInFileIsFresh(t *testing.T) {
+	got := mustBuild(t)
+	want, err := os.ReadFile("../openapi.json")
+	if err != nil {
+		t.Fatalf("read the checked-in description: %v", err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Error("internal/api/openapi.json is stale: run go generate ./internal/api/... and commit the file")
 	}
 }
 

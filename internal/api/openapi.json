@@ -1,0 +1,2710 @@
+{
+  "components": {
+    "responses": {
+      "InternalError": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "internal_error"
+                          ]
+                        }
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "type": "object"
+                }
+              ]
+            }
+          }
+        },
+        "description": "The daemon failed while it worked on the request. Its log has the cause."
+      },
+      "Refused": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "forbidden_host",
+                            "forbidden_origin",
+                            "https_required"
+                          ]
+                        }
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "type": "object"
+                }
+              ]
+            }
+          }
+        },
+        "description": "The Host header, the origin or the transport of the request is refused."
+      },
+      "StateUnreadable": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "state_unreadable"
+                          ]
+                        }
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "type": "object"
+                }
+              ]
+            }
+          }
+        },
+        "description": "A file of the home folder exists and cannot be read. Nothing was changed."
+      },
+      "Unauthorized": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ErrorBody"
+                },
+                {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "unauthorized"
+                          ]
+                        }
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "type": "object"
+                }
+              ]
+            }
+          }
+        },
+        "description": "The request has no valid credential, or the route takes the admin token only."
+      }
+    },
+    "schemas": {
+      "ConversationChange": {
+        "description": "ConversationChange is the data of the event with the topic TopicChats. The event holds no title and no text. An empty ID means that more than one conversation can have changed.",
+        "properties": {
+          "id": {
+            "description": "ID is the ID of the conversation that changed, or empty.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "DaemonStopAnswer": {
+        "description": "DaemonStopAnswer is the answer to POST /api/v1/daemon/stop.",
+        "properties": {
+          "in_flight": {
+            "description": "InFlight is the number of gateway requests in flight when the daemon took the request.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "wait_seconds": {
+            "description": "WaitSeconds is how long the daemon lets them run. It is 0 when no request is in flight, and when a stop waits already: a second stop request ends that wait, and the daemon cuts the requests at once.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "in_flight",
+          "wait_seconds"
+        ],
+        "type": "object"
+      },
+      "DaemonStopRequest": {
+        "description": "DaemonStopRequest is the body of POST /api/v1/daemon/stop. The body can be left out, and so can the field: the wait is then DaemonStopWaitDefault.",
+        "properties": {
+          "engines": {
+            "description": "Engines asks the daemon to unload every instance after the wait, so that no engine runs when the daemon has ended. The daemon does it, because the command line cannot reach it after the wait.",
+            "type": "boolean"
+          },
+          "wait_seconds": {
+            "description": "WaitSeconds is how long the daemon lets the gateway requests in flight run before it cuts them, from 0 to DaemonStopWaitMax. 0 cuts them at once. nil, the field left out, means DaemonStopWaitDefault.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "EngineFaultPhase": {
+        "description": "EngineFaultPhase is one of the EngineFault constants.",
+        "enum": [
+          "stopped",
+          "starting",
+          "serving"
+        ],
+        "type": "string"
+      },
+      "EngineInstall": {
+        "description": "EngineInstall is one install job: one version of one engine.",
+        "properties": {
+          "code": {
+            "description": "Code is one of the InstallFailure codes, or empty.",
+            "type": "string"
+          },
+          "copy_id": {
+            "description": "CopyID and Folder name the new copy once it is recorded.",
+            "type": "string"
+          },
+          "default_error": {
+            "description": "DefaultError says why the switch of the default did not happen, or is empty.",
+            "type": "string"
+          },
+          "detail": {
+            "description": "Detail holds the last lines of the program that failed, at most 4 KiB, or is empty.",
+            "type": "string"
+          },
+          "ended_at": {
+            "description": "EndedAt is when the job ended, or null while it runs.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "engine": {
+            "description": "Engine is the ID of the engine.",
+            "type": "string"
+          },
+          "failed_step": {
+            "description": "FailedStep is the step that failed or was cancelled, or empty.",
+            "type": "string"
+          },
+          "folder": {
+            "type": "string"
+          },
+          "id": {
+            "description": "ID names the job, such as \"j-0a1b2c3d4e5f\".",
+            "type": "string"
+          },
+          "log_tail": {
+            "description": "LogTail holds the last lines of the output of uv or of the doctor of the engine, at most 20.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "made_default": {
+            "description": "MadeDefault is true when the job made the new copy the default.",
+            "type": "boolean"
+          },
+          "make_default": {
+            "description": "MakeDefault says that the request asked for the switch of the default.",
+            "type": "boolean"
+          },
+          "message": {
+            "description": "Message says what went wrong and what to do, or is empty.",
+            "type": "string"
+          },
+          "previous_default_version": {
+            "description": "PreviousDefaultVersion is the version of the default copy when the job started, or empty.",
+            "type": "string"
+          },
+          "running_on_previous": {
+            "description": "RunningOnPrevious is true when an instance ran on the previous default copy when the job ended. It keeps that copy until it is loaded again.",
+            "type": "boolean"
+          },
+          "started_at": {
+            "description": "StartedAt is when the job started.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "state": {
+            "description": "State is one of the EngineInstall states.",
+            "type": "string"
+          },
+          "steps": {
+            "description": "Steps are the steps in their order.",
+            "items": {
+              "$ref": "#/components/schemas/EngineInstallStep"
+            },
+            "type": "array"
+          },
+          "version": {
+            "description": "Version is the version that the job installs.",
+            "type": "string"
+          },
+          "warnings": {
+            "description": "Warnings are facts that did not stop the job, such as a driver version that Spork could not read.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "engine",
+          "version",
+          "make_default",
+          "state",
+          "steps",
+          "log_tail",
+          "warnings",
+          "failed_step",
+          "code",
+          "message",
+          "detail",
+          "copy_id",
+          "folder",
+          "previous_default_version",
+          "made_default",
+          "default_error",
+          "running_on_previous",
+          "started_at",
+          "ended_at"
+        ],
+        "type": "object"
+      },
+      "EngineInstallStep": {
+        "description": "EngineInstallStep is one step of an install job.",
+        "properties": {
+          "done_bytes": {
+            "description": "DoneBytes and TotalBytes are the progress of a download, or 0.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "description": "Name is one of the EngineInstallStep names.",
+            "type": "string"
+          },
+          "note": {
+            "description": "Note is a short fact of the step for people, or empty.",
+            "type": "string"
+          },
+          "state": {
+            "description": "State is one of the EngineStep states.",
+            "type": "string"
+          },
+          "total_bytes": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "state",
+          "done_bytes",
+          "total_bytes",
+          "note"
+        ],
+        "type": "object"
+      },
+      "ErrorBody": {
+        "description": "ErrorBody is the body of every answer that reports an error.",
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ErrorInfo",
+            "description": "Error says what went wrong."
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "type": "object"
+      },
+      "ErrorInfo": {
+        "description": "ErrorInfo is the content of an ErrorBody.",
+        "properties": {
+          "code": {
+            "description": "Code is stable and for programs. It is one of the Code constants, or a code that one service defines.",
+            "type": "string"
+          },
+          "detail": {
+            "additionalProperties": {},
+            "description": "Detail holds values that belong to the code, such as the name of a field. It is an empty object when there are none.",
+            "type": "object"
+          },
+          "message": {
+            "description": "Message is for people. Its words can change from version to version.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "detail"
+        ],
+        "type": "object"
+      },
+      "EventEnvelope": {
+        "description": "EventEnvelope is the JSON in the data line of every event of the stream GET /api/v1/events.",
+        "properties": {
+          "data": {
+            "description": "Data depends on the topic."
+          },
+          "time": {
+            "description": "Time is the time of the event by the clock of the daemon.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "topic": {
+            "description": "Topic is the kind of the event. It is also the name of the server-sent event.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "topic",
+          "time",
+          "data"
+        ],
+        "type": "object"
+      },
+      "EventHello": {
+        "description": "EventHello is the data of the event with the topic TopicHello.",
+        "properties": {
+          "version": {
+            "description": "Version is the release version of the daemon.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "type": "object"
+      },
+      "EventLagged": {
+        "description": "EventLagged is the data of the event with the topic TopicLagged.",
+        "properties": {
+          "dropped": {
+            "description": "Dropped is the number of events that the reader lost since the last event it got. The lost events are gone: read the state again from the routes that hold it.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "dropped"
+        ],
+        "type": "object"
+      },
+      "FailureAdvice": {
+        "description": "FailureAdvice says why a load failed and what to do next. Its texts are fixed by the daemon. It holds no log line, no prompt, no reply, no path and no secret.",
+        "properties": {
+          "action": {
+            "description": "Action is the one action that the page offers: one of the AdviceAction constants. It is empty when the advice offers none.",
+            "type": "string"
+          },
+          "cause": {
+            "description": "Cause is one or two sentences in plain words.",
+            "type": "string"
+          },
+          "certain": {
+            "description": "Certain is false when the cause is inferred. The cause text then says \"probably\".",
+            "type": "boolean"
+          },
+          "code": {
+            "description": "Code is the cause, stable and for programs, such as \"commit_limit\".",
+            "type": "string"
+          },
+          "field_note": {
+            "description": "FieldNote names the field note that says what the cause says, such as \"FN-07\". It is empty when no note says it.",
+            "type": "string"
+          },
+          "harmless_lines": {
+            "description": "HarmlessLines holds the indexes into log_tail of the lines that are expected noise at the start of the engine. It is never null: it is an empty list when no line is.",
+            "items": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "next_step": {
+            "description": "NextStep is one sentence.",
+            "type": "string"
+          },
+          "report_url": {
+            "description": "ReportURL is the address of the new-issue page of the repository. It is set only for the action \"report\", and it carries no text of the failure.",
+            "type": "string"
+          },
+          "setting": {
+            "description": "Setting is the launch setting that the log names. It is set only when the start sent that key: a key of the instance's setting sources. It is empty otherwise.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "certain",
+          "cause",
+          "next_step",
+          "action",
+          "field_note",
+          "setting",
+          "harmless_lines"
+        ],
+        "type": "object"
+      },
+      "FleetPolicy": {
+        "description": "FleetPolicy is when the fleet unloads a model by itself. It is the answer of GET and PUT /api/v1/fleet/policy, the body of the PUT, and the data of the event TopicFleetPolicy. The PUT replaces the whole policy.",
+        "properties": {
+          "idle_unload_minutes": {
+            "description": "IdleUnloadMinutes is how long a loaded model may go without a gateway request before Spork unloads it, in minutes, from 0 to IdleUnloadMinutesMax. 0 turns idle unload off, and is the value until the user sets one. A request in flight counts as a use.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "pinned": {
+            "description": "Pinned holds the IDs of the models that Spork keeps loaded: it never unloads them for idleness, and never to load another model on demand. A person can still unload them. The answer holds the list sorted, each ID once. A body may send null for an empty list.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "idle_unload_minutes",
+          "pinned"
+        ],
+        "type": "object"
+      },
+      "HubChoiceKind": {
+        "description": "HubChoiceKind is the kind of a choice.",
+        "enum": [
+          "pack",
+          "gguf",
+          "checkpoint"
+        ],
+        "type": "string"
+      },
+      "HubDownload": {
+        "description": "HubDownload is one download: one choice of one repo at one commit, into one folder inside the models folder.",
+        "properties": {
+          "bytes_per_second": {
+            "description": "BytesPerSecond is the speed of the last second while the download runs, and 0 otherwise.",
+            "type": "number"
+          },
+          "choice": {
+            "description": "Choice is the ID of the choice.",
+            "type": "string"
+          },
+          "commit": {
+            "description": "Commit is the commit that the files come from: 40 hexadecimal digits, or the revision when the Hub named no commit.",
+            "type": "string"
+          },
+          "created_at": {
+            "description": "CreatedAt is when the download was added.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "done_bytes": {
+            "description": "DoneBytes is the bytes on the disk, as far as Spork knows.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "ended_at": {
+            "description": "EndedAt is when the download finished, failed or was cancelled. It is null before.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HubDownloadFailure"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Failure says why the download failed. It is null otherwise."
+          },
+          "files": {
+            "description": "Files are the files of the choice, in the order of the download.",
+            "items": {
+              "$ref": "#/components/schemas/HubDownloadFile"
+            },
+            "type": "array"
+          },
+          "folder": {
+            "description": "Folder is the folder that Spork made for the download inside the models folder.",
+            "type": "string"
+          },
+          "id": {
+            "description": "ID names the download, such as \"d-1a2b3c4d\".",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/HubChoiceKind",
+            "description": "Kind is the kind of the choice."
+          },
+          "label": {
+            "description": "Label names the choice for people. Empty for a checkpoint.",
+            "type": "string"
+          },
+          "repo": {
+            "description": "Repo is the repo ID: owner/name.",
+            "type": "string"
+          },
+          "revision": {
+            "description": "Revision is the revision that the request named.",
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/HubDownloadState",
+            "description": "State is how far the download is."
+          },
+          "total_bytes": {
+            "description": "TotalBytes is the sum of the sizes of the files.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "repo",
+          "revision",
+          "commit",
+          "choice",
+          "kind",
+          "label",
+          "folder",
+          "state",
+          "total_bytes",
+          "done_bytes",
+          "bytes_per_second",
+          "files",
+          "failure",
+          "created_at",
+          "ended_at"
+        ],
+        "type": "object"
+      },
+      "HubDownloadCheck": {
+        "description": "HubDownloadCheck says how Spork checks a downloaded file.",
+        "enum": [
+          "sha256",
+          "size"
+        ],
+        "type": "string"
+      },
+      "HubDownloadFailure": {
+        "description": "HubDownloadFailure says why a download failed.",
+        "properties": {
+          "code": {
+            "description": "Code is one of the HubFailure codes.",
+            "type": "string"
+          },
+          "message": {
+            "description": "Message is for people. It never holds the token.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "type": "object"
+      },
+      "HubDownloadFile": {
+        "description": "HubDownloadFile is one file of a download.",
+        "properties": {
+          "check": {
+            "$ref": "#/components/schemas/HubDownloadCheck",
+            "description": "Check says how Spork checks the file."
+          },
+          "done_bytes": {
+            "description": "DoneBytes is the bytes of the file on the disk, as far as Spork knows.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "path": {
+            "description": "Path is the path in the repo, and below the folder of the download.",
+            "type": "string"
+          },
+          "sha256": {
+            "description": "SHA256 is the SHA-256 that the Hub states, or empty for a small file.",
+            "type": "string"
+          },
+          "size_bytes": {
+            "description": "SizeBytes is the size that the Hub states.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "state": {
+            "$ref": "#/components/schemas/HubDownloadFileState",
+            "description": "State is how far the file is."
+          }
+        },
+        "required": [
+          "path",
+          "size_bytes",
+          "sha256",
+          "check",
+          "state",
+          "done_bytes"
+        ],
+        "type": "object"
+      },
+      "HubDownloadFileState": {
+        "description": "HubDownloadFileState is how far one file of a download is.",
+        "enum": [
+          "waiting",
+          "running",
+          "done",
+          "failed"
+        ],
+        "type": "string"
+      },
+      "HubDownloadState": {
+        "description": "HubDownloadState is how far a download is.",
+        "enum": [
+          "queued",
+          "running",
+          "paused",
+          "done",
+          "failed",
+          "cancelled"
+        ],
+        "type": "string"
+      },
+      "Instance": {
+        "description": "Instance is one engine process that serves one model, as it is now. It is the answer of the routes that start and stop an instance, an entry of FleetResponse, and the data of the event TopicFleetInstance.",
+        "properties": {
+          "command_line": {
+            "description": "CommandLine is the program and the arguments that the engine was started with, for people to read. Every secret is masked, and the engine key never travels as an argument. It is empty when it is not known.",
+            "type": "string"
+          },
+          "context_length": {
+            "description": "ContextLength is the context length in tokens: the one that the engine reports, and the one of the model until the engine reports its own.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "detail": {
+            "description": "Detail is the short text of the engine about its load. It is empty when the engine gives none.",
+            "type": "string"
+          },
+          "engine": {
+            "description": "Engine is the ID of the engine, such as \"fake\".",
+            "type": "string"
+          },
+          "engine_fault": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InstanceEngineFault"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "EngineFault is set after the engine failed inside a request while the model was loaded. The state stays ready, because the next request is what starts the engine again. It is left out for an engine that did not fail since its load."
+          },
+          "engine_name": {
+            "description": "EngineName is the name of the engine that people read.",
+            "type": "string"
+          },
+          "engine_version": {
+            "description": "EngineVersion is the version of the engine copy that the instance runs from, as the copy was found at the start. It is empty when it is not known, as for an instance of an earlier version of Spork.",
+            "type": "string"
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InstanceFailure"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Failure says why the instance ended, when it did not end by a stop that somebody asked for. It is always set in the state failed. In the state stopped it is set only with one of the codes FailureDaemonRestarted, FailureEndedWhileAway, FailureStopFailed and FailureLeftRunning. It is null otherwise."
+          },
+          "gpu_memory_bytes": {
+            "description": "GPUMemoryBytes is the dedicated GPU memory that the processes of the engine use now, as Windows counts it for each process. It is null while the instance is not ready and when there is no reading. It is never estimated.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "ID names the instance, such as \"i-k3v9x2ab\". It is new for every start.",
+            "type": "string"
+          },
+          "in_flight": {
+            "description": "InFlight is the number of gateway requests that the instance answers now: requests of clients, of the workbench Chat and of the bench. A request that waits for a load does not count. The state file keeps no count.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "last_used_at": {
+            "description": "LastUsedAt is when the last gateway request of the instance ended. It is null while no request has ended. Idle unload counts from it, or from ReadyAt before the first request.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "left_out": {
+            "description": "LeftOut lists the saved launch settings that the start did not send, because the engine no longer takes their key or their value, each with its key and the reason. It is empty when the start sent every saved setting, and for a start that named its own settings.",
+            "items": {
+              "$ref": "#/components/schemas/LaunchProblem"
+            },
+            "type": "array"
+          },
+          "load_seconds": {
+            "description": "LoadSeconds is the time from StartedAt to ReadyAt, in seconds. It is null for an instance that never was ready.",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "model": {
+            "description": "Model is the ID of the model, as Model.ID gives it.",
+            "type": "string"
+          },
+          "model_name": {
+            "description": "ModelName is the name of the model that people read.",
+            "type": "string"
+          },
+          "pid": {
+            "description": "PID is the process ID of the engine process.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "port": {
+            "description": "Port is the TCP port on which the engine listens, on 127.0.0.1.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "progress": {
+            "description": "Progress is the part of the load that is done, from 0 to 1. It is null when the engine does not say.",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "ram_bytes": {
+            "description": "RAMBytes is the RAM that the processes of the engine have in use now, mapped model files included. It is null like GPUMemoryBytes. It is null on every system for now: on Windows the working set is not an honest number of a model (D1312). Do not add the two: neither says that it is complete.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "ready_at": {
+            "description": "ReadyAt is when the engine became ready. It is null for an instance that never was ready.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ready_timeout_seconds": {
+            "description": "ReadyTimeoutSeconds is how long the load may take, in seconds. The engine adapter sets it. Spork ends a load that takes longer.",
+            "type": "number"
+          },
+          "recipe": {
+            "description": "Recipe is the name of the recipe that the model was loaded with. It is left out for a start without a recipe, and for an instance of an earlier version of Spork.",
+            "type": "string"
+          },
+          "replaces": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InstanceReplaces"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Replaces names the instance that this load replaces. It is left out for a load that replaces none."
+          },
+          "reports_prompt_progress": {
+            "description": "ReportsPromptProgress says whether the engine takes ChatRequest.ReturnProgress. It is false for an instance that an earlier version of Spork started.",
+            "type": "boolean"
+          },
+          "served_name": {
+            "description": "ServedName is the name under which the engine serves the model: the \"model\" value of a request.",
+            "type": "string"
+          },
+          "setting_sources": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "SettingSources says where each launch setting of the start came from, by option name: one of the SettingSource constants. It names every option that the start sent, also one whose value is the default of the engine. It is empty for a start that sent none, and for an instance of an earlier version of Spork.",
+            "type": "object"
+          },
+          "settings": {
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "description": "Settings are the launch settings of the start whose value differs from the default of the engine, by option name. A value is a string, a number or a boolean. The settings that Spork sets itself are not in it. It is empty for a start with the defaults.",
+            "type": "object"
+          },
+          "start_reason": {
+            "description": "StartReason says why the instance started when no person asked for it: one of the StartReason constants. It is empty for a start from the workbench or the command line, and for an instance of an earlier version of Spork.",
+            "type": "string"
+          },
+          "started_at": {
+            "description": "StartedAt is when the engine process started. For a queued instance it is when the load was asked for.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/InstanceState",
+            "description": "State is how far the instance is."
+          },
+          "stop_reason": {
+            "description": "StopReason says why Spork stopped the instance by itself: one of the StopReason constants. It is empty for an instance that has not stopped, and for one that a person, a client or the end of the daemon stopped.",
+            "type": "string"
+          },
+          "stop_unconfirmed": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InstanceStopUnconfirmed"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "StopUnconfirmed is set while Spork cannot confirm that the engine of this instance has ended. The state is then stopped or failed, and Spork starts no model until a stop of this instance works. It is left out for every other instance. It does not depend on the code of Failure: an instance that failed on its own keeps its code."
+          },
+          "stopped_at": {
+            "description": "StoppedAt is when Spork saw that the instance had ended. It is null for an instance that has not ended.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "thinking_switch": {
+            "description": "ThinkingSwitch is true when the loaded model thinks and a chat request with the reasoning_effort \"none\" turns that off. It is false until the instance is ready, and when Spork does not know.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "engine",
+          "engine_name",
+          "engine_version",
+          "model",
+          "model_name",
+          "served_name",
+          "state",
+          "progress",
+          "detail",
+          "port",
+          "pid",
+          "started_at",
+          "ready_at",
+          "stopped_at",
+          "load_seconds",
+          "ready_timeout_seconds",
+          "context_length",
+          "thinking_switch",
+          "reports_prompt_progress",
+          "failure",
+          "settings",
+          "setting_sources",
+          "left_out",
+          "command_line",
+          "last_used_at",
+          "stop_reason",
+          "start_reason",
+          "in_flight",
+          "gpu_memory_bytes",
+          "ram_bytes"
+        ],
+        "type": "object"
+      },
+      "InstanceEngineFault": {
+        "description": "InstanceEngineFault says that the engine of a loaded model failed inside a request, and whether it serves now.",
+        "properties": {
+          "advice": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FailureAdvice"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Advice is the next step. It is null until the second failure."
+          },
+          "count": {
+            "description": "Count is the number of failures that Spork noticed since the load.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "last_at": {
+            "description": "LastAt is when Spork noticed the last one.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "message": {
+            "description": "Message is the text of the engine. It is empty when the text could hold a path or a part of a request. The engine log then has the details.",
+            "type": "string"
+          },
+          "phase": {
+            "$ref": "#/components/schemas/EngineFaultPhase",
+            "description": "Phase says whether the engine serves now."
+          }
+        },
+        "required": [
+          "phase",
+          "count",
+          "last_at",
+          "message",
+          "advice"
+        ],
+        "type": "object"
+      },
+      "InstanceFailure": {
+        "description": "InstanceFailure says why an instance ended.",
+        "properties": {
+          "advice": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FailureAdvice"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Advice says in plain words why the instance failed and what to do next. It is null when no advice applies, such as a stop that Spork could not confirm. The Advice is fixed when the failure is recorded, so every read gives the same advice."
+          },
+          "class": {
+            "description": "Class is why the engine process ended, as the engine adapter reads the exit code and the log: \"clean\", \"refused_setting\", \"out_of_memory\", \"missing_library\", \"port_in_use\", \"crash\" or \"unknown\". It is \"unknown\" when no exit code of the engine's own says something: Spork ended the process itself, or nobody saw the process end.",
+            "type": "string"
+          },
+          "code": {
+            "description": "Code is stable and for programs: one of the Failure constants.",
+            "type": "string"
+          },
+          "log_tail": {
+            "description": "LogTail holds the last lines of the engine log, oldest first, 40 at most. The engine key is masked in them.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "message": {
+            "description": "Message is for people. Its words can change from version to version.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "class",
+          "code",
+          "message",
+          "log_tail",
+          "advice"
+        ],
+        "type": "object"
+      },
+      "InstanceReplaces": {
+        "description": "InstanceReplaces is the loaded model that a load replaces.",
+        "properties": {
+          "instance": {
+            "description": "Instance is the ID of the replaced instance.",
+            "type": "string"
+          },
+          "model": {
+            "description": "Model is the ID of the replaced model.",
+            "type": "string"
+          },
+          "model_name": {
+            "description": "ModelName is the name of the replaced model that people read.",
+            "type": "string"
+          },
+          "unload": {
+            "$ref": "#/components/schemas/ReplaceUnload",
+            "description": "Unload is how far the unload of the replaced model is."
+          }
+        },
+        "required": [
+          "instance",
+          "model",
+          "model_name",
+          "unload"
+        ],
+        "type": "object"
+      },
+      "InstanceState": {
+        "description": "InstanceState is how far an instance is: one of the Instance constants.",
+        "enum": [
+          "queued",
+          "starting",
+          "loading",
+          "ready",
+          "stopping",
+          "stopped",
+          "failed"
+        ],
+        "type": "string"
+      },
+      "InstanceStopUnconfirmed": {
+        "description": "InstanceStopUnconfirmed says what is known about an engine whose end Spork could not confirm.",
+        "properties": {
+          "message": {
+            "description": "Message names the cause, the processes that may still run, how to check them, and the next step, for people to read.",
+            "type": "string"
+          },
+          "retrying": {
+            "description": "Retrying says that a stop of the instance runs again now.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "retrying",
+          "message"
+        ],
+        "type": "object"
+      },
+      "LaunchProblem": {
+        "description": "LaunchProblem is one entry of the list \"problems\" in the detail of an error with the code CodeLaunchRefused.",
+        "properties": {
+          "code": {
+            "description": "Code is the engine adapter's own code, such as \"option_refused\".",
+            "type": "string"
+          },
+          "key": {
+            "description": "Key names the option at fault. It is empty when no single option is at fault.",
+            "type": "string"
+          },
+          "message": {
+            "description": "Message is for people.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "key",
+          "message"
+        ],
+        "type": "object"
+      },
+      "LogoutRequest": {
+        "description": "LogoutRequest is the body of POST /api/v1/auth/logout. The body can be left out: the route then ends the session whose token made the call.",
+        "properties": {
+          "all": {
+            "description": "All ends every session. Only a call with the admin token may ask for it.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "all"
+        ],
+        "type": "object"
+      },
+      "MachineFolderRole": {
+        "description": "MachineFolderRole says what Spork keeps in a folder.",
+        "enum": [
+          "home",
+          "models",
+          "extra_models"
+        ],
+        "type": "string"
+      },
+      "MemorySystem": {
+        "description": "MemorySystem names the system whose memory rules the counters follow.",
+        "enum": [
+          "linux"
+        ],
+        "type": "string"
+      },
+      "Meta": {
+        "description": "Meta is the answer of GET /api/v1/meta: what this daemon is and what it can do.",
+        "properties": {
+          "certificate_fingerprint": {
+            "description": "CertificateFingerprint is the SHA-256 fingerprint of the certificate authority of Spork, or empty in loopback mode.",
+            "type": "string"
+          },
+          "commit": {
+            "description": "Commit is the source commit of the build. It is empty for a build that does not record one.",
+            "type": "string"
+          },
+          "control_port": {
+            "description": "ControlPort is the TCP port of the workbench and the admin API.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "demo": {
+            "description": "Demo says that the daemon runs in demo mode, with the fake engine.",
+            "type": "boolean"
+          },
+          "features": {
+            "description": "Features names the services that this daemon has, such as \"daemon\". A route of a service that is not in the list answers with the code CodeNotAvailable.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "gateway_port": {
+            "description": "GatewayPort is the TCP port of the gateway.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "home": {
+            "description": "Home is the home directory of Spork on the machine of the daemon.",
+            "type": "string"
+          },
+          "network_urls": {
+            "description": "NetworkURLs are the https addresses at which another device opens the workbench now. Empty in loopback mode.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "spork_update": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SporkUpdate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "SporkUpdate is the newest release of Spork that the daily check found newer than this daemon, or null: none is known, the check is off, or this build has no release version. It stays while its notice is in the list, or was dismissed in the last 30 days."
+          },
+          "version": {
+            "description": "Version is the release version of the daemon, without a leading \"v\".",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "commit",
+          "demo",
+          "control_port",
+          "gateway_port",
+          "home",
+          "features",
+          "spork_update",
+          "network_urls",
+          "certificate_fingerprint"
+        ],
+        "type": "object"
+      },
+      "NonceResponse": {
+        "description": "NonceResponse is the answer of POST /api/v1/auth/nonce: a login code that signs one workbench in, once.",
+        "properties": {
+          "expires_at": {
+            "description": "ExpiresAt is the time at which the nonce stops working.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "login_url": {
+            "description": "LoginURL is the address to open in the browser. It holds the nonce in its fragment, under the name LoginCodeParameter.",
+            "type": "string"
+          },
+          "nonce": {
+            "description": "Nonce is the login code. It works once, and only until ExpiresAt.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "nonce",
+          "login_url",
+          "expires_at"
+        ],
+        "type": "object"
+      },
+      "NotificationChange": {
+        "description": "NotificationChange is the data of the event TopicNotification.",
+        "properties": {
+          "change": {
+            "description": "Change is one of the NotifyChange constants.",
+            "type": "string"
+          },
+          "entry": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NotificationEntry"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Entry is the new notification for NotifyChangeRaised, and null otherwise."
+          },
+          "id": {
+            "description": "ID names the notification. It is empty for a change of all of them.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "change",
+          "id",
+          "entry"
+        ],
+        "type": "object"
+      },
+      "NotificationEntry": {
+        "description": "NotificationEntry is one notification. The daemon sends no words: the workbench writes them from Kind and Params.",
+        "properties": {
+          "action": {
+            "description": "Action is the action that the workbench offers on the notification, or empty for none.",
+            "type": "string"
+          },
+          "created_at": {
+            "description": "CreatedAt is when the notification was raised.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "description": "ID names the notification in the routes, such as \"n-1a2b3c4d\".",
+            "type": "string"
+          },
+          "kind": {
+            "description": "Kind is one of the NotifyKind constants. A newer daemon can send a kind that a workbench does not know.",
+            "type": "string"
+          },
+          "params": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Params are the values of the words of the kind, by NotifyParam name. Each value is a text of at most 200 bytes.",
+            "type": "object"
+          },
+          "read": {
+            "description": "Read is true after the owner saw it.",
+            "type": "boolean"
+          },
+          "severity": {
+            "description": "Severity is one of the NotifySeverity constants.",
+            "type": "string"
+          },
+          "target": {
+            "description": "Target is the page that the notification leads to: one of the NotifyTarget constants.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "severity",
+          "params",
+          "created_at",
+          "read",
+          "target",
+          "action"
+        ],
+        "type": "object"
+      },
+      "Ping": {
+        "description": "Ping is the answer of GET /api/v1/ping. It says that the program on this port is Spork, and whether password sign-in is on, and nothing else about the daemon: the route needs no sign-in. A caller that sends a challenge gets a proof that the daemon knows a secret, before the caller sends that secret. The comment of the Go package github.com/bambash/spork/internal/api/proof defines the challenge, the proofs and the public ID of a session, byte for byte.",
+        "properties": {
+          "app": {
+            "description": "App is always AppName.",
+            "type": "string"
+          },
+          "password_sign_in": {
+            "description": "PasswordSignIn says that a workbench password is set, so a workbench can sign in with POST /api/v1/auth/password. The sign-in page shows the password field only then.",
+            "type": "boolean"
+          },
+          "proof": {
+            "description": "Proof shows that the daemon knows the admin token, and does not show the token. It is there only when the caller sent a challenge. It is an HMAC over the challenge and the Host header of the request, in base64url without padding, under a key that is derived from the admin token. The Go client checks it on every new connection, before it sends the admin token.",
+            "type": "string"
+          },
+          "run": {
+            "description": "Run is the challenge of this run of the daemon. It is there only with SessionProof. The workbench signs it with the access key of its session.",
+            "type": "string"
+          },
+          "session_proof": {
+            "description": "SessionProof shows that the daemon knows the session that the caller named. It is there only when the caller sent a challenge and the public ID of a session that has not ended. It is the same HMAC under a key that is derived from the session. The workbench checks it before it sends its credential.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "app"
+        ],
+        "type": "object"
+      },
+      "PrepJob": {
+        "description": "PrepJob is one prep job, running or ended.",
+        "properties": {
+          "code": {
+            "description": "Code is a PrepFailure value. It is empty when the job did not fail.",
+            "type": "string"
+          },
+          "detail": {
+            "description": "Detail holds the last lines of the converter output of a failure.",
+            "type": "string"
+          },
+          "done_bytes": {
+            "description": "DoneBytes is the work done in the phase.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "ended_at": {
+            "description": "EndedAt is when the job ended, or null while it runs.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "engine_version": {
+            "description": "EngineVersion is the version of the Basalt copy that the job used.",
+            "type": "string"
+          },
+          "id": {
+            "description": "ID names the job.",
+            "type": "string"
+          },
+          "log_tail": {
+            "description": "LogTail holds the last lines of the converter output.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "message": {
+            "description": "Message is the reason for people. A failure of Spork has a fixed text. A failure of the converter carries the last error line of the converter, which can name a file of the model. The workbench shows it as plain text.",
+            "type": "string"
+          },
+          "model_id": {
+            "description": "ModelID is the ID of the source model.",
+            "type": "string"
+          },
+          "output_name": {
+            "description": "OutputName is the stem of the pack.",
+            "type": "string"
+          },
+          "output_path": {
+            "description": "OutputPath is the path of the first file of the pack, once it is published.",
+            "type": "string"
+          },
+          "pack_bytes": {
+            "description": "PackBytes is the size of the pack when it was verified.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "phase": {
+            "description": "Phase is a PrepPhase value. It is empty when the job has ended.",
+            "type": "string"
+          },
+          "recipe_id": {
+            "description": "RecipeID is the ID of the recipe that the job runs.",
+            "type": "string"
+          },
+          "section": {
+            "description": "Section is the name of the section that the converter wrote last.",
+            "type": "string"
+          },
+          "source_title": {
+            "description": "SourceTitle is the name of the source model.",
+            "type": "string"
+          },
+          "started_at": {
+            "description": "StartedAt is when the job started.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "state": {
+            "description": "State is a PrepJob state.",
+            "type": "string"
+          },
+          "total_bytes": {
+            "description": "TotalBytes is the work of the phase: the estimate in convert, the pack bytes in verify, and the download size in converter.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "warnings": {
+            "description": "Warnings lists the warnings of the job, such as PrepWarningSlowerPack.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "model_id",
+          "source_title",
+          "recipe_id",
+          "engine_version",
+          "output_name",
+          "output_path",
+          "state",
+          "phase",
+          "done_bytes",
+          "total_bytes",
+          "section",
+          "log_tail",
+          "warnings",
+          "code",
+          "message",
+          "detail",
+          "pack_bytes",
+          "started_at",
+          "ended_at"
+        ],
+        "type": "object"
+      },
+      "ReplaceUnload": {
+        "description": "ReplaceUnload is how far the unload of the replaced model is: one of the ReplaceUnload constants.",
+        "enum": [
+          "not_started",
+          "started",
+          "done"
+        ],
+        "type": "string"
+      },
+      "ServerEvent": {
+        "description": "One event of the stream. Its topic says what its data holds.",
+        "oneOf": [
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EventEnvelope"
+              },
+              {
+                "properties": {
+                  "data": {
+                    "$ref": "#/components/schemas/ConversationChange"
+                  },
+                  "topic": {
+                    "const": "chats"
+                  }
+                },
+                "required": [
+                  "topic",
+                  "data"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EventEnvelope"
+              },
+              {
+                "properties": {
+                  "data": {
+                    "$ref": "#/components/schemas/EngineInstall"
+                  },
+                  "topic": {
+                    "const": "engine.install"
+                  }
+                },
+                "required": [
+                  "topic",
+                  "data"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EventEnvelope"
+              },
+              {
+                "properties": {
+                  "data": {
+                    "$ref": "#/components/schemas/EngineInstall"
+                  },
+                  "topic": {
+                    "const": "engine.install.finished"
+                  }
+                },
+                "required": [
+                  "topic",
+                  "data"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EventEnvelope"
+              },
+              {
+                "properties": {
+                  "data": {
+                    "$ref": "#/components/schemas/Instance"
+                  },
+                  "topic": {
+                    "const": "fleet.instance"
+                  }
+                },
+                "required": [
+                  "topic",
+                  "data"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EventEnvelope"
+              },
+              {
+                "properties": {
+                  "data": {
+                    "$ref": "#/components/schemas/FleetPolicy"
+                  },
+                  "topic": {
+                    "const": "fleet.policy"
+                  }
+                },
+                "required": [
+                  "topic",
+                  "data"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EventEnvelope"
+              },
+              {
+                "properties": {
+                  "data": {
+                    "$ref": "#/components/schemas/EventHello"
+                  },
+                  "topic": {
+                    "const": "hello"
+                  }
+                },
+                "required": [
+                  "topic",
+                  "data"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EventEnvelope"
+              },
+              {
+                "properties": {
+                  "data": {
+                    "$ref": "#/components/schemas/HubDownload"
+                  },
+                  "topic": {
+                    "const": "hub.download"
+                  }
+                },
+                "required": [
+                  "topic",
+                  "data"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EventEnvelope"
+              },
+              {
+                "properties": {
+                  "data": {
+                    "$ref": "#/components/schemas/HubDownload"
+                  },
+                  "topic": {
+                    "const": "hub.download.finished"
+                  }
+                },
+                "required": [
+                  "topic",
+                  "data"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EventEnvelope"
+              },
+              {
+                "properties": {
+                  "data": {
+                    "$ref": "#/components/schemas/EventLagged"
+                  },
+                  "topic": {
+                    "const": "lagged"
+                  }
+                },
+                "required": [
+                  "topic",
+                  "data"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EventEnvelope"
+              },
+              {
+                "properties": {
+                  "data": {
+                    "$ref": "#/components/schemas/NotificationChange"
+                  },
+                  "topic": {
+                    "const": "notification"
+                  }
+                },
+                "required": [
+                  "topic",
+                  "data"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EventEnvelope"
+              },
+              {
+                "properties": {
+                  "data": {
+                    "$ref": "#/components/schemas/PrepJob"
+                  },
+                  "topic": {
+                    "const": "prep.job"
+                  }
+                },
+                "required": [
+                  "topic",
+                  "data"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EventEnvelope"
+              },
+              {
+                "properties": {
+                  "data": {
+                    "$ref": "#/components/schemas/PrepJob"
+                  },
+                  "topic": {
+                    "const": "prep.job.finished"
+                  }
+                },
+                "required": [
+                  "topic",
+                  "data"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EventEnvelope"
+              },
+              {
+                "properties": {
+                  "data": {
+                    "$ref": "#/components/schemas/Vitals"
+                  },
+                  "topic": {
+                    "const": "vitals.sample"
+                  }
+                },
+                "required": [
+                  "topic",
+                  "data"
+                ],
+                "type": "object"
+              }
+            ]
+          }
+        ]
+      },
+      "SporkUpdate": {
+        "description": "SporkUpdate is a release of Spork that is newer than the running daemon.",
+        "properties": {
+          "url": {
+            "description": "URL is the address of its release page on GitHub.",
+            "type": "string"
+          },
+          "version": {
+            "description": "Version is the version of the release, without a leading \"v\".",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "url"
+        ],
+        "type": "object"
+      },
+      "Vitals": {
+        "description": "Vitals is one sample of the vitals of the machine. A value that Spork could not read is null, never zero: the reader failed, the device reports no such value, or the value needs a second sample. Every size is in bytes.",
+        "properties": {
+          "at": {
+            "description": "At is the time of the sample.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "cpu_use_percent": {
+            "description": "CPUUsePercent is the use of all logical processors together since the sample before, from 0 to 100. It is null in the first sample.",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "disks": {
+            "description": "Disks has one entry for the disk of the home directory, and one for the disk of the models folder when the settings name one.",
+            "items": {
+              "$ref": "#/components/schemas/VitalsDisk"
+            },
+            "type": "array"
+          },
+          "gpu": {
+            "$ref": "#/components/schemas/VitalsGPU",
+            "description": "GPU holds the numbers of the GPU."
+          },
+          "memory": {
+            "$ref": "#/components/schemas/VitalsMemory",
+            "description": "Memory holds the memory counters of Windows."
+          },
+          "power": {
+            "$ref": "#/components/schemas/VitalsPower",
+            "description": "Power holds the power source and the charge of the battery."
+          }
+        },
+        "required": [
+          "at",
+          "gpu",
+          "memory",
+          "cpu_use_percent",
+          "disks",
+          "power"
+        ],
+        "type": "object"
+      },
+      "VitalsDisk": {
+        "description": "VitalsDisk is the space of the disk that holds one folder of Spork.",
+        "properties": {
+          "free_bytes": {
+            "description": "FreeBytes is the free space that Spork can use.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "role": {
+            "$ref": "#/components/schemas/MachineFolderRole",
+            "description": "Role says which folder: MachineFolderHome or MachineFolderModels."
+          },
+          "total_bytes": {
+            "description": "TotalBytes is the size of the disk.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "role",
+          "free_bytes",
+          "total_bytes"
+        ],
+        "type": "object"
+      },
+      "VitalsGPU": {
+        "description": "VitalsGPU holds the numbers of the GPU, as the NVIDIA tool prints them. The GPU is the device with the largest memory size, as in the machine profile.",
+        "properties": {
+          "memory_total_bytes": {
+            "description": "MemoryTotalBytes is the memory of the GPU. On an RTX Spark it is the share that the firmware gives to the GPU.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "memory_used_bytes": {
+            "description": "MemoryUsedBytes is the memory of the GPU in use.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "Name is the name of the GPU. It is empty when Spork has no numbers of the GPU.",
+            "type": "string"
+          },
+          "power_watts": {
+            "description": "PowerWatts is the power that the GPU draws, in watts.",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "temperature_celsius": {
+            "description": "TemperatureCelsius is the temperature of the GPU in degrees Celsius.",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "utilization_percent": {
+            "description": "UtilizationPercent is the part of the last sample period in which the GPU ran work, from 0 to 100.",
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "utilization_percent",
+          "memory_used_bytes",
+          "memory_total_bytes",
+          "temperature_celsius",
+          "power_watts"
+        ],
+        "type": "object"
+      },
+      "VitalsMemory": {
+        "description": "VitalsMemory holds the memory counters of Windows. They do not hold the share of the GPU. On Linux they hold the counters of the system, or the memory limit of Spork when it is smaller.",
+        "properties": {
+          "available_bytes": {
+            "description": "AvailableBytes is the memory that Windows can give out at once.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "commit_charge_bytes": {
+            "description": "CommitChargeBytes is the memory that all processes and Windows have committed.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "commit_limit_bytes": {
+            "description": "CommitLimitBytes is the most that can be committed: physical memory plus the page files at their current size.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "system": {
+            "$ref": "#/components/schemas/MemorySystem",
+            "description": "System names the system whose memory rules the counters follow. It is \"linux\" when the counters come from Linux. It is absent on Windows and when the memory was not read. On Linux the two commit numbers are null when the system does not enforce its commit limit."
+          },
+          "total_bytes": {
+            "description": "TotalBytes is the physical memory that Windows can use.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "available_bytes",
+          "total_bytes",
+          "commit_charge_bytes",
+          "commit_limit_bytes"
+        ],
+        "type": "object"
+      },
+      "VitalsPower": {
+        "description": "VitalsPower is the power state of the machine.",
+        "properties": {
+          "battery_percent": {
+            "description": "BatteryPercent is the charge of the battery, from 0 to 100. It is null on a machine without a battery.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "source": {
+            "$ref": "#/components/schemas/VitalsPowerSource",
+            "description": "Source is the power source."
+          }
+        },
+        "required": [
+          "source",
+          "battery_percent"
+        ],
+        "type": "object"
+      },
+      "VitalsPowerSource": {
+        "description": "VitalsPowerSource says where the machine takes its power from.",
+        "enum": [
+          "ac",
+          "battery",
+          "unknown"
+        ],
+        "type": "string"
+      }
+    },
+    "securitySchemes": {
+      "adminToken": {
+        "description": "The admin token of the daemon. It is a secret: keep it out of logs and addresses.",
+        "scheme": "bearer",
+        "type": "http"
+      },
+      "session": {
+        "description": "The credential of a workbench session, made by a sign-in. It belongs to one run of the daemon and is not a fixed token.",
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "description": "The control API of Spork. The API can change in any release. A request that this description does not cover gets these codes: 405 method_not_allowed for a route with another method, 404 not_found for a path with no route, and 408, 413 or 415 on a route without a body. The server refuses a request field that the description does not name.",
+    "title": "Spork control API",
+    "version": "v1"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/v1/auth/logout": {
+      "post": {
+        "description": "With the admin token and \"all\" set to true, the call ends every session.",
+        "operationId": "logout",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LogoutRequest"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_json",
+                                "invalid_request"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "request_timeout"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Timeout"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "body_too_large"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "unsupported_media_type"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/StateUnreadable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "End the session of the caller."
+      }
+    },
+    "/api/v1/auth/nonce": {
+      "post": {
+        "description": "A code works once, and for 60 seconds.",
+        "operationId": "nonce",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NonceResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/StateUnreadable"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Make a login code for the holder of the admin token."
+      }
+    },
+    "/api/v1/auth/password": {
+      "delete": {
+        "description": "Sign-in with a password is then off, and every session of the network ends. Only a session that signed in on this machine, or the admin token, can call this route.",
+        "operationId": "passwordClear",
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "forbidden_host",
+                                "forbidden_origin",
+                                "https_required",
+                                "local_session_required"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/StateUnreadable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Clear the workbench password.",
+        "x-spork-local-only": true
+      }
+    },
+    "/api/v1/daemon/stop": {
+      "post": {
+        "operationId": "daemonStop",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DaemonStopRequest"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DaemonStopAnswer"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_json",
+                                "invalid_request"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "request_timeout"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Timeout"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "body_too_large"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "unsupported_media_type"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Stop the daemon.",
+        "x-spork-features": [
+          "daemon"
+        ]
+      }
+    },
+    "/api/v1/events": {
+      "get": {
+        "description": "The stream sends a hello event first. A reader that falls behind gets a lagged event. Read the state again from the routes that hold it.",
+        "operationId": "events",
+        "parameters": [
+          {
+            "description": "A comma-separated list of topics. Leave it out to read every topic.",
+            "in": "query",
+            "name": "topics",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                },
+                "x-spork-event-schema": {
+                  "$ref": "#/components/schemas/ServerEvent"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_request"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Read the event stream.",
+        "x-spork-features": [
+          "events"
+        ]
+      }
+    },
+    "/api/v1/meta": {
+      "get": {
+        "operationId": "meta",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Meta"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/StateUnreadable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Describe the daemon: its version, its features and its addresses."
+      }
+    },
+    "/api/v1/ping": {
+      "get": {
+        "description": "A call that sends a challenge also gets a proof of the admin token. A call that also sends a session gets a proof of that session.",
+        "operationId": "ping",
+        "parameters": [
+          {
+            "description": "A challenge of 32 random bytes in base64url without padding.",
+            "in": "query",
+            "name": "challenge",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The ID of a session, to prove with the challenge.",
+            "in": "query",
+            "name": "session",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ping"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_request"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "security": [],
+        "summary": "Say that this is Spork."
+      }
+    }
+  }
+}
