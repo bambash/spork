@@ -1,10 +1,12 @@
 import { describe, expect, test } from "vitest";
 
 import { ApiError } from "../../api/errors";
-import type { Model } from "../../api/types.gen";
+import type { EngineInstallation, Model } from "../../api/types.gen";
 import { ModelKindDraft } from "../../api/types.gen";
 import {
+  canRun,
   healthLabel,
+  keptAsDefault,
   isFolderRefusal,
   modelCount,
   purposeKey,
@@ -12,6 +14,15 @@ import {
   withEngineFolder,
   withoutEngineFolder,
 } from "./engineData";
+
+/** A copy with invented values. */
+function copy(extra: Partial<EngineInstallation>): EngineInstallation {
+  return {
+    id: "c-0a0b0c0d0e0f1011", folder: "/engines/basalt", program: "/engines/basalt/bin/basalt", version: "0.8.0",
+    adopted: false, health: "ok", problems: [], default: true,
+    added_at: "2026-01-01T00:00:00Z", checked_at: "2026-01-01T00:00:00Z", ...extra,
+  };
+}
 
 /** A model with invented values. */
 function model(id: string, engine: string): Model {
@@ -41,6 +52,21 @@ describe("the Engines tab helpers", () => {
     expect(healthLabel("degraded")).toEqual({ key: "engines.copy.health.degraded", tone: "caution" });
     expect(healthLabel("broken")).toEqual({ key: "engines.copy.health.broken", tone: "failure" });
     expect(healthLabel("other")).toEqual({ key: "engines.copy.health.broken", tone: "failure" });
+  });
+
+  test("canRun is true for a copy that is ok or degraded, and false for any other health", () => {
+    expect(canRun(copy({ health: "ok" }))).toBe(true);
+    expect(canRun(copy({ health: "degraded" }))).toBe(true);
+    expect(canRun(copy({ health: "broken" }))).toBe(false);
+    expect(canRun(copy({ health: "other" }))).toBe(false);
+  });
+
+  test("keptAsDefault is true only for an installed default copy that can run", () => {
+    expect(keptAsDefault(copy({ health: "ok" }))).toBe(true);
+    expect(keptAsDefault(copy({ health: "degraded" }))).toBe(true);
+    expect(keptAsDefault(copy({ health: "broken" }))).toBe(false);
+    expect(keptAsDefault(copy({ adopted: true }))).toBe(false);
+    expect(keptAsDefault(copy({ default: false }))).toBe(false);
   });
 
   test("modelCount counts the models of one engine", () => {

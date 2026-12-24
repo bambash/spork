@@ -148,6 +148,9 @@ func TestEnginesRmAsksFirst(t *testing.T) {
 	if !strings.Contains(out.String(), preview) || !strings.Contains(out.String(), "Removed Basalt 0.7.0 from Spork.") {
 		t.Errorf("--yes: stdout = %q, want the preview and the removal", out.String())
 	}
+	if !strings.Contains(out.String(), "The other copies stay.") {
+		t.Errorf("--yes: stdout = %q, want the line about the other copies", out.String())
+	}
 	if strings.Contains(errOut.String(), "[y/N]") {
 		t.Errorf("--yes asked a question: %q", errOut.String())
 	}
@@ -395,6 +398,38 @@ func TestEnginesRmRemovesABrokenDefaultThatIsTheOnlyCopy(t *testing.T) {
 	if len(f.removes) != 1 || f.removes[0] != "c-b1r0k3" {
 		t.Errorf("DELETE for %v, want exactly one for c-b1r0k3", f.removes)
 	}
+	if !strings.Contains(out.String(), "It is the only copy of Basalt that Spork knows.") {
+		t.Errorf("the preview does not say that it is the only copy: %q", out.String())
+	}
+	if strings.Contains(out.String(), "The other copies stay.") {
+		t.Errorf("the preview of the only copy says that the other copies stay: %q", out.String())
+	}
+	if !strings.Contains(out.String(), "The engine then has no default copy that can run.") {
+		t.Errorf("the preview does not say that no default copy can run: %q", out.String())
+	}
+}
+
+func TestEnginesRmPreviewWithoutAVersion(t *testing.T) {
+	// A copy that reports no version is named by its folder alone.
+	engines := []apitypes.Engine{{
+		ID: "basalt", Name: "Basalt", State: apitypes.EngineStateFailed,
+		Installations: []apitypes.EngineInstallation{{
+			ID: "c-n0v3r5i0", Folder: "/engines/basalt/unknown", Health: apitypes.EngineHealthBroken,
+		}},
+	}}
+	f := newCopyFake(engines)
+	var out bytes.Buffer
+	err := runEnginesRm(context.Background(), copyDeps(f), "basalt", "c-n0v3r5i0",
+		rmOptions{yes: true}, strings.NewReader(""), &out, new(bytes.Buffer))
+	if err != nil {
+		t.Fatalf("a copy without a version: error = %v", err)
+	}
+	if !strings.Contains(out.String(), "Spork installed this copy, so it also deletes its folder /engines/basalt/unknown from the disk.") {
+		t.Errorf("the preview = %q, want the wording without a version", out.String())
+	}
+	if strings.Contains(out.String(), "version ?") {
+		t.Errorf("the preview names a version for a copy with none: %q", out.String())
+	}
 }
 
 func TestEnginesDefaultSendsToABrokenDefault(t *testing.T) {
@@ -448,5 +483,79 @@ func TestEnginesCopyCommandsExitWhenSparkIsNotRunningOrDoesNotAnswer(t *testing.
 				}
 			})
 		}
+	}
+}
+
+func TestEnginesRmRefusalSaysWhatToDo(t *testing.T) {
+	ok := apitypes.EngineInstallation{ID: "c-ok0001", Folder: "/engines/basalt/0.9.0", Version: "0.9.0",
+		Health: apitypes.EngineHealthOK, Default: true}
+	broken := apitypes.EngineInstallation{ID: "c-br0001", Folder: "/engines/basalt/0.10.0", Version: "0.10.0",
+		Health: apitypes.EngineHealthBroken}
+	tests := []struct {
+		name string
+		list []apitypes.EngineInstallation
+		want string
+		not  string
+	}{
+		{"another copy can run", []apitypes.EngineInstallation{ok, {ID: "c-ok0002", Folder: "/engines/basalt/0.8.0",
+			Version: "0.8.0", Health: apitypes.EngineHealthOK}}, "Make another copy the default first", "the only copy"},
+		{"no other copy can run", []apitypes.EngineInstallation{ok, broken}, "Spork does not remove the only copy that can run. To remove it, install or add another copy, and make that copy the default first.", "Make another copy"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newCopyFake([]apitypes.Engine{{ID: "basalt", Name: "Basalt", State: apitypes.EngineStateWorking, Installations: tt.list}})
+			err := runEnginesRm(context.Background(), copyDeps(f), "basalt", "0.9.0",
+				rmOptions{yes: true}, strings.NewReader(""), new(bytes.Buffer), new(bytes.Buffer))
+			se := wantServeError(t, err, exitRefused, apitypes.CodeEngineCopyDefault)
+			if !strings.Contains(se.message, tt.want) {
+				t.Errorf("refusal = %q, want it to contain %q", se.message, tt.want)
+			}
+			if tt.not != "" && strings.Contains(se.message, tt.not) {
+				t.Errorf("refusal = %q, must not contain %q", se.message, tt.not)
+			}
+		})
+	}
+}
+
+func TestEnginesRmNoPreviewSentenceForACopyThatIsNotTheDefault(t *testing.T) {
+	// A broken copy that is not the default: the removal says nothing about a default.
+	engines := []apitypes.Engine{{
+		ID: "basalt", Name: "Basalt", State: apitypes.EngineStateWorking,
+		Installations: []apitypes.EngineInstallation{
+			{ID: "c-ok0001", Folder: "/engines/basalt/0.9.0", Version: "0.9.0", Health: apitypes.EngineHealthOK, Default: true},
+			{ID: "c-br0001", Folder: "/engines/basalt/0.10.0", Version: "0.10.0", Health: apitypes.EngineHealthBroken},
+		},
+	}}
+	f := newCopyFake(engines)
+	var out bytes.Buffer
+	err := runEnginesRm(context.Background(), copyDeps(f), "basalt", "c-br0001",
+		rmOptions{yes: true}, strings.NewReader(""), &out, new(bytes.Buffer))
+	if err != nil {
+		t.Fatalf("a broken copy that is not the default: error = %v", err)
+	}
+	if strings.Contains(out.String(), "no default copy that can run") {
+		t.Errorf("the preview of a copy that is not the default says there is no default: %q", out.String())
+	}
+}
+
+func TestEnginesRmRemovedLineForACopyWithNoVersion(t *testing.T) {
+	engines := []apitypes.Engine{{
+		ID: "basalt", Name: "Basalt", State: apitypes.EngineStateFailed,
+		Installations: []apitypes.EngineInstallation{{
+			ID: "c-n0v3r5i0", Folder: "/engines/basalt/unknown", Health: apitypes.EngineHealthBroken,
+		}},
+	}}
+	f := newCopyFake(engines)
+	var out bytes.Buffer
+	err := runEnginesRm(context.Background(), copyDeps(f), "basalt", "c-n0v3r5i0",
+		rmOptions{yes: true}, strings.NewReader(""), &out, new(bytes.Buffer))
+	if err != nil {
+		t.Fatalf("a copy without a version: error = %v", err)
+	}
+	if !strings.Contains(out.String(), "Removed this copy of Basalt from Spork.") {
+		t.Errorf("the line after the removal = %q, want the wording without a version", out.String())
+	}
+	if strings.Contains(out.String(), "?") {
+		t.Errorf("the output shows a placeholder: %q", out.String())
 	}
 }

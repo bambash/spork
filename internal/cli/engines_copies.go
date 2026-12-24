@@ -361,12 +361,11 @@ func runEnginesRm(ctx context.Context, deps *enginesDeps, engineArg, version str
 	if err != nil {
 		return err
 	}
-	name, ver := plain(engineName(e)), versionText(c.Version)
+	name := plain(engineName(e))
 	if !c.Adopted && c.Default && canRun(c) {
-		return serveError{exit: exitRefused, code: apitypes.CodeEngineCopyDefault,
-			message: fmt.Sprintf("Spork installed this copy and it is the default. Make another copy the default first, with spork engines default %s VERSION.", plain(e.ID))}
+		return serveError{exit: exitRefused, code: apitypes.CodeEngineCopyDefault, message: defaultRefusal(e, c)}
 	}
-	if err := writeRemovePreview(stdout, ver, c); err != nil {
+	if err := writeRemovePreview(stdout, e, c); err != nil {
 		return err
 	}
 	if !o.yes && !askYes(in, stderr, fmt.Sprintf("Remove this copy of %s from Spork?", name)) {
@@ -379,22 +378,66 @@ func runEnginesRm(ctx context.Context, deps *enginesDeps, engineArg, version str
 	if err != nil {
 		return copyError(err)
 	}
-	_, err = fmt.Fprintf(stdout, "Removed %s %s from Spork.\n", name, ver)
+	_, err = fmt.Fprintf(stdout, "%s\n", removedText(name, c))
 	return err
+}
+
+// defaultRefusal is the refusal of the removal of a copy that Spork installed
+// and that is the default and can run. The words say what to do, which
+// depends on whether another copy can run.
+func defaultRefusal(e apitypes.Engine, c apitypes.EngineInstallation) string {
+	if otherCanRun(e, c) {
+		return fmt.Sprintf("Spork installed this copy and it is the default. Make another copy the default first, with spork engines default %s VERSION.", plain(e.ID))
+	}
+	return "Spork does not remove the only copy that can run. To remove it, install or add another copy, and make that copy the default first."
+}
+
+// removedText says that a copy left Spork. A copy with no version is named as
+// the preview names it, so that no placeholder shows.
+func removedText(name string, c apitypes.EngineInstallation) string {
+	if c.Version == "" {
+		return fmt.Sprintf("Removed this copy of %s from Spork.", name)
+	}
+	return fmt.Sprintf("Removed %s %s from Spork.", name, plain(c.Version))
+}
+
+// otherCanRun reports whether a copy other than c can run.
+func otherCanRun(e apitypes.Engine, c apitypes.EngineInstallation) bool {
+	for _, other := range e.Installations {
+		if other.ID != c.ID && canRun(other) {
+			return true
+		}
+	}
+	return false
 }
 
 // writeRemovePreview prints what a removal does to the copy. The words are
 // those of the workbench.
-func writeRemovePreview(w io.Writer, ver string, c apitypes.EngineInstallation) error {
+func writeRemovePreview(w io.Writer, e apitypes.Engine, c apitypes.EngineInstallation) error {
+	folder := orDash(c.Folder)
 	var text string
-	if c.Adopted {
-		text = fmt.Sprintf("Spork forgets the copy in %s and stops looking in that folder. Every engine copy in that folder leaves Spork. Nothing on the disk is deleted: the folder and its files stay.\n",
-			orDash(c.Folder))
-	} else {
-		text = fmt.Sprintf("Spork installed this copy, version %s, so it also deletes its folder %s from the disk. The other copies stay.\n",
-			ver, orDash(c.Folder))
+	switch {
+	case c.Adopted:
+		text = fmt.Sprintf("Spork forgets the copy in %s and stops looking in that folder. Every engine copy in that folder leaves Spork. Nothing on the disk is deleted: the folder and its files stay.",
+			folder)
+	case c.Version == "":
+		text = fmt.Sprintf("Spork installed this copy, so it also deletes its folder %s from the disk.", folder)
+	default:
+		text = fmt.Sprintf("Spork installed this copy, version %s, so it also deletes its folder %s from the disk.",
+			plain(c.Version), folder)
 	}
-	_, err := io.WriteString(w, text)
+	if !c.Adopted {
+		if len(e.Installations) == 1 {
+			name := plain(engineName(e))
+			text += fmt.Sprintf(" It is the only copy of %s that Spork knows. To use %s again, install a release or add the folder of a copy. To install the same version again, remove the copy first.", name, name)
+		} else {
+			text += " The other copies stay."
+		}
+	}
+	if c.Default && !canRun(c) {
+		text += " The engine then has no default copy that can run."
+	}
+	_, err := io.WriteString(w, text+"\n")
 	return err
 }
 

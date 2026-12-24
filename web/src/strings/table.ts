@@ -2016,8 +2016,14 @@ export const table = {
   "notify.list.failed": "Spork could not change the notifications. Try again.",
 
   // The releases of an engine and its installs, on the Engines tab.
-  "engines.copy.remove.bodyManaged":
-    "Spork installed this copy, version {version}, so it also deletes its folder {folder} from the disk. The other copies stay.",
+  "engines.copy.remove.bodyManaged": "Spork installed this copy, version {version}, so it also deletes its folder {folder} from the disk.",
+  "engines.copy.remove.bodyManagedNoVersion": "Spork installed this copy, so it also deletes its folder {folder} from the disk.",
+  "engines.copy.remove.othersStay": "The other copies stay.",
+  "engines.copy.remove.onlyCopy":
+    "It is the only copy of {engine} that Spork knows. To use {engine} again, install a release or add the folder of a copy. To install the same version again, remove the copy first.",
+  "engines.copy.remove.isDefault": "Spork does not remove the default copy while it can run. To remove it, make another copy the default first.",
+  "engines.copy.remove.isOnlyOne":
+    "Spork does not remove the only copy that can run. To remove it, install or add another copy, and make that copy the default first.",
   "engines.release.title": "Releases",
   "engines.release.check": "Check for updates",
   "engines.release.checkedAt": "Last checked {time}.",

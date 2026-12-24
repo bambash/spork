@@ -9,7 +9,7 @@ import { LeaderList } from "../../ui/LeaderList";
 import { Notice } from "../../ui/Notice";
 import { Spinner } from "../../ui/Spinner";
 import { messageOf } from "../serve/Serve";
-import { healthLabel, useCheckCopy, useMakeDefault, useRemoveCopy } from "./engineData";
+import { canRun, healthLabel, keptAsDefault, useCheckCopy, useMakeDefault, useRemoveCopy } from "./engineData";
 import styles from "./Engines.module.css";
 
 /** Props of the list of the copies of one engine. */
@@ -22,8 +22,9 @@ export interface CopyListProps {
 /**
  * The copies of one engine that Spork knows, each with its health, version
  * and problems, and the actions: make it the default, check it again, and
- * remove it from Spork. A removal asks first and says that nothing on the
- * disk is deleted.
+ * remove it from Spork. A removal asks first and says what is deleted. The
+ * default copy that Spork installed has no remove button while it can run,
+ * and a line says what to do.
  */
 export function CopyList({ engine, actions }: CopyListProps) {
   const t = useT();
@@ -101,7 +102,7 @@ export function CopyList({ engine, actions }: CopyListProps) {
                   >
                     {t("engines.copy.check")}
                   </Button>
-                  {copy.adopted || !copy.default ? (
+                  {keptAsDefault(copy) ? null : (
                     <Button
                       size="small"
                       variant="quiet"
@@ -113,8 +114,17 @@ export function CopyList({ engine, actions }: CopyListProps) {
                     >
                       {t("engines.copy.remove")}
                     </Button>
-                  ) : null}
+                  )}
                 </div>
+              ) : null}
+              {actions && keptAsDefault(copy) ? (
+                <p className={styles.quiet}>
+                  {t(
+                    engine.installations.some((other) => other.id !== copy.id && canRun(other))
+                      ? "engines.copy.remove.isDefault"
+                      : "engines.copy.remove.isOnlyOne",
+                  )}
+                </p>
               ) : null}
               {checking ? (
                 <p className={styles.quiet} role="status">
@@ -157,8 +167,17 @@ export function CopyList({ engine, actions }: CopyListProps) {
           <p className={styles.text}>
             {removing.adopted
               ? t("engines.copy.remove.body", { folder: removing.folder })
-              : t("engines.copy.remove.bodyManaged", { version: removing.version, folder: removing.folder })}
+              : removing.version === ""
+                ? t("engines.copy.remove.bodyManagedNoVersion", { folder: removing.folder })
+                : t("engines.copy.remove.bodyManaged", { version: removing.version, folder: removing.folder })}
           </p>
+          {removing.adopted ? null : (
+            <p className={styles.text}>
+              {engine.installations.length === 1
+                ? t("engines.copy.remove.onlyCopy", { engine: engine.name })
+                : t("engines.copy.remove.othersStay")}
+            </p>
+          )}
           {remove.isError ? (
             <Notice kind="failure" live title={t("engines.copy.remove.failed")}>
               {messageOf(t, remove.error)}

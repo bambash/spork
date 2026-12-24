@@ -131,6 +131,19 @@ export function healthLabel(health: string): { readonly key: StringKey; readonly
   }
 }
 
+/** Reports whether a copy can run at its last check. A health that this page does not know counts as one that cannot run. */
+export function canRun(copy: EngineInstallation): boolean {
+  return copy.health === EngineHealthOK || copy.health === EngineHealthDegraded;
+}
+
+/**
+ * Reports whether the daemon refuses to remove the copy because a start uses it: a copy that Spork installed, that is
+ * the default and that can run (D1642). The daemon holds the rule. This only keeps a button that cannot work off the page.
+ */
+export function keptAsDefault(copy: EngineInstallation): boolean {
+  return !copy.adopted && copy.default && canRun(copy);
+}
+
 /** Returns the path of the routes of one copy, under /api/v1. */
 function copyPath({ engineId, copyId }: CopyRef): string {
   return `/engines/${encodeURIComponent(engineId)}/installations/${encodeURIComponent(copyId)}`;
@@ -169,16 +182,19 @@ export function useCheckCopy(): UseMutationResult<EngineInstallation, unknown, C
 
 /**
  * DELETE /api/v1/engines/{engine}/installations/{id}. The folder of the copy
- * leaves the engine folders, so both lists are read again. No file is deleted.
+ * leaves the engine folders, and the daemon deletes it when Spork installed
+ * the copy. The engines, the folders and the releases are read again: the
+ * release list says which releases are installed.
  */
 export function useRemoveCopy(): UseMutationResult<void, unknown, CopyRef> {
   const client = useApiClient();
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (ref: CopyRef) => client.request<void>("DELETE", copyPath(ref)),
-    onSettled: () => {
+    onSettled: (_data, _error, { engineId }) => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.engines });
       void queryClient.invalidateQueries({ queryKey: queryKeys.engineFolders });
+      void queryClient.invalidateQueries({ queryKey: [...queryKeys.engineReleases, engineId] });
     },
   });
 }

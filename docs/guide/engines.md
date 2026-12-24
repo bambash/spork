@@ -68,8 +68,15 @@ To add a folder:
 When an engine has more than one copy, one of them is the **Default**. Open **Details and sources**, and
 select **Make default** on another copy to switch. A model that runs keeps the copy it started with until you load it again.
 
-Open **Details and sources** and select **Remove from Spork** to drop a copy that you added. Spork never
-deletes the files of a copy that it did not install.
+To remove a copy, open **Details and sources** and select **Remove from Spork** on that copy:
+
+- A copy that you added leaves Spork. Its files stay on the disk.
+- A copy that Spork installed leaves Spork, and Spork deletes its folder.
+- The default copy that Spork installed has no **Remove from Spork** button while it can run. If
+  another copy can run, make it the default first. Otherwise, install or add another copy, and make
+  that copy the default first.
+- A copy that cannot run can be removed, also when it is the only one. To use the engine again,
+  install a release or add a folder. To install the same version again, remove its copy first.
 
 ## Install and update Basalt
 
