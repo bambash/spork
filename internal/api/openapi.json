@@ -267,10 +267,7 @@
           },
           "wsl2": {
             "description": "WSL2 is true when the run is on Linux under WSL2, and false on every other system. It is left out when the system could not say, such as a Linux kernel that was not read.",
-            "type": [
-              "boolean",
-              "null"
-            ]
+            "type": "boolean"
           }
         },
         "required": [
@@ -1055,14 +1052,7 @@
             "type": "array"
           },
           "error": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ChatFault"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "$ref": "#/components/schemas/ChatFault",
             "description": "Error is set by an engine that fails in the middle of a stream."
           },
           "id": {
@@ -1074,14 +1064,7 @@
             "type": "string"
           },
           "prompt_progress": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ChatPromptProgress"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "$ref": "#/components/schemas/ChatPromptProgress",
             "description": "PromptProgress is set in the chunks before the first token, when ChatRequest.ReturnProgress asked for it."
           },
           "usage": {
@@ -1229,10 +1212,7 @@
           "max_tokens": {
             "description": "MaxTokens is the longest reply in tokens. It is left out when the model chooses it.",
             "format": "int64",
-            "type": [
-              "integer",
-              "null"
-            ]
+            "type": "integer"
           },
           "messages": {
             "description": "Messages is the conversation, oldest first. It is never empty.",
@@ -1258,22 +1238,12 @@
             "type": "boolean"
           },
           "stream_options": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ChatStreamOptions"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "$ref": "#/components/schemas/ChatStreamOptions",
             "description": "StreamOptions can be left out."
           },
           "temperature": {
             "description": "Temperature is left out when the model chooses it.",
-            "type": [
-              "number",
-              "null"
-            ]
+            "type": "number"
           }
         },
         "required": [
@@ -1532,14 +1502,7 @@
             "type": "string"
           },
           "settings": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ConversationSettings"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "$ref": "#/components/schemas/ConversationSettings",
             "description": "Settings are the settings of the new conversation. Null or missing sets none."
           },
           "title": {
@@ -1622,14 +1585,7 @@
             "type": "integer"
           },
           "settings": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ConversationSettings"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "$ref": "#/components/schemas/ConversationSettings",
             "description": "Settings replace the settings of the conversation. Null or missing keeps the stored ones."
           },
           "title": {
@@ -1750,10 +1706,7 @@
           "wait_seconds": {
             "description": "WaitSeconds is how long the daemon lets the gateway requests in flight run before it cuts them, from 0 to DaemonStopWaitMax. 0 cuts them at once. nil, the field left out, means DaemonStopWaitDefault.",
             "format": "int64",
-            "type": [
-              "integer",
-              "null"
-            ]
+            "type": "integer"
           }
         },
         "type": "object"
@@ -1799,14 +1752,7 @@
             "type": "string"
           },
           "fix": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/DoctorFix"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "$ref": "#/components/schemas/DoctorFix",
             "description": "Fix is the fix that the finding offers, or a fix of the check that is applied and can be undone. It is left out when there is none."
           },
           "status": {
@@ -3154,14 +3100,7 @@
             "type": "string"
           },
           "reason": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/FitReason"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "$ref": "#/components/schemas/FitReason",
             "description": "Reason is weights_exceed_memory when the model has that reason and may still load. It is left out in every other case. The verdict of the model holds every reason."
           },
           "unavailable": {
@@ -4266,14 +4205,7 @@
             "type": "string"
           },
           "engine_fault": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/InstanceEngineFault"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "$ref": "#/components/schemas/InstanceEngineFault",
             "description": "EngineFault is set after the engine failed inside a request while the model was loaded. The state stays ready, because the next request is what starts the engine again. It is left out for an engine that did not fail since its load."
           },
           "engine_name": {
@@ -4384,14 +4316,7 @@
             "type": "string"
           },
           "replaces": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/InstanceReplaces"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "$ref": "#/components/schemas/InstanceReplaces",
             "description": "Replaces names the instance that this load replaces. It is left out for a load that replaces none."
           },
           "reports_prompt_progress": {
@@ -4438,14 +4363,7 @@
             "type": "string"
           },
           "stop_unconfirmed": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/InstanceStopUnconfirmed"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "$ref": "#/components/schemas/InstanceStopUnconfirmed",
             "description": "StopUnconfirmed is set while Spork cannot confirm that the engine of this instance has ended. The state is then stopped or failed, and Spork starts no model until a stop of this instance works. It is left out for every other instance. It does not depend on the code of Failure: an instance that failed on its own keeps its code."
           },
           "stopped_at": {
@@ -5348,14 +5266,7 @@
             "type": "string"
           },
           "size": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/MachinePageFileSize"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "$ref": "#/components/schemas/MachinePageFileSize",
             "description": "Size holds the sizes that the setting gives. It is nil when SystemManaged is true, and never else."
           },
           "system_managed": {
@@ -5455,34 +5366,17 @@
             "type": "string"
           },
           "device": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/MachineDevice"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "$ref": "#/components/schemas/MachineDevice",
             "description": "Device names the machine."
           },
           "device_absent": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/MachineAbsent"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "$ref": "#/components/schemas/MachineAbsent",
             "description": "DeviceAbsent says why Device is missing."
           },
           "devices_read_at": {
             "description": "DevicesReadAt is set when the NVIDIA tool did not answer this read in time, and the GPU, the other GPUs, the NPU and the other devices come from an earlier read (D1560). It is the time at which that read began. It is left out when the devices come from this read, and when they are missing.",
             "format": "date-time",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           },
           "disks": {
             "description": "Disks holds the disks that matter to Spork: each disk that holds the home directory of Spork or a models folder of the settings.",
@@ -5499,58 +5393,23 @@
             "type": "array"
           },
           "gpu": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/MachineGPU"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "$ref": "#/components/schemas/MachineGPU",
             "description": "GPU is the GPU that Spork uses: the device of the NVIDIA tool that reports a memory size. When the tool lists more than one such device, it is the one with the largest memory share, and of two with the same share the one with the lower number. The verdict then says so."
           },
           "gpu_absent": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/MachineAbsent"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "$ref": "#/components/schemas/MachineAbsent",
             "description": "GPUAbsent says why GPU is missing."
           },
           "linux": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/MachineLinux"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "$ref": "#/components/schemas/MachineLinux",
             "description": "Linux holds the facts of Linux. It is set on Linux and left out on every other system."
           },
           "memory": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/MachineMemory"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "$ref": "#/components/schemas/MachineMemory",
             "description": "Memory is the memory that Windows sees."
           },
           "memory_absent": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/MachineAbsent"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "$ref": "#/components/schemas/MachineAbsent",
             "description": "MemoryAbsent says why Memory is missing."
           },
           "memory_kind": {
@@ -5558,25 +5417,11 @@
             "description": "MemoryKind says whether the GPU has memory of its own, or shares the memory of the CPU. Read always sets it."
           },
           "npu": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/MachineListedDevice"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "$ref": "#/components/schemas/MachineListedDevice",
             "description": "NPU is the device of the NVIDIA tool that reports no memory size and has the word NPU in its name. Of two such devices it is the one with the lower number."
           },
           "npu_absent": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/MachineAbsent"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "$ref": "#/components/schemas/MachineAbsent",
             "description": "NPUAbsent says why NPU is missing. Its code is MachineAbsentNotFound when the tool gave its list and the list has no NPU."
           },
           "os": {
@@ -5598,47 +5443,19 @@
             "type": "array"
           },
           "page_files": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/MachinePageFiles"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "$ref": "#/components/schemas/MachinePageFiles",
             "description": "PageFiles holds the page file settings and the page files that exist."
           },
           "page_files_absent": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/MachineAbsent"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "$ref": "#/components/schemas/MachineAbsent",
             "description": "PageFilesAbsent says why PageFiles is missing."
           },
           "processor": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/MachineProcessor"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "$ref": "#/components/schemas/MachineProcessor",
             "description": "Processor names the processor and counts its cores."
           },
           "processor_absent": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/MachineAbsent"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "$ref": "#/components/schemas/MachineAbsent",
             "description": "ProcessorAbsent says why Processor is missing."
           },
           "read_at": {
@@ -5651,25 +5468,11 @@
             "description": "Verdict says whether the machine is an RTX Spark."
           },
           "windows": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/MachineWindows"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "$ref": "#/components/schemas/MachineWindows",
             "description": "Windows names the Windows that runs on the machine."
           },
           "windows_absent": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/MachineAbsent"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "$ref": "#/components/schemas/MachineAbsent",
             "description": "WindowsAbsent says why Windows is missing. Its code is MachineAbsentNotSupported on a system that is not Windows."
           }
         },
@@ -5882,14 +5685,7 @@
             "type": "integer"
           },
           "unsupported": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ModelUnsupported"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "$ref": "#/components/schemas/ModelUnsupported",
             "description": "Unsupported says that the engine copy cannot load the model. It is absent when the copy knows the architecture, and when Spork cannot tell."
           },
           "vision": {
@@ -7457,14 +7253,7 @@
             "type": "string"
           },
           "json": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/SettingJSONBounds"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "$ref": "#/components/schemas/SettingJSONBounds",
             "description": "JSON bounds a value of type SettingJSON. It is absent for every other type. The value is text that holds one JSON object within these bounds."
           },
           "key": {
