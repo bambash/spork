@@ -92,7 +92,7 @@ from the `Jenkinsfile` with the same script. Its result does not gate a merge.
 - Time, randomness and the process table go through small interfaces so tests control
   them.
 - Format with `gofmt`. `golangci-lint` must pass.
-- A route that you add or change in `internal/api/routes.go` needs its record in `internal/api/operations_*.go`. Then run `go generate ./internal/api/...` and commit `internal/api/openapi.json`. After a merge of `main`, regenerate the file and do not merge it by hand.
+- A route that you add or change in `internal/api/routes.go` needs its record in `internal/api/operations_*.go`. Then run `go generate ./internal/api/...` and commit `internal/api/openapi.json`, and `web/src/api/types.gen.ts` when it changed. After a merge of `main`, regenerate the file and do not merge it by hand.
 
 ### Web
 

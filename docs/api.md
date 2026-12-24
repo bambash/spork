@@ -443,9 +443,9 @@ After a restart of the daemon, an instance can have the state `starting` with a 
 
 ### The description of the control API
 
-[`internal/api/openapi.json`](../internal/api/openapi.json) describes the control API in OpenAPI
-3.1: the types, the permission and the error codes of each route that it holds, generated from the Go code.
-It holds every route of the control API. The gateway API is not part of it.
+[`internal/api/openapi.json`](../internal/api/openapi.json) describes every route of the control API in
+OpenAPI 3.1, with the types, the permission and the error codes of each route. It is generated from the Go code.
+The gateway API is not part of it.
 
 ### Fields of the workbench address
 
