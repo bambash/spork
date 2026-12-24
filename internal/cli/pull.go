@@ -114,13 +114,14 @@ func newPullCmd(deps *hubDeps) *cobra.Command {
 
 // pullRun is one run of spork pull. result gets the words for people. With
 // --json the words go to standard error, and standard output gets one JSON
-// document.
+// document. The progress of a wait always goes to stderr.
 type pullRun struct {
 	deps   *hubDeps
 	api    hubAPI
 	opts   pullOptions
 	result io.Writer
 	stdout io.Writer
+	stderr io.Writer
 	reader *bufio.Reader
 }
 
@@ -142,7 +143,7 @@ func runPull(ctx context.Context, deps *hubDeps, o pullOptions, in io.Reader, st
 	}
 	defer api.Close()
 
-	r := &pullRun{deps: deps, api: api, opts: o, result: stdout, stdout: stdout, reader: bufio.NewReader(in)}
+	r := &pullRun{deps: deps, api: api, opts: o, result: stdout, stdout: stdout, stderr: stderr, reader: bufio.NewReader(in)}
 	if o.asJSON {
 		r.result = stderr
 	}
@@ -247,6 +248,15 @@ func (r *pullRun) end(job apitypes.HubDownload, model *pullModel, err error) err
 	return err
 }
 
+// pullNoAnswer is the refusal of a call that ran out of its time. Its words
+// follow the other commands of Spork (noAnswerWords on engines.go), and the
+// exit code is the one of a missing answer.
+func pullNoAnswer() error {
+	return serveError{exit: exitNoAnswer, code: codeNoAnswer,
+		message: fmt.Sprintf("The Spork daemon did not answer within %d seconds, the time limit of this command. Try again.",
+			int(hubCallTimeout/time.Second))}
+}
+
 // pullAddError is the error of the add of a download. old is the cancelled
 // download of the same target, when there is one.
 func pullAddError(err error, old *apitypes.HubDownload) error {
@@ -275,7 +285,7 @@ func pullAddError(err error, old *apitypes.HubDownload) error {
 // wait follows the download until it ends, and then reports the end. A Ctrl+C
 // ends the wait and leaves the download as it is.
 func (r *pullRun) wait(ctx context.Context, job apitypes.HubDownload) error {
-	prog := &progressWriter{w: r.result, terminal: r.deps.isTerminal(r.result)}
+	prog := &progressWriter{w: r.stderr, terminal: r.deps.isTerminal(r.stderr)}
 	last := job
 	missing := 0
 	var endErr error
@@ -353,14 +363,22 @@ func (r *pullRun) finishDone(ctx context.Context, job apitypes.HubDownload) erro
 func (r *pullRun) findModel(ctx context.Context, job apitypes.HubDownload) (apitypes.Model, bool, error) {
 	for look := 1; ; look++ {
 		models, err := bounded(ctx, r.api.Models)
-		if err != nil {
+		switch {
+		case err == nil:
+			if m, ok := modelInFolder(models, job.Folder); ok {
+				return m, true, nil
+			}
+			if look >= instanceMissingLimit {
+				return apitypes.Model{}, false, nil
+			}
+		case noAnswer(err):
+			// A busy daemon counts as one of the looks. Only the last look's
+			// silence is an error.
+			if look >= instanceMissingLimit {
+				return apitypes.Model{}, false, pullNoAnswer()
+			}
+		default:
 			return apitypes.Model{}, false, hubError(err)
-		}
-		if m, ok := modelInFolder(models, job.Folder); ok {
-			return m, true, nil
-		}
-		if look >= instanceMissingLimit {
-			return apitypes.Model{}, false, nil
 		}
 		timer := time.NewTimer(r.deps.poll)
 		select {
@@ -390,6 +408,9 @@ func repoTarget(ctx context.Context, api hubAPI, repoID, choice string) (pullTar
 	defer cancel()
 	repo, err := api.HubRepo(cctx, repoID, "")
 	if err != nil {
+		if noAnswer(err) {
+			return pullTarget{}, pullNoAnswer()
+		}
 		return pullTarget{}, hubError(err)
 	}
 	if len(repo.Choices) == 0 {
@@ -439,7 +460,8 @@ func pickChoice(repo apitypes.HubRepo, choice string) (apitypes.HubChoice, error
 			return hits[0], nil
 		default:
 			return apitypes.HubChoice{}, serveError{exit: exitNotFound, code: codeChoiceAmbiguous,
-				message: fmt.Sprintf("%q fits %d choices of %s. Pass the ID of one.", choice, len(hits), plain(repo.ID))}
+				message: fmt.Sprintf("%q fits %d choices of %s. Pass the ID of one.", choice, len(hits), plain(repo.ID)),
+				detail:  choiceLines(hits)}
 		}
 	}
 	return apitypes.HubChoice{}, serveError{exit: exitNotFound, code: apitypes.CodeHubChoiceNotFound,
@@ -448,19 +470,20 @@ func pickChoice(repo apitypes.HubRepo, choice string) (apitypes.HubChoice, error
 }
 
 // choiceNeeded is the refusal of a repository with several choices and no
-// --choice. It lists up to listLimit choices.
+// --choice. It lists every choice, so that no ID is hidden.
 func choiceNeeded(repo apitypes.HubRepo) error {
-	var b strings.Builder
-	for i, c := range repo.Choices {
-		if i == listLimit {
-			fmt.Fprintf(&b, "\n  and %d more", len(repo.Choices)-listLimit)
-			break
-		}
-		fmt.Fprintf(&b, "\n  %s  %s", plain(c.ID), sizeOrUnknown(c.SizeBytes))
-	}
 	return serveError{exit: exitNotFound, code: codeChoiceNeeded,
 		message: fmt.Sprintf("The repository %s has %d choices. Pass one with --choice.", plain(repo.ID), len(repo.Choices)),
-		detail:  b.String()}
+		detail:  choiceLines(repo.Choices)}
+}
+
+// choiceLines lists choices, one on each line, with the ID and the size of each.
+func choiceLines(choices []apitypes.HubChoice) string {
+	var b strings.Builder
+	for _, c := range choices {
+		fmt.Fprintf(&b, "\n  %s  %s", plain(c.ID), sizeOrUnknown(c.SizeBytes))
+	}
+	return b.String()
 }
 
 // choiceLabel is the label of a choice for people. A checkpoint has no label.

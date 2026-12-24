@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -241,9 +242,9 @@ func TestPullTargetFromARepository(t *testing.T) {
 	}
 }
 
-// TestPullChoiceListIsShort checks that the refusal of several choices lists
-// up to listLimit of them, and says how many more there are.
-func TestPullChoiceListIsShort(t *testing.T) {
+// TestPullChoiceListShowsEveryID checks that the refusal of several choices
+// lists every choice, so that no ID is hidden.
+func TestPullChoiceListShowsEveryID(t *testing.T) {
 	var choices []apitypes.HubChoice
 	for i := range listLimit + 2 {
 		choices = append(choices, apitypes.HubChoice{ID: fmt.Sprintf("gguf:tern-9b.%02d.gguf", i), Label: fmt.Sprintf("Part %02d", i), Complete: true})
@@ -252,12 +253,219 @@ func TestPullChoiceListIsShort(t *testing.T) {
 	h.repo = pullRepoFixture(choices...)
 	got := runPullCmd(t, h, false, pullRepo, "--yes")
 	got.wantCode(t, exitNotFound)
-	if !strings.Contains(got.stderr, "\n  and 2 more") {
-		t.Errorf("stderr lacks the count of the rest:\n%s", got.stderr)
+	for _, c := range choices {
+		if !strings.Contains(got.stderr, c.ID) {
+			t.Errorf("stderr lacks the ID %s:\n%s", c.ID, got.stderr)
+		}
 	}
-	if strings.Contains(got.stderr, "gguf:tern-9b.11.gguf") {
-		t.Errorf("stderr lists more than %d choices:\n%s", listLimit, got.stderr)
+	if strings.Contains(got.stderr, " more") {
+		t.Errorf("stderr says that choices are left out:\n%s", got.stderr)
 	}
+}
+
+// TestPullAmbiguousChoiceListsTheIDs checks that a --choice that fits two
+// choices lists the IDs of those two, and not of the others.
+func TestPullAmbiguousChoiceListsTheIDs(t *testing.T) {
+	a := apitypes.HubChoice{ID: "gguf:a.gguf", Label: "Dup", Quant: "Q4_K_M", Complete: true}
+	b := apitypes.HubChoice{ID: "gguf:b.gguf", Label: "Dup", Quant: "Q8_0", Complete: true}
+	h := pullFake()
+	h.repo = pullRepoFixture(a, b, pullChoicePack)
+	got := runPullCmd(t, h, false, pullRepo, "--choice", "dup", "--yes")
+	got.wantCode(t, exitNotFound)
+	if !strings.Contains(got.stderr, "["+codeChoiceAmbiguous+"]") {
+		t.Errorf("stderr lacks the code:\n%s", got.stderr)
+	}
+	for _, id := range []string{a.ID, b.ID} {
+		if !strings.Contains(got.stderr, id) {
+			t.Errorf("stderr lacks the ID %s:\n%s", id, got.stderr)
+		}
+	}
+	if strings.Contains(got.stderr, pullChoicePack.ID) {
+		t.Errorf("stderr lists a choice that does not fit:\n%s", got.stderr)
+	}
+}
+
+// TestPullAnswersYes checks that a y at the question starts the download once,
+// after the plan is printed.
+func TestPullAnswersYes(t *testing.T) {
+	h := pullFake()
+	cmd := newPullCmd(pullDeps(h, true))
+	cmd.SetIn(strings.NewReader("y\n"))
+	got := runCmd(t, cmd, "basalt-tern-9b-q4", "--no-wait")
+	got.wantCode(t, ExitOK)
+	plan := strings.Index(got.stdout, "Download:    18 GB")
+	question := strings.Index(got.stdout, "Download it? [y/N] ")
+	if plan < 0 || question < plan {
+		t.Errorf("stdout lacks the plan before the question:\n%s", got.stdout)
+	}
+	if len(h.adds) != 1 || h.adds[0] != pullTernRequest {
+		t.Errorf("adds = %+v, want one add of %+v", h.adds, pullTernRequest)
+	}
+}
+
+// TestPullProgressGoesToStderr checks that the progress of a wait is written to
+// standard error, and that standard output holds only the result.
+func TestPullProgressGoesToStderr(t *testing.T) {
+	folder := pullFolder
+	h := pullFake()
+	h.lists = [][]apitypes.HubDownload{
+		{},
+		{pullDownload(pullID, apitypes.HubDownloadQueued, folder)},
+		{pullDownload(pullID, apitypes.HubDownloadRunning, folder)},
+		{pullDownload(pullID, apitypes.HubDownloadDone, folder)},
+	}
+	h.models = [][]apitypes.Model{{{ID: "basalt-tern-9b-q4-1a2b3c4d", Name: "Tern 9B", Path: folder + "/tern.basalt"}}}
+	got := runPullCmd(t, h, false, "basalt-tern-9b-q4", "--yes")
+	got.wantCode(t, ExitOK)
+	if !strings.Contains(got.stderr, "Downloading ") {
+		t.Errorf("stderr lacks the progress:\n%s", got.stderr)
+	}
+	if strings.Contains(got.stdout, "Downloading") {
+		t.Errorf("stdout holds the progress:\n%s", got.stdout)
+	}
+	if !strings.Contains(got.stdout, "Downloaded ") {
+		t.Errorf("stdout lacks the result:\n%s", got.stdout)
+	}
+}
+
+// busyModels answers the first silent calls of the models with no answer, and
+// then like the fake.
+type busyModels struct {
+	*fakeHub
+	silent int
+	calls  int
+}
+
+func (b *busyModels) Models(ctx context.Context) ([]apitypes.Model, error) {
+	b.calls++
+	if b.calls <= b.silent {
+		return nil, client.ErrNoAnswer
+	}
+	return b.fakeHub.Models(ctx)
+}
+
+// TestPullCountsASilentLookAsALook checks that a busy daemon during the look for
+// the model counts as one of the looks, so that a model that is listed later is
+// still found, and that five silent looks end with exit 4.
+func TestPullCountsASilentLookAsALook(t *testing.T) {
+	folder := pullFolder
+	model := apitypes.Model{ID: "basalt-tern-9b-q4-1a2b3c4d", Name: "Tern 9B", Path: folder + "/tern.basalt"}
+	t.Run("listed after two silent looks", func(t *testing.T) {
+		h := pullFake()
+		h.lists = [][]apitypes.HubDownload{{}, {pullDownload(pullID, apitypes.HubDownloadDone, folder)}}
+		h.models = [][]apitypes.Model{{model}}
+		b := &busyModels{fakeHub: h, silent: 2}
+		got := runCmd(t, newPullCmd(hubDepsWith(func(config.Layout) (hubAPI, error) { return b, nil })), "basalt-tern-9b-q4", "--yes")
+		got.wantCode(t, ExitOK)
+		if b.calls != 3 {
+			t.Errorf("the models were read %d times, want 3", b.calls)
+		}
+	})
+	t.Run("five silent looks", func(t *testing.T) {
+		h := pullFake()
+		h.lists = [][]apitypes.HubDownload{{}, {pullDownload(pullID, apitypes.HubDownloadDone, folder)}}
+		b := &busyModels{fakeHub: h, silent: 1 << 30}
+		got := runCmd(t, newPullCmd(hubDepsWith(func(config.Layout) (hubAPI, error) { return b, nil })), "basalt-tern-9b-q4", "--yes")
+		got.wantCode(t, exitNoAnswer)
+		if !strings.Contains(got.stderr, "["+codeNoAnswer+"]") {
+			t.Errorf("stderr lacks the code:\n%s", got.stderr)
+		}
+		if b.calls != instanceMissingLimit {
+			t.Errorf("the models were read %d times, want %d", b.calls, instanceMissingLimit)
+		}
+	})
+}
+
+// slowRepo answers every read of a repo as if its time had run out.
+type slowRepo struct{ *fakeHub }
+
+func (s slowRepo) HubRepo(context.Context, string, string) (apitypes.HubRepo, error) {
+	return apitypes.HubRepo{}, context.DeadlineExceeded
+}
+
+// TestPullRepoReadWithoutAnswer checks that a repo read that runs out of its time
+// ends with exit 4 and the words of the other commands, not a raw error.
+func TestPullRepoReadWithoutAnswer(t *testing.T) {
+	s := slowRepo{fakeHub: pullFake()}
+	got := runCmd(t, newPullCmd(hubDepsWith(func(config.Layout) (hubAPI, error) { return s, nil })), pullRepo, "--yes")
+	got.wantCode(t, exitNoAnswer)
+	if !strings.Contains(got.stderr, "["+codeNoAnswer+"]") || !strings.Contains(got.stderr, "did not answer within 45 seconds") {
+		t.Errorf("stderr lacks the words of a missing answer:\n%s", got.stderr)
+	}
+	if strings.Contains(got.stderr, "talk to Spork") {
+		t.Errorf("stderr holds the raw error:\n%s", got.stderr)
+	}
+}
+
+// terminalInputOnly reports a terminal for the input and none for the output.
+// A test then asks its question and keeps the progress line out of the output,
+// since a carriage return is a control character.
+func terminalInputOnly(f any) bool {
+	_, isWriter := f.(io.Writer)
+	return !isWriter
+}
+
+// TestPullKeepsControlCharactersOut checks that no text from the daemon or the
+// catalog reaches a terminal with an escape character in it: a repository ID, a
+// choice label, a family name and a failure message. It runs the question, the
+// list of choices and a failed wait.
+func TestPullKeepsControlCharactersOut(t *testing.T) {
+	const esc = "\x1b[31m"
+
+	t.Run("question and a failed wait", func(t *testing.T) {
+		repoID := "example/Tern-9B" + esc + "-Basalt"
+		choice := apitypes.HubChoice{ID: "pack:tern.basalt", Kind: apitypes.HubChoicePack,
+			Label: "Tern" + esc + ".basalt", SizeBytes: sizeOf(gib), Complete: true}
+		job := apitypes.HubDownload{ID: pullID, Repo: repoID, Revision: "main", Commit: pullCommit,
+			Choice: choice.ID, Kind: apitypes.HubChoicePack, Label: choice.Label, Folder: pullFolder,
+			State: apitypes.HubDownloadQueued, TotalBytes: gib, CreatedAt: testNow}
+		failed := job
+		failed.State = apitypes.HubDownloadFailed
+		failed.Failure = &apitypes.HubDownloadFailure{Code: apitypes.HubFailureHubFailed, Message: "The Hub" + esc + " failed."}
+		h := pullFake()
+		h.repo = apitypes.HubRepo{ID: repoID, Revision: "main", Commit: pullCommit, Choices: []apitypes.HubChoice{choice}}
+		h.addAnswer = job
+		h.lists = [][]apitypes.HubDownload{{}, {job}, {failed}}
+		deps := hubDepsWith(func(config.Layout) (hubAPI, error) { return h, nil })
+		deps.isTerminal = terminalInputOnly
+		cmd := newPullCmd(deps)
+		cmd.SetIn(strings.NewReader("y\n"))
+		got := runCmd(t, cmd, pullRepo)
+		got.wantCode(t, exitFailed)
+		assertNoEscape(t, got.stdout)
+		assertNoEscape(t, got.stderr)
+		if !strings.Contains(got.stdout, `\u001b`) || !strings.Contains(got.stderr, "did not download.") {
+			t.Errorf("the run did not reach the question and the failed wait:\nstdout:\n%s\nstderr:\n%s", got.stdout, got.stderr)
+		}
+	})
+
+	t.Run("list of choices", func(t *testing.T) {
+		h := pullFake()
+		h.repo = pullRepoFixture(
+			apitypes.HubChoice{ID: "gguf:tern" + esc + ".Q4.gguf", Label: "Q4" + esc, Complete: true},
+			apitypes.HubChoice{ID: "gguf:tern.Q8.gguf", Label: "Q8", Complete: true})
+		got := runPullCmd(t, h, false, pullRepo, "--yes")
+		got.wantCode(t, exitNotFound)
+		assertNoEscape(t, got.stdout)
+		assertNoEscape(t, got.stderr)
+		if !strings.Contains(got.stderr, `\u001b`) {
+			t.Errorf("stderr lacks the escaped ID:\n%s", got.stderr)
+		}
+	})
+
+	t.Run("family name in the plan", func(t *testing.T) {
+		h := pullFake()
+		h.catalog.Families[0].Name = "Tern" + esc + " 9B"
+		cmd := newPullCmd(pullDeps(h, true))
+		cmd.SetIn(strings.NewReader("n\n"))
+		got := runCmd(t, cmd, "basalt-tern-9b-q4")
+		got.wantCode(t, ExitOK)
+		assertNoEscape(t, got.stdout)
+		assertNoEscape(t, got.stderr)
+		if !strings.Contains(got.stdout, `\u001b`) || len(h.adds) != 0 {
+			t.Errorf("the plan lacks the name, or a download started:\n%s", got.stdout)
+		}
+	})
 }
 
 // TestPullNeedsYesWithoutATerminal checks that a command without a terminal and
