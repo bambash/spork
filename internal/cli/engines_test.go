@@ -167,7 +167,7 @@ func TestEnginesListRows(t *testing.T) {
 		"vLLM - - not found - - -",
 	}
 	for _, row := range want {
-		if !containsLine(rows, row) {
+		if !hasEngineLine(rows, row) {
 			t.Errorf("table has no row %q:\n%s", row, got.stdout)
 		}
 	}
@@ -175,14 +175,14 @@ func TestEnginesListRows(t *testing.T) {
 		"Basalt 0.7.0: The engine warns about a driver.",
 		"Basalt 0.8.0: A library is missing.",
 	} {
-		if !containsLine(rows, line) {
+		if !hasEngineLine(rows, line) {
 			t.Errorf("output has no line %q:\n%s", line, got.stdout)
 		}
 	}
 }
 
-// containsLine reports whether a line of the output is the wanted line.
-func containsLine(lines []string, want string) bool {
+// hasEngineLine reports whether a line of the output is the wanted line.
+func hasEngineLine(lines []string, want string) bool {
 	for _, line := range lines {
 		if line == want {
 			return true
@@ -256,10 +256,10 @@ func TestEnginesListNamesANewerRelease(t *testing.T) {
 			got := runCmd(t, newEnginesCmd(fakeEnginesDeps(f)), "list")
 			got.wantCode(t, ExitOK)
 			rows := fieldLines(got.stdout)
-			if tt.want != "" && !containsLine(rows, tt.want) {
+			if tt.want != "" && !hasEngineLine(rows, tt.want) {
 				t.Errorf("output has no line %q:\n%s", tt.want, got.stdout)
 			}
-			if tt.notWant != "" && containsLine(rows, tt.notWant) {
+			if tt.notWant != "" && hasEngineLine(rows, tt.notWant) {
 				t.Errorf("output has the line %q:\n%s", tt.notWant, got.stdout)
 			}
 		})
@@ -443,7 +443,7 @@ func TestEnginesCompletion(t *testing.T) {
 		f := &fakeEngines{engines: engines}
 		entries, _ := completeCopies(fakeEnginesDeps(f))(cmd, []string{"Basalt"}, "")
 		for _, id := range []string{"c-1a2b3c\t0.10.0", "c-9z\t0.10.0"} {
-			if !containsLine(entries, id) {
+			if !hasEngineLine(entries, id) {
 				t.Errorf("entries = %q, want %q", entries, id)
 			}
 		}
@@ -480,7 +480,7 @@ func TestEnginesListShowsARunningInstall(t *testing.T) {
 	}
 	got := runCmd(t, newEnginesCmd(fakeEnginesDeps(f)), "list")
 	got.wantCode(t, ExitOK)
-	if !containsLine(fieldLines(got.stdout), "Installing Basalt 0.11.0: Download the archive 50%") {
+	if !hasEngineLine(fieldLines(got.stdout), "Installing Basalt 0.11.0: Download the archive 50%") {
 		t.Errorf("output has no line for the running install:\n%s", got.stdout)
 	}
 }
@@ -534,7 +534,7 @@ func TestEnginesListReadFailures(t *testing.T) {
 			if tt.wantNoStderr && got.stderr != "" {
 				t.Errorf("stderr = %q, want none", got.stderr)
 			}
-			if tt.wantStderr != "" && !containsLine(fieldLines(got.stderr), tt.wantStderr) {
+			if tt.wantStderr != "" && !hasEngineLine(fieldLines(got.stderr), tt.wantStderr) {
 				t.Errorf("stderr = %q, want the line %q", got.stderr, tt.wantStderr)
 			}
 			if strings.Contains(got.stderr, "context deadline") {
@@ -574,7 +574,7 @@ func TestEnginesListShowsACheckError(t *testing.T) {
 	f := &fakeEngines{engines: inventedEngines(), releases: map[string]apitypes.EngineReleases{"basalt": rel}}
 	got := runCmd(t, newEnginesCmd(fakeEnginesDeps(f)), "list")
 	got.wantCode(t, ExitOK)
-	if !containsLine(fieldLines(got.stdout), "The last check failed: the publisher did not answer.") {
+	if !hasEngineLine(fieldLines(got.stdout), "The last check failed: the publisher did not answer.") {
 		t.Errorf("output has no check error line:\n%s", got.stdout)
 	}
 }
