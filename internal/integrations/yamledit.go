@@ -86,7 +86,7 @@ func setYAML(doc []byte, path []string, value string) ([]byte, error) {
 		}
 		lines = yamlInsert(lines, len(lines)-1, []string{path[0] + ":", "  " + path[1] + ": " + value}, d.nl)
 	case f.child >= 0:
-		start, end, _, err := yamlValue(lines, f.child, f.indent, path[1])
+		start, end, err := yamlValue(lines, f.child, f.indent, path[1])
 		if err != nil {
 			return nil, err
 		}
@@ -107,6 +107,29 @@ func setYAML(doc []byte, path []string, value string) ([]byte, error) {
 // unescaped text, and a single-quoted value gives its text with each doubled
 // quote read as one quote.
 func getYAML(doc []byte, path []string) (string, bool) {
+	v, ok := rawYAML(doc, path)
+	if !ok {
+		return "", false
+	}
+	// Only a quoted scalar starts with a quote, so the first byte gives its kind.
+	if len(v) > 0 {
+		switch v[0] {
+		case '"':
+			var s string
+			if json.Unmarshal([]byte(v), &s) != nil {
+				return "", false
+			}
+			return s, true
+		case '\'':
+			return strings.ReplaceAll(v[1:len(v)-1], "''", "'"), true
+		}
+	}
+	return v, true
+}
+
+// rawYAML returns the text of the value at path as the file holds it, and
+// false when there is none or when the editor cannot read the document.
+func rawYAML(doc []byte, path []string) (string, bool) {
 	if len(path) != 2 {
 		return "", false
 	}
@@ -118,22 +141,11 @@ func getYAML(doc []byte, path []string) (string, bool) {
 	if err != nil || f.child < 0 {
 		return "", false
 	}
-	start, end, kind, err := yamlValue(d.lines, f.child, f.indent, path[1])
+	start, end, err := yamlValue(d.lines, f.child, f.indent, path[1])
 	if err != nil {
 		return "", false
 	}
-	v := d.lines[f.child].text[start:end]
-	switch kind {
-	case '"':
-		var s string
-		if json.Unmarshal([]byte(v), &s) != nil {
-			return "", false
-		}
-		return s, true
-	case '\'':
-		return strings.ReplaceAll(v[1:len(v)-1], "''", "'"), true
-	}
-	return v, true
+	return d.lines[f.child].text[start:end], true
 }
 
 // checkYAMLFormat reports whether the editor can read doc. An empty file is
@@ -364,35 +376,35 @@ func findYAML(lines []yamlLine, path []string) (yamlFind, error) {
 	return f, nil
 }
 
-// yamlValue returns the bytes of the scalar that line i holds, and its
-// kind: a double quote or a single quote for a quoted string, and 0 for a
-// plain one. It refuses a
+// yamlValue returns the bytes of the scalar that line i holds. It refuses a
 // value that is not a scalar on that line, or that goes on another line.
-func yamlValue(lines []yamlLine, i, indent int, name string) (start, end int, kind byte, err error) {
+// A quoted scalar starts with its quote, so the caller reads the quote from
+// the first byte.
+func yamlValue(lines []yamlLine, i, indent int, name string) (start, end int, err error) {
 	t := lines[i].text
 	m := yamlKeyRe.FindStringSubmatchIndex(t)
 	if m == nil {
-		return 0, 0, 0, fmt.Errorf("line %d is not a key that the editor reads", i+1)
+		return 0, 0, fmt.Errorf("line %d is not a key that the editor reads", i+1)
 	}
 	start = yamlRestStart(t, m)
 	if start >= len(t) || t[start] == '#' {
-		return 0, 0, 0, fmt.Errorf("%q is not a scalar", name)
+		return 0, 0, fmt.Errorf("%q is not a scalar", name)
 	}
 	switch t[start] {
 	case '{', '[', '|', '>', '&', '*', '!', '@', '`', '%', '?', ':':
-		return 0, 0, 0, fmt.Errorf("%q is not a scalar", name)
+		return 0, 0, fmt.Errorf("%q is not a scalar", name)
 	case '"', '\'':
 		c, ok := yamlQuoteEnd(t, start)
 		if !ok {
-			return 0, 0, 0, fmt.Errorf("%q has a value over more than one line", name)
+			return 0, 0, fmt.Errorf("%q has a value over more than one line", name)
 		}
 		if !yamlTailOK(t[c:]) {
-			return 0, 0, 0, fmt.Errorf("%q is not a single scalar", name)
+			return 0, 0, fmt.Errorf("%q is not a single scalar", name)
 		}
-		end, kind = c, t[start]
+		end = c
 	default:
 		if t[start] == '-' && (start+1 == len(t) || t[start+1] == ' ' || t[start+1] == '\t') {
-			return 0, 0, 0, fmt.Errorf("%q is not a scalar", name)
+			return 0, 0, fmt.Errorf("%q is not a scalar", name)
 		}
 		end = len(t)
 		for k := start + 1; k < len(t); k++ {
@@ -405,7 +417,7 @@ func yamlValue(lines []yamlLine, i, indent int, name string) (start, end int, ki
 			end--
 		}
 		if v := t[start:end]; strings.Contains(v, ": ") || strings.HasSuffix(v, ":") {
-			return 0, 0, 0, fmt.Errorf("%q is not a simple scalar", name)
+			return 0, 0, fmt.Errorf("%q is not a simple scalar", name)
 		}
 	}
 	for j := i + 1; j < len(lines); j++ {
@@ -414,11 +426,11 @@ func yamlValue(lines []yamlLine, i, indent int, name string) (start, end int, ki
 			continue
 		}
 		if yamlIndent(u) > indent {
-			return 0, 0, 0, fmt.Errorf("%q goes on more than one line", name)
+			return 0, 0, fmt.Errorf("%q goes on more than one line", name)
 		}
 		break
 	}
-	return start, end, kind, nil
+	return start, end, nil
 }
 
 // yamlInsert returns lines with texts added after line index after. A

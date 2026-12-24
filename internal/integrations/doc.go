@@ -4,8 +4,8 @@
 // to test the result.
 //
 // Spork changes a file of another program only on an explicit apply, after
-// a preview of exactly that change. The preview gives a token; the apply
-// needs it and refuses when the file or the inputs changed since. The
+// a preview of the settings that it writes. The preview gives a token; the
+// apply needs it and refuses when the file or the inputs changed since. The
 // apply copies the file beside itself, writes the new file in one step and
 // records the SHA-256 of what it wrote in state/integrations-journal.json
 // under the home directory. Undo puts the copy back only while the file
@@ -16,6 +16,7 @@
 // comments stay as they were.
 //
 // An API key value exists only inside one apply, between its creation and
-// the write. Previews show it masked. No log line, journal entry, event or
-// API answer holds it.
+// the write. A preview shows it masked, and shows no other text of the
+// settings file: a value that the apply replaces is hidden (D1651). No log
+// line, journal entry, event or API answer holds it.
 package integrations

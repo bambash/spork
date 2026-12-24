@@ -151,6 +151,23 @@ func setTOML(doc []byte, table, key, value string) ([]byte, error) {
 // getTOML returns the value of key in the table as text: a string without
 // its quotes, or a number as written. It returns false when there is none.
 func getTOML(doc []byte, table, key string) (string, bool) {
+	v, ok := rawTOML(doc, table, key)
+	if !ok {
+		return "", false
+	}
+	switch v[0] {
+	case '"':
+		s, err := strconv.Unquote(v)
+		return s, err == nil
+	case '\'':
+		return v[1 : len(v)-1], true
+	}
+	return v, true
+}
+
+// rawTOML returns the text of the value of key in the table as the file
+// holds it, and false when there is none.
+func rawTOML(doc []byte, table, key string) (string, bool) {
 	inTarget := table == ""
 	for _, line := range splitKeep(string(doc)) {
 		trimmed := strings.TrimSpace(line)
@@ -170,15 +187,7 @@ func getTOML(doc []byte, table, key string) (string, bool) {
 		if !ok {
 			return "", false
 		}
-		v := line[start:end]
-		switch v[0] {
-		case '"':
-			s, err := strconv.Unquote(v)
-			return s, err == nil
-		case '\'':
-			return v[1 : len(v)-1], true
-		}
-		return v, true
+		return line[start:end], true
 	}
 	return "", false
 }

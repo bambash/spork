@@ -4804,7 +4804,7 @@
         "description": "IntegrationPreview is the answer of a preview. Nothing has changed yet.",
         "properties": {
           "diff": {
-            "description": "Diff is the change as a unified diff. The API key shows masked.",
+            "description": "Diff is the change as a unified diff. It holds only the settings that Spork writes, so its line numbers are not those of the file. The new API key shows masked, and a value that the apply replaces shows as ********. It holds no other text of the file.",
             "type": "string"
           },
           "expires_at": {
@@ -18157,7 +18157,7 @@
     },
     "/api/v1/integrations/{id}/preview": {
       "post": {
-        "description": "The preview changes no file. Only the API key that the apply will write is masked in the diff. The other lines of the diff come from the file as it is, so they can hold a key or another secret that the file already holds. The answer holds a token for the apply. The token works once, until expires_at. A session that uses plain HTTP from another machine cannot call this route. The admin token, a session of this machine, and a session over HTTPS can. A session that uses plain HTTP from another machine cannot call this route. The admin token, a session of this machine, and a session over HTTPS can.",
+        "description": "The preview changes no file. The diff holds only the settings that the apply writes, so its line numbers are not those of the file. The new API key is masked. A value of the file that the apply replaces shows as ********, and no other text of the file is in the answer. The answer holds a token for the apply. The token works once, until expires_at. A session that uses plain HTTP from another machine cannot call this route. The admin token, a session of this machine, and a session over HTTPS can. A session that uses plain HTTP from another machine cannot call this route. The admin token, a session of this machine, and a session over HTTPS can.",
         "operationId": "integrationPreview",
         "parameters": [
           {

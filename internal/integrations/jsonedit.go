@@ -253,8 +253,9 @@ func setJSON(doc []byte, path []string, value string) ([]byte, error) {
 	return doc, nil
 }
 
-// getJSON returns the string at path, and false when there is none.
-func getJSON(doc []byte, path []string) (string, bool) {
+// rawJSON returns the text of the value at path as the file holds it, and
+// false when there is none.
+func rawJSON(doc []byte, path []string) (string, bool) {
 	root, err := parseJSONDoc(doc)
 	if err != nil || !root.object {
 		return "", false
@@ -270,8 +271,17 @@ func getJSON(doc []byte, path []string) (string, bool) {
 		}
 		v = m.value
 	}
+	return string(doc[v.start:v.end]), true
+}
+
+// getJSON returns the string at path, and false when there is none.
+func getJSON(doc []byte, path []string) (string, bool) {
+	raw, ok := rawJSON(doc, path)
+	if !ok {
+		return "", false
+	}
 	var s string
-	if json.Unmarshal(doc[v.start:v.end], &s) != nil {
+	if json.Unmarshal([]byte(raw), &s) != nil {
 		return "", false
 	}
 	return s, true
