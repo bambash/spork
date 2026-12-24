@@ -116,7 +116,7 @@ func (c *ProcessConfig) Bind(fs *flag.FlagSet) {
 	fs.Float64Var(&c.LoadTime, optLoadTime, DefaultLoadSeconds, "how long the pretend load takes, in seconds")
 	fs.Float64Var(&c.Speed, optSpeed, DefaultSpeed, "the number of tokens written each second")
 	fs.IntVar(&c.Context, optContext, DefaultContextLength, "the context length in tokens")
-	fs.StringVar(&c.Fail, optFail, string(FailNone), "the failure to inject: none, load, crash, refuse, slow, stop, load-stop or request")
+	fs.StringVar(&c.Fail, optFail, string(FailNone), "the failure to inject: none, load, crash, refuse, slow, stop, load-stop, load-ram or request")
 	fs.Float64Var(&c.CrashAfter, optCrashAfter, DefaultCrashAfterSeconds, "with --fail crash: the seconds between ready and the crash")
 	fs.BoolVar(&c.Vision, optVision, false, "accept images")
 	fs.BoolVar(&c.Thinking, optThinking, false, "think before a chat reply")
@@ -315,7 +315,7 @@ func Run(ctx context.Context, cfg ProcessConfig, stderr io.Writer) int {
 		if code == ExitCrashed {
 			log.ErrorContext(ctx, "fatal error: the pretend engine crashed, as it was told to")
 		} else {
-			log.ErrorContext(ctx, loadFailureText)
+			log.ErrorContext(ctx, srv.loadError)
 		}
 		if orphan {
 			if err := startWorker(ctx, cfg, log); err != nil {

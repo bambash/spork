@@ -43,8 +43,9 @@ func waitFleet(t *testing.T, a *control, what string, match func(apitypes.Instan
 
 // TestDemoAFailedLoadOnDemandAnswersWithItsError: a load on demand that fails
 // answers a stream with its error as the last event, and a plain request with
-// 503 in the Anthropic form. Both are recorded under the model that failed.
-// It takes about 15 seconds, because each failed load waits for its engine to
+// 503 in the Anthropic form. Both are recorded under the model that failed. A
+// load that runs out of RAM keeps its class and its advice in the fleet. It
+// takes about 15 seconds, because each failed load waits for its engine to
 // end.
 func TestDemoAFailedLoadOnDemandAnswersWithItsError(t *testing.T) {
 	opts := testOptions(t)
@@ -61,9 +62,10 @@ func TestDemoAFailedLoadOnDemandAnswersWithItsError(t *testing.T) {
 		return in.ID == first.ID && in.State == apitypes.InstanceReady
 	})
 
-	// Step 2: the two other models fail to load.
-	for _, id := range []string{"demo-brioche-27b", "demo-garnish-2b-vision"} {
-		a.json(http.MethodPut, "/api/v1/models/"+id+"/settings", `{"options":{"fail":"load","load-time":1}}`, http.StatusOK, nil)
+	// Step 2: the two other models fail to load, one of them because the free
+	// RAM runs out.
+	for id, fail := range map[string]string{"demo-brioche-27b": "load-ram", "demo-garnish-2b-vision": "load"} {
+		a.json(http.MethodPut, "/api/v1/models/"+id+"/settings", `{"options":{"fail":"`+fail+`","load-time":1}}`, http.StatusOK, nil)
 	}
 
 	// Step 3: a stream for brioche gets 200, a keep-alive comment and the error
@@ -88,6 +90,31 @@ func TestDemoAFailedLoadOnDemandAnswersWithItsError(t *testing.T) {
 		return in.Model == "demo-mirepoix-9b" && in.State == apitypes.InstanceReady &&
 			in.StartReason == apitypes.StartReasonSwapFailed
 	})
+
+	// The failure of brioche names the RAM, and its swap brought the earlier
+	// model back once.
+	var fleet apitypes.FleetResponse
+	a.json(http.MethodGet, "/api/v1/fleet", "", http.StatusOK, &fleet)
+	comebacks, failures := 0, 0
+	for _, in := range fleet.Instances {
+		if in.Model == "demo-mirepoix-9b" && in.StartReason == apitypes.StartReasonSwapFailed {
+			comebacks++
+		}
+		if in.Model != "demo-brioche-27b" {
+			continue
+		}
+		failures++
+		if in.State != apitypes.InstanceFailed || in.Failure == nil || in.Failure.Advice == nil {
+			t.Fatalf("brioche = %+v, want a failure with advice", in)
+		}
+		if in.Failure.Class != "out_of_memory" || in.Failure.Advice.Code != "ram_ran_out" ||
+			in.Failure.Advice.Action != apitypes.AdviceActionLoadAgain {
+			t.Errorf("brioche: class = %q, advice = %+v; want out_of_memory and ram_ran_out", in.Failure.Class, in.Failure.Advice)
+		}
+	}
+	if failures != 1 || comebacks != 1 {
+		t.Errorf("failed loads of brioche = %d and returns of mirepoix = %d, want 1 and 1", failures, comebacks)
+	}
 
 	// Step 5: a plain request for garnish gets 503 in the Anthropic form.
 	plain := `{"model":"demo-garnish-2b-vision","max_tokens":8,"messages":[{"role":"user","content":"hello"}]}`

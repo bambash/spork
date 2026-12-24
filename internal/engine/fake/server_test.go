@@ -657,6 +657,25 @@ func TestApplyTemplateNeedsTheKeyAndPost(t *testing.T) {
 	}
 }
 
+// TestALoadThatRunsOutOfRAMFailsAsALoad: FailLoadRAM runs the engine as
+// FailLoad does, and its health answer names the RAM line.
+func TestALoadThatRunsOutOfRAMFailsAsALoad(t *testing.T) {
+	srv, clock := newServer(t, func(c *Config) { c.Fail = FailLoadRAM })
+	if srv.cfg.Fail != FailLoad {
+		t.Errorf("the failure load-ram runs the engine as %q, want %q", srv.cfg.Fail, FailLoad)
+	}
+	listen(t, srv)
+	// The engine answers the failure from half the load time, and its process
+	// ends at the end of the load time, when it answers nothing.
+	clock.Advance(testLoad / 2)
+	if status, reply := health(t, srv); status != http.StatusInternalServerError || reply.Status != "failed" || reply.Error != ramFailureText {
+		t.Errorf("after half the load: %d %+v, want 500 failed with the RAM line", status, reply)
+	}
+	if at, code, ok := srv.Exit(); !ok || code != ExitFailed || !at.Equal(testStart().Add(testLoad)) {
+		t.Errorf("Exit() = %v, %d, %v; want the end of the load time and the code %d", at, code, ok, ExitFailed)
+	}
+}
+
 // TestAStopFailureLeavesTheEngineHealthy: FailStop runs the engine as FailNone
 // does, and FailLoadStop as FailLoad does. The failed stop is the work of the
 // demo, not of the engine.

@@ -44,6 +44,9 @@ const (
 	// FailLoadStop makes the load fail as FailLoad does, and the demo reports
 	// the stop after it as failed.
 	FailLoadStop Failure = "load-stop"
+	// FailLoadRAM makes the load fail as FailLoad does, with the line that
+	// Basalt prints when the free RAM runs out.
+	FailLoadRAM Failure = "load-ram"
 	// FailRequest makes every second request for text fail, the first one
 	// included. The process stays. The engine behind it ends, and the next
 	// request loads it again and is answered.
@@ -52,7 +55,7 @@ const (
 
 // Failures returns every value of Failure, with FailNone first.
 func Failures() []Failure {
-	return []Failure{FailNone, FailLoad, FailCrash, FailRefuse, FailSlow, FailStop, FailLoadStop, FailRequest}
+	return []Failure{FailNone, FailLoad, FailCrash, FailRefuse, FailSlow, FailStop, FailLoadStop, FailLoadRAM, FailRequest}
 }
 
 // The exit codes of the fake engine process.
@@ -90,6 +93,15 @@ const slowFactor = 10
 // loadFailureText is what the engine says when FailLoad fails the load. A
 // real engine that runs out of memory says the same words.
 const loadFailureText = "out of memory: the pretend model does not fit"
+
+// ramFailureMark is the start of the line that Basalt prints when the free RAM
+// runs out during a load.
+const ramFailureMark = "RAM ran out loading"
+
+// ramFailureText is what the engine says when FailLoadRAM fails the load. The
+// numbers are invented.
+const ramFailureText = ramFailureMark + " (412 MiB free); the resident copy is only 96 MiB, so something else is " +
+	"holding the memory (other programs, or file pages read while loading)"
 
 // maxBodyBytes limits the body of a request. An image as a data URL is
 // large, so the limit is generous.
@@ -173,6 +185,8 @@ type Server struct {
 	slots chan struct{}
 	// maxBody limits the body of a request, in bytes.
 	maxBody int64
+	// loadError is what the engine says when its load fails.
+	loadError string
 
 	// done ends when the server is closed. Every running request ends then.
 	done   context.Context
@@ -225,6 +239,7 @@ func NewServer(cfg Config) (*Server, error) {
 	if cfg.Slots < 0 {
 		return nil, errors.New("the number of slots must be more than 0")
 	}
+	loadError := loadFailureText
 	switch cfg.Fail {
 	case "":
 		cfg.Fail = FailNone
@@ -232,6 +247,8 @@ func NewServer(cfg Config) (*Server, error) {
 		cfg.Fail = FailNone
 	case FailLoadStop:
 		cfg.Fail = FailLoad
+	case FailLoadRAM:
+		cfg.Fail, loadError = FailLoad, ramFailureText
 	case FailNone, FailLoad, FailCrash, FailSlow, FailRequest:
 	case FailRefuse:
 		return nil, ErrRefused
@@ -249,12 +266,13 @@ func NewServer(cfg Config) (*Server, error) {
 	}
 
 	s := &Server{
-		cfg:     cfg,
-		start:   cfg.Clock.Now(),
-		load:    cfg.LoadTime,
-		speed:   cfg.Speed,
-		slots:   make(chan struct{}, cfg.Slots),
-		maxBody: maxBodyBytes,
+		cfg:       cfg,
+		start:     cfg.Clock.Now(),
+		load:      cfg.LoadTime,
+		speed:     cfg.Speed,
+		slots:     make(chan struct{}, cfg.Slots),
+		maxBody:   maxBodyBytes,
+		loadError: loadError,
 	}
 	if cfg.Fail == FailSlow {
 		s.load *= slowFactor
@@ -499,7 +517,7 @@ func (s *Server) serveHealth(w http.ResponseWriter, r *http.Request, ph phase, p
 	case phaseLoading:
 		writeJSON(w, http.StatusServiceUnavailable, healthReply{Status: healthLoading, Progress: &progress})
 	case phaseFailed:
-		writeJSON(w, http.StatusInternalServerError, healthReply{Status: healthFailed, Error: loadFailureText})
+		writeJSON(w, http.StatusInternalServerError, healthReply{Status: healthFailed, Error: s.loadError})
 	case phaseStopped:
 		writeJSON(w, http.StatusOK, healthReply{Status: healthStopped})
 	default:
