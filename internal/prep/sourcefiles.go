@@ -1,6 +1,7 @@
 package prep
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -106,6 +107,9 @@ type sourceFolder struct {
 	fold bool
 	top  folderNames
 	sub  map[string]folderNames
+	// openFile opens a weights file for its header. It is openWeight, and a test replaces
+	// it to see which files are read.
+	openFile func(path string) (io.ReadCloser, int64, error)
 }
 
 // openSourceFolder lists the top folder of a checkpoint. An error here stops the check,
@@ -115,7 +119,7 @@ func openSourceFolder(dir string, fold bool) (*sourceFolder, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &sourceFolder{dir: dir, fold: fold, top: top, sub: map[string]folderNames{}}, nil
+	return &sourceFolder{dir: dir, fold: fold, top: top, sub: map[string]folderNames{}, openFile: openWeight}, nil
 }
 
 // listSub returns the names of the folder directly under the top folder. A folder that
@@ -247,7 +251,7 @@ func (f *sourceFolder) tokenizerGap(layouts [][]string) (string, bool, error) {
 // recipe against it: the files, then the pinned rule of the Basalt version. The fold
 // argument says whether the names compare with their case folded. An error means that
 // the folder cannot be judged, and the caller does not refuse it.
-func checkSource(dir string, r Recipe, cfg checkpointConfig, version string, fold bool) (string, map[string]any, error) {
+func checkSource(ctx context.Context, dir string, r Recipe, cfg checkpointConfig, version string, fold bool) (string, map[string]any, error) {
 	f, err := openSourceFolder(dir, fold)
 	if err != nil {
 		return "", nil, err
@@ -256,23 +260,22 @@ func checkSource(dir string, r Recipe, cfg checkpointConfig, version string, fol
 	if err != nil || code != "" || !r.Pinned.appliesTo(version) {
 		return code, detail, err
 	}
-	return checkPinned(f, r.Pinned, cfg)
+	return checkPinned(ctx, f, r.Pinned, cfg)
 }
 
 // checkPinned returns the code of the first part of the pinned rule that the folder
 // fails. A part that depends on config.json is checked only when config.json has it.
-func checkPinned(f *sourceFolder, rule PinnedRule, cfg checkpointConfig) (string, map[string]any, error) {
-	if !cfg.Vision {
-		return "", nil, nil
-	}
-	for _, name := range rule.WithVision {
-		ok, err := f.isFile(name)
-		if err != nil {
-			return "", nil, err
+func checkPinned(ctx context.Context, f *sourceFolder, rule PinnedRule, cfg checkpointConfig) (string, map[string]any, error) {
+	if cfg.Vision {
+		for _, name := range rule.WithVision {
+			ok, err := f.isFile(name)
+			if err != nil {
+				return "", nil, err
+			}
+			if !ok {
+				return apitypes.CodePrepSourceFileMissing, map[string]any{"file": name, "need": apitypes.PrepNeedFile}, nil
+			}
 		}
-		if !ok {
-			return apitypes.CodePrepSourceFileMissing, map[string]any{"file": name, "need": apitypes.PrepNeedFile}, nil
-		}
 	}
-	return "", nil, nil
+	return checkDraftHead(ctx, f, rule.DraftHead)
 }

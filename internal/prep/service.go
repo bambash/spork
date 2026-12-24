@@ -1033,7 +1033,7 @@ func (s *Service) preflight(ctx context.Context, req apitypes.PrepRequest, v sta
 	// The files of a checkpoint come after its config, and only when the config passed.
 	// A folder that cannot be listed is not judged here: the converter reports it.
 	if fits && !fileBad && !configBlocked && !r.Files.isZero() {
-		code, detail, err := checkSource(src.Path, r, cfg, eng.Version, s.foldNames)
+		code, detail, err := checkSource(ctx, src.Path, r, cfg, eng.Version, s.foldNames)
 		if err != nil {
 			s.opts.Logger.Debug("the folder of a checkpoint cannot be judged", "model_id", req.ModelID)
 		} else if code != "" {
@@ -1261,6 +1261,8 @@ func blockerMessage(code string) string {
 		return "The converter does not support this size of the model family."
 	case apitypes.CodePrepSourceFileMissing:
 		return "The checkpoint folder lacks a file that the converter needs."
+	case apitypes.CodePrepSourceDraftHeadUnused:
+		return "The draft head of the checkpoint is in a weights file that the converter does not use."
 	case apitypes.CodePrepModelLoaded:
 		return "Unload the models before you convert a model."
 	case apitypes.CodePrepRAMLow:

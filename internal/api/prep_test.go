@@ -184,6 +184,7 @@ func TestPrepErrorStatuses(t *testing.T) {
 		apitypes.CodePrepSourceNotNVFP4:         http.StatusConflict,
 		apitypes.CodePrepSourceShapeUnsupported: http.StatusConflict,
 		apitypes.CodePrepSourceFileMissing:      http.StatusConflict,
+		apitypes.CodePrepSourceDraftHeadUnused:  http.StatusConflict,
 	}
 	stub := &stubPrep{}
 	h := newHarness(t, func(o *Options) { o.Services.Prep = stub })

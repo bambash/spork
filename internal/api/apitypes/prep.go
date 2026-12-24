@@ -238,17 +238,19 @@ type PrepJob struct {
 	TotalBytes int64 `json:"total_bytes"`
 	// Section is the name of the section that the converter wrote last.
 	Section string `json:"section"`
-	// LogTail holds the last lines of the converter output.
+	// LogTail holds the last lines of the converter output, without the lines that hold the path of a folder.
 	LogTail []string `json:"log_tail"`
 	// Warnings lists the warnings of the job, such as PrepWarningSlowerPack.
 	Warnings []string `json:"warnings"`
 	// Code is a PrepFailure value. It is empty when the job did not fail.
 	Code string `json:"code"`
 	// Message is the reason for people. A failure of Spork has a fixed text. A
-	// failure of the converter carries the last error line of the converter,
-	// which can name a file of the model. The workbench shows it as plain text.
+	// failure of the converter carries its last error line, at most 300 characters.
+	// The line can name a file of the model and never the path of a folder. The
+	// workbench shows it as plain text.
 	Message string `json:"message"`
-	// Detail holds the last lines of the converter output of a failure.
+	// Detail holds the last lines of the converter output of a failure, without the
+	// lines that hold the path of a folder. It is empty for a job from the history.
 	Detail string `json:"detail"`
 	// PackBytes is the size of the pack when it was verified.
 	PackBytes int64 `json:"pack_bytes"`
@@ -304,6 +306,8 @@ const (
 	CodePrepSourceShapeUnsupported = "prep_source_shape_unsupported"
 	// CodePrepSourceFileMissing means that the checkpoint folder lacks a file that the converter needs. It is a 409 with the details "file" and "need". The value of "file" is the name of the file, or PrepFileShardPattern for the numbered shards. The values of "need" are PrepNeedNumberedShards and PrepNeedFile.
 	CodePrepSourceFileMissing = "prep_source_file_missing"
+	// CodePrepSourceDraftHeadUnused means that the draft head of the checkpoint is in a weights file that the converter does not use. It is a 409 with the detail "file", the name of that file relative to the checkpoint folder.
+	CodePrepSourceDraftHeadUnused = "prep_source_draft_head_unused"
 )
 
 // PrepFileShardPattern is the "file" detail of a missing numbered shard. It names the pattern of the shards

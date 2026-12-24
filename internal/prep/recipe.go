@@ -149,6 +149,10 @@ type PinnedRule struct {
 	// WithVision lists the files that the top folder must hold when config.json has a
 	// vision_config. The converter reads them after it wrote the largest section.
 	WithVision []string
+	// DraftHead is the start of the names of the draft-head tensors. When a weights file
+	// that is no numbered shard holds such a tensor, a numbered shard must hold one too.
+	// The converter skips these tensors in any other file, and then stops.
+	DraftHead string
 }
 
 // appliesTo reports whether the rule was read for the Basalt version.
@@ -315,10 +319,13 @@ var recipeTable = []Recipe{
 		// tokenizer comes from tokenizer_kv (checkpoint.py, lines 70 to 86).
 		Files: FileRule{Shards: ShardsNumbered, Tokenizer: tokenizerLayouts()},
 		// mmproj reads preprocessor_config.json after the gguf section
-		// (checkpoint_qwen35.py, line 587).
+		// (checkpoint_qwen35.py, line 587). Checkpoint keeps only the tensors of the
+		// shards in its order (checkpoint_file.py), and _check_complete always needs
+		// mtp.* tensors (checkpoint_qwen35.py, lines 224 to 238).
 		Pinned: PinnedRule{
 			Versions:   []string{"0.10.0"},
 			WithVision: []string{"preprocessor_config.json"},
+			DraftHead:  "mtp.",
 		},
 		GGUFArchitectures: []string{"qwen35"},
 	},

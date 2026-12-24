@@ -49,7 +49,8 @@ func prepStatus(code string) (int, bool) {
 		apitypes.CodePrepNoHardLink,
 		apitypes.CodePrepSourceNotNVFP4,
 		apitypes.CodePrepSourceShapeUnsupported,
-		apitypes.CodePrepSourceFileMissing:
+		apitypes.CodePrepSourceFileMissing,
+		apitypes.CodePrepSourceDraftHeadUnused:
 		return http.StatusConflict, true
 	}
 	return 0, false

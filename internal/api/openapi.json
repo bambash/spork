@@ -6606,7 +6606,7 @@
             "type": "string"
           },
           "detail": {
-            "description": "Detail holds the last lines of the converter output of a failure.",
+            "description": "Detail holds the last lines of the converter output of a failure, without the lines that hold the path of a folder. It is empty for a job from the history.",
             "type": "string"
           },
           "done_bytes": {
@@ -6631,14 +6631,14 @@
             "type": "string"
           },
           "log_tail": {
-            "description": "LogTail holds the last lines of the converter output.",
+            "description": "LogTail holds the last lines of the converter output, without the lines that hold the path of a folder.",
             "items": {
               "type": "string"
             },
             "type": "array"
           },
           "message": {
-            "description": "Message is the reason for people. A failure of Spork has a fixed text. A failure of the converter carries the last error line of the converter, which can name a file of the model. The workbench shows it as plain text.",
+            "description": "Message is the reason for people. A failure of Spork has a fixed text. A failure of the converter carries its last error line, at most 300 characters. The line can name a file of the model and never the path of a folder. The workbench shows it as plain text.",
             "type": "string"
           },
           "model_id": {
@@ -22507,6 +22507,7 @@
                                 "prep_output_exists",
                                 "prep_ram_low",
                                 "prep_recipe_not_for_source",
+                                "prep_source_draft_head_unused",
                                 "prep_source_file_missing",
                                 "prep_source_not_nvfp4",
                                 "prep_source_shape_unsupported",
