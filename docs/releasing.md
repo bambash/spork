@@ -50,6 +50,7 @@ bash tools/ci.sh go-vet
 bash tools/ci.sh go-lint        # installs golangci-lint in GOPATH/bin
 bash tools/ci.sh go-test        # the race detector needs cgo and a C compiler
 bash tools/ci.sh go-vulncheck   # installs govulncheck in GOPATH/bin
+bash tools/ci.sh api-schema     # installs jv in GOPATH/bin
 bash tools/ci.sh web
 bash tools/ci.sh web-csp-daemon   # builds spork and runs the check against it; Linux, needs Go and Chrome
 bash tools/ci.sh linux-archive   # after web: the Linux archives in dist/out; starts the one of a Linux host

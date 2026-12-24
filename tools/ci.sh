@@ -33,6 +33,10 @@
 #   bash tools/ci.sh go-test        the Go tests with the race detector
 #   bash tools/ci.sh go-vulncheck   govulncheck of the Go code; installs it
 #                                   in GOPATH/bin
+#   bash tools/ci.sh api-schema     the OpenAPI description against the 3.1
+#                                   schema; installs jv in GOPATH/bin. The
+#                                   check first proves that jv refuses a
+#                                   broken document
 #   bash tools/ci.sh linux-archive  the Linux archives of a release, for x86-64
 #                                   and Arm64, in dist/out; starts the program
 #                                   that is for the processor of a Linux host.
@@ -48,6 +52,7 @@
 #
 #   GOLANGCI_VERSION     the golangci-lint version (default below)
 #   GOVULNCHECK_VERSION  the govulncheck version (default below)
+#   JV_VERSION           the jv version (default below)
 #
 # The versions are pinned. A new release of a linter or a scanner can fail
 # code that did not change. Change a version on purpose, in its own pull
@@ -56,6 +61,7 @@ set -euo pipefail
 
 GOLANGCI_VERSION="${GOLANGCI_VERSION:-v2.12.2}"
 GOVULNCHECK_VERSION="${GOVULNCHECK_VERSION:-v1.11.0}"
+JV_VERSION="${JV_VERSION:-v0.7.0}"
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
@@ -173,6 +179,22 @@ step_go_lint() {
 step_go_test() {
     # The race detector needs cgo. Leave CGO_ENABLED alone here.
     go test -race -failfast -timeout=20m ./...
+}
+
+step_api_schema() {
+    retry go install "github.com/santhosh-tekuri/jsonschema/cmd/jv@${JV_VERSION}"
+    local jv data broken
+    jv="$(go env GOPATH)/bin/jv"
+    data=internal/api/openapigen/testdata
+    # The validator must refuse a wrong document, or its yes says nothing.
+    "$jv" "$data/openapi-3.1-schema.json" "$data/small.json"
+    for broken in broken-parameter broken-schema; do
+        if "$jv" "$data/openapi-3.1-schema.json" "$data/${broken}.json" >/dev/null 2>&1; then
+            echo "jv accepts ${broken}.json, so the check proves nothing" >&2
+            exit 1
+        fi
+    done
+    "$jv" "$data/openapi-3.1-schema.json" internal/api/openapi.json
 }
 
 step_go_vulncheck() {
@@ -307,10 +329,11 @@ case "${1:-}" in
     go-lint) step_go_lint ;;
     go-test) step_go_test ;;
     go-vulncheck) step_go_vulncheck ;;
+    api-schema) step_api_schema ;;
     linux-archive) step_linux_archive ;;
     linux-start) step_linux_start "${2:-}" ;;
     *)
-        echo "usage: bash tools/ci.sh {web|web-csp|web-csp-daemon|web-audit|site|docs|go-prepare|go-licences|go-vet|go-lint|go-test|go-vulncheck|linux-archive|linux-start <arch>}" >&2
+        echo "usage: bash tools/ci.sh {web|web-csp|web-csp-daemon|web-audit|site|docs|go-prepare|go-licences|go-vet|go-lint|go-test|go-vulncheck|api-schema|linux-archive|linux-start <arch>}" >&2
         exit 2
         ;;
 esac
