@@ -133,24 +133,25 @@ func TestEngineReleasesWithoutRefreshAskNoPublisher(t *testing.T) {
 func TestEngineInstallRefusalsKeepTheirCodes(t *testing.T) {
 	tests := []struct {
 		name   string
+		route  int // the index of the request in installRequests
 		err    error
 		status int
 		code   string
 	}{
-		{"channel", &enginemgr.Error{Code: apitypes.CodeEngineChannelNotFound, Message: "Example refusal."}, http.StatusNotFound, apitypes.CodeEngineChannelNotFound},
-		{"release", &enginemgr.Error{Code: apitypes.CodeEngineReleaseNotFound, Message: "Example refusal."}, http.StatusNotFound, apitypes.CodeEngineReleaseNotFound},
-		{"job", &enginemgr.Error{Code: apitypes.CodeEngineInstallNotFound, Message: "Example refusal."}, http.StatusNotFound, apitypes.CodeEngineInstallNotFound},
-		{"version", &enginemgr.Error{Code: apitypes.CodeEngineVersionInvalid, Message: "Example refusal."}, http.StatusBadRequest, apitypes.CodeEngineVersionInvalid},
-		{"installed", &enginemgr.Error{Code: apitypes.CodeEngineVersionInstalled, Message: "Example refusal."}, http.StatusConflict, apitypes.CodeEngineVersionInstalled},
-		{"ended", &enginemgr.Error{Code: apitypes.CodeEngineInstallEnded, Message: "Example refusal."}, http.StatusConflict, apitypes.CodeEngineInstallEnded},
-		{"feed", &enginemgr.Error{Code: apitypes.CodeEngineFeedFailed, Message: "Example refusal."}, http.StatusBadGateway, apitypes.CodeEngineFeedFailed},
-		{"repository", &enginemgr.Error{Code: apitypes.CodeEngineRepositoryChanged, Message: "Example refusal."}, http.StatusConflict, apitypes.CodeEngineRepositoryChanged},
-		{"failure", errors.New("example failure"), http.StatusInternalServerError, "internal_error"},
+		{"channel", 1, &enginemgr.Error{Code: apitypes.CodeEngineChannelNotFound, Message: "Example refusal."}, http.StatusNotFound, apitypes.CodeEngineChannelNotFound},
+		{"release", 1, &enginemgr.Error{Code: apitypes.CodeEngineReleaseNotFound, Message: "Example refusal."}, http.StatusNotFound, apitypes.CodeEngineReleaseNotFound},
+		{"job", 3, &enginemgr.Error{Code: apitypes.CodeEngineInstallNotFound, Message: "Example refusal."}, http.StatusNotFound, apitypes.CodeEngineInstallNotFound},
+		{"version", 1, &enginemgr.Error{Code: apitypes.CodeEngineVersionInvalid, Message: "Example refusal."}, http.StatusBadRequest, apitypes.CodeEngineVersionInvalid},
+		{"installed", 1, &enginemgr.Error{Code: apitypes.CodeEngineVersionInstalled, Message: "Example refusal."}, http.StatusConflict, apitypes.CodeEngineVersionInstalled},
+		{"ended", 3, &enginemgr.Error{Code: apitypes.CodeEngineInstallEnded, Message: "Example refusal."}, http.StatusConflict, apitypes.CodeEngineInstallEnded},
+		{"feed", 1, &enginemgr.Error{Code: apitypes.CodeEngineFeedFailed, Message: "Example refusal."}, http.StatusBadGateway, apitypes.CodeEngineFeedFailed},
+		{"repository", 1, &enginemgr.Error{Code: apitypes.CodeEngineRepositoryChanged, Message: "Example refusal."}, http.StatusConflict, apitypes.CodeEngineRepositoryChanged},
+		{"failure", 1, errors.New("example failure"), http.StatusInternalServerError, "internal_error"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			h := newHarness(t, func(o *Options) { o.Services.EngineInstalls = &stubEngineInstalls{err: tt.err} })
-			wantError(t, h.serve(installRequests(h)[1]), tt.status, tt.code)
+			wantError(t, h.serve(installRequests(h)[tt.route]), tt.status, tt.code)
 		})
 	}
 }

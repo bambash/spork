@@ -235,10 +235,10 @@ type EngineRepositoryRequest struct {
 	// Repo is the repository to follow: owner/name for GitHub, or
 	// https://host/owner/name. Empty, or the default repository, means the
 	// default repository.
-	Repo string `json:"repo"`
+	Repo string `json:"repo" openapi:"optional"`
 	// Accept accepts installs that Spork cannot verify from Repo. False
 	// withdraws an earlier acceptance.
-	Accept bool `json:"accept"`
+	Accept bool `json:"accept" openapi:"optional"`
 }
 
 // EngineRepositoryFieldRepo is the field of a refusal of the repository
@@ -249,12 +249,12 @@ const EngineRepositoryFieldRepo = "repo"
 type EngineInstallRequest struct {
 	// Version is the version to install, such as "0.10.0". Empty means the
 	// newest release that is not a pre-release.
-	Version string `json:"version"`
+	Version string `json:"version" openapi:"optional"`
 	// MakeDefault makes the new copy the default copy of its engine as the
 	// last step of a job that ends well. It stops nothing: an instance that
 	// runs on the older copy keeps running, and the next start uses the new
 	// default. When the switch fails, the install still counts as done.
-	MakeDefault bool `json:"make_default"`
+	MakeDefault bool `json:"make_default" openapi:"optional"`
 	// Confirm says that the owner read what the install does and confirms it.
 	// An engine whose EngineInstallFacts need a confirmation is refused
 	// without it. An engine that needs none ignores it. Absent means false.

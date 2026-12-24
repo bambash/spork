@@ -233,7 +233,7 @@ type HubDownloadRequest struct {
 	Repo string `json:"repo"`
 	// Revision is a branch, a tag or a commit. Empty means main. The
 	// download keeps the commit that the revision names when it is added.
-	Revision string `json:"revision"`
+	Revision string `json:"revision" openapi:"optional"`
 	// Choice is the ID of a choice of the repo at that revision.
 	Choice string `json:"choice"`
 }
@@ -243,7 +243,7 @@ type HubDownloadRequest struct {
 type HubDownloadCancelRequest struct {
 	// RemoveFiles removes the folder of the download with every file in it.
 	// Without it the files that arrived stay, and Retry goes on from them.
-	RemoveFiles bool `json:"remove_files"`
+	RemoveFiles bool `json:"remove_files" openapi:"optional"`
 }
 
 // HubDownloadState is how far a download is.

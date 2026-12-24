@@ -64,6 +64,16 @@ func TestANetworkSessionCannotChangeTheRepository(t *testing.T) {
 		withRemote("127.0.0.1:4000"), withJSON(`{"repo":"","accept":false}`))), http.StatusOK)
 }
 
+// TestEngineReleasesAnswerAnInvalidSavedRepository checks the code of a saved
+// repository that Spork cannot follow on the route that the service answers
+// it on: the releases, which read the repository of the engine.
+func TestEngineReleasesAnswerAnInvalidSavedRepository(t *testing.T) {
+	err := &enginemgr.Error{Code: apitypes.CodeEngineRepoInvalid, Message: "Example."}
+	h := newHarness(t, func(o *Options) { o.Services.EngineInstalls = &stubEngineInstalls{err: err} })
+	req := request(http.MethodGet, "/api/v1/engines/basalt/releases", withBearer(h.token), withHost(h.host))
+	wantError(t, h.serve(req), http.StatusConflict, apitypes.CodeEngineRepoInvalid)
+}
+
 // TestEngineRepositoryRefusalsKeepTheirCodes: a text that is not a repository
 // names its field, and every other refusal keeps its code.
 func TestEngineRepositoryRefusalsKeepTheirCodes(t *testing.T) {
@@ -82,8 +92,6 @@ func TestEngineRepositoryRefusalsKeepTheirCodes(t *testing.T) {
 			status: http.StatusInternalServerError, code: config.CodeFileUnwritable},
 		{name: "engine without a setting", err: &enginemgr.Error{Code: apitypes.CodeEngineChannelNotFound, Message: "Example."},
 			status: http.StatusNotFound, code: apitypes.CodeEngineChannelNotFound},
-		{name: "saved repository that is invalid", err: &enginemgr.Error{Code: apitypes.CodeEngineRepoInvalid, Message: "Example."},
-			status: http.StatusConflict, code: apitypes.CodeEngineRepoInvalid},
 		{name: "failure of the daemon", err: errors.New("example failure"),
 			status: http.StatusInternalServerError, code: "internal_error"},
 	}
