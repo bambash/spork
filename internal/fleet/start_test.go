@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 	"github.com/bambash/spork/internal/engine"
 	"github.com/bambash/spork/internal/engine/fake"
 	"github.com/bambash/spork/internal/proc"
+	"github.com/bambash/spork/internal/store"
 	"github.com/bambash/spork/internal/version"
 )
 
@@ -676,9 +678,9 @@ func TestModels(t *testing.T) {
 	}
 	const gib = 1 << 30
 	want := []apitypes.Model{
-		{ID: "demo-mirepoix-9b", Name: "Mirepoix 9B", Engine: "fake", Format: "fake", SizeBytes: 21 * gib / 4, ContextLength: 32768, Demo: true, Kind: apitypes.ModelKindModel},
-		{ID: "demo-brioche-27b", Name: "Brioche 27B", Engine: "fake", Format: "fake", SizeBytes: 33 * gib / 2, ContextLength: 131072, Demo: true, Kind: apitypes.ModelKindModel},
-		{ID: "demo-garnish-2b-vision", Name: "Garnish 2B Vision", Engine: "fake", Format: "fake", SizeBytes: 7 * gib / 4, ContextLength: 16384, Vision: true, Demo: true, Kind: apitypes.ModelKindModel},
+		{ID: "demo-mirepoix-9b", Name: "Mirepoix 9B", ServedName: "mirepoix-9b", Engine: "fake", Format: "fake", SizeBytes: 21 * gib / 4, ContextLength: 32768, Demo: true, Kind: apitypes.ModelKindModel},
+		{ID: "demo-brioche-27b", Name: "Brioche 27B", ServedName: "brioche-27b", Engine: "fake", Format: "fake", SizeBytes: 33 * gib / 2, ContextLength: 131072, Demo: true, Kind: apitypes.ModelKindModel},
+		{ID: "demo-garnish-2b-vision", Name: "Garnish 2B Vision", ServedName: "garnish-2b-vision", Engine: "fake", Format: "fake", SizeBytes: 7 * gib / 4, ContextLength: 16384, Vision: true, Demo: true, Kind: apitypes.ModelKindModel},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Models = %+v, want %+v", got, want)
@@ -708,6 +710,97 @@ func TestModelsGiveThePath(t *testing.T) {
 	got, err := h.m.Models(t.Context())
 	if err != nil || len(got) != 1 || got[0].Path != path {
 		t.Errorf("Models = %+v, %v; want one model with the path %s", got, err, path)
+	}
+}
+
+// TestModelsStateTheNames checks the served name and the short name of each
+// kind: an ordinary model states both, a draft states its served name only,
+// and a file of the kind ModelKindOther states neither.
+func TestModelsStateTheNames(t *testing.T) {
+	layout := newLayout(t)
+	ternPath := filepath.Join(t.TempDir(), "tern-9b.gguf")
+	finchPath := filepath.Join(t.TempDir(), "finch-draft.gguf")
+	otherPath := filepath.Join(t.TempDir(), "invented-stats.gguf")
+	model, err := NewStaticModels([]ModelEntry{
+		{
+			Engine: engine.Fake,
+			Ref:    engine.ModelRef{ID: "gguf-tern-9b-0a1b2c3d", Name: "tern-9b", Format: engine.FormatGGUF, Path: ternPath},
+			Title:  "Tern 9B",
+		},
+		{
+			Engine: engine.Fake,
+			Ref:    engine.ModelRef{ID: "gguf-finch-draft-5e6f7a8b", Name: "finch-draft", Format: engine.FormatGGUF, Path: finchPath},
+			Title:  "Finch Draft",
+			Kind:   KindDraft,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := ModelEntry{
+		Ref:   engine.ModelRef{ID: "gguf-invented-stats-0a1b2c3d", Name: "invented-stats", Format: engine.FormatGGUF, Path: otherPath},
+		Title: "invented-stats.gguf",
+		Kind:  KindOther,
+	}
+	// The facts file is written by hand, because SaveFacts refuses a short
+	// name for a draft. An older file could still hold one for a draft.
+	writeFactsJSON(t, layout.StateDir(), map[string]any{
+		"version": factsVersion,
+		"models": map[string]any{
+			"gguf-tern-9b-0a1b2c3d":     map[string]any{"facts": map[string]any{"alias": "coder"}, "changed": "2031-03-04T05:06:07Z"},
+			"gguf-finch-draft-5e6f7a8b": map[string]any{"facts": map[string]any{"alias": "finch-alias"}, "changed": "2031-03-04T05:06:07Z"},
+		},
+	})
+	h := newHarnessIn(t, layout, func(d *Deps) { d.Models = listAllModels{StaticModels: model, other: other} })
+
+	got, err := h.m.Models(t.Context())
+	if err != nil {
+		t.Fatalf("Models: %v", err)
+	}
+	want := []apitypes.Model{
+		{ID: "gguf-tern-9b-0a1b2c3d", Name: "Tern 9B", ServedName: "tern-9b", Alias: "coder", Engine: "fake", Format: "gguf", Path: ternPath, Kind: apitypes.ModelKindModel},
+		{ID: "gguf-finch-draft-5e6f7a8b", Name: "Finch Draft", ServedName: "finch-draft", Engine: "fake", Format: "gguf", Path: finchPath, Kind: apitypes.ModelKindDraft},
+		{ID: other.Ref.ID, Name: "invented-stats.gguf", Format: "gguf", Path: otherPath, Kind: apitypes.ModelKindOther},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("Models = %+v, want %+v", got, want)
+	}
+}
+
+// TestModelsStateTheAliasOnceTheFactsCanBeRead checks that a facts file that
+// cannot be read at the start is tried again by the next call of Models.
+func TestModelsStateTheAliasOnceTheFactsCanBeRead(t *testing.T) {
+	h := newHarness(t)
+	path := filepath.Join(h.layout.StateDir(), factsFile)
+	body := `{"version":1,"models":{"` + demoModel + `":{"facts":{"alias":"coder"},"changed":"2031-03-04T05:06:07Z"}}}`
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var held atomic.Bool
+	held.Store(true)
+	file := store.NewFile(path, store.FileOptions{Damaged: store.MoveDamagedAside, MaxBytes: factsMaxBytes, Now: tickingNow(), ReadFile: heldReader(&held)})
+	h.m.facts = openSavedFactsWith(file, tickingNow(), discardLog())
+
+	aliasOf := func() string {
+		t.Helper()
+		models, err := h.m.Models(t.Context())
+		if err != nil {
+			t.Fatalf("Models: %v", err)
+		}
+		for _, m := range models {
+			if m.ID == demoModel {
+				return m.Alias
+			}
+		}
+		t.Fatalf("Models lists no %s", demoModel)
+		return ""
+	}
+	if got := aliasOf(); got != "" {
+		t.Errorf("alias while the facts are unread = %q, want none", got)
+	}
+	held.Store(false)
+	if got := aliasOf(); got != "coder" {
+		t.Errorf("alias once read = %q, want coder", got)
 	}
 }
 
