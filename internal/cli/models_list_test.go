@@ -94,6 +94,10 @@ func listFixture(t *testing.T) *fakeList {
 			{ID: "inst-tern-1", Model: "basalt-tern-9b-1a2b3c4d", ModelName: "Tern 9B", State: ready},
 			{ID: "inst-plover-1", Model: "basalt-plover-3b-5e6f7a8b", ModelName: "Plover 3B", State: apitypes.InstanceLoading},
 			{ID: "inst-lumen-1", Model: "basalt-lumen-1b-9c0d1e2f", ModelName: "Lumen 1B", State: apitypes.InstanceStopping},
+			// An instance that ended, whose stop Spork cannot confirm, still
+			// holds memory, so the list shows it as spork ps does.
+			{ID: "inst-quail-1", Model: "basalt-quail-7b-3a4b5c6d", ModelName: "Quail 7B", State: apitypes.InstanceStopped,
+				StopUnconfirmed: &apitypes.InstanceStopUnconfirmed{Message: "Example message."}},
 		},
 		lists: []apitypes.FitListResponse{{Models: []apitypes.FitListEntry{
 			fitTestEntry("basalt-tern-9b-1a2b3c4d", fitTestLabel(apitypes.FitLabelFits), nil),
@@ -140,7 +144,7 @@ func TestModelsListTable(t *testing.T) {
 		{"basalt-tern-9b-1a2b3c4d", []string{"Tern 9B", "1.9 GB", "basalt", "Fits", "ready"}},
 		{"basalt-plover-3b-5e6f7a8b", []string{"Plover 3B", "Tight", "loading"}},
 		{"basalt-lumen-1b-9c0d1e2f", []string{"Lumen 1B", "Streams from disk", "stopping"}},
-		{"basalt-quail-7b-3a4b5c6d", []string{"Quail 7B", "Will not fit", "not loaded"}},
+		{"basalt-quail-7b-3a4b5c6d", []string{"Quail 7B", "Will not fit", "stopped (unload not confirmed)"}},
 		{"basalt-future-2b-1c2d3e4f", []string{"Future 2B", "Not known"}},
 		{"basalt-plover-draft-4f5a6b7c", []string{"Plover Draft (draft)", "not loaded"}},
 		{"gguf-mystery-8d9e0f1a", []string{"Mystery (unknown type)", "not loaded"}},
@@ -187,6 +191,7 @@ func TestModelsListJSON(t *testing.T) {
 		"basalt-tern-9b-1a2b3c4d":   true,
 		"basalt-plover-3b-5e6f7a8b": false,
 		"basalt-lumen-1b-9c0d1e2f":  false,
+		"basalt-quail-7b-3a4b5c6d":  false,
 	}
 	for id, want := range loaded {
 		if byID[id]["loaded"] != want {
@@ -196,8 +201,11 @@ func TestModelsListJSON(t *testing.T) {
 	if s := byID["basalt-plover-3b-5e6f7a8b"]["state"]; s != "loading" {
 		t.Errorf("plover state = %v, want loading", s)
 	}
-	if s := byID["basalt-quail-7b-3a4b5c6d"]["state"]; s != stateNotLoaded {
-		t.Errorf("quail state = %v, want %s", s, stateNotLoaded)
+	if s := byID["basalt-quail-7b-3a4b5c6d"]["state"]; s != "stopped" {
+		t.Errorf("quail state = %v, want stopped: an unconfirmed stop is not not_loaded", s)
+	}
+	if s := byID["basalt-noted-1b-7e8f9a0b"]["state"]; s != stateNotLoaded {
+		t.Errorf("noted state = %v, want %s", s, stateNotLoaded)
 	}
 	noted, ok := byID["basalt-noted-1b-7e8f9a0b"]["fit"].(map[string]any)
 	if !ok {
@@ -276,6 +284,8 @@ func TestModelsListNotRunning(t *testing.T) {
 		{"silent at the list", func(f *fakeList) { f.modelsErr = client.ErrNoAnswer }, exitNoAnswer, codeNoAnswer},
 		{"stopped at the fit", func(f *fakeList) { f.fitErr = client.ErrNotRunning }, exitNotRunning, codeNotRunning},
 		{"silent at the fit", func(f *fakeList) { f.fitErr = client.ErrNoAnswer }, exitNoAnswer, codeNoAnswer},
+		{"stopped at the fleet", func(f *fakeList) { f.fleetErr = client.ErrNotRunning }, exitNotRunning, codeNotRunning},
+		{"silent at the fleet", func(f *fakeList) { f.fleetErr = client.ErrNoAnswer }, exitNoAnswer, codeNoAnswer},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -314,13 +324,44 @@ func TestModelsListIsEmpty(t *testing.T) {
 // control character, in the table or in the JSON.
 func TestModelsListEscapes(t *testing.T) {
 	api := listFixture(t)
+	api.models[0].ID = "basalt-tern-\x1b[0m9b"
+	api.models[0].Engine = "bas\x1bal"
 	api.models[0].Name = "Tern\x1b[31m 9B"
 	got := runList(t, api)
 	got.wantCode(t, ExitOK)
 	assertNoEscape(t, got.stdout)
+	// Each text is written with its escapes in plain form: the name, the ID
+	// and the engine of the first row.
+	for _, plainForm := range []string{`Tern\u001b[31m 9B`, `basalt-tern-\u001b[0m9b`, `bas\u001bal`} {
+		if !strings.Contains(got.stdout, plainForm) {
+			t.Errorf("stdout = %q, want the escape of %q in plain form", got.stdout, plainForm)
+		}
+	}
 	js := runList(t, api, "--json")
 	js.wantCode(t, ExitOK)
 	assertNoEscape(t, js.stdout)
+}
+
+// TestModelsListLeavesFilesOfAnUnknownTypeOutOfTheFitRead checks that a file
+// of an unknown type is not asked about its engine. The file is the first
+// model of its engine, so a read that included it would ask about it first.
+func TestModelsListLeavesFilesOfAnUnknownTypeOutOfTheFitRead(t *testing.T) {
+	unchecked := fitTestUnavailable(apitypes.FitUnavailableEngineNotChecked)
+	api := &fakeList{
+		models: []apitypes.Model{
+			{ID: "gguf-mystery-8d9e0f1a", Name: "Mystery", Engine: "other", Kind: apitypes.ModelKindOther},
+			{ID: "basalt-tern-9b-1a2b3c4d", Name: "Tern 9B", Engine: "basalt", Kind: apitypes.ModelKindModel},
+		},
+		lists: []apitypes.FitListResponse{{Models: []apitypes.FitListEntry{
+			fitTestEntry("gguf-mystery-8d9e0f1a", nil, unchecked),
+			fitTestEntry("basalt-tern-9b-1a2b3c4d", nil, unchecked),
+		}}},
+	}
+	got := runList(t, api)
+	got.wantCode(t, ExitOK)
+	if len(api.settings) != 1 || api.settings[0] != "basalt-tern-9b-1a2b3c4d" {
+		t.Errorf("settings = %v, want the one read of the ordinary model and none for the file", api.settings)
+	}
 }
 
 // TestModelsListFindsAnEngineCopy checks that a label found after the first

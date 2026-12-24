@@ -181,14 +181,16 @@ func fitCandidates(models []apitypes.Model) []apitypes.Model {
 }
 
 // listInstance returns the instance that the list shows for a model: the
-// ready or the starting one, or else the first instance that has not ended. A
-// stopping instance counts, so the list shows its state.
+// ready or the starting one, or else the first instance that spork ps lists
+// as unloadable. A stopping instance counts, so the list shows its state. An
+// instance that ended without a confirmed stop counts too, because its engine
+// may still hold memory.
 func listInstance(fleet []apitypes.Instance, model string) (apitypes.Instance, bool) {
 	if in, ok := findActive(fleet, model); ok {
 		return in, true
 	}
 	for _, in := range fleet {
-		if in.Model == model && !isEnded(in) {
+		if in.Model == model && unloadable(in) {
 			return in, true
 		}
 	}

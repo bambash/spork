@@ -4,9 +4,12 @@ Date: 2026-12-23
 
 ## Decision
 
-`spork models list`, `spork downloads` and `spork pull` print no full path, also not with `--json`.
-Their JSON uses the field names and the values of the control API, and leaves out the path of a
-model and the folder of a download.
+`spork models list`, `spork downloads` and `spork pull` print no full path of a file or a folder, also
+not with `--json`.
+
+The fields of a model in the JSON of `spork models list` keep the names and the values of the control
+API. The list leaves out the path, `general_type`, `architecture` and `unsupported`. It adds `loaded`,
+`state` and `fit`. The state of a model with no instance is `not_loaded`.
 
 `spork models rm` still prints each path that it deletes.
 
