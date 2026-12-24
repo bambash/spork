@@ -4,7 +4,7 @@ Date: 2026-12-23
 
 ## Decision
 
-Adds to D1607. `spork fit MODEL` ends with 6 and `[model_not_supported]` when the engine does not
+Changes D1607 for one case. `spork fit MODEL` ends with 6 and `[model_not_supported]` when the engine does not
 support the model, whatever the label says. The label does not change. With `--json`, `unsupported`
 is `true`, and the document is still printed.
 
@@ -14,7 +14,7 @@ is `true`, and the document is still printed.
 
 D1607 ends "fits" with 0, and a script then starts a load that Spork refuses. `spork load` ends with
 6 and the same code for this model, so both commands give one answer. `spork fit` already ends with 6
-for a draft model.
+for a draft model. Here the 6 stands for the refusal of the load that the fit answers for.
 
 The label speaks about memory only, and that part of the answer is right.
 

@@ -127,13 +127,13 @@ func newFitCmd(deps *fitDeps) *cobra.Command {
 			"The command loads nothing and unloads nothing. Spork must be running.\n\n" +
 			"MODEL is matched as in spork load. To check a recipe, pass --recipe NAME or MODEL:NAME.\n\n" +
 			"Exit codes:\n" +
-			"  0  the model fits, streams from disk, or is tight; --all has its list\n" +
+			"  0  the model fits, streams from disk, or is tight, unless the engine does not support it; --all has its list\n" +
 			"  1  an error, or Spork has no verdict\n" +
 			"  3  Spork is not running\n" +
 			"  4  Spork did not answer in time\n" +
 			"  5  no model fits the name, or more than one does\n" +
-			"  6  Spork refused the request, such as for an unknown recipe or a model the engine does not support\n" +
-			"  8  the model will not fit",
+			"  6  Spork refused the request, such as for an unknown recipe, or a model the engine does not support\n" +
+			"  8  the model will not fit, unless the engine does not support it",
 		Args:              usageArgs(0, 1),
 		ValidArgsFunction: completeModels(deps.serve, libraryRefs),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -659,7 +659,9 @@ func writeFit(w io.Writer, s fitShow) {
 		if v.Label == apitypes.FitLabelWillNotFit {
 			if s.unloads {
 				fmt.Fprintln(w, "Spork refuses to replace the loaded model with this one. To try the load, unload the loaded model first.")
-			} else {
+			} else if s.unsupported == "" {
+				// A model that the engine does not support does not load beside
+				// the model, so the sentence that says it can be loaded is left out.
 				fmt.Fprintln(w, fitSays(sys, "besideLoad"))
 			}
 		}

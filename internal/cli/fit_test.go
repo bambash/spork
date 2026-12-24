@@ -907,3 +907,23 @@ func TestFitAllNamesUnsupportedModels(t *testing.T) {
 		}
 	}
 }
+
+// TestFitUnsupportedWontFitOmitsTheLoadSentence checks that a model the engine
+// does not support, with the label "will not fit", does not say that it can be
+// loaded, and that a supported model still says it.
+func TestFitUnsupportedWontFitOmitsTheLoadSentence(t *testing.T) {
+	const sentence = "You can still load it."
+	f := &fakeFit{models: fitUnsupportedLibrary(), answers: []apitypes.FitAnswer{fitTestAnswer("demo-a", apitypes.FitLabelWillNotFit)}}
+	r := runFitTest(t, fitTestDeps(t, f), "demo-a")
+	r.wantCode(t, exitRefused)
+	if strings.Contains(r.stdout, sentence) {
+		t.Errorf("stdout says the model can be loaded:\n%s", r.stdout)
+	}
+
+	ok := &fakeFit{models: fitTestLibrary(), answers: []apitypes.FitAnswer{fitTestAnswer("demo-a", apitypes.FitLabelWillNotFit)}}
+	r = runFitTest(t, fitTestDeps(t, ok), "demo-a")
+	r.wantCode(t, exitWontFit)
+	if !strings.Contains(r.stdout, sentence) {
+		t.Errorf("a supported model lacks the sentence:\n%s", r.stdout)
+	}
+}

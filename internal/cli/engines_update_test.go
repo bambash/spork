@@ -543,3 +543,21 @@ func TestUpdateSaysWhenItJoinsAnOlderInstall(t *testing.T) {
 		})
 	}
 }
+
+// TestUpdateSaysNothingForAJoinedPrerelease proves that update does not say a
+// newest release is known when the install it joins is a pre-release that the
+// list of the newest releases skips.
+func TestUpdateSaysNothingForAJoinedPrerelease(t *testing.T) {
+	all := listingOf(verifiedRelease("0.11.0"), apitypes.EngineRelease{Version: "0.12.0-rc.1", Prerelease: true, Installable: true})
+	all.Latest = "0.11.0"
+	f := newUpdateFake(all, nil)
+	job := installJob("j-0a1b2c3d4e5f", "basalt", "0.12.0-rc.1", apitypes.EngineInstallRunning)
+	job.MakeDefault = true
+	f.installs = map[string][]apitypes.EngineInstall{"basalt": {job}}
+	var out, errOut bytes.Buffer
+	code := runWith(t, updateDeps(f, nil), strings.NewReader(""), &out, &errOut, "update", "basalt", "--no-wait")
+	wantExit(t, code, ExitOK, &out, &errOut)
+	if strings.Contains(errOut.String(), "The newest release that Spork knows") {
+		t.Errorf("stderr names a newest release for a pre-release install:\n%s", errOut.String())
+	}
+}
