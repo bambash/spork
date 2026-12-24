@@ -9,8 +9,9 @@ the routes that `spork ps` uses. It refuses to run in a pipe or with `--json`, a
 Ctrl+C ends it with 130, and it prints nothing then. A terminal that cannot redraw a screen gets
 the list once, and one line on standard error says why.
 
-A stream that ends, or a machine that is busy, does not end the view. The view ends when Spork
-has stopped.
+After the first list, a stream that ends, or a machine that is busy, does not end the view. The
+view ends when Spork has stopped. Before the first list, an error ends the command as it does for
+`spork ps`.
 
 ## Why
 

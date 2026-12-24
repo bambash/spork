@@ -183,7 +183,7 @@ When a listed model has a recipe, the table has a `RECIPE` column. With `--json`
 
 - The list changes when Spork loads, swaps, or unloads a model, and when you change a pin.
 - A load that fails leaves the list. Pass `--all` to keep it on the screen.
-- A narrow window cuts the right side of the table.
+- A narrow window cuts the right side of the table. A short window cuts the bottom of the list.
 - Ctrl+C ends the view with 130. The models keep running.
 - When Spork stops, the view ends with 3.
 - When Spork does not answer, the view says so and tries again.

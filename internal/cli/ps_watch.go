@@ -76,6 +76,9 @@ func (w *psWatch) next(ctx context.Context) bool {
 				return true
 			}
 			w.reopen = true
+			// The next tick reads the list, so a stream that breaks again and
+			// again still reads the list once per tick.
+			w.reread = true
 			if noAnswer(err) {
 				w.busy = true
 				return true
@@ -112,14 +115,16 @@ func (w *psWatch) frame(ctx context.Context, width int) ([]string, error) {
 			}
 			w.busy, w.reread = true, true
 		} else {
-			w.list, w.shown, w.busy, w.reread = got, true, false, false
+			w.list, w.shown, w.busy = got, true, false
+			// The pins are read again at the next tick while the policy does not answer.
+			w.reread = !got.pinsKnown
 		}
 	}
 	return psFrame(w.list, w.all, w.busy, w.now(), width)
 }
 
-// psFrame builds the lines of one frame: the table, the notes folded to the
-// width, the busy line when Spork does not answer, and the hint.
+// psFrame builds the lines of one frame: the busy line when Spork does not
+// answer, the table, the notes folded to the width, and the hint.
 func psFrame(l psList, all, busy bool, now time.Time, width int) ([]string, error) {
 	var table, notes bytes.Buffer
 	if err := writePsTable(&table, l, all, now); err != nil {
@@ -128,10 +133,15 @@ func psFrame(l psList, all, busy bool, now time.Time, width int) ([]string, erro
 	if err := writePsNotes(&notes, l, all); err != nil {
 		return nil, err
 	}
-	lines := splitLines(table.String())
-	lines = append(lines, splitLines(foldLines(notes.String(), width))...)
+	// The busy line comes before the table: a window that is too short for the
+	// table cuts the lines at its bottom.
+	var lines []string
 	if busy {
 		lines = append(lines, psWatchBusy)
+	}
+	lines = append(lines, splitLines(table.String())...)
+	if notes.Len() > 0 {
+		lines = append(lines, splitLines(foldLines(notes.String(), width))...)
 	}
 	return append(lines, "", psWatchHint), nil
 }
@@ -169,9 +179,9 @@ func foldLines(text string, width int) string {
 }
 
 // followFleet reads the event stream until it ends, and marks a change for each
-// event. The first event is hello, so the first list is read after the stream
-// is open and misses no change. It gives up when no event arrives within the
-// limit of one call.
+// event. The first list can be read before the stream is open. The hello event
+// that the stream sends when it opens marks the list again, so no change is
+// lost. It gives up when no event arrives within the limit of one call.
 func followFleet(ctx context.Context, api fleetAPI, changed chan<- struct{}) error {
 	sctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)

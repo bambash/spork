@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"runtime"
@@ -36,6 +38,10 @@ type watchFleet struct {
 	// when a read starts that waits.
 	hang bool
 	hung chan struct{}
+
+	// policyFails is the number of the next reads of the policy that fail.
+	policyFails int
+	policyReads int
 
 	events    chan client.Event
 	streamEnd chan error
@@ -93,6 +99,19 @@ func (f *watchFleet) Fleet(ctx context.Context) ([]apitypes.Instance, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.insts, f.err
+}
+
+// FleetPolicy answers the policy that the test holds, and fails the reads that
+// the test asks for.
+func (f *watchFleet) FleetPolicy(context.Context) (apitypes.FleetPolicy, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.policyReads++
+	if f.policyFails > 0 {
+		f.policyFails--
+		return apitypes.FleetPolicy{}, errors.New("the policy does not answer")
+	}
+	return f.policy, nil
 }
 
 // Events is the stream of the test.
@@ -647,4 +666,72 @@ func TestPsWatchAgainstDemoDaemon(t *testing.T) {
 	if term.restored != 1 {
 		t.Errorf("the terminal was restored %d times, want 1", term.restored)
 	}
+}
+
+// TestPsWatchReadsThePolicyAgainAtTheTick checks that a policy that does not
+// answer is read again at the next tick, and that the pin shows once it answers.
+// A tick after that reads nothing.
+func TestPsWatchReadsThePolicyAgainAtTheTick(t *testing.T) {
+	f := newWatchFleet(readyAt("i-m1", "demo-mirepoix-9b"))
+	f.quiet = true
+	f.policy = apitypes.FleetPolicy{Pinned: []string{"demo-mirepoix-9b"}}
+	f.policyFails = 1
+	w := startWatch(t, f, false, nil)
+	w.wait(has("demo-mirepoix-9b", "?"))
+
+	w.tick()
+	w.wait(has("demo-mirepoix-9b", "yes"))
+	reads, _ := f.counts()
+
+	w.setClock(testNow.Add(time.Minute))
+	w.tick()
+	w.wait(has("demo-mirepoix-9b", "2m"))
+	if after, _ := f.counts(); after != reads {
+		t.Errorf("a tick with known pins read the list %d times, want none", after-reads)
+	}
+	w.interrupt()
+	w.end()
+}
+
+// TestPsWatchReadsTheListOncePerTickWhileTheStreamBreaks checks a stream that
+// breaks before its first event, again and again. Each tick reads the list once,
+// the new list shows, and the stream end itself reads nothing.
+func TestPsWatchReadsTheListOncePerTickWhileTheStreamBreaks(t *testing.T) {
+	f := newWatchFleet()
+	f.quiet = true // A stream without hello: its first event never comes.
+	w := startWatch(t, f, false, nil)
+	w.wait(has("No model is loaded."))
+
+	for i, model := range []string{"demo-mirepoix-9b", "demo-brioche-27b", "demo-mirepoix-9b"} {
+		f.streamEnd <- client.ErrNoAnswer
+		w.wait(has(psWatchBusy))
+		reads, _ := f.counts()
+
+		f.set(readyAt(fmt.Sprintf("i-%d", i), model))
+		w.tick()
+		w.wait(has(model, "ready"))
+		if after, _ := f.counts(); after != reads+1 {
+			t.Fatalf("round %d: a tick read the list %d times, want once", i, after-reads)
+		}
+	}
+	w.interrupt()
+	w.end()
+}
+
+// TestPsWatchKeepsTheBusyLineInAShortWindow checks that the busy line is drawn
+// in a window that is too short for the table, so that the line is not cut.
+func TestPsWatchKeepsTheBusyLineInAShortWindow(t *testing.T) {
+	var insts []apitypes.Instance
+	for i := range 30 {
+		insts = append(insts, readyAt(fmt.Sprintf("i-%02d", i), "demo-mirepoix-9b"))
+	}
+	f := newWatchFleet(insts...)
+	w := startWatch(t, f, true, nil) // --all, so that the table is longer than the window
+	w.wait(has("i-00"))
+
+	f.setErr(client.ErrNoAnswer)
+	w.event(apitypes.TopicFleetInstance)
+	w.wait(has(psWatchBusy))
+	w.interrupt()
+	w.end()
 }
