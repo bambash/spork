@@ -1219,8 +1219,9 @@ query of its address while the address stays under 6,000 bytes, and else only th
 Opening the link makes the browser send that query to GitHub, so the report text goes to GitHub
 when the owner opens the link, before any submit.
 The report copies facts from an allow-list only. It copies no ID, path, served name, firmware
-version, or Doctor evidence. A Doctor finding gives its summary, without the names of programs and
-adapters (D1451). It withholds a whole value that looks like a path, an address, a shell variable,
+version, or Doctor evidence other than the age of kept GPU facts. A Doctor finding gives its summary,
+without the names of programs and adapters (D1451). When its GPU facts come from an earlier read, it
+also gives their age (D1715). It withholds a whole value that looks like a path, an address, a shell variable,
 or a key (D1515), or holds the user name, the full name, the host name, its short form, the rest of
 a dotted host name when that rest has a dot itself, the domain part of a Windows user name, or the
 name of the home folder.

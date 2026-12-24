@@ -1046,7 +1046,9 @@ func doctorBody(d *apitypes.DoctorReport, c cleaner) string {
 // findingText writes what a finding says: its summary, or its title when the
 // summary is empty. The summary of env.ports or device.wifi that lists programs
 // or adapters ends before the colon, so the names stay out. Any other summary
-// is written whole. The explanation and the evidence stay out.
+// is written whole. A finding whose GPU facts come from an earlier read also
+// gives their age, because its summary can name the driver version (D1715).
+// The explanation and the rest of the evidence stay out.
 func findingText(f apitypes.DoctorFinding, c cleaner) string {
 	text := f.Summary
 	if text == "" {
@@ -1065,7 +1067,28 @@ func findingText(f apitypes.DoctorFinding, c cleaner) string {
 			text = text[:loc[1]-len(": ")] + "."
 		}
 	}
+	// The summary and the age are cleaned as one text. If the cleaner withholds
+	// the age, it withholds the version with it.
+	if age := keptFactsAge(f); age != "" {
+		text += " When Doctor ran, the GPU facts were " + age + "."
+	}
 	return c.text(text)
+}
+
+// keptFactsLabel is the label of the evidence row that a finding has when its
+// GPU facts come from an earlier read. The Doctor package writes it, and a
+// test runs the real checks, so the two cannot drift apart.
+const keptFactsLabel = "GPU facts"
+
+// keptFactsAge returns the value of the row that says how old the GPU facts of
+// a finding are. It is empty for the facts of the read of that Doctor run.
+func keptFactsAge(f apitypes.DoctorFinding) string {
+	for _, e := range f.Evidence {
+		if e.Label == keptFactsLabel {
+			return e.Value
+		}
+	}
+	return ""
 }
 
 // portsListPrefix starts the summary of env.ports that lists the programs on a
