@@ -132,6 +132,11 @@ type Config struct {
 	// API sends message_start. Without it, both come after the prompt, unless
 	// the stream reports the prompt.
 	OpenFirst bool
+	// ToolCalls makes a chat stream that offers tools send its text as the
+	// arguments of a tool call, as a model answers a request that calls for a
+	// tool. The reasoning is sent as before. Without it the engine sends no
+	// tool call.
+	ToolCalls bool
 	// Key is the key that a request must carry, on every route but /health.
 	// The engine does not run with no key and with a masked key.
 	Key engine.Secret

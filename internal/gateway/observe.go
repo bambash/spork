@@ -46,6 +46,12 @@ type Finished struct {
 	Code string
 	// Stream says whether the reply was an event stream.
 	Stream bool
+	// ToolCallFirst says that the first token of a stream is a tool call with
+	// no text and no reasoning text in the same event. Such a call can come
+	// whole at the end of the stream, so the time after the first token does
+	// not hold its tokens. FirstByte is then set and the reply has no speed
+	// (D1544).
+	ToolCallFirst bool
 	// FirstByte is the time from Start to the first token of the reply. For
 	// an event stream it is the first event that holds a text, a reasoning
 	// text or a tool call (D1544). For any other reply it is the first byte.
@@ -87,6 +93,9 @@ type tap struct {
 	// first is when the first token of the engine's reply passed: the first
 	// event with content of a stream, or the first byte of another reply.
 	first time.Time
+	// toolFirst says that the first token is a tool call (D1544). It is set
+	// with first and never changes after it.
+	toolFirst bool
 	// stream says whether the reply is an event stream.
 	stream bool
 	// head and tail are the first and the last bytes of the reply.
@@ -128,8 +137,13 @@ func (t *tap) see(b []byte) {
 	if len(t.head) == 0 {
 		t.stream = strings.HasPrefix(t.Header().Get("Content-Type"), "text/event-stream")
 	}
-	if t.first.IsZero() && (!t.stream || holdsContent(b)) {
-		t.first = t.clock.Now()
+	if t.first.IsZero() {
+		if !t.stream {
+			t.first = t.clock.Now()
+		} else if held, tool := firstContent(b); held {
+			t.first = t.clock.Now()
+			t.toolFirst = tool
+		}
 	}
 	if room := tapHead - len(t.head); room > 0 {
 		t.head = append(t.head, b[:min(room, len(b))]...)
@@ -171,11 +185,13 @@ type replyEvent struct {
 	} `json:"item"`
 }
 
-// holdsContent reports whether a write of a stream holds a token of the reply:
-// a text, a reasoning text or a tool call. An opening event, a report of the
-// prompt, an error and an end marker hold none (D1544). The tap calls it only
-// until the first content, so the rest of a stream costs no decode.
-func holdsContent(events []byte) bool {
+// firstContent reports whether a write of a stream holds a token of the
+// reply: a text, a reasoning text or a tool call. The first event that holds
+// one decides the second result: it is true when that event is a tool call
+// with no text and no reasoning text in it (D1544). An opening event, a
+// report of the prompt, an error and an end marker hold none. The tap calls
+// it only until the first content, so the rest of a stream costs no decode.
+func firstContent(events []byte) (held, toolCall bool) {
 	for line := range bytes.Lines(events) {
 		data, ok := bytes.CutPrefix(line, []byte("data:"))
 		if !ok {
@@ -185,24 +201,29 @@ func holdsContent(events []byte) bool {
 		// Data that is no JSON leaves the event empty. A field of another type
 		// is skipped, and the other fields still count.
 		_ = json.Unmarshal(data, &e)
-		if e.holdsContent() {
-			return true
+		if held, tool := e.content(); held {
+			return true, tool
 		}
 	}
-	return false
+	return false, false
 }
 
-// holdsContent reports whether one event holds content.
-func (e replyEvent) holdsContent() bool {
+// content reports whether one event holds content, and whether that content
+// is a tool call and nothing else. A text or a reasoning text in the same event
+// makes it not a tool call.
+func (e replyEvent) content() (held, toolCall bool) {
+	var text, tool bool
 	for _, c := range e.Choices {
-		if anyFilled(c.Text, c.Delta.Content, c.Delta.ReasoningContent, c.Delta.Reasoning, c.Delta.ToolCalls) {
-			return true
-		}
+		text = text || anyFilled(c.Text, c.Delta.Content, c.Delta.ReasoningContent, c.Delta.Reasoning)
+		tool = tool || anyFilled(c.Delta.ToolCalls)
 	}
 	switch e.Type {
 	case "content_block_start":
 		// The name of the tool is generated. A text block opens empty.
-		return e.ContentBlock.Type == "tool_use"
+		if e.ContentBlock.Type == "tool_use" {
+			return true, true
+		}
+		return false, false
 	case "content_block_delta":
 		var d struct {
 			Text        json.RawMessage `json:"text"`
@@ -210,11 +231,22 @@ func (e replyEvent) holdsContent() bool {
 			PartialJSON json.RawMessage `json:"partial_json"`
 		}
 		_ = json.Unmarshal(e.Delta, &d)
-		return anyFilled(d.Text, d.Thinking, d.PartialJSON)
+		if anyFilled(d.Text, d.Thinking) {
+			return true, false
+		}
+		return anyFilled(d.PartialJSON), anyFilled(d.PartialJSON)
 	case "response.output_item.added":
-		return e.Item.Type == "function_call" || e.Item.Type == "custom_tool_call"
+		call := e.Item.Type == "function_call" || e.Item.Type == "custom_tool_call"
+		return call, call
 	}
-	return strings.HasPrefix(e.Type, "response.") && strings.HasSuffix(e.Type, ".delta") && anyFilled(e.Delta)
+	if text || tool {
+		return true, tool && !text
+	}
+	if strings.HasPrefix(e.Type, "response.") && strings.HasSuffix(e.Type, ".delta") && anyFilled(e.Delta) {
+		call := strings.Contains(e.Type, "function_call") || strings.Contains(e.Type, "custom_tool_call")
+		return true, call
+	}
+	return false, false
 }
 
 // anyFilled reports whether one of the JSON values holds something. A value
@@ -285,6 +317,7 @@ func (g *Gateway) observe(r *http.Request, c *call, t *tap, status int, start ti
 	// An error that took the place of a reply is not a first token.
 	if !t.first.IsZero() && c.failed == 0 {
 		f.FirstByte = t.first.Sub(start)
+		f.ToolCallFirst = t.toolFirst
 	}
 	if !t.loadFrom.IsZero() {
 		done := t.loadDone

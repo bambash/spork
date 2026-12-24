@@ -340,3 +340,51 @@ func absDuration(d time.Duration) time.Duration {
 	}
 	return d
 }
+
+// withTools adds one tool to a chat request, so the fake engine sends its text
+// as a tool call when Config.ToolCalls is set.
+func withTools(body string) string {
+	var m map[string]any
+	_ = json.Unmarshal([]byte(body), &m)
+	m["tools"] = []map[string]any{{"type": "function", "function": map[string]any{"name": "save", "parameters": map[string]any{}}}}
+	b, _ := json.Marshal(m)
+	return string(b)
+}
+
+// TestAToolCallFirstHasNoSpeed runs a chat stream whose tool call comes after
+// the prompt. A stream whose first token is the tool call is marked, so the
+// usage record gives it a first-token time and no speed. A stream with
+// reasoning first is not marked, and keeps its speed (D1544).
+func TestAToolCallFirstHasNoSpeed(t *testing.T) {
+	tests := []struct {
+		name      string
+		thinking  bool
+		toolFirst bool
+	}{
+		{"a tool call only", false, true},
+		{"reasoning, then a tool call", true, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			clock := newLockstepClock()
+			eng := newLockstepEngine(t, clock, func(c *fake.Config) {
+				c.Thinking = tt.thinking
+				c.ToolCalls = true
+			})
+			rec, _ := runLockstep(t, clock, eng, "/v1/chat/completions", withTools(longPromptBody("/v1/chat/completions", false)))
+			if rec.ToolCallFirst != tt.toolFirst {
+				t.Errorf("ToolCallFirst = %v, want %v", rec.ToolCallFirst, tt.toolFirst)
+			}
+			wantFirst := time.Duration(float64(rec.Tokens.Prompt) / 100 * float64(time.Second))
+			if d := absDuration(rec.FirstByte - wantFirst); d > time.Millisecond {
+				t.Errorf("first token = %v, want the prompt time %v", rec.FirstByte, wantFirst)
+			}
+			if !tt.toolFirst {
+				speed := float64(rec.Tokens.Output-1) / (rec.Total - rec.FirstByte).Seconds()
+				if speed < 49.5 || speed > 50.5 {
+					t.Errorf("speed = %.2f tokens a second, want 50", speed)
+				}
+			}
+		})
+	}
+}

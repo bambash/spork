@@ -262,8 +262,8 @@ func TestHoldsContent(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := holdsContent([]byte(tt.write)); got != tt.want {
-				t.Errorf("holdsContent = %v, want %v", got, tt.want)
+			if got, _ := firstContent([]byte(tt.write)); got != tt.want {
+				t.Errorf("firstContent held = %v, want %v", got, tt.want)
 			}
 		})
 	}
@@ -292,5 +292,48 @@ func TestTheTapReadsTheClockOnce(t *testing.T) {
 	}
 	if want := clock.base.Add(time.Second); !tp.first.Equal(want) {
 		t.Errorf("first = %v, want the time of the first text %v", tp.first, want)
+	}
+}
+
+// TestFirstContentIsAToolCall checks which first content is a tool call with
+// no text in it. Such a call can come whole at the end of a stream, so the
+// reply has no speed (D1544).
+func TestFirstContentIsAToolCall(t *testing.T) {
+	const (
+		chatCall = `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"save","arguments":"{\"text\":\"hi\"}"}}]}}]}` + "\n\n"
+		chatText = `data: {"choices":[{"delta":{"content":"hi"}}]}` + "\n\n"
+	)
+	tests := []struct {
+		name       string
+		write      string
+		held, tool bool
+	}{
+		{"a chat tool call", chatCall, true, true},
+		{"a chat tool call with an empty tool_calls list", `data: {"choices":[{"delta":{"tool_calls":[]}}]}` + "\n\n", false, false},
+		{"a chat tool call and a text in one event", `data: {"choices":[{"delta":{"content":"hi","tool_calls":[{"index":0,"function":{"arguments":"{"}}]}}]}` + "\n\n", true, false},
+		{"a chat text", chatText, true, false},
+		{"a chat reasoning", `data: {"choices":[{"delta":{"reasoning_content":"hm"}}]}` + "\n\n", true, false},
+		{"a chat role chunk", `data: {"choices":[{"delta":{"role":"assistant","content":""}}]}` + "\n\n", false, false},
+		{"a Messages tool_use block that opens", `data: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"t1","name":"save","input":{}}}` + "\n\n", true, true},
+		{"a Messages text block that opens", `data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}` + "\n\n", false, false},
+		{"a Messages input_json_delta with a part", `data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"a"}}` + "\n\n", true, true},
+		{"a Messages input_json_delta with an empty part", `data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":""}}` + "\n\n", false, false},
+		{"a Messages text_delta", `data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hi"}}` + "\n\n", true, false},
+		{"a Messages thinking_delta", `data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"hm"}}` + "\n\n", true, false},
+		{"a Responses function call item that opens", `data: {"type":"response.output_item.added","sequence_number":2,"item":{"type":"function_call","name":"save","arguments":""}}` + "\n\n", true, true},
+		{"a Responses message item that opens", `data: {"type":"response.output_item.added","sequence_number":2,"item":{"type":"message","content":[]}}` + "\n\n", false, false},
+		{"a Responses function arguments delta", `data: {"type":"response.function_call_arguments.delta","sequence_number":4,"delta":"{"}` + "\n\n", true, true},
+		{"a Responses custom tool input delta", `data: {"type":"response.custom_tool_call_input.delta","sequence_number":4,"delta":"x"}` + "\n\n", true, true},
+		{"a Responses output text delta", `data: {"type":"response.output_text.delta","sequence_number":3,"delta":"hi"}` + "\n\n", true, false},
+		{"a tool call, then a text, in one write", chatCall + chatText, true, true},
+		{"a text, then a tool call, in one write", chatText + chatCall, true, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			held, tool := firstContent([]byte(tt.write))
+			if held != tt.held || tool != tt.tool {
+				t.Errorf("firstContent = (%v, %v), want (%v, %v)", held, tool, tt.held, tt.tool)
+			}
+		})
 	}
 }
