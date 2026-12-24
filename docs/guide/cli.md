@@ -58,6 +58,7 @@ The commands, in the order that `spork --help` lists them:
 | `spork start` | Start Spork in the background and wait until it answers. |
 | `spork status [--json]` | Show whether Spork runs, its addresses, its version, its uptime, and a newer release of Spork that the daemon knows of. In network mode, it lists each `https://` address under **Network**, and the fingerprint of the authority under **Certificate**. With `--json`, the keys `newer_version` and `newer_url` hold that release, or are empty. |
 | `spork stop [--engines] [--wait DURATION \| --now]` | Stop Spork. Loaded models keep running unless you pass `--engines`. |
+| `spork top [--once] [--json]` | Show the memory of the machine and the loaded model on one screen, renewed about once a second, until Ctrl+C. See **Watch the machine from the terminal**. Spork must be running. |
 | `spork unload MODEL \| --all [--no-wait] [--json]` | Unload a model, or every loaded model. The command waits until the model stops, unless you pass `--no-wait`. The command also tries again an unload that Spork could not confirm. |
 | `spork usage [--since DURATION] [--by model\|key] [--json]` | Show the requests, the errors, the tokens, and the reply speed, by model or by API key. The default is the last 24 hours by model. Spork must be running. See **See the usage from the terminal**. |
 | `spork usage requests [-n COUNT] [--json]` | Show the last requests, newest first. Spork must be running. |
@@ -210,6 +211,37 @@ Sourdough 7B stays pinned for its next load.
 ```
 
 With `--json`, `spork unload` prints `{"unloaded": [...]}`. Each entry holds the fields of `spork ps --json` and an `outcome`: `stopped`, `requested`, `gone`, `interrupted`, `failed`, or `daemon_stopped`. An entry with `failed` also holds `error`.
+
+### Watch the machine from the terminal
+
+```
+spork top
+spork top --once
+```
+
+The command shows one screen:
+
+```
+At 12:00:00. Press Ctrl+C to stop.
+
+MEMORY            IN USE   FREE     TOTAL
+GPU memory share  62.1 GB  17.9 GB  80 GB
+Windows RAM       21.3 GB  18.4 GB  39.7 GB
+The CPU and the GPU share one memory.
+
+MODEL         STATE  RECIPE  PINNED  IN FLIGHT  LAST SPEED
+Sourdough 7B  ready  long    yes     2          41.3 tok/s
+```
+
+- The memory numbers are the last sample of Spork, which takes one every 2 seconds. A `-` means that there is no reading.
+- `IN FLIGHT` counts the requests that the model answers now.
+- `LAST SPEED` is the speed of the last streamed reply since the load, in tokens per second. Spork has no speed for a reply that still runs.
+- During a model swap, the table can show two models: the one that waits or loads, and the one that unloads.
+- In a narrow terminal, the model table drops `PINNED`, `RECIPE`, `LAST SPEED`, and `IN FLIGHT`, in this order. The memory table drops `TOTAL`, and then `FREE`.
+- With `--once`, or when the output is not a terminal and `--json` is not set, the command prints one frame and ends. A pipe gets no control codes.
+- With `--json`, each frame is one line of JSON, also in a pipe. Sizes are in bytes, times are in RFC 3339, and a value without a reading is `null`.
+- The view only reads. It shows no prompt, no reply, and no name of an API key.
+- Ctrl+C ends the view with 130, and prints nothing. When Spork stops, the command says so and ends with 3.
 
 ### Check the fit from the terminal
 
@@ -497,11 +529,12 @@ To keep completion, add the same line to your profile: the file that `$PROFILE` 
 | `--force` | `cert export` | Replace the file if it exists. |
 | `--from-current` | `recipes set` | Start from the settings that a load without a recipe uses now. Each `KEY=VALUE` changes one of them. |
 | `--gateway-port PORT` | `serve` | The port of the gateway, in place of `gateway.port`. `0` lets the system choose. With `--demo`, the system chooses unless you name a port. |
-| `--json` | `cert show`, `config show`, `doctor`, `downloads`, `engines check`, `engines install`, `engines list`, `engines update`, `fit`, `load`, `logs`, `models list`, `ps`, `pull`, `recipes list`, `recipes set`, `recipes show`, `report`, `status`, `unload`, `usage`, `usage requests`, `version` | Print JSON for a script. The keys of `status --json` are the same in every state. A control character or a bidirectional mark in a value is written as an escape, such as `\u009b`. |
+| `--json` | `cert show`, `config show`, `doctor`, `downloads`, `engines check`, `engines install`, `engines list`, `engines update`, `fit`, `load`, `logs`, `models list`, `ps`, `pull`, `recipes list`, `recipes set`, `recipes show`, `report`, `status`, `top`, `unload`, `usage`, `usage requests`, `version` | Print JSON for a script. The keys of `status --json` are the same in every state. A control character or a bidirectional mark in a value is written as an escape, such as `\u009b`. |
 | `-n, --lines LINES` | `logs` | The number of lines to print, from 1 to 2000. The default is 200. |
 | `--model MODEL` | `launch` | Any name that `spork load` takes. For every tool except Claude Code, it must be the model of the tool's settings file. |
 | `--no-wait` | `load`, `pull`, `unload`, `engines install`, `engines update` | Return at once, without waiting for the model to load, stop, download, or install. |
 | `--now` | `stop`, `restart` | Stop at once and cut the replies in flight. |
+| `--once` | `top` | Print one frame and end. |
 | `--pin` | `load` | Pin the model, so that Spork does not unload it by itself. |
 | `--recipe NAME` | `fit`, `load`, `run` | `fit`: check the fit with this recipe of the model. `load`, `run`: load the model with this recipe. |
 | `--remove-files` | `downloads cancel` | Also remove the files that arrived. The flag is the consent: the command asks nothing. |
@@ -522,8 +555,8 @@ To keep completion, add the same line to your profile: the file that `$PROFILE` 
 | 0 | Done. |
 | 1 | An error. The message ends with its code in brackets, such as `[port_in_use]`. A `load --pin` that fails ends with 1, and the load goes on. |
 | 2 | The command was called wrongly, such as with an unknown flag, or with an empty prompt to `run`. |
-| 3 | Spork is not running. From `status`, `stop`, `open`, `restart`, `report`, `load`, `unload`, `ps`, `logs`, `run`, `fit`, `models list`, `models rm`, `recipes list`, `recipes show`, `recipes set`, `recipes rm`, `downloads`, `pull`, `engines list`, `engines default`, `engines check`, `engines rm`, `engines install`, `engines update`, `engines cancel`, `usage`, and `usage requests`. |
-| 4 | Spork did not answer in time. Spork may still finish an action that it received. Check the state before you run the command again. From `status`, `stop`, `open`, `restart`, `report`, `load`, `unload`, `ps`, `logs`, `run`, `fit`, `models list`, `models rm`, `recipes list`, `recipes show`, `recipes set`, `recipes rm`, `downloads`, `pull`, `engines list`, `engines default`, `engines check`, `engines rm`, `engines install`, `engines update`, `engines cancel`, `usage`, and `usage requests`. |
+| 3 | Spork is not running. From `status`, `stop`, `open`, `restart`, `report`, `load`, `unload`, `ps`, `logs`, `run`, `fit`, `models list`, `models rm`, `recipes list`, `recipes show`, `recipes set`, `recipes rm`, `downloads`, `pull`, `engines list`, `engines default`, `engines check`, `engines rm`, `engines install`, `engines update`, `engines cancel`, `usage`, `usage requests`, and `top`. |
+| 4 | Spork did not answer in time. Spork may still finish an action that it received. Check the state before you run the command again. From `status`, `stop`, `open`, `restart`, `report`, `load`, `unload`, `ps`, `logs`, `run`, `fit`, `models list`, `models rm`, `recipes list`, `recipes show`, `recipes set`, `recipes rm`, `downloads`, `pull`, `engines list`, `engines default`, `engines check`, `engines rm`, `engines install`, `engines update`, `engines cancel`, `usage`, `usage requests`, and `top`. |
 | 5 | No model, download, engine, or engine copy fits the name, or more than one does. No release fits the `VERSION` of `engines install`, and `engines cancel` with no install that runs also ends with 5. From `load`, `unload`, `logs`, `run`, `fit`, `recipes list`, `recipes show`, `recipes set`, `recipes rm`, `downloads`, `pull`, `engines default`, `engines check`, `engines rm`, `engines install`, `engines update`, and `engines cancel`. |
 | 6 | Spork refused the request, such as when another model is loaded, or a download or an engine change is refused, or the model does not have the recipe (`[recipe_not_found]`). From `load`, `unload`, `logs`, `run`, `fit`, `recipes list`, `recipes show`, `recipes set`, `recipes rm`, `downloads`, `pull`, `engines default`, `engines rm`, `engines install`, `engines update`, and `engines cancel`. `engines cancel` ends with 6 and `[engine_install_ended]` when the install has ended already. `fit` also ends with 6 for a model that the engine does not support. |
 | 7 | The load failed, the model was unloaded before the wait ended, the wait ran out of time, or a reply failed. A download that failed, was paused, or was canceled before the wait of `pull` ended also ends with 7. So does a download that Spork no longer lists (`[download_missing]`), and a finished download whose model the model list does not show (`[model_not_listed]`). From `load`, `unload`, `run`, `pull`, `engines install`, `engines update`, and `engines check`. An engine install that fails or is cancelled ends with 7, and so does a copy that cannot run in `engines check`. |
@@ -536,6 +569,7 @@ To keep completion, add the same line to your profile: the file that `$PROFILE` 
 | 3 or 4 | Ctrl+C during the wait of a `load --replace` that this command sent, when the cancel does not reach Spork: 3 when Spork is stopped, and 4 when it gives no answer. The command makes no claim about the models. Check them with `spork ps`. |
 | 130 | Ctrl+C during a one-reply `run`. The reply stops. |
 | 130 | Ctrl+C during `logs -f`. The model keeps running. |
+| 130 | Ctrl+C during `top`. The view only reads, so nothing else changes. |
 | 130 | Ctrl+C during the wait of `pull`. The download goes on. |
 | 130 | Ctrl+C during the wait of `engines install` or `engines update`. The install goes on. Cancel it with `spork engines cancel`. |
 

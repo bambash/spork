@@ -11,8 +11,8 @@
 // everywhere. The
 // package imports nothing else from Spork.
 //
-// Memory and DiskFreeSpace read Linux as well as Windows. Their stubs cover the
-// other systems only.
+// Memory, DiskFreeSpace and ConsoleSize read Linux as well as Windows. Their
+// stubs cover the other systems only.
 package winsys
 
 import "errors"
