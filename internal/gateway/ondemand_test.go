@@ -976,6 +976,85 @@ func TestAMarkedModelIsAnsweredAtOnceWithoutASwap(t *testing.T) {
 	}
 }
 
+// TestAMarkedMemoryFailureSaysWhenTheNextTryIs: a refusal of a load that ran
+// out of memory states the time of the next try, in the header and in the
+// message, in both shapes of the API.
+func TestAMarkedMemoryFailureSaysWhenTheNextTryIs(t *testing.T) {
+	f := newFakeFleet(t, modelAlpha, modelBeta)
+	f.freeAll()
+	f.run(modelAlpha.ID, "inst-alpha")
+	f.change(func(f *fakeFleet) {
+		f.checkErr = &gateway.LoadFailure{
+			Class: "out_of_memory", Code: "engine_exited",
+			Reason: "The engine ran out of memory while it loaded the model.",
+			At:     failedAt, Marked: true, RetryAfter: 241500 * time.Millisecond,
+		}
+	})
+	r, d := demandRig(t, f)
+
+	cases := []struct {
+		name, path, body string
+	}{
+		{"chat", "/v1/chat/completions", chatBody("beta-3b", false, 4)},
+		{"chat stream", "/v1/chat/completions", chatBody("beta-3b", true, 4)},
+		{"messages", "/v1/messages", messagesBody("beta-3b", false, 4)},
+	}
+	for _, tt := range cases {
+		resp, body := r.send(http.MethodPost, tt.path, tt.body)
+		if resp.StatusCode != http.StatusServiceUnavailable {
+			t.Fatalf("%s: status %d, want 503", tt.name, resp.StatusCode)
+		}
+		if ct := resp.Header.Get("Content-Type"); ct != "application/json" {
+			t.Errorf("%s: Content-Type = %q, want application/json", tt.name, ct)
+		}
+		if ra := resp.Header.Get("Retry-After"); ra != "242" {
+			t.Errorf("%s: Retry-After = %q, want 242: 241.5 s rounded up", tt.name, ra)
+		}
+		if !strings.Contains(body, `"code":"model_load_failed"`) {
+			t.Errorf("%s: body = %s, want code model_load_failed", tt.name, body)
+		}
+		if !strings.Contains(body, "possible in 242 s") {
+			t.Errorf("%s: body = %s, want the time of the next try", tt.name, body)
+		}
+		if strings.Contains(body, "until the model files") {
+			t.Errorf("%s: body = %s, want no sentence about the files for a memory failure", tt.name, body)
+		}
+		if class, fcode, at := failureFieldsOf(t, body); class != "out_of_memory" || fcode != "engine_exited" || at == "" {
+			t.Errorf("%s: failure fields = %q, %q, %q", tt.name, class, fcode, at)
+		}
+	}
+	if swaps, stopped := f.counts(); swaps != 0 || len(stopped) != 0 {
+		t.Errorf("%d swaps, stopped %v; want none", swaps, stopped)
+	}
+	if n := gateway.Waiting(d); n != 0 {
+		t.Errorf("%d requests wait for a load, want none", n)
+	}
+	if st, _ := r.send(http.MethodPost, "/v1/chat/completions", chatBody("alpha-7b", false, 4)); st.StatusCode != http.StatusOK {
+		t.Errorf("the loaded model: status %d, want 200", st.StatusCode)
+	}
+
+	// The edges of the header: a part of a second rounds up, and the longest
+	// wait is 300 seconds.
+	edges := []struct {
+		left time.Duration
+		want string
+	}{
+		{500 * time.Millisecond, "1"},
+		{300 * time.Second, "300"},
+	}
+	for _, e := range edges {
+		f.change(func(f *fakeFleet) {
+			f.checkErr = &gateway.LoadFailure{
+				Class: "out_of_memory", Code: "engine_exited", At: failedAt, Marked: true, RetryAfter: e.left,
+			}
+		})
+		resp, _ := r.send(http.MethodPost, "/v1/chat/completions", chatBody("beta-3b", false, 4))
+		if ra := resp.Header.Get("Retry-After"); ra != e.want {
+			t.Errorf("Retry-After with %v left = %q, want %q", e.left, ra, e.want)
+		}
+	}
+}
+
 // modelOsprey is a model whose engine copy does not know its architecture.
 var modelOsprey = gateway.Model{ID: "lib/osprey-2b", Name: "osprey-2b", Engine: "fake", Format: "gguf", Unsupported: true}
 

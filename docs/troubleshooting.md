@@ -190,6 +190,7 @@ Other answers:
 
 - **`model_load_failed`** from the gateway: a load on demand failed. The workbench shows why.
   - While nothing changes, Spork answers this at once for 15 minutes and does not try again.
+  - With the class `out_of_memory`, the wait is 5 minutes. Close programs that use much memory, and send the request again after the time in `Retry-After`.
   - Load the model on the **Models** page: a load that a person starts always tries.
 - **`model_load_failed`** with the class `model_pinned` from the gateway: no load ran, because the loaded model is pinned. Unpin or unload it on the **Models** page.
 - **`model_load_failed`** with the class `model_wont_fit` from the gateway: no load ran, because the requested model has the fit label **Will not fit**. The loaded model stays. Follow the step in the message.

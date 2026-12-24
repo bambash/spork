@@ -483,7 +483,7 @@ reads a good state file. When the file cannot be moved, the daemon does not star
   `failure_code`, the time as `failed_at`, and one sentence that names no path, host or
   log line. While the fleet remembers the failed load of a model (section 6.2), a request
   for that model gets this answer at once, without `Retry-After`, also when it asks for
-  a stream, and nothing is loaded or unloaded.
+  a stream, and nothing is loaded or unloaded. A refusal of the class `out_of_memory` has a `Retry-After` with the seconds until the next try (D1697).
   A refusal for a pin has the class `model_pinned`, no `failed_at` and no `Retry-After` (D126).
   A refusal for the fit has the class `model_wont_fit`, and it has neither of them too (D1508).
   A stream that waits has the status 200 already, so it gets the error as its last event. The log
@@ -1040,7 +1040,7 @@ classified reason and the log tail.
   and code, the time, and what the load depended on: the stamp and the size of the model
   files as the library last read them, the engine copy (program and version), and the
   launch settings. While these stay the same and the failure is younger than 15 minutes, a
-  load on demand of the same model and recipe starts and stops nothing. Only a failure that repeats marks
+  load on demand of the same model and recipe starts and stops nothing. For the class `out_of_memory` the time is 5 minutes (D1697). Only a failure that repeats marks
   a model: the engine ended, or reported a failed load, before the model was ready, and
   the class is not `port_in_use`. A readiness timeout, a stop and a busy fleet never mark.
   A load on demand whose start the engine adapter refuses before a process starts marks the model too.

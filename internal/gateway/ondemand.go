@@ -308,8 +308,12 @@ type LoadFailure struct {
 	At time.Time
 	// Marked says that nothing was loaded or unloaded, and that the same
 	// request gets the same answer until something changes. The answer then
-	// has no Retry-After.
+	// has no Retry-After, unless RetryAfter is set.
 	Marked bool
+	// RetryAfter is the time until the fleet tries the load again, or 0 when
+	// the answer names no time. The fleet sets it on a marked load that ran
+	// out of memory.
+	RetryAfter time.Duration
 }
 
 // Error says what failed, for the log.
@@ -990,6 +994,13 @@ func failedLoadProblem(f *LoadFailure) problem {
 		when := "a short time ago"
 		if !f.At.IsZero() {
 			when = "at " + f.At.UTC().Format(time.RFC3339)
+		}
+		if f.RetryAfter > 0 {
+			return problem{http.StatusServiceUnavailable, codeLoadFailed,
+				"The last load of the model in the model field failed " + when + ", with the failure class " + class + "." + reason +
+					" The next try on demand is possible in " + retrySeconds(f.RetryAfter) + " s. " +
+					"Close programs that use much memory on the machine that runs Spork, then send the request again after that time. " +
+					"Load the model in the Spork workbench to try at once."}
 		}
 		return problem{http.StatusServiceUnavailable, codeLoadFailed,
 			"The last load of the model in the model field failed " + when + ", with the failure class " + class + "." + reason +

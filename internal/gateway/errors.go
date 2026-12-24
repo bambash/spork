@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -176,7 +177,8 @@ func writeProblem(w http.ResponseWriter, r *http.Request, p problem) {
 
 // writeProblemWith is writeProblem with the fields of a failed load when f
 // is not nil. A load that the fleet did not try gets no Retry-After: it
-// fails the same way until something changes.
+// fails the same way until something changes. The exception is a failure
+// that states its RetryAfter.
 func writeProblemWith(w http.ResponseWriter, r *http.Request, p problem, f *LoadFailure) {
 	data, err := problemBody(r, p, f)
 	if err != nil {
@@ -193,20 +195,30 @@ func writeProblemWith(w http.ResponseWriter, r *http.Request, p problem, f *Load
 		// another request.
 		h.Set("Connection", "close")
 	}
-	if retryable(p.code) && (f == nil || !f.Marked) {
+	if retryable(p.code) && (f == nil || !f.Marked || f.RetryAfter > 0) {
 		h.Set("Retry-After", retryAfterOf(f))
 	}
 	w.WriteHeader(p.status)
 	_, _ = w.Write(append(data, '\n'))
 }
 
-// retryAfterOf returns the Retry-After value of a retry answer: a longer one for
-// a load that a model conversion refuses.
+// retryAfterOf returns the Retry-After value of a retry answer: the time that
+// the failure states, a longer one for a load that a model conversion refuses,
+// or the usual one.
 func retryAfterOf(f *LoadFailure) string {
-	if f != nil && f.Class == prepRunningClass {
+	switch {
+	case f != nil && f.RetryAfter > 0:
+		return retrySeconds(f.RetryAfter)
+	case f != nil && f.Class == prepRunningClass:
 		return prepRetryAfterSeconds
 	}
 	return retryAfterSeconds
+}
+
+// retrySeconds returns the time in whole seconds, rounded up, so a client that
+// waits that long does not come too early.
+func retrySeconds(d time.Duration) string {
+	return strconv.FormatInt(int64((d+time.Second-1)/time.Second), 10)
 }
 
 // eventPrefix returns what stands before the JSON of an error event in the

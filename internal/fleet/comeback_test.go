@@ -317,6 +317,108 @@ func TestAStartFromTheWorkbenchTriesAMarkedModel(t *testing.T) {
 	wantMarked(t, h.m.CheckLoad(t.Context(), Want{Model: otherModel}), otherModel)
 }
 
+// wantMemoryMarked checks that err is the marked LoadError of a model whose
+// engine ran out of memory, and returns it.
+func wantMemoryMarked(t *testing.T, err error, model string) *LoadError {
+	t.Helper()
+	var failed *LoadError
+	if !errors.As(err, &failed) || !failed.Marked {
+		t.Fatalf("error = %v, want a marked LoadError", err)
+	}
+	if failed.Model != model || failed.Class != string(engine.ExitOutOfMemory) || failed.FailedAt.IsZero() {
+		t.Errorf("LoadError = %+v, want the load of %s that ran out of memory", failed, model)
+	}
+	return failed
+}
+
+// saveRAMFailure makes every load of the model run out of memory after two
+// seconds of pretend time.
+func (h *harness) saveRAMFailure(model string) {
+	h.t.Helper()
+	h.saveFor(model, map[string]any{"fail": string(fake.FailLoadRAM), "load-time": 2.0})
+}
+
+func TestALoadThatRanOutOfMemoryIsTriedAgainSooner(t *testing.T) {
+	h := newHarness(t)
+	h.saveRAMFailure(otherModel)
+	h.failOnDemand(otherModel)
+	failed := wantMemoryMarked(t, h.m.CheckLoad(t.Context(), Want{Model: otherModel}), otherModel)
+	if want := memoryMarkAge - h.clock.Now().Sub(failed.FailedAt); failed.RetryAfter != want {
+		t.Errorf("RetryAfter = %v, want %v", failed.RetryAfter, want)
+	}
+
+	h.elapse(memoryMarkAge - time.Second)
+	left := wantMemoryMarked(t, h.m.CheckLoad(t.Context(), Want{Model: otherModel}), otherModel)
+	if left.RetryAfter <= 0 || left.RetryAfter > time.Second {
+		t.Errorf("RetryAfter one second before the end = %v, want more than 0 and at most 1 s", left.RetryAfter)
+	}
+	starts := len(h.procs.specs())
+
+	h.elapse(time.Second)
+	if err := h.m.CheckLoad(t.Context(), Want{Model: otherModel}); err != nil {
+		t.Fatalf("CheckLoad at the end of the wait = %v, want nil", err)
+	}
+	h.failOnDemand(otherModel)
+	h.wantStarts(starts + 1)
+	wantMemoryMarked(t, h.m.CheckLoad(t.Context(), Want{Model: otherModel}), otherModel)
+}
+
+func TestAClientThatRetriesEverySecondStartsFewLoads(t *testing.T) {
+	h := newHarness(t)
+	h.saveRAMFailure(otherModel)
+	start := h.clock.Now()
+	for h.clock.Now().Sub(start) < 15*time.Minute {
+		if err := h.m.CheckLoad(t.Context(), Want{Model: otherModel}); err == nil {
+			h.failOnDemand(otherModel)
+		}
+		h.elapse(time.Second)
+	}
+	h.wantStarts(3)
+}
+
+func TestTheOtherFailureClassesKeepTheirTime(t *testing.T) {
+	tests := []struct {
+		class engine.ExitClass
+		want  time.Duration
+	}{
+		{engine.ExitClean, markAge},
+		{engine.ExitRefusedSetting, markAge},
+		{engine.ExitOutOfMemory, memoryMarkAge},
+		{engine.ExitMissingLibrary, markAge},
+		{engine.ExitPortInUse, markAge},
+		{engine.ExitCrash, markAge},
+		{engine.ExitUnknown, markAge},
+	}
+	for _, tt := range tests {
+		if got := markAgeOf(string(tt.class)); got != tt.want {
+			t.Errorf("markAgeOf(%s) = %v, want %v", tt.class, got, tt.want)
+		}
+	}
+
+	h := newHarness(t)
+	h.refuse(otherModel)
+	h.failOnDemand(otherModel)
+	h.elapse(memoryMarkAge)
+	got := wantMarked(t, h.m.CheckLoad(t.Context(), Want{Model: otherModel}), otherModel)
+	if got.RetryAfter != 0 {
+		t.Errorf("RetryAfter = %v, want 0 for a refused setting", got.RetryAfter)
+	}
+}
+
+func TestAStartFromTheWorkbenchTriesALoadThatRanOutOfMemory(t *testing.T) {
+	h := newHarness(t)
+	h.saveRAMFailure(otherModel)
+	h.failOnDemand(otherModel)
+	starts := len(h.procs.specs())
+	started, err := h.m.Start(t.Context(), StartRequest{Model: otherModel})
+	if err != nil {
+		t.Fatalf("Start of a model that ran out of memory: %v", err)
+	}
+	h.ended(started.ID)
+	h.wantStarts(starts + 1)
+	wantMemoryMarked(t, h.m.CheckLoad(t.Context(), Want{Model: otherModel}), otherModel)
+}
+
 func TestALoadThatBecomesReadyClearsTheMark(t *testing.T) {
 	h := newHarness(t)
 	h.refuse(otherModel)
