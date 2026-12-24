@@ -1312,6 +1312,98 @@ func TestRequestLogCutsALongPath(t *testing.T) {
 	}
 }
 
+// A request whose client left and whose work ended with context.Canceled is a
+// request that the client ended, and not a failure of the daemon. Only when all
+// three conditions hold does the log give it that status: the request context
+// has ended, the error is context.Canceled, and the status is 500 or above.
+// The answer on the wire never changes.
+func TestRequestLogOfAClientThatLeft(t *testing.T) {
+	tests := []struct {
+		name  string
+		leave bool
+		err   error
+		// answer is the status that the handler writes. Zero means that the
+		// handler calls writeFailure, which answers 500.
+		answer    int
+		wantLevel string
+		wantLog   string
+	}{
+		{
+			"the client left and the error is a cancel",
+			true,
+			fmt.Errorf("read the models: %w", context.Canceled),
+			0,
+			"level=INFO",
+			"status=499 duration=0s code=client_closed",
+		},
+		{
+			"the client is still there and the error is a cancel",
+			false,
+			fmt.Errorf("read the models: %w", context.Canceled),
+			0,
+			"level=ERROR",
+			"status=500 duration=0s code=internal_error",
+		},
+		{
+			"the client left and the error is another fault",
+			true,
+			errors.New("the disk is gone"),
+			0,
+			"level=ERROR",
+			"status=500 duration=0s code=internal_error",
+		},
+		{
+			"the client left and the error is a deadline",
+			true,
+			fmt.Errorf("read the models: %w", context.DeadlineExceeded),
+			0,
+			"level=ERROR",
+			"status=500 duration=0s code=internal_error",
+		},
+		{
+			"the client left and the handler answered 409",
+			true,
+			fmt.Errorf("read the models: %w", context.Canceled),
+			http.StatusConflict,
+			"level=INFO",
+			"status=409 duration=0s code=busy",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHarness(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			h.srv.route("GET /api/v1/test/fail", session, func(w http.ResponseWriter, _ *http.Request) {
+				if tt.leave {
+					cancel()
+				}
+				if tt.answer == 0 {
+					writeFailure(w, tt.err, "Spork could not do it.")
+					return
+				}
+				noteError(w, tt.err)
+				WriteError(w, tt.answer, apitypes.CodeBusy, "Spork is busy.")
+			})
+			h.logs.Reset()
+
+			wantWire := tt.answer
+			if wantWire == 0 {
+				wantWire = http.StatusInternalServerError
+			}
+			req := request(http.MethodGet, "/api/v1/test/fail", withBearer(h.token)).WithContext(ctx)
+			rec := h.serve(req)
+			if rec.Code != wantWire {
+				t.Errorf("the answer has status %d, want %d: the wire does not change", rec.Code, wantWire)
+			}
+			want := tt.wantLevel + " msg=request method=GET path=/api/v1/test/fail status="
+			if got := h.logs.String(); !strings.Contains(got, want) || !strings.Contains(got, tt.wantLog) {
+				t.Errorf("log = %q, want it to hold %q and %q", got, want, tt.wantLog)
+			}
+		})
+	}
+}
+
 func TestPanicBecomesA500(t *testing.T) {
 	h := newHarness(t)
 	h.srv.route("GET /api/v1/test/panic", session, func(http.ResponseWriter, *http.Request) {

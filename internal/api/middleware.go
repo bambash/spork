@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -28,6 +29,15 @@ const bodyTime = 30 * time.Second
 // engine broke off; when Spork stops and cuts a reply that cannot end with an
 // error event, the gateway logs gateway_stopping instead.
 const codeReplyAborted = "reply_aborted"
+
+// statusClientClosed and codeClientClosed are the status and the code of a
+// request whose client left before the answer. They are written to the request
+// log only: nobody reads the answer. 499 is the number that web servers use for
+// this in their logs.
+const (
+	statusClientClosed = 499
+	codeClientClosed   = "client_closed"
+)
 
 // maxLoggedPath is the longest path that the request log holds. A path can
 // be as long as the request line allows, and anybody on the machine can send
@@ -206,6 +216,11 @@ func (s *Server) logRequests(next http.Handler) http.Handler {
 				status = http.StatusBadGateway
 				code = codeReplyAborted
 			}
+			if finished && status >= http.StatusInternalServerError &&
+				r.Context().Err() != nil && errors.Is(t.err, context.Canceled) {
+				// The work ended because the client left, so the daemon did not fail.
+				status, code = statusClientClosed, codeClientClosed
+			}
 			attrs := []slog.Attr{
 				slog.String("method", r.Method),
 				slog.String("path", loggedPath(r)),
@@ -227,7 +242,8 @@ func (s *Server) logRequests(next http.Handler) http.Handler {
 
 // requestLevel chooses the level of a request record. A failure of the
 // daemon is an error; a service that this daemon does not have is not a
-// failure. A file of the workbench is noise.
+// failure. A file of the workbench is noise. A status below 500, such as
+// the 499 of a client that left, is an API record at info level.
 //
 // A request with a foreign host or origin is noise as well. Any web page
 // that is open in a browser of the machine can send such requests without
