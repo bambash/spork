@@ -21,6 +21,9 @@ type gatedEngine struct {
 	open    chan struct{}
 	entered chan struct{}
 	runs    atomic.Int32
+	// fail makes Capabilities return an error once open is closed. Set it
+	// before the first call.
+	fail bool
 }
 
 func newGatedEngine(p *probeEngine) *gatedEngine {
@@ -32,6 +35,9 @@ func (g *gatedEngine) Capabilities(ctx context.Context, _ engine.Installation) (
 	g.entered <- struct{}{}
 	select {
 	case <-g.open:
+		if g.fail {
+			return engine.Capabilities{}, errors.New("the read of the test copy failed")
+		}
 		return engine.NewCapabilities([]string{"port"}, nil, nil), nil
 	case <-ctx.Done():
 		return engine.Capabilities{}, ctx.Err()
@@ -159,10 +165,12 @@ func TestAKeptCopyDoesNotWaitForAnotherSearch(t *testing.T) {
 }
 
 // TestTwoClientsShareOneSearch: a second client joins the running search, so
-// the copy is read once for both.
+// the read runs once for both. The read fails, so nothing is kept: a second
+// search would read again, and the counts would show it.
 func TestTwoClientsShareOneSearch(t *testing.T) {
 	d := t.TempDir()
 	p := newGatedEngine(&probeEngine{id: engine.VLLM, copies: map[string]engine.Installation{d: runnableCopy(engine.VLLM, d)}})
+	p.fail = true
 	f := newFoundInstalls([]engine.Engine{p}, []string{d}, noEnv, testLogger(&syncBuffer{}))
 	release := sync.OnceFunc(func() { close(p.open) })
 	t.Cleanup(func() { release(); _ = f.close(context.Background()) })
@@ -177,8 +185,8 @@ func TestTwoClientsShareOneSearch(t *testing.T) {
 
 	release()
 	for _, ch := range []<-chan installAnswer{first, joined} {
-		if a := awaitAnswer(t, ch, "a client of the shared search"); a.err != nil || a.in.Root != d {
-			t.Errorf("a client got %+v, %v; want the copy in %s", a.in, a.err, d)
+		if a := awaitAnswer(t, ch, "a client of the shared search"); !errors.Is(a.err, fleet.ErrNotInstalled) {
+			t.Errorf("a client got %+v, %v; want fleet.ErrNotInstalled", a.in, a.err)
 		}
 	}
 	if n := p.runs.Load(); n != 1 {
@@ -309,37 +317,4 @@ func TestTheModelListDoesNotWaitForASearch(t *testing.T) {
 
 	release()
 	awaitAnswer(t, search, "the vLLM search")
-}
-
-// TestAnEndedSearchIsNeverJoined: an ended search that holds an answer from
-// the old folders is not joined. A call gets the copy of the current folder,
-// read once by a new search.
-func TestAnEndedSearchIsNeverJoined(t *testing.T) {
-	d1, d2 := t.TempDir(), t.TempDir()
-	p := newGatedEngine(&probeEngine{id: engine.VLLM, copies: map[string]engine.Installation{
-		d1: runnableCopy(engine.VLLM, d1),
-		d2: runnableCopy(engine.VLLM, d2),
-	}})
-	close(p.open)
-	f := newFoundInstalls([]engine.Engine{p}, []string{d2}, noEnv, testLogger(&syncBuffer{}))
-	t.Cleanup(func() { _ = f.close(context.Background()) })
-
-	// The entry of a search that ended with the answer of d1, as a search leaves
-	// the map only after it gave mu back.
-	ended := make(chan struct{})
-	close(ended)
-	f.searchMu.Lock()
-	f.searches[engine.VLLM] = &engineSearch{
-		done: ended,
-		in:   fleet.Install{Installation: runnableCopy(engine.VLLM, d1)},
-	}
-	f.searchMu.Unlock()
-
-	a := awaitAnswer(t, installInBackground(context.Background(), f, engine.VLLM), "the call after the ended search")
-	if a.err != nil || a.in.Root != d2 {
-		t.Fatalf("the call got %+v, %v; want the copy in %s", a.in, a.err, d2)
-	}
-	if n := p.runs.Load(); n != 1 {
-		t.Errorf("Capabilities ran %d times, want 1", n)
-	}
 }

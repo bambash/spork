@@ -28,17 +28,8 @@ type engineSearch struct {
 func (f *foundInstalls) joinSearch(id engine.ID) (*engineSearch, error) {
 	f.searchMu.Lock()
 	defer f.searchMu.Unlock()
-	// A search that has ended is never joined: its answer may come from folders
-	// that a change has since replaced. A search holds mu from its start to its
-	// end and reads the folders under mu, and setDirs takes mu. So a search that
-	// starts after setDirs returns reads the new folders, and a search that ran
-	// before the change has ended. Only an ended search can hold an old answer.
 	if s, ok := f.searches[id]; ok {
-		select {
-		case <-s.done:
-		default:
-			return s, nil
-		}
+		return s, nil
 	}
 	if err := f.life.Err(); err != nil {
 		return nil, fmt.Errorf("find a copy of the engine %q: %w", id, err)
@@ -66,10 +57,10 @@ func (f *foundInstalls) runSearch(id engine.ID, s *engineSearch) {
 			f.log.Error("the search for an engine copy failed", "engine", id, "fault", fmt.Sprintf("%T", r), "stack", string(debug.Stack()))
 			s.in, s.err = fleet.Install{}, fmt.Errorf("find a copy of the engine %q: %w", id, errSearchFault)
 		}
+		// Delete before mu is unlocked. A call after setDirs returned must not find
+		// a search of the old folders: it would join it, because done is still open.
 		f.searchMu.Lock()
-		if f.searches[id] == s {
-			delete(f.searches, id)
-		}
+		delete(f.searches, id)
 		f.searchMu.Unlock()
 	}()
 	s.in, s.err = f.findLocked(f.life, id)
