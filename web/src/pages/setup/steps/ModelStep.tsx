@@ -69,15 +69,15 @@ export function ModelStep({
   freeBytes,
   gpuBytes,
   features,
-  loaded,
+  labelsKey,
 }: {
   readonly engines: readonly Engine[];
   readonly freeBytes: number | null;
   /** The GPU memory when the GPU has memory of its own, or null. */
   readonly gpuBytes: number | null;
   readonly features: readonly string[];
-  /** The key of the instances that hold an engine. A change reads the labels again. */
-  readonly loaded: string;
+  /** The key of the labels, from fitKey. A change reads them again. */
+  readonly labelsKey: string;
 }) {
   const t = useT();
   const [, navigate] = useLocation();
@@ -97,7 +97,7 @@ export function ModelStep({
   const action = useDownloadAction();
   const fit = useCatalogFit(
     catalogOn && features.includes(FIT_FEATURE) && engines.some((engine) => engine.state === EngineStateWorking),
-    loaded,
+    labelsKey,
   );
   const toDiscover = (
     <Button variant="primary" onClick={() => navigate("/models/discover")}>

@@ -14,7 +14,10 @@ import {
   FitUnavailableEngineNotChecked,
   FitUnavailableMachineSettling,
   FitUnavailableNoIdleReading,
+  TopicEngineInstallFinished,
   TopicFleetInstance,
+  type Engine,
+  type EngineInstallation,
   type FitAnswer,
   type FitLimit,
   type FitListResponse,
@@ -24,6 +27,7 @@ import { PrefsProvider } from "../../app/prefs";
 import { translate, type StringKey } from "../../strings";
 import { signedInApi, type TestApi } from "../../test/api";
 import { FakeDaemon, fakeCatalog, fakeEngine, fakeInstance, fakeMeta } from "../../test/fakeDaemon";
+import { fitKey } from "./catalogFit";
 import { Discover } from "./Discover";
 
 let current: TestApi | null = null;
@@ -101,9 +105,13 @@ function routeGate(daemon: FakeDaemon) {
   };
 }
 
+/** The key of the labels while the instance with this ID is active, or while none is, with the engine of the fake daemon. */
+const keyOf = (loaded: string): string =>
+  fitKey(loaded === "" ? [] : [fakeInstance({ id: loaded, state: "ready" })], [fakeEngine]);
+
 /** The key of the list of labels, and of the numbers of one variant, for the instances that are active. */
-const LIST_KEY = (loaded: string) => ["catalog.fit", loaded];
-const ANSWER_KEY = (model: string, loaded: string) => ["catalog.fit.model", model, loaded];
+const LIST_KEY = (loaded: string) => ["catalog.fit", keyOf(loaded)];
+const ANSWER_KEY = (model: string, loaded: string) => ["catalog.fit.model", model, keyOf(loaded)];
 
 /** Renders the Discover tab signed in to a fake daemon. */
 async function renderDiscover(daemon: FakeDaemon) {
@@ -159,6 +167,21 @@ function listWith(model: string, label: string | null, unavailable: string | nul
 }
 
 const FIRST = "heron-7b-q4-k-m";
+
+/** Two copies of the fake engine. Invented values. */
+const COPY_A: EngineInstallation = {
+  id: "c-a", folder: "/engines/sample-a", program: "/engines/sample-a/sample", version: "1.0.0",
+  adopted: true, health: "ok", problems: [], default: true,
+  added_at: "2026-01-01T00:00:00Z", checked_at: "2026-01-01T00:00:00Z",
+};
+const COPY_B: EngineInstallation = {
+  ...COPY_A, id: "c-b", folder: "/engines/sample-b", program: "/engines/sample-b/sample", version: "1.1.0", default: false,
+};
+
+/** The fake engine, which works, with these copies. */
+function engineWith(...installations: EngineInstallation[]): Engine {
+  return { ...fakeEngine, installations };
+}
 
 /** One limit of the arithmetic. Invented values. */
 function limitOf(code: FitLimit["code"], overrides: Partial<FitLimit> = {}): FitLimit {
@@ -803,5 +826,71 @@ describe("the memory fit on the catalog cards", () => {
     });
     await waitFor(() => expect(fitButton(card)).toHaveTextContent("Tight"));
     expect(daemon.catalogFitReads).toBe(2);
+  });
+
+  test.each<[string, Engine[], Engine[]]>([
+    [
+      "a new default copy",
+      [engineWith(COPY_A, COPY_B)],
+      [engineWith({ ...COPY_A, default: false }, { ...COPY_B, default: true })],
+    ],
+    ["an update of a copy", [engineWith(COPY_A)], [engineWith({ ...COPY_A, version: "1.1.0" })]],
+    [
+      "the first copy of another engine",
+      [engineWith(COPY_A), { ...fakeEngine, id: "other", state: "not_found", version: "" }],
+      [engineWith(COPY_A), { ...fakeEngine, id: "other", installations: [COPY_B] }],
+    ],
+    ["a check of a copy", [engineWith(COPY_A)], [engineWith({ ...COPY_A, checked_at: "2026-01-01T00:10:00Z" })]],
+  ])("reads the labels once after %s, without a load", async (_name, before, after) => {
+    const daemon = daemonWith(...FIT_FEATURES);
+    daemon.engines = before;
+    daemon.catalogFit = listWith(FIRST, null, FitUnavailableEngineNotChecked);
+    await renderDiscover(daemon);
+    const card = firstCard(await findCatalog());
+    await waitFor(() => expect(fitButton(card)).toHaveTextContent("Not known"));
+    expect(daemon.catalogFitReads).toBe(1);
+
+    daemon.engines = after;
+    daemon.catalogFit = listWith(FIRST, FitLabelFits);
+    act(() => daemon.publish(TopicEngineInstallFinished, {}));
+    await waitFor(() => expect(fitButton(card)).toHaveTextContent("Fits"));
+    expect(daemon.catalogFitReads).toBe(2);
+  });
+
+  test("a read of the engines that changed nothing does not read the labels", async () => {
+    const daemon = daemonWith(...FIT_FEATURES);
+    daemon.engines = [engineWith(COPY_A)];
+    daemon.catalogFit = listWith(FIRST, FitLabelFits);
+    await renderDiscover(daemon);
+    const card = firstCard(await findCatalog());
+    await waitFor(() => expect(fitButton(card)).toHaveTextContent("Fits"));
+    const reads = daemon.engineReads;
+    act(() => daemon.publish(TopicEngineInstallFinished, {}));
+    await waitFor(() => expect(daemon.engineReads).toBeGreaterThan(reads));
+    await waitFor(() => expect(current?.api.queries.getQueryState(["engines"])?.fetchStatus).toBe("idle"));
+    expect(fitButton(card)).toHaveTextContent("Fits");
+    expect(daemon.catalogFitReads).toBe(1);
+  });
+
+  test("an open section shows the new label with its new numbers, without a load", async () => {
+    const daemon = daemonWith(...FIT_FEATURES);
+    daemon.engines = [engineWith(COPY_A)];
+    daemon.catalogFit = listWith(FIRST, FitLabelFits);
+    daemon.catalogFitAnswers[FIRST] = answerOf(FIRST, verdictOf(FitLabelFits, { limits: [limitOf("gpu_memory")] }));
+    await renderDiscover(daemon);
+    const card = firstCard(await findCatalog());
+    await waitFor(() => expect(fitButton(card)).toHaveTextContent("Fits"));
+    await userEvent.setup().click(fitButton(card));
+    expect(await within(card).findByText(GPU_PASSES)).toBeInTheDocument();
+
+    daemon.engines = [engineWith({ ...COPY_A, default: false }, { ...COPY_B, default: true })];
+    daemon.catalogFit = listWith(FIRST, FitLabelTight);
+    daemon.catalogFitAnswers[FIRST] = answerOf(FIRST, verdictOf(FitLabelTight, { limits: [limitOf("disk", { status: "over" })] }));
+    act(() => daemon.publish(TopicEngineInstallFinished, {}));
+    await waitFor(() => expect(fitButton(card)).toHaveTextContent("Tight"));
+    expect(await within(card).findByText("Free disk space: Over")).toBeInTheDocument();
+    expect(within(card).queryByText(GPU_PASSES)).not.toBeInTheDocument();
+    expect(daemon.catalogFitReads).toBe(2);
+    expect(daemon.catalogFitAnswerReads).toEqual([FIRST, FIRST]);
   });
 });
