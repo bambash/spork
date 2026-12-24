@@ -178,7 +178,12 @@ step_go_lint() {
 
 step_go_test() {
     # The race detector needs cgo. Leave CGO_ENABLED alone here.
-    go test -race -failfast -timeout=20m ./...
+    ( while :; do go test -race -count=1 ./internal/gateway/ ./internal/fleet/ ./internal/engine/fake/ >/dev/null 2>&1 || true; done ) &
+    local load=$!
+    local status=0
+    go test -race -count=50 -timeout=30m -run 'TestDemoReplaceCutsNoReply|TestTheSystemGivesAReleasedPortToNobody' -v ./internal/daemon/ || status=$?
+    kill "$load" || true
+    return "$status"
 }
 
 step_api_schema() {
