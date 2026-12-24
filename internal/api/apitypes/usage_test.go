@@ -12,7 +12,7 @@ func TestUsageWireForm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantRequest := `{"at":"2031-03-04T05:06:07Z","model":"mirepoix-9b","engine":"fake","api":"openai_chat","status":200,` +
+	wantRequest := `{"at":"2031-03-04T05:06:07Z","model":"mirepoix-9b","engine":"fake","api":"openai_chat","status":200,"code":"",` +
 		`"prompt_tokens":null,"cached_tokens":null,"output_tokens":null,"load_wait_seconds":null,` +
 		`"first_token_seconds":null,"total_seconds":1.5,"decode_tokens_per_second":null,"key_name":""}`
 	if string(request) != wantRequest {

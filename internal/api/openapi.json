@@ -8098,6 +8098,10 @@
               "null"
             ]
           },
+          "code": {
+            "description": "Code is the code of the gateway for a request that failed, such as engine_error. It is empty for a request with no such code.",
+            "type": "string"
+          },
           "decode_tokens_per_second": {
             "description": "DecodeTokensPerSecond is the output tokens after the first, over the time from the first byte to the end of a streamed reply, as the gateway measured it. It is null when it cannot be known.",
             "type": [
@@ -8148,7 +8152,7 @@
             ]
           },
           "status": {
-            "description": "Status is the HTTP status of the reply. A reply that broke off is 502.",
+            "description": "Status is the HTTP status of the reply. A reply that broke off is 502. A stream in which the engine failed is 500, although the client saw 200.",
             "format": "int64",
             "type": "integer"
           },
@@ -8163,6 +8167,7 @@
           "engine",
           "api",
           "status",
+          "code",
           "prompt_tokens",
           "cached_tokens",
           "output_tokens",

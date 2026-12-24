@@ -8713,9 +8713,15 @@ export interface UsageRequest {
    */
   api: UsageAPI;
   /**
-   * Status is the HTTP status of the reply. A reply that broke off is 502.
+   * Status is the HTTP status of the reply. A reply that broke off is 502. A
+   * stream in which the engine failed is 500, although the client saw 200.
    */
   status: number /* int */;
+  /**
+   * Code is the code of the gateway for a request that failed, such as
+   * engine_error. It is empty for a request with no such code.
+   */
+  code: string;
   /**
    * PromptTokens counts the tokens of the prompt, the cached ones included.
    * It is null when the reply had no usage object.

@@ -122,6 +122,22 @@ describe("Usage page", () => {
     expect(within(log).getByRole("columnheader", { name: "Reply speed" })).toBeInTheDocument();
   });
 
+  test("shows the code of a failed request under its status", async () => {
+    const daemon = new FakeDaemon();
+    daemon.usageHours = [fakeUsageHour()];
+    daemon.usageRequests = [
+      fakeUsageRequest({ status: 500, code: "engine_error" }),
+      fakeUsageRequest({ at: "2026-01-01T00:08:00Z" }),
+    ];
+    await renderUsage(daemon);
+
+    const log = await screen.findByRole("table", { name: "The request log keeps the last 500 requests. Newest first." });
+    const rows = within(log).getAllByRole("row");
+    // The status cell holds the status and, for a failed request, its code on a line of its own.
+    expect(within(rows[1] as HTMLElement).getAllByRole("cell")[3]?.textContent).toBe("500 engine_error");
+    expect(within(rows[2] as HTMLElement).getAllByRole("cell")[3]?.textContent).toBe("200");
+  });
+
   test("reads the chosen span", async () => {
     const daemon = new FakeDaemon();
     daemon.usageHours = [fakeUsageHour()];

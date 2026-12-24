@@ -156,7 +156,10 @@ function RequestLog({ requests, capacity }: { readonly requests: readonly UsageR
               <TD mono>{formatRequestTime(request.at) ?? t("usage.cell.none")}</TD>
               <TD>{request.model}</TD>
               <TD>{t(apiKey(request.api))}</TD>
-              <TD numeric>{request.status}</TD>
+              <TD numeric>
+                {request.status}
+                {request.code ? <> <span className={styles.code}>{request.code}</span></> : null}
+              </TD>
               <TD numeric>{countText(t, request.prompt_tokens)}</TD>
               <TD numeric>{countText(t, request.cached_tokens)}</TD>
               <TD numeric>{countText(t, request.output_tokens)}</TD>

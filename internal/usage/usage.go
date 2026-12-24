@@ -2,7 +2,7 @@
 // to a model: the last requests in memory for the request log, and the
 // totals of each model in each hour in files under the history folder.
 //
-// It keeps counts, times, a status and the names of models, engines and
+// It keeps counts, times, a status, a code and the names of models, engines and
 // keys. Record has no field for the text of a prompt or a reply, for a
 // header or for a key, so none can reach the log, the files or the API.
 //
@@ -45,6 +45,9 @@ type Record struct {
 	Route string
 	// Status is the HTTP status of the reply.
 	Status int
+	// Code is the code of the gateway for a request that failed, or empty. It
+	// holds no text of the engine.
+	Code string
 	// Stream says whether the reply was an event stream.
 	Stream bool
 	// TokensKnown says whether the reply had a usage object. The counts are
@@ -122,6 +125,7 @@ func (r Record) wire() apitypes.UsageRequest {
 		Engine:       r.Engine,
 		API:          APIOf(r.Route),
 		Status:       r.Status,
+		Code:         r.Code,
 		TotalSeconds: r.Total.Seconds(),
 		KeyName:      r.KeyName,
 	}
