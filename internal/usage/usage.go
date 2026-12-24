@@ -4,7 +4,7 @@
 //
 // It keeps counts, times, a status, a code and the names of models, engines and
 // keys. Record has no field for the text of a prompt or a reply, for a
-// header or for a key, so none can reach the log, the files or the API.
+// header or for the value of a key, so none can reach the log, the files or the API.
 //
 // The history has one file for each day in UTC, usage-YYYY-MM-DD.jsonl,
 // with one JSON line for each model and hour. A file is written whole, in
@@ -74,6 +74,9 @@ type Record struct {
 	LoadWait time.Duration
 	// KeyName is the name of the gateway key of the request, or empty.
 	KeyName string
+	// KeyID is the ID of that key, or empty for a request without a key. It is
+	// no part of the value of the key.
+	KeyID string
 }
 
 // CountTokensRoute is the gateway route that counts the tokens of a prompt
@@ -133,6 +136,7 @@ func (r Record) wire() apitypes.UsageRequest {
 		Code:         r.Code,
 		TotalSeconds: r.Total.Seconds(),
 		KeyName:      r.KeyName,
+		KeyID:        r.KeyID,
 	}
 	if r.TokensKnown {
 		out.PromptTokens = ptr(r.PromptTokens)

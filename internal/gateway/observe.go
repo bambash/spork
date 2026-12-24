@@ -27,7 +27,7 @@ type Observer interface {
 
 // Finished is what the gateway knows of one request that reached an
 // engine. It holds counts, times and names. It holds no text of the
-// request or of the reply, no header and no key.
+// request or of the reply, no header and no value of a key.
 type Finished struct {
 	// Start is when the gateway received the request.
 	Start time.Time
@@ -68,6 +68,9 @@ type Finished struct {
 	// KeyName is the name of the gateway key of the request. It is empty for
 	// a request without a key.
 	KeyName string
+	// KeyID is the ID of that key: random characters that are no part of the
+	// value of the key. It is empty for a request without a key.
+	KeyID string
 }
 
 // TokenCounts are the token counts of the usage object of a reply.
@@ -313,6 +316,7 @@ func (g *Gateway) observe(r *http.Request, c *call, t *tap, status int, start ti
 		Total:      end.Sub(start),
 		Tokens:     usageOf(r.URL.Path, t.head, t.tail),
 		KeyName:    c.keyName,
+		KeyID:      c.keyID,
 	}
 	// An error that took the place of a reply is not a first token.
 	if !t.first.IsZero() && c.failed == 0 {

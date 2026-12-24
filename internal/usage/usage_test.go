@@ -143,10 +143,17 @@ func TestRequestLogWireForm(t *testing.T) {
 		Time: base, Model: "m1", Route: "/v1/chat/completions", Status: 200, Stream: true,
 		TokensKnown: true, PromptTokens: 40, CachedTokens: 10, OutputTokens: 21,
 		FirstByte: 3 * time.Second, Total: 5 * time.Second, WaitedForLoad: true, LoadWait: 2 * time.Second,
+		KeyName: "team-key", KeyID: "a1b2c3d4e5f6",
 	})
 	rec.Add(usage.Record{Time: base, Model: "m2", Route: "/v1/messages", Status: 500, Code: "engine_error"})
 	got := rec.Requests().Requests
 	stream, plain := got[1], got[0]
+	if stream.KeyName != "team-key" || stream.KeyID != "a1b2c3d4e5f6" {
+		t.Errorf("key name and ID = %q and %q, want team-key and a1b2c3d4e5f6", stream.KeyName, stream.KeyID)
+	}
+	if plain.KeyName != "" || plain.KeyID != "" {
+		t.Errorf("a request without a key has the key name %q and ID %q, want both empty", plain.KeyName, plain.KeyID)
+	}
 	if plain.Code != "engine_error" || stream.Code != "" {
 		t.Errorf("codes = %q and %q, want engine_error and empty", plain.Code, stream.Code)
 	}
@@ -178,7 +185,7 @@ func TestRecordHoldsNoTextOfARequest(t *testing.T) {
 			names = append(names, typ.Field(i).Name)
 		}
 	}
-	want := []string{"Model", "Engine", "Route", "Code", "KeyName"}
+	want := []string{"Model", "Engine", "Route", "Code", "KeyName", "KeyID"}
 	if !slices.Equal(names, want) {
 		t.Errorf("string fields of usage.Record = %v, want %v", names, want)
 	}
