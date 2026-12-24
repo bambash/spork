@@ -515,7 +515,7 @@ func (in *Installer) Install(ctx context.Context, engineID string, req apitypes.
 		}
 		// An install that did not end left this folder: no record names it
 		// and nothing runs from it.
-		if err := removeAllRetry(final); err != nil {
+		if err := removeMarkedFolder(final); err != nil {
 			return apitypes.EngineInstall{}, fmt.Errorf("remove what an earlier install left in %s: %w", final, err)
 		}
 	}
@@ -698,7 +698,7 @@ func (in *Installer) Cleanup(keep func(dir string) bool) error {
 				continue
 			}
 			in.log.Info("removing the folder of an engine install that did not end", "folder", dir)
-			if err := removeAllRetry(dir); err != nil {
+			if err := removeMarkedFolder(dir); err != nil {
 				errs = append(errs, err)
 			}
 		}

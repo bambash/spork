@@ -1025,14 +1025,8 @@ func (w *work) cleanup(err error) {
 			}
 			return
 		}
-		if rmErr := removeAllRetry(w.final); rmErr != nil {
+		if rmErr := removeMarkedFolder(w.final); rmErr != nil {
 			w.in.log.Warn("the folder of a failed engine install stays", "folder", w.final, "error", rmErr)
-			// The marker went with the files that were removed. Write it
-			// again, so that the next install does not take the rest for a
-			// copy that a person put there (D1618).
-			if mErr := restoreMarker(w.final, w.j.id); mErr != nil {
-				w.in.log.Warn("the marker of a folder that stays is not written again", "folder", w.final, "error", mErr)
-			}
 		}
 	}
 }
@@ -1264,6 +1258,51 @@ func hasMarker(dir string) bool {
 func markerHolds(dir, jobID string) bool {
 	b, err := os.ReadFile(filepath.Join(dir, markerName))
 	return err == nil && string(b) == jobID
+}
+
+// unknownMarker is what a marker holds when its content cannot be read. It
+// names no job, and hasMarker takes any regular file.
+const unknownMarker = "unknown-job"
+
+// removeMarkedFolder removes a version folder that holds the marker of an
+// install. It removes everything else first and the marker last. A folder
+// that cannot be removed, or a daemon that stops in the middle, keeps its
+// marker. Then the next install or the next start of the daemon removes what
+// is left (D1618).
+func removeMarkedFolder(dir string) error {
+	markerPath := filepath.Join(dir, markerName)
+	content, err := os.ReadFile(markerPath)
+	if err != nil || len(content) == 0 {
+		content = []byte(unknownMarker)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return fmt.Errorf("read the folder %s: %w", dir, err)
+	}
+	var errs []error
+	for _, e := range entries {
+		if e.Name() == markerName {
+			continue
+		}
+		if err := removeAllRetry(filepath.Join(dir, e.Name())); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if len(errs) > 0 {
+		return errors.Join(errs...)
+	}
+	if err := os.Remove(markerPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("remove the marker of %s: %w", dir, err)
+	}
+	if err := removeAllRetry(dir); err != nil {
+		// The folder is empty now, so only a lock on the folder itself
+		// gets here. The marker comes back, as the folder still stays.
+		if rErr := restoreMarker(dir, string(content)); rErr != nil {
+			return errors.Join(err, rErr)
+		}
+		return err
+	}
+	return nil
 }
 
 // restoreMarker writes the marker of the job jobID into dir. A folder that no

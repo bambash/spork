@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	"github.com/bambash/spork/internal/api/apitypes"
 )
 
 // keepFromRemoval makes the removal of the folder of file fail until the test
@@ -62,5 +64,38 @@ func TestRestoreMarkerWritesTheJobID(t *testing.T) {
 	}
 	if err := restoreMarker(filepath.Join(dir, "gone"), "j-9"); err != nil {
 		t.Errorf("a folder that is gone gave %v, want no error", err)
+	}
+}
+
+// TestInstallKeepsTheMarkerOfALeftoverThatStays: the start of an install of the
+// same version cannot remove a leftover folder whose file is held. The folder
+// keeps its marker, so the next install does not refuse it as a copy that a
+// person put there.
+func TestInstallKeepsTheMarkerOfALeftoverThatStays(t *testing.T) {
+	fx := newFixture(t)
+	folder := fx.finalDir()
+	writeFiles(t, folder, map[string]string{markerName: "j-old", "python/lib.pyd": "locked"})
+	keepFromRemoval(t, filepath.Join(folder, "python", "lib.pyd"))
+	_, err := fx.installer().Install(t.Context(), "basalt", apitypes.EngineInstallRequest{Version: testVersion})
+	if err == nil {
+		t.Fatal("Install returned no error for a folder that cannot be removed")
+	}
+	if !hasMarker(folder) {
+		t.Error("the folder that stays holds no marker")
+	}
+}
+
+// TestCleanupAtStartKeepsTheMarkerOfALeftoverThatStays: the sweep at the start
+// of the daemon keeps the marker of a leftover folder that cannot be removed.
+func TestCleanupAtStartKeepsTheMarkerOfALeftoverThatStays(t *testing.T) {
+	fx := newFixture(t)
+	folder := fx.finalDir()
+	writeFiles(t, folder, map[string]string{markerName: "j-old", "python/lib.pyd": "locked"})
+	keepFromRemoval(t, filepath.Join(folder, "python", "lib.pyd"))
+	if err := fx.installer().Cleanup(nil); err == nil {
+		t.Fatal("Cleanup returned no error for a folder that cannot be removed")
+	}
+	if !hasMarker(folder) {
+		t.Error("the folder that stays holds no marker")
 	}
 }

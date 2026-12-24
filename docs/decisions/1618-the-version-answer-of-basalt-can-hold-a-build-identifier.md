@@ -9,8 +9,9 @@ optionally one space and a build identifier in round brackets. The stored
 version of the copy is the version without the identifier. Any other answer
 is still refused.
 
-When a failed install cannot remove its folder, it writes its marker again.
-The next install or the next start of the daemon then removes what is left.
+When Spork removes a version folder that holds a marker, it removes the marker
+last, so a folder that cannot be removed keeps its marker. The next install or
+the next start of the daemon then removes what is left.
 
 ## Why
 
