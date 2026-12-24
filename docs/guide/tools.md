@@ -67,6 +67,9 @@ For Claude Code, **Apply** also stops when Spork cannot make a file in the setti
 
 Spork cannot read some forms of a settings file. For these forms, Spork changes nothing and shows the entry to copy by hand:
 
+- Codex: `config.toml` has a string over more than one line, has a setting twice, or defines
+  `model_providers.spork` in another form than a `[model_providers.spork]` table.
+- Claude Code, OpenCode, Pi, and OpenClaw: the file starts with a byte-order mark.
 - OpenClaw: `openclaw.json` has an unquoted key or a single-quoted string. Trailing commas are fine.
 - Pi: `models.json` has a comment.
 - Hermes Agent: `config.yaml` has tabs for indentation, flow style in the `model` block, anchors and

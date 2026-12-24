@@ -35,6 +35,9 @@ type jsonParser struct {
 
 // parseJSONDoc reads a whole document.
 func parseJSONDoc(doc []byte) (*jsonValue, error) {
+	if bytes.HasPrefix(doc, []byte(utf8BOM)) {
+		return nil, errors.New("line 1 starts with a byte-order mark, which JSON does not allow")
+	}
 	p := &jsonParser{b: doc}
 	if err := p.skip(); err != nil {
 		return nil, err
@@ -52,8 +55,13 @@ func parseJSONDoc(doc []byte) (*jsonValue, error) {
 	return v, nil
 }
 
+// lineAt returns the number of the line that holds the byte at, from 1.
+func lineAt(doc []byte, at int) int {
+	return 1 + bytes.Count(doc[:min(at, len(doc))], []byte("\n"))
+}
+
 func (p *jsonParser) fail(what string) error {
-	return fmt.Errorf("read JSON at byte %d: %s", p.i, what)
+	return fmt.Errorf("line %d: %s", lineAt(p.b, p.i), what)
 }
 
 // skip passes white space and comments.
@@ -144,6 +152,7 @@ func (p *jsonParser) str() (string, error) {
 			p.i++
 			var s string
 			if err := json.Unmarshal(p.b[start:p.i], &s); err != nil {
+				p.i = start
 				return "", p.fail("a string is not JSON")
 			}
 			return s, nil
@@ -151,6 +160,7 @@ func (p *jsonParser) str() (string, error) {
 			p.i++
 		}
 	}
+	p.i = start
 	return "", p.fail("a string does not end")
 }
 
@@ -246,7 +256,7 @@ func setJSON(doc []byte, path []string, value string) ([]byte, error) {
 			return splice(doc, m.value.start, m.value.end, value), nil
 		}
 		if !m.value.object {
-			return nil, fmt.Errorf("set a JSON value: %q is not an object", key)
+			return nil, fmt.Errorf("line %d: %q is not an object", lineAt(doc, m.value.start), key)
 		}
 		obj = m.value
 	}

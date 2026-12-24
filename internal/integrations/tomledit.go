@@ -2,75 +2,275 @@ package integrations
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
-var (
-	// tomlHeader matches a table header line, [a.b] or [[a.b]], with an
-	// optional comment.
-	tomlHeader = regexp.MustCompile(`^\[\[?\s*([A-Za-z0-9_\-."' ]+?)\s*\]\]?\s*(#.*)?$`)
-	// tomlKeyLine matches the start of a line key = value, up to the =.
-	tomlKeyLine = regexp.MustCompile(`^\s*([A-Za-z0-9_\-]+|"[^"\\]*")\s*=`)
-	// tomlDottedKey matches a key line whose key may hold dots. It captures
-	// the key and the text after the =.
-	tomlDottedKey = regexp.MustCompile(`^\s*((?:[A-Za-z0-9_\-]+|"[^"\\]*"|'[^']*')(?:\s*\.\s*(?:[A-Za-z0-9_\-]+|"[^"\\]*"|'[^']*'))*)\s*=(.*)$`)
-)
-
-// errTableConflict returns the error for a table that the file defines in
-// another form than a plain header.
-func errTableConflict(table string) error {
-	return fmt.Errorf("the table %s is defined in a form that Spork does not change: a header twice, an array of tables, a dotted key or an inline table", table)
+// tomlEntry is one table header or one key line of a document. The value of
+// a key line can go on over more lines.
+type tomlEntry struct {
+	// line is the number of its first line, from 1.
+	line int
+	// header marks a table header, and array one in double brackets.
+	header, array bool
+	// table is the table that holds a key line, and full is the whole path
+	// of the key or of the header.
+	table, full []string
+	// start and end are the bytes of the value of a key line.
+	start, end int
+	// scalar says that the value is no array and no inline table.
+	scalar bool
+	// long says that the value holds a string of the form that can go over
+	// more than one line.
+	long bool
+	// next is the index after the last line of the entry.
+	next int
 }
 
-// tableConflict reports a second definition of table: its header twice, an
-// array of tables with its name, a dotted key or an inline table outside
-// the table that holds a part of it. A key in a table under the table is
-// not checked here.
-func tableConflict(doc []byte, table string) error {
-	want := strings.Split(table, ".")
-	var ctx []string
-	headers := 0
-	for _, raw := range splitKeep(string(doc)) {
-		line := strings.TrimRight(raw, "\r\n")
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
-			continue
-		}
-		if strings.HasPrefix(trimmed, "[") {
-			m := tomlHeader.FindStringSubmatch(trimmed)
-			if m == nil {
-				// setTOML reports a header that it cannot read.
-				continue
-			}
-			name := tableName(m[1])
-			if name == table {
-				if strings.HasPrefix(trimmed, "[[") {
-					return errTableConflict(table)
-				}
-				headers++
-				if headers > 1 {
-					return errTableConflict(table)
-				}
-			}
-			ctx = strings.Split(name, ".")
-			continue
-		}
-		m := tomlDottedKey.FindStringSubmatch(line)
-		if m == nil || hasPrefixParts(ctx, want) {
-			continue
-		}
-		full := append(append([]string{}, ctx...), strings.Split(tableName(m[1]), ".")...)
-		value := strings.TrimSpace(m[2])
-		if hasPrefixParts(full, want) || (strings.HasPrefix(value, "{") && hasPrefixParts(want, full)) {
-			return errTableConflict(table)
+// tomlReader reads the headers and the keys of a document. It keeps no
+// value, and its errors hold a line number and no text of the document.
+type tomlReader struct {
+	s    string
+	i    int
+	long bool
+}
+
+// readTOML returns the headers and the key lines of doc in their order.
+func readTOML(doc []byte) ([]tomlEntry, error) {
+	r := &tomlReader{s: string(doc)}
+	for n, l := range strings.Split(r.s, "\n") {
+		if !utf8.ValidString(l) {
+			return nil, fmt.Errorf("line %d is not valid UTF-8", n+1)
 		}
 	}
+	if strings.HasPrefix(r.s, utf8BOM) {
+		r.i = len(utf8BOM)
+	}
+	var out []tomlEntry
+	var table []string
+	line := 1
+	for r.i < len(r.s) {
+		from := r.i
+		if !r.lineEnd() {
+			e := tomlEntry{line: line}
+			r.long = false
+			if r.s[r.i] == '[' {
+				if !r.header(&e) {
+					return nil, fmt.Errorf("line %d is not a table header that Spork can read", line)
+				}
+				table = e.full
+			} else if err := r.keyLine(&e, table); err != nil {
+				return nil, err
+			}
+			e.next = r.i
+			out = append(out, e)
+		}
+		line += strings.Count(r.s[from:r.i], "\n")
+	}
+	return out, nil
+}
+
+// lineEnd passes spaces, a comment and the line end. It returns false when
+// other text comes first, and then r.i is at that text.
+func (r *tomlReader) lineEnd() bool {
+	r.space()
+	if r.i < len(r.s) && r.s[r.i] == '#' {
+		r.comment()
+	}
+	return r.i == len(r.s) || r.take("\n") || r.take("\r\n")
+}
+
+// comment moves to the line feed that ends a comment, or to the end.
+func (r *tomlReader) comment() {
+	for r.i < len(r.s) && r.s[r.i] != '\n' {
+		r.i++
+	}
+}
+
+func (r *tomlReader) space() {
+	for r.i < len(r.s) && (r.s[r.i] == ' ' || r.s[r.i] == '\t') {
+		r.i++
+	}
+}
+
+// take passes text when it comes next.
+func (r *tomlReader) take(text string) bool {
+	if !strings.HasPrefix(r.s[r.i:], text) {
+		return false
+	}
+	r.i += len(text)
+	return true
+}
+
+func (r *tomlReader) header(e *tomlEntry) bool {
+	r.i++
+	e.header, e.array = true, r.take("[")
+	path, ok := r.path()
+	if !ok {
+		return false
+	}
+	e.full = path
+	closing := "]"
+	if e.array {
+		closing = "]]"
+	}
+	return r.take(closing) && r.lineEnd()
+}
+
+func (r *tomlReader) keyLine(e *tomlEntry, table []string) error {
+	path, ok := r.path()
+	if !ok || !r.take("=") {
+		return fmt.Errorf("line %d holds a key that Spork cannot read", e.line)
+	}
+	e.table, e.full = table, slices.Concat(table, path)
+	r.space()
+	e.start = r.i
+	ok = r.value(e)
+	e.end, e.long = r.i, r.long
+	if !ok || !r.lineEnd() {
+		return fmt.Errorf("line %d holds a value that Spork cannot read", e.line)
+	}
 	return nil
+}
+
+// path reads a key of one part, or of more parts with dots between them.
+func (r *tomlReader) path() ([]string, bool) {
+	var out []string
+	for {
+		r.space()
+		part, ok := r.part()
+		if !ok {
+			return nil, false
+		}
+		out = append(out, part)
+		r.space()
+		if !r.take(".") {
+			return out, true
+		}
+	}
+}
+
+// part reads one part of a key: bare, or in quotes of one of the two kinds.
+func (r *tomlReader) part() (string, bool) {
+	from := r.i
+	if r.i < len(r.s) && (r.s[r.i] == '"' || r.s[r.i] == '\'') {
+		if !r.str() || r.long {
+			return "", false
+		}
+		return tomlText(r.s[from:r.i])
+	}
+	for r.i < len(r.s) && tomlBare(r.s[r.i]) {
+		r.i++
+	}
+	return r.s[from:r.i], r.i > from
+}
+
+// value passes the value at r.i.
+func (r *tomlReader) value(e *tomlEntry) bool {
+	if r.i >= len(r.s) {
+		return false
+	}
+	switch r.s[r.i] {
+	case '[', '{':
+		return r.group()
+	case '"', '\'':
+		e.scalar = true
+		return r.str()
+	}
+	e.scalar = true
+	from := r.i
+	for r.i < len(r.s) {
+		c := r.s[r.i]
+		// One space can stand between a date and its time.
+		time := c == ' ' && r.i-from == len("2026-01-02") && r.i+1 < len(r.s) &&
+			r.s[r.i+1] >= '0' && r.s[r.i+1] <= '9'
+		if !time && !tomlBare(c) && c != '+' && c != '.' && c != ':' {
+			break
+		}
+		r.i++
+	}
+	return r.i > from
+}
+
+// group passes an array or an inline table, also over more lines.
+func (r *tomlReader) group() bool {
+	var open []byte
+	for r.i < len(r.s) {
+		c := r.s[r.i]
+		switch c {
+		case '"', '\'':
+			if !r.str() {
+				return false
+			}
+			continue
+		case '#':
+			r.comment()
+			continue
+		case '[':
+			open = append(open, ']')
+		case '{':
+			open = append(open, '}')
+		case ']', '}':
+			if open[len(open)-1] != c {
+				return false
+			}
+			open = open[:len(open)-1]
+		}
+		r.i++
+		if len(open) == 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// str passes the string at r.i. It sets r.long for a string in three
+// quotes, which can go over more than one line.
+func (r *tomlReader) str() bool {
+	quote := r.s[r.i : r.i+1]
+	long := strings.HasPrefix(r.s[r.i:], strings.Repeat(quote, 3))
+	if long {
+		quote = strings.Repeat(quote, 3)
+		r.long = true
+	}
+	r.i += len(quote)
+	for r.i < len(r.s) {
+		switch {
+		case r.take(quote):
+			// The text of a long string can end with quotes of its own.
+			for long && r.take(quote[:1]) {
+				continue
+			}
+			return true
+		case !long && r.s[r.i] == '\n':
+			return false
+		case quote[0] == '"' && r.s[r.i] == '\\':
+			r.i++
+			if r.i < len(r.s) && r.s[r.i] != '\n' {
+				r.i++
+			}
+		default:
+			r.i++
+		}
+	}
+	return false
+}
+
+// tomlBare reports whether c can stand in a key without quotes.
+func tomlBare(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-'
+}
+
+// tomlText returns the text of a string on one line, given with its quotes.
+func tomlText(raw string) (string, bool) {
+	if raw[0] == '\'' {
+		return raw[1 : len(raw)-1], true
+	}
+	s, err := strconv.Unquote(raw)
+	return s, err == nil
 }
 
 // hasPrefixParts reports whether a starts with every part of b.
@@ -78,74 +278,107 @@ func hasPrefixParts(a, b []string) bool {
 	return len(a) >= len(b) && slices.Equal(a[:len(b)], b)
 }
 
-// setTOML returns doc with key set to value, which is TOML text, in the
-// table ("" for the top level). It changes the value on the line of the
-// key, keeping the comment after it, or inserts one line after the last
-// key line of the table, or appends the table at the end. Every other line
-// stays. It refuses a file with a string over more than one line, a line
-// that starts with [ and is no table header it can read, and a value to
-// replace that is an array or an inline table.
-func setTOML(doc []byte, table, key, value string) ([]byte, error) {
-	if bytes.Contains(doc, []byte(`"""`)) || bytes.Contains(doc, []byte(`'''`)) {
-		return nil, errors.New("the file has a string of more than one line, which Spork does not change")
-	}
+// tomlFind is where a setting is, or where it goes.
+type tomlFind struct {
+	// key is the key line of the setting, or nil.
+	key *tomlEntry
+	// insert is the index after the last key line of the table, 0 for a top
+	// level without keys, or -1 when the table is missing.
+	insert int
+}
+
+// findTOML looks for key in the table ("" for the top level). It refuses a
+// document in which the key is there twice, or in which the key or the table
+// is defined in another form, because an added line would then define it a
+// second time (D1662).
+func findTOML(entries []tomlEntry, table, key string) (tomlFind, error) {
+	var f tomlFind
+	var want []string
 	if table != "" {
-		if err := tableConflict(doc, table); err != nil {
-			return nil, err
+		want, f.insert = strings.Split(table, "."), -1
+	}
+	target := slices.Concat(want, []string{key})
+	for i := range entries {
+		e := &entries[i]
+		if e.header {
+			switch {
+			case hasPrefixParts(e.full, target):
+				return f, fmt.Errorf("line %d defines %s as a table", e.line, key)
+			case e.array && hasPrefixParts(want, e.full):
+				return f, fmt.Errorf("line %d defines the table %s in a form that Spork does not change", e.line, table)
+			case slices.Equal(e.full, want):
+				if f.insert >= 0 {
+					return f, fmt.Errorf("line %d defines the table %s a second time", e.line, table)
+				}
+				f.insert = e.next
+			}
+			continue
 		}
+		own := slices.Equal(e.table, want)
+		switch {
+		case own && slices.Equal(e.full, target):
+			if f.key != nil {
+				return f, fmt.Errorf("line %d sets %s a second time", e.line, key)
+			}
+			f.key = e
+		case own && hasPrefixParts(e.full, target):
+			return f, fmt.Errorf("line %d defines %s as a table", e.line, key)
+		case hasPrefixParts(target, e.full), hasPrefixParts(e.full, want) && !hasPrefixParts(e.table, want):
+			return f, fmt.Errorf("line %d defines the table %s in a form that Spork does not change", e.line, table)
+		}
+		if own {
+			f.insert = e.next
+		}
+	}
+	return f, nil
+}
+
+// setTOML returns doc with key set to value, which is TOML text, in the
+// table ("" for the top level). It changes the bytes of the value and keeps
+// the comment after it, or inserts one line after the last key line of the
+// table, or appends the table at the end. Every other byte stays. It refuses
+// a document that it cannot read in full, a string over more than one line,
+// a value to replace that is an array or an inline table, and what findTOML
+// refuses. A refusal names the line and holds no text of the document.
+func setTOML(doc []byte, table, key, value string) ([]byte, error) {
+	entries, err := readTOML(doc)
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range entries {
+		if e.long {
+			return nil, fmt.Errorf("line %d has a string of more than one line, which Spork does not change", e.line)
+		}
+	}
+	f, err := findTOML(entries, table, key)
+	if err != nil {
+		return nil, err
+	}
+	if f.key != nil {
+		if !f.key.scalar {
+			return nil, fmt.Errorf("line %d holds a value that Spork does not change", f.key.line)
+		}
+		return splice(doc, f.key.start, f.key.end, value), nil
+	}
+	start := 0
+	if bytes.HasPrefix(doc, []byte(utf8BOM)) {
+		start = len(utf8BOM)
 	}
 	nl := "\n"
 	if bytes.Contains(doc, []byte("\r\n")) {
 		nl = "\r\n"
 	}
-	lines := splitKeep(string(doc))
-	inTarget := table == ""
-	found := table == ""
-	last := -1
-	for i, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "[") {
-			m := tomlHeader.FindStringSubmatch(trimmed)
-			if m == nil {
-				return nil, fmt.Errorf("line %d is not a table header that Spork can read", i+1)
-			}
-			inTarget = false
-			if !found && !strings.HasPrefix(trimmed, "[[") && tableName(m[1]) == table {
-				found, inTarget, last = true, true, i
-			}
-			continue
-		}
-		if !inTarget {
-			continue
-		}
-		if m := tomlKeyLine.FindStringSubmatch(line); m != nil && strings.Trim(m[1], `"`) == key {
-			start, end, ok := scalarSpan(line, len(m[0]))
-			if !ok {
-				return nil, fmt.Errorf("line %d holds a value that Spork does not change", i+1)
-			}
-			lines[i] = line[:start] + value + line[end:]
-			return []byte(strings.Join(lines, "")), nil
-		}
-		if trimmed != "" && !strings.HasPrefix(trimmed, "#") {
-			last = i
+	text, at := key+" = "+value+nl, max(f.insert, start)
+	if f.insert < 0 {
+		text, at = "["+table+"]"+nl+text, len(doc)
+		if at > start {
+			text = nl + text
 		}
 	}
-	entry := key + " = " + value + nl
-	if !found {
-		text := string(doc)
-		if text != "" && !strings.HasSuffix(text, "\n") {
-			text += nl
-		}
-		if text != "" {
-			text += nl
-		}
-		return []byte(text + "[" + table + "]" + nl + entry), nil
+	if at > start && doc[at-1] != '\n' {
+		text = nl + text
 	}
-	if last >= 0 && !strings.HasSuffix(lines[last], "\n") {
-		lines[last] += nl
-	}
-	lines = slices.Insert(lines, last+1, entry)
-	return []byte(strings.Join(lines, "")), nil
+	return splice(doc, at, at, text), nil
 }
 
 // getTOML returns the value of key in the table as text: a string without
@@ -155,105 +388,24 @@ func getTOML(doc []byte, table, key string) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	switch v[0] {
-	case '"':
-		s, err := strconv.Unquote(v)
-		return s, err == nil
-	case '\'':
-		return v[1 : len(v)-1], true
+	if v[0] == '"' || v[0] == '\'' {
+		return tomlText(v)
 	}
 	return v, true
 }
 
 // rawTOML returns the text of the value of key in the table as the file
-// holds it, and false when there is none.
+// holds it. It returns false when there is none, and when the document is
+// one in which setTOML would not find the key safely. A string over more
+// than one line elsewhere in the document does not stop it.
 func rawTOML(doc []byte, table, key string) (string, bool) {
-	inTarget := table == ""
-	for _, line := range splitKeep(string(doc)) {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "[") {
-			m := tomlHeader.FindStringSubmatch(trimmed)
-			inTarget = m != nil && !strings.HasPrefix(trimmed, "[[") && tableName(m[1]) == table
-			continue
-		}
-		if !inTarget {
-			continue
-		}
-		m := tomlKeyLine.FindStringSubmatch(line)
-		if m == nil || strings.Trim(m[1], `"`) != key {
-			continue
-		}
-		start, end, ok := scalarSpan(line, len(m[0]))
-		if !ok {
-			return "", false
-		}
-		return line[start:end], true
+	entries, err := readTOML(doc)
+	if err != nil {
+		return "", false
 	}
-	return "", false
-}
-
-// scalarSpan returns where the value on a key line starts and ends. from
-// is the index after the =. It refuses an array, an inline table and an
-// unfinished string.
-func scalarSpan(line string, from int) (start, end int, ok bool) {
-	i := from
-	for i < len(line) && (line[i] == ' ' || line[i] == '\t') {
-		i++
+	f, err := findTOML(entries, table, key)
+	if err != nil || f.key == nil || !f.key.scalar || f.key.long {
+		return "", false
 	}
-	if i >= len(line) {
-		return 0, 0, false
-	}
-	start = i
-	switch line[i] {
-	case '"':
-		for i++; i < len(line); i++ {
-			if line[i] == '\\' {
-				i++
-				continue
-			}
-			if line[i] == '"' {
-				return start, i + 1, true
-			}
-		}
-		return 0, 0, false
-	case '\'':
-		j := strings.IndexByte(line[i+1:], '\'')
-		if j < 0 {
-			return 0, 0, false
-		}
-		return start, i + 2 + j, true
-	case '[', '{', '\r', '\n', '#':
-		return 0, 0, false
-	}
-	end = len(strings.TrimRight(line, "\r\n"))
-	if h := strings.IndexByte(line[start:end], '#'); h >= 0 {
-		end = start + h
-	}
-	end = start + len(strings.TrimRight(line[start:end], " \t"))
-	return start, end, end > start
-}
-
-// tableName returns the name of a header without spaces and quotes around
-// its parts.
-func tableName(raw string) string {
-	parts := strings.Split(raw, ".")
-	for i, p := range parts {
-		parts[i] = strings.Trim(strings.TrimSpace(p), `"'`)
-	}
-	return strings.Join(parts, ".")
-}
-
-// splitKeep splits s into lines, each with its line ending.
-func splitKeep(s string) []string {
-	var out []string
-	for s != "" {
-		i := strings.IndexByte(s, '\n')
-		if i < 0 {
-			out = append(out, s)
-			break
-		}
-		out = append(out, s[:i+1])
-		s = s[i+1:]
-	}
-	return out
+	return string(doc[f.key.start:f.key.end]), true
 }

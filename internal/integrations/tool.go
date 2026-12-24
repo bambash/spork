@@ -205,9 +205,12 @@ func formatName(f Format) string {
 	return string(f)
 }
 
-// applyEdits returns doc with the edits made, in order, and checks that the
-// result is still a document of the format.
+// applyEdits checks that doc is a document that the editors can change, makes
+// the edits in order, and checks the result.
 func applyEdits(f Format, doc []byte, edits []Edit) ([]byte, error) {
+	if err := checkFormat(f, doc); err != nil {
+		return nil, err
+	}
 	out := doc
 	for _, e := range edits {
 		var err error
@@ -245,15 +248,15 @@ func checkFormat(f Format, doc []byte) error {
 	}
 	switch f {
 	case FormatJSON, FormatJSONC:
-		if f == FormatJSON && !json.Valid(doc) {
-			return errors.New("the file is not valid JSON")
-		}
 		root, err := parseJSONDoc(doc)
 		if err != nil {
 			return err
 		}
 		if !root.object {
 			return errors.New("the file does not hold a JSON object")
+		}
+		if f == FormatJSON && !json.Valid(doc) {
+			return errors.New("the file is not valid JSON")
 		}
 		return nil
 	case FormatTOML:

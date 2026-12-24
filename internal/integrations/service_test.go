@@ -1381,3 +1381,181 @@ func TestPreviewOfAFileWithAControlCharacter(t *testing.T) {
 		t.Errorf("the error or the log holds the escape character: %v", err)
 	}
 }
+
+// modelLines counts the lines of a TOML file that set model, in any form
+// that a reader takes for the key: bare, in single quotes, or with an escape.
+func modelLines(content string) int {
+	n := 0
+	for _, line := range strings.Split(strings.TrimPrefix(content, "\xef\xbb\xbf"), "\n") {
+		line = strings.TrimSpace(line)
+		for _, key := range []string{"model", "'model'", `"mod\u0065l"`} {
+			if rest, ok := strings.CutPrefix(line, key); ok && strings.HasPrefix(strings.TrimSpace(rest), "=") {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+// TestCodexKeyInAnotherFormIsReplacedOnce checks that the key of the model is
+// replaced where the file writes it in another form, and is not written a
+// second time.
+func TestCodexKeyInAnotherFormIsReplacedOnce(t *testing.T) {
+	cases := []struct{ name, file string }{
+		{"single-quoted key", "'model' = \"canary-1\"\napproval = \"on\"\n"},
+		{"byte-order mark", "\xef\xbb\xbfmodel = \"canary-1\"\napproval = \"on\"\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tool := toolByID(t, "codex")
+			e := newTestEnv(t, func(d *Deps) {
+				d.LookPath = func(string) (string, error) { return "/example/bin/" + tool.Program, nil }
+			})
+			ctx := context.Background()
+			path := filepath.Join(append([]string{e.home}, tool.File...)...)
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, path, tc.file)
+
+			p, err := e.svc.Preview(ctx, "codex")
+			if err != nil {
+				t.Fatal(err)
+			}
+			removed := false
+			for _, line := range strings.Split(p.Diff, "\n") {
+				if strings.HasPrefix(line, "-") && strings.Contains(line, "model") && strings.Contains(line, `"********"`) {
+					removed = true
+				}
+			}
+			if !removed {
+				t.Errorf("no removed line shows the old model:\n%s", p.Diff)
+			}
+			if b, _ := json.Marshal(p); strings.Contains(string(b)+e.logs.String(), "canary") {
+				t.Error("the preview or the log holds text of the file")
+			}
+			if _, err := e.svc.Apply(ctx, "codex", p.Token); err != nil {
+				t.Fatal(err)
+			}
+			got := readFile(t, path)
+			if n := modelLines(got); n != 1 {
+				t.Fatalf("the file sets model %d times:\n%s", n, got)
+			}
+			if !strings.Contains(got, "= \"example-model-7b\"") || strings.Contains(got, "canary-1") {
+				t.Fatalf("the model value is not the new one:\n%s", got)
+			}
+		})
+	}
+}
+
+// TestARefusalNamesTheLineAndNoTextOfTheFile checks a file that the editors
+// cannot change safely. The list and the preview give the same text. That
+// text names a line and holds no text of the file.
+func TestARefusalNamesTheLineAndNoTextOfTheFile(t *testing.T) {
+	cases := []struct{ name, id, file string }{
+		{"codex with a key twice", "codex", "model = \"canary-1\"\nmodel = \"canary-2\"\n"},
+		{"claude code with a byte-order mark", "claude-code", "\xef\xbb\xbf{\n  \"theme\": \"canary\"\n}\n"},
+		{"hermes with a quoted key", "hermes", "\"model\": \"canary\"\nx: 1\n"},
+		{"openclaw with a string without an end", "openclaw", "{\n  \"theme\": \"canary\n}\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tool := toolByID(t, tc.id)
+			e := newTestEnv(t, func(d *Deps) {
+				d.LookPath = func(string) (string, error) { return "/example/bin/" + tool.Program, nil }
+			})
+			ctx := context.Background()
+			path := filepath.Join(append([]string{e.home}, tool.File...)...)
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, path, tc.file)
+			before := snapshot(t, e.home)
+
+			list, err := e.svc.List(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var state apitypes.IntegrationState
+			var reason string
+			for _, in := range list.Integrations {
+				if in.ID == tc.id {
+					state, reason = in.State, in.Reason
+				}
+			}
+			if state != apitypes.IntegrationManual {
+				t.Fatalf("state = %q, want manual", state)
+			}
+			_, err = e.svc.Preview(ctx, tc.id)
+			if codeOf(err) != apitypes.CodeIntegrationCannotApply {
+				t.Fatalf("preview error = %v, want the cannot-apply code", err)
+			}
+			msg := err.Error()
+			if reason != msg {
+				t.Errorf("list reason = %q, preview = %q", reason, msg)
+			}
+			if !strings.HasPrefix(msg, "Spork cannot change this file: ") || !strings.Contains(msg, "line ") {
+				t.Errorf("the text does not name a line: %q", msg)
+			}
+			if _, err := e.svc.Apply(ctx, tc.id, "example-token-not-issued"); err == nil {
+				t.Error("apply with a token that was never issued succeeded")
+			}
+			b, _ := json.Marshal(list)
+			if blob := string(b) + msg + e.logs.String(); strings.Contains(blob, "canary") {
+				t.Errorf("the list, the error or the log holds text of the file:\n%s", blob)
+			}
+			if !equalSnapshots(before, snapshot(t, e.home)) {
+				t.Error("a file or folder changed")
+			}
+		})
+	}
+}
+
+// TestCodexKeyTwiceAfterAnApplyIsRefused checks a file that Spork set up, and
+// that a person then changed so that the top-level model is set twice. The state is
+// changed, and the preview gives the sentence of a refusal. The file stays.
+func TestCodexKeyTwiceAfterAnApplyIsRefused(t *testing.T) {
+	tool := toolByID(t, "codex")
+	e := newTestEnv(t, func(d *Deps) {
+		d.LookPath = func(string) (string, error) { return "/example/bin/" + tool.Program, nil }
+	})
+	ctx := context.Background()
+	path := filepath.Join(append([]string{e.home}, tool.File...)...)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, path, "approval = \"on\"\n")
+	p, err := e.svc.Preview(ctx, "codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.Apply(ctx, "codex", p.Token); err != nil {
+		t.Fatal(err)
+	}
+	// Apply put model at the top of the file. A second one above it is a
+	// second definition of the top-level key.
+	writeFile(t, path, "model = \"canary-1\"\n"+readFile(t, path))
+	list, err := e.svc.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, in := range list.Integrations {
+		if in.ID == "codex" && in.State != apitypes.IntegrationChanged {
+			t.Fatalf("state = %q, want changed", in.State)
+		}
+	}
+	before := readFile(t, path)
+	_, err = e.svc.Preview(ctx, "codex")
+	if codeOf(err) != apitypes.CodeIntegrationCannotApply {
+		t.Fatalf("preview error = %v, want the cannot-apply code", err)
+	}
+	if !strings.HasPrefix(err.Error(), "Spork cannot change this file: line ") {
+		t.Errorf("preview text = %q", err.Error())
+	}
+	if strings.Contains(err.Error()+e.logs.String(), "canary") {
+		t.Error("the error or the log holds text of the file")
+	}
+	if got := readFile(t, path); got != before {
+		t.Errorf("the file changed:\n%s", got)
+	}
+}
