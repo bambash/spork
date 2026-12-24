@@ -42,7 +42,9 @@ type scriptedListen struct {
 	// named makes each listener report the address that the call asked for,
 	// so a test can compare addresses. No released port is bound again: the
 	// system can give it to another program in between. An address that has an
-	// open listener is in use.
+	// open listener is in use. A named address is never dialed: 7775 is the
+	// default gateway port, so a request to it could reach a program that is
+	// not part of the test.
 	named bool
 	open  map[string]bool
 }
@@ -105,6 +107,18 @@ func (s *scriptedListen) called() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]string(nil), s.calls...)
+}
+
+// openNames returns the addresses that have an open named listener, sorted.
+func (s *scriptedListen) openNames() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var names []string
+	for name := range s.open {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return names
 }
 
 // inUseErr is the bind error of an address that another program holds.
@@ -793,6 +807,10 @@ func TestApplyGatewayHeldLockPutsTheListenerBack(t *testing.T) {
 	if got, want := s.called(), []string{"127.0.0.1:7775", "127.0.0.1:7750", "127.0.0.1:7775"}; !slices.Equal(got, want) {
 		t.Errorf("binds = %v, want %v", got, want)
 	}
+	// Only the old address is open: a listener that the undo left open fails here.
+	if got, want := s.openNames(), []string{before}; !slices.Equal(got, want) {
+		t.Errorf("open addresses = %v, want %v", got, want)
+	}
 	cfg, err := config.Load(h.layout.ConfigFile())
 	if err != nil || cfg.Gateway.Port == port {
 		t.Errorf("saved gateway.port = %d, %v; want the old port", cfg.Gateway.Port, err)
@@ -828,6 +846,10 @@ func TestApplyGatewayRefusesAControlPortThatChanged(t *testing.T) {
 	// The gateway moved, and then came back.
 	if got, want := s.called(), []string{"127.0.0.1:7775", "127.0.0.1:7750", "127.0.0.1:7775"}; !slices.Equal(got, want) {
 		t.Errorf("binds = %v, want %v", got, want)
+	}
+	// Only the old address is open: a listener that the undo left open fails here.
+	if got, want := s.openNames(), []string{before}; !slices.Equal(got, want) {
+		t.Errorf("open addresses = %v, want %v", got, want)
 	}
 	cfg, err := config.Load(h.layout.ConfigFile())
 	if err != nil || cfg.Gateway.Port == port {
