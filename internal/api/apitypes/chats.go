@@ -119,8 +119,8 @@ type ConversationCreateRequest struct {
 	Title string `json:"title"`
 	// Model is the name of the model of the last reply, or empty.
 	Model string `json:"model" openapi:"optional"`
-	// Settings are the settings of the new conversation. Null or missing
-	// sets none.
+	// Settings are the settings of the new conversation. A request without
+	// the field sets none.
 	Settings *ConversationSettings `json:"settings,omitempty"`
 	// Messages are the messages of the new conversation.
 	Messages []ConversationMessage `json:"messages"`
@@ -136,8 +136,8 @@ type ConversationSaveRequest struct {
 	Title string `json:"title"`
 	// Model is the name of the model of the last reply, or empty.
 	Model string `json:"model" openapi:"optional"`
-	// Settings replace the settings of the conversation. Null or missing
-	// keeps the stored ones.
+	// Settings replace the settings of the conversation. A request without
+	// the field keeps the stored ones.
 	Settings *ConversationSettings `json:"settings,omitempty"`
 	// Messages replace the messages of the conversation. An empty list
 	// empties it. Null is refused.

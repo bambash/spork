@@ -386,7 +386,7 @@ type FleetPolicy struct {
 	// Pinned holds the IDs of the models that Spork keeps loaded: it never
 	// unloads them for idleness, and never to load another model on demand.
 	// A person can still unload them. The answer holds the list sorted, each
-	// ID once. A body may send null for an empty list.
+	// ID once. A body without the field, or with an empty list, pins none.
 	Pinned []string `json:"pinned" openapi:"optional"`
 }
 

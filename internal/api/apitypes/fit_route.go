@@ -34,8 +34,9 @@ type FitListEntry struct {
 // FitRequest is the body of POST /api/v1/models/{id}/fit. The body changes
 // nothing on the daemon.
 type FitRequest struct {
-	// Options are the launch settings to check. Null or an empty object
-	// means the settings that a start with no settings sends.
+	// Options are the launch settings to check. A request without the
+	// field, or with an empty object, means the settings that a start with
+	// no settings sends.
 	Options map[string]any `json:"options" openapi:"optional"`
 }
 

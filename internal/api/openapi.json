@@ -1503,7 +1503,7 @@
           },
           "settings": {
             "$ref": "#/components/schemas/ConversationSettings",
-            "description": "Settings are the settings of the new conversation. Null or missing sets none."
+            "description": "Settings are the settings of the new conversation. A request without the field sets none."
           },
           "title": {
             "description": "Title is the title of the new conversation.",
@@ -1586,7 +1586,7 @@
           },
           "settings": {
             "$ref": "#/components/schemas/ConversationSettings",
-            "description": "Settings replace the settings of the conversation. Null or missing keeps the stored ones."
+            "description": "Settings replace the settings of the conversation. A request without the field keeps the stored ones."
           },
           "title": {
             "description": "Title is the new title.",
@@ -3217,7 +3217,7 @@
         "properties": {
           "options": {
             "additionalProperties": {},
-            "description": "Options are the launch settings to check. Null or an empty object means the settings that a start with no settings sends.",
+            "description": "Options are the launch settings to check. A request without the field, or with an empty object, means the settings that a start with no settings sends.",
             "type": "object"
           }
         },
@@ -3446,7 +3446,7 @@
             "type": "integer"
           },
           "pinned": {
-            "description": "Pinned holds the IDs of the models that Spork keeps loaded: it never unloads them for idleness, and never to load another model on demand. A person can still unload them. The answer holds the list sorted, each ID once. A body may send null for an empty list.",
+            "description": "Pinned holds the IDs of the models that Spork keeps loaded: it never unloads them for idleness, and never to load another model on demand. A person can still unload them. The answer holds the list sorted, each ID once. A body without the field, or with an empty list, pins none.",
             "items": {
               "type": "string"
             },
@@ -7435,7 +7435,7 @@
             "type": "boolean"
           },
           "skipped": {
-            "description": "Skipped is the new list of skipped steps. A null or empty list skips no step.",
+            "description": "Skipped is the new list of skipped steps. A body without the field, or with an empty list, skips no step.",
             "items": {
               "$ref": "#/components/schemas/SetupStep"
             },
