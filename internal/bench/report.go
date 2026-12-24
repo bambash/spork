@@ -701,12 +701,13 @@ func memoryText(p *apitypes.MachineProfile, osName string) string {
 	return strings.Join(parts, ", ")
 }
 
-// driverText names the version of the NVIDIA driver.
+// driverText names the version of the NVIDIA driver. It is empty when the
+// profile holds the version of an earlier read (D1699).
 func driverText(p *apitypes.MachineProfile, c cleaner) string {
-	if p == nil || p.GPU == nil {
+	if p == nil {
 		return ""
 	}
-	return c.strictText(p.GPU.DriverVersion, driverForms)
+	return c.strictText(driverVersionOf(*p), driverForms)
 }
 
 // windowsText names the Windows of the machine: the name, the edition, the

@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/bambash/spork/internal/api/apitypes"
 )
@@ -84,6 +85,7 @@ func TestCompareMachinesIsSymmetric(t *testing.T) {
 
 func TestMachineOf(t *testing.T) {
 	boolPtr := func(v bool) *bool { return &v }
+	earlier := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	tests := []struct {
 		name string
 		p    apitypes.MachineProfile
@@ -101,6 +103,18 @@ func TestMachineOf(t *testing.T) {
 				Maker: "Example Maker", Product: "Example Laptop 14", GPU: "Example GPU", DriverVersion: "600.01",
 				GPUMemoryShareBytes: 68719476736, OS: "windows", Arch: "arm64", WSL2: boolPtr(false),
 				RAMBytes: 34359738368, MemoryKind: apitypes.MachineMemoryUnified,
+			},
+		},
+		{
+			name: "GPU facts of an earlier read",
+			p: apitypes.MachineProfile{
+				OS: apitypes.MachineOSWindows, Architecture: apitypes.MachineArchARM64, MemoryKind: apitypes.MachineMemoryUnified,
+				GPU:           &apitypes.MachineGPU{Name: "Example GPU", DriverVersion: "600.01", MemoryShareBytes: 68719476736},
+				DevicesReadAt: &earlier,
+			},
+			want: apitypes.BenchMachine{
+				GPU: "Example GPU", GPUMemoryShareBytes: 68719476736, OS: "windows", Arch: "arm64",
+				WSL2: boolPtr(false), MemoryKind: apitypes.MachineMemoryUnified,
 			},
 		},
 		{
@@ -137,6 +151,26 @@ func TestMachineOf(t *testing.T) {
 				t.Errorf("machineOf = %+v, want %+v", got, tt.want)
 			}
 		})
+	}
+}
+
+// TestARunWithoutADriverVersionIsOfTheSameMachine checks that a run whose GPU
+// facts came from an earlier read still matches the other runs of its machine.
+func TestARunWithoutADriverVersionIsOfTheSameMachine(t *testing.T) {
+	profile := apitypes.MachineProfile{
+		OS: apitypes.MachineOSWindows, Architecture: apitypes.MachineArchARM64, MemoryKind: apitypes.MachineMemoryUnified,
+		Device: &apitypes.MachineDevice{Maker: "Example Maker", Model: "Example Laptop 14"},
+		GPU:    &apitypes.MachineGPU{Name: "Example GPU", DriverVersion: "600.01", MemoryShareBytes: 68719476736},
+	}
+	fresh := machineOf(profile)
+	earlier := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	profile.DevicesReadAt = &earlier
+	kept := machineOf(profile)
+	if fresh.DriverVersion != "600.01" || kept.DriverVersion != "" {
+		t.Fatalf("driver versions = %q and %q, want 600.01 and none", fresh.DriverVersion, kept.DriverVersion)
+	}
+	if got := compareMachines(fresh, kept); got.kind != sameMachine || len(got.differs) != 0 {
+		t.Errorf("comparison = %+v, want the same machine", got)
 	}
 }
 
