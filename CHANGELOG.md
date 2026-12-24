@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.8.1](https://github.com/bambash/spork/compare/v0.8.0...v0.8.1) (2026-12-24)
+
+
+### Fixes
+
+* **cli:** accept the served name and the short name of a model ([#705](https://github.com/bambash/spork/issues/705)) ([f3c3ea9](https://github.com/bambash/spork/commit/f3c3ea9d1eb8176cb5c09b5e2e6b017e33d3bb03))
+* **cli:** take every model name in launch, models rm and completion ([#707](https://github.com/bambash/spork/issues/707)) ([000932d](https://github.com/bambash/spork/commit/000932d04b9cc546a5262b740a8d51db24ad6ee6)), refs [#698](https://github.com/bambash/spork/issues/698)
+
 ## [0.8.0](https://github.com/bambash/spork/compare/v0.7.0...v0.8.0) (2026-12-24)
 
 
