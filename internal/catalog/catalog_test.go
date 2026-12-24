@@ -211,6 +211,14 @@ func TestParseRefuses(t *testing.T) {
 		{"GPU-only weights above the download", func(c *apitypes.Catalog) {
 			variantOf(c).Memory.GPUOnlyBytes = variantOf(c).Download.SizeBytes + 1
 		}, "families[0].variants[0].memory.gpu_only_bytes"},
+		{"a negative loaded size", func(c *apitypes.Catalog) { variantOf(c).Memory.LoadBytes = -1 }, "families[0].variants[0].memory.load_bytes"},
+		{"a loaded size above the download", func(c *apitypes.Catalog) {
+			variantOf(c).Memory.LoadBytes = variantOf(c).Download.SizeBytes + 1
+		}, "families[0].variants[0].memory.load_bytes"},
+		{"a loaded size below the GPU-only weights", func(c *apitypes.Catalog) {
+			variantOf(c).Memory.GPUOnlyBytes = 2_000_000_000
+			variantOf(c).Memory.LoadBytes = 1_000_000_000
+		}, "families[0].variants[0].memory.load_bytes"},
 		{"no KV layers", func(c *apitypes.Catalog) { variantOf(c).Memory.KVLayers = 0 }, "families[0].variants[0].memory.kv_layers"},
 		{"more KV layers than layers", func(c *apitypes.Catalog) {
 			variantOf(c).Memory.KVLayers = 40
@@ -330,6 +338,42 @@ func TestGPUOnlyBytesNeedsTheSameModel(t *testing.T) {
 		m := same
 		change(&m)
 		if got := cat.GPUOnlyBytes(m); got != 0 {
+			t.Errorf("a changed %s gives %d, want 0", name, got)
+		}
+	}
+}
+
+// TestLoadBytesNeedsTheSameModel checks that the loaded size of a variant is
+// given only to the model that has its facts, as GPUOnlyBytes is.
+func TestLoadBytesNeedsTheSameModel(t *testing.T) {
+	c := validCatalog()
+	variantOf(&c).Memory.LoadBytes = 3_000_000_000
+	cat, err := Parse(encode(t, c), testNames())
+	if err != nil {
+		t.Fatal(err)
+	}
+	same := fit.Model{
+		Format: "gguf", SizeBytes: 4_400_000_000, Quant: "Q4_K_M", ContextTokens: 32768,
+		Geometry: fit.Geometry{Layers: 32, KVLayers: 8, KVHeads: 8, KeyDim: 128, ValueDim: 128},
+	}
+	if got := cat.LoadBytes(same); got != 3_000_000_000 {
+		t.Fatalf("the same model gives %d, want 3000000000", got)
+	}
+	var none *Catalog
+	if got := none.LoadBytes(same); got != 0 {
+		t.Errorf("a nil catalog gives %d, want 0", got)
+	}
+	changes := map[string]func(m *fit.Model){
+		"format":       func(m *fit.Model) { m.Format = "safetensors" },
+		"quantization": func(m *fit.Model) { m.Quant = "Q5_K_M" },
+		"size":         func(m *fit.Model) { m.SizeBytes++ },
+		"context":      func(m *fit.Model) { m.ContextTokens = 4096 },
+		"layers":       func(m *fit.Model) { m.Geometry.Layers = 33 },
+	}
+	for name, change := range changes {
+		m := same
+		change(&m)
+		if got := cat.LoadBytes(m); got != 0 {
 			t.Errorf("a changed %s gives %d, want 0", name, got)
 		}
 	}

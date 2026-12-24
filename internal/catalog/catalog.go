@@ -154,6 +154,26 @@ func (c *Catalog) GPUOnlyBytes(m fit.Model) int64 {
 	return 0
 }
 
+// LoadBytes returns the size of the weights that the engine loads, for a model
+// of the catalog. It returns 0 for any other model, which means not known. The
+// model must match the variant as GPUOnlyBytes does.
+func (c *Catalog) LoadBytes(m fit.Model) int64 {
+	if c == nil {
+		return 0
+	}
+	for _, f := range c.data.Families {
+		for _, v := range f.Variants {
+			if v.Download == nil || v.Memory == nil || v.Memory.LoadBytes <= 0 {
+				continue
+			}
+			if sameModel(v, m) {
+				return v.Memory.LoadBytes
+			}
+		}
+	}
+	return 0
+}
+
 // sameModel reports whether the model m has the facts of the variant v, as the
 // fleet reads them from the catalog: the same fields, with the same values.
 func sameModel(v apitypes.CatalogVariant, m fit.Model) bool {
@@ -241,6 +261,12 @@ func (k *checker) variant(path string, v *apitypes.CatalogVariant) {
 		k.memory(path+".memory", *v.Memory)
 		if v.Download != nil && v.Memory.GPUOnlyBytes > v.Download.SizeBytes {
 			k.fail(path+".memory.gpu_only_bytes", "is %d, more than the %d bytes of the download", v.Memory.GPUOnlyBytes, v.Download.SizeBytes)
+		}
+		if v.Download != nil && v.Memory.LoadBytes > v.Download.SizeBytes {
+			k.fail(path+".memory.load_bytes", "is %d, more than the %d bytes of the download", v.Memory.LoadBytes, v.Download.SizeBytes)
+		}
+		if v.Memory.LoadBytes > 0 && v.Memory.LoadBytes < v.Memory.GPUOnlyBytes {
+			k.fail(path+".memory.load_bytes", "is %d, less than the %d GPU-only bytes", v.Memory.LoadBytes, v.Memory.GPUOnlyBytes)
 		}
 	}
 	if v.Measurements == nil {
@@ -335,6 +361,9 @@ func (k *checker) memory(path string, m apitypes.CatalogMemory) {
 	}
 	if m.GPUOnlyBytes < 0 || m.GPUOnlyBytes > maxSizeBytes {
 		k.fail(path+".gpu_only_bytes", "is %d, want 0 to %d", m.GPUOnlyBytes, maxSizeBytes)
+	}
+	if m.LoadBytes < 0 || m.LoadBytes > maxSizeBytes {
+		k.fail(path+".load_bytes", "is %d, want 0 to %d", m.LoadBytes, maxSizeBytes)
 	}
 	k.provenance(path+".provenance", m.Provenance)
 }

@@ -88,9 +88,9 @@ func (st *evalState) placeBasalt() placement {
 	case pl != nil && pl.WeightsGPUBytes != nil:
 		w = known(TermWeightsGPU, *pl.WeightsGPUBytes, SourceEngine, "")
 	case kv.Soft && !atStart:
-		w = st.fitIn(TermWeightsGPU, st.size, st.sizeKnown, st.gpuCap, st.gpuCapOK, []Term{oh})
+		w = st.fitIn(TermWeightsGPU, st.load, st.sizeKnown, st.gpuCap, st.gpuCapOK, []Term{oh})
 	default:
-		w = st.fitIn(TermWeightsGPU, st.size, st.sizeKnown, st.gpuCap, st.gpuCapOK, []Term{kv, oh})
+		w = st.fitIn(TermWeightsGPU, st.load, st.sizeKnown, st.gpuCap, st.gpuCapOK, []Term{kv, oh})
 	}
 	if need, ok := st.gpuOnlyWeights(); ok {
 		st.reasons.add(ReasonWeightsGPUOnly)
@@ -126,7 +126,7 @@ func (st *evalState) placeBasalt() placement {
 	p.softCharge = true
 
 	if st.sizeKnown && w.Known {
-		rest := st.size - w.Bytes
+		rest := st.load - w.Bytes
 		if placed.Known {
 			rest -= placed.Bytes
 		}
@@ -207,7 +207,7 @@ func (st *evalState) uncappedTier(w Term) (Term, bool) {
 		return Term{}, false
 	case !st.sizeKnown || st.size > basaltUncappedPackBytes:
 		return Term{}, false
-	case !w.Known || w.Bytes != st.size:
+	case !w.Known || w.Bytes != st.load:
 		return Term{}, false
 	case wr < basaltUncappedRAMLeast || wr > basaltUncappedRAMMost:
 		return Term{}, false
@@ -218,7 +218,7 @@ func (st *evalState) uncappedTier(w Term) (Term, bool) {
 	if !ok {
 		return Term{}, false
 	}
-	b := min(st.size, floorMulDiv(loaded.lockedMiB, wr, loaded.windowsMiB))
+	b := min(st.load, floorMulDiv(loaded.lockedMiB, wr, loaded.windowsMiB))
 	tier := known(TermRAMTier, b, SourceEstimate, "FN-46")
 	tier.Soft = true
 	return tier, true
@@ -240,8 +240,8 @@ func (st *evalState) basaltTier(w Term) (Term, Term) {
 		if !st.sizeKnown || !w.Known {
 			return tier, tier
 		}
-		rest := nonNegBytes(st.size - w.Bytes)
-		host := min(mibBytes(basaltHostWeightsMiB), st.size)
+		rest := nonNegBytes(st.load - w.Bytes)
+		host := min(mibBytes(basaltHostWeightsMiB), st.load)
 		switch {
 		case rest >= capBytes || host >= capBytes:
 			return tier, tier

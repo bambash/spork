@@ -40,6 +40,10 @@ type Model struct {
 	// GPUOnlyBytes is the least size of the weights that the engine always
 	// keeps in the GPU memory. 0 is unknown.
 	GPUOnlyBytes int64
+	// LoadBytes is the size of the weights that the engine loads, when it is
+	// smaller than SizeBytes. It is used only on a machine whose GPU shares its
+	// memory (D1294-2). 0 is unknown, and the fit then uses SizeBytes.
+	LoadBytes int64
 }
 
 // Geometry holds the cache shape of a model. A field that is 0 is unknown.

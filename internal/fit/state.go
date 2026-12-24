@@ -26,7 +26,10 @@ type evalState struct {
 
 	size      int64
 	sizeKnown bool
-	modelCtx  int64
+	// load is the size of the weights that the engine loads. It is size, unless
+	// resolveLoad takes the smaller size of the catalog (D1294-2).
+	load     int64
+	modelCtx int64
 	// tokens is the number of cache cells of one request. It is the context
 	// times the slots of the engine.
 	tokens   int64
@@ -69,6 +72,7 @@ func newState(in Input, c Coefficients) *evalState {
 	st.engineOK = true
 	st.cleanModel()
 	st.cleanMachine()
+	st.resolveLoad()
 	st.cleanSettings()
 	st.cleanPlan()
 	st.resolveContext()
@@ -140,6 +144,16 @@ func (st *evalState) cleanGeometry(g Geometry) Geometry {
 		KeyDim:    fix(g.KeyDim),
 		ValueDim:  fix(g.ValueDim),
 		LatentDim: fix(g.LatentDim),
+	}
+}
+
+// resolveLoad sets the size of the weights that the engine loads. It is the
+// size of the files, unless the catalog knows a smaller one and the machine is
+// one that the number applies to (D1294-2).
+func (st *evalState) resolveLoad() {
+	st.load = st.size
+	if n := st.in.Model.LoadBytes; st.sharedWindows() && n > 0 && n < st.size {
+		st.load = n
 	}
 }
 

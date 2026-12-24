@@ -878,6 +878,11 @@
             "format": "int64",
             "type": "integer"
           },
+          "load_bytes": {
+            "description": "LoadBytes is the size of the weights that the engine loads, when it is smaller than the files. It is 0 when it is not known. The fit check then uses the size of the files.",
+            "format": "int64",
+            "type": "integer"
+          },
           "provenance": {
             "$ref": "#/components/schemas/CatalogProvenance",
             "description": "Provenance is the source of the facts."
@@ -897,6 +902,7 @@
           "value_dim",
           "latent_dim",
           "gpu_only_bytes",
+          "load_bytes",
           "provenance"
         ],
         "type": "object"

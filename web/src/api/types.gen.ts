@@ -763,6 +763,12 @@ export interface CatalogMemory {
    */
   gpu_only_bytes: number /* int64 */;
   /**
+   * LoadBytes is the size of the weights that the engine loads, when it is
+   * smaller than the files. It is 0 when it is not known. The fit check then
+   * uses the size of the files.
+   */
+  load_bytes: number /* int64 */;
+  /**
    * Provenance is the source of the facts.
    */
   provenance: CatalogProvenance;

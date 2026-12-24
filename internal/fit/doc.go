@@ -61,6 +61,9 @@
 //     cache that grows with the conversations counts as the pool that a load
 //     takes, at most 3 GiB (FN-47, D1294). The whole cache stays in the search
 //     for the context that fits (SoftCacheContext).
+//   - Loaded size. On Windows with a GPU that shares its memory, a Basalt pack
+//     whose catalog entry gives a smaller loaded size places that size, not the
+//     file size (D1294-2). The file size counts on every other machine.
 //   - Soft terms. A soft term cannot prove a failure by itself. A limit whose
 //     sum passes its capacity, while the sum of its other known terms does not,
 //     is tight and not over. Only Basalt has soft terms: the cache when the pool
