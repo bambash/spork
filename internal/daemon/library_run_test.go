@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -34,6 +35,24 @@ func gateReads(l *modelLibrary, open <-chan struct{}, entered chan<- struct{}) *
 		return inner(ctx, path)
 	}
 	return &calls
+}
+
+// waitSignal is a context that closes waiting the first time its Done channel
+// is asked for. scan asks for it only when it enters a select, so a test knows
+// that a caller is at the select, and not before it.
+type waitSignal struct {
+	context.Context
+	once    sync.Once
+	waiting chan struct{}
+}
+
+func newWaitSignal(parent context.Context) *waitSignal {
+	return &waitSignal{Context: parent, waiting: make(chan struct{})}
+}
+
+func (c *waitSignal) Done() <-chan struct{} {
+	c.once.Do(func() { close(c.waiting) })
+	return c.Context.Done()
 }
 
 // awaitEvent waits for one value on ch, or fails the test after scanWaitLimit.
@@ -137,9 +156,12 @@ func TestAWaitingClientLeavesAtOnce(t *testing.T) {
 	awaitEvent(t, entered, "the first read")
 
 	// The second caller waits for the turn of the first scan. Its own context
-	// ends, and it must return before the reader is let go.
+	// ends only after it is at that wait, and it must return before the reader
+	// is let go.
 	ctx, leave := context.WithCancel(context.Background())
-	second := listInBackground(ctx, l)
+	sig := newWaitSignal(ctx)
+	second := listInBackground(sig, l)
+	awaitEvent(t, sig.waiting, "the second caller at its wait for the turn")
 	leave()
 	a := awaitList(t, second, "the caller that left while it waited")
 	if !errors.Is(a.err, context.Canceled) {
@@ -160,8 +182,11 @@ func TestAListAfterAChangeIsNotOld(t *testing.T) {
 	writeTestPack(t, filepath.Join(l.dirs[0], "plover-3b.basalt"), testMeta("Plover 3B", "plover", 4096))
 
 	// This list begins after the change, while the first scan still runs. It
-	// must not take the answer of that scan.
-	later := listInBackground(context.Background(), l)
+	// must not take the answer of that scan. It is at its wait for the turn
+	// before the reader is let go.
+	sig := newWaitSignal(context.Background())
+	later := listInBackground(sig, l)
+	awaitEvent(t, sig.waiting, "the list that began after the change, at its wait for the turn")
 	close(open)
 	if a := awaitList(t, first, "the first list"); a.err != nil {
 		t.Fatalf("the first list: %v", a.err)
@@ -192,6 +217,9 @@ func TestAFaultOfAReaderDoesNotEndTheDaemon(t *testing.T) {
 	}
 	if strings.Contains(buf.String(), "a fault of the test reader") {
 		t.Errorf("the log holds the value of the fault:\n%s", buf.String())
+	}
+	if !strings.Contains(buf.String(), "stack=") || !strings.Contains(buf.String(), "goroutine ") {
+		t.Errorf("the log of the fault has no stack:\n%s", buf.String())
 	}
 
 	b := awaitList(t, listInBackground(context.Background(), l), "the list after the fault")
@@ -249,5 +277,41 @@ func TestTheLibraryScansAtTheStart(t *testing.T) {
 	}
 	if n := calls.Load(); n != 1 {
 		t.Errorf("the pack was read %d times, want once: the list after the start reads nothing", n)
+	}
+}
+
+func TestTheLibraryCloseWithEndedContextAndNoScan(t *testing.T) {
+	l, _ := newRunLibrary(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := l.close(ctx); err != nil {
+		t.Errorf("close with an ended context and no scan = %v, want nil", err)
+	}
+}
+
+func TestTheLibraryCloseWaitsForAReaderThatLifeEnds(t *testing.T) {
+	l, _ := newRunLibrary(t, "tern-9b.basalt")
+	entered := make(chan struct{}, 16)
+	returned := make(chan struct{})
+	// This reader ends only when life ends, so close with an ended context must
+	// wait for it and then return nil.
+	l.readPack = func(ctx context.Context, path string) (*basaltpack.Info, error) {
+		entered <- struct{}{}
+		<-ctx.Done()
+		close(returned)
+		return nil, ctx.Err()
+	}
+	listInBackground(context.Background(), l)
+	awaitEvent(t, entered, "the read")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := l.close(ctx); err != nil {
+		t.Fatalf("close with an ended context while a reader runs = %v, want nil", err)
+	}
+	select {
+	case <-returned:
+	default:
+		t.Error("close returned before the reader ended")
 	}
 }

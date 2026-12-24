@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime/debug"
 	"time"
 
 	"github.com/bambash/spork/internal/fleet"
@@ -64,7 +65,9 @@ func (l *modelLibrary) scan(ctx context.Context) (scanned, error) {
 func (l *modelLibrary) scanSafely(began time.Time, wait time.Duration) (out scanned, err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			l.log.Error("a scan of the model folders failed", "fault", fmt.Sprintf("%T", r))
+			// The stack tells where the fault is. The value does not go in the log:
+			// it can hold a path or a name of the model.
+			l.log.Error("a scan of the model folders failed", "fault", fmt.Sprintf("%T", r), "stack", string(debug.Stack()))
 			out, err = scanned{}, errScanFault
 		}
 	}()
@@ -81,15 +84,40 @@ func (l *modelLibrary) start() {
 	}()
 }
 
+// closeGrace is the time that close waits for a running scan, even when its
+// context has ended. A scan sees the end of life between models, so a scan
+// that is not in a read ends within about one model.
+const closeGrace = 2 * time.Second
+
 // close ends the scans that run and waits for the running one to give its
-// turn back, within ctx.
+// turn back. When no scan runs, it returns at once. Otherwise the wait ends
+// when both ctx and closeGrace have ended, and then it returns an error if the
+// scan still runs.
 func (l *modelLibrary) close(ctx context.Context) error {
 	l.end()
 	select {
 	case l.turn <- struct{}{}:
 		<-l.turn
 		return nil
-	case <-ctx.Done():
-		return fmt.Errorf("wait for the scan of the model folders: %w", ctx.Err())
+	default:
 	}
+	ctxDone := ctx.Done()
+	grace := time.NewTimer(closeGrace)
+	defer grace.Stop()
+	graceDone := grace.C
+	for ctxDone != nil || graceDone != nil {
+		select {
+		case l.turn <- struct{}{}:
+			<-l.turn
+			return nil
+		case <-ctxDone:
+			ctxDone = nil
+		case <-graceDone:
+			graceDone = nil
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("wait for the scan of the model folders: %w", err)
+	}
+	return errors.New("wait for the scan of the model folders: the scan did not end in time")
 }
