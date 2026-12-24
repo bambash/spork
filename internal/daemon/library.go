@@ -16,7 +16,6 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 	"unicode"
 
@@ -66,8 +65,8 @@ const (
 // that checkpoint and no model of its own. A model is read again only when
 // its stamp has changed.
 type modelLibrary struct {
-	// dirs are the model folders, cleaned. mu guards them: setDirs changes
-	// them while the daemon runs, and a scan reads them under mu.
+	// dirs are the model folders, cleaned. turn guards them: setDirs changes
+	// them while the daemon runs, and a scan reads them while it holds turn.
 	dirs []string
 	log  *slog.Logger
 	// limit is the cap of folder entries for one scan. Tests lower it.
@@ -81,8 +80,15 @@ type modelLibrary struct {
 	held func(path string) (bool, error)
 	now  func() time.Time
 
-	// mu is held during a scan.
-	mu sync.Mutex
+	// turn is a lock of one slot: a scan holds it from its start to its end, and
+	// setDirs takes it too. A caller that waits for it also stops when its own
+	// context ends.
+	turn chan struct{}
+	// life is the context of the scans. It ends at close, not with a request, so
+	// a scan goes on when the client that asked for it leaves (D1678-2). end
+	// cancels it.
+	life context.Context
+	end  context.CancelFunc
 	// files holds what the last scan read, by path.
 	files map[string]record
 	// unlisted holds the items of the model folders that the last scan left
@@ -91,7 +97,8 @@ type modelLibrary struct {
 	// problems holds the problem that the last scan logged, by folder, so
 	// a problem is logged once and not at every list.
 	problems map[string]string
-	// times holds where the time of the running scan goes. mu guards it.
+	// times holds where the time of the running scan goes. The scan that holds
+	// turn writes it.
 	times scanTimes
 }
 
@@ -191,6 +198,7 @@ var _ fleet.FullSource = (*modelLibrary)(nil)
 // newModelLibrary returns a library over the folders. The folders are read
 // at each List and Resolve, not here.
 func newModelLibrary(dirs []string, log *slog.Logger) *modelLibrary {
+	life, end := context.WithCancel(context.Background())
 	return &modelLibrary{
 		dirs:           cleanFolders(dirs),
 		log:            log,
@@ -200,6 +208,9 @@ func newModelLibrary(dirs []string, log *slog.Logger) *modelLibrary {
 		readCheckpoint: checkpoint.Read,
 		held:           winsys.HeldForWriting,
 		now:            time.Now,
+		turn:           make(chan struct{}, 1),
+		life:           life,
+		end:            end,
 		files:          make(map[string]record),
 		problems:       make(map[string]string),
 	}
@@ -212,8 +223,8 @@ func newModelLibrary(dirs []string, log *slog.Logger) *modelLibrary {
 // start again, so a folder that is no longer scanned is not reported as
 // readable again.
 func (l *modelLibrary) setDirs(dirs []string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	l.turn <- struct{}{}
+	defer func() { <-l.turn }()
 	l.dirs = cleanFolders(dirs)
 	l.problems = make(map[string]string)
 }
@@ -237,7 +248,7 @@ func (l *modelLibrary) ListAll(ctx context.Context) ([]fleet.ModelEntry, error) 
 	if err != nil {
 		return nil, err
 	}
-	return s.List(ctx)
+	return s.models.List(ctx)
 }
 
 // Resolve returns the model with the given ID that an engine can be given.
@@ -262,20 +273,19 @@ func (l *modelLibrary) ResolveAny(ctx context.Context, id string) (fleet.ModelEn
 	if err != nil {
 		return fleet.ModelEntry{}, err
 	}
-	return s.Resolve(ctx, id)
+	return s.models.Resolve(ctx, id)
 }
 
-// scan reads the model folders and returns the models that it found.
-func (l *modelLibrary) scan(ctx context.Context) (*fleet.StaticModels, error) {
-	begin := l.now()
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	locked := l.now()
-	l.times = scanTimes{wait: locked.Sub(begin)}
+// scanTurn reads the model folders and returns what it found. The caller holds
+// turn. began is the time the caller asked for the scan, and wait the time it
+// waited for turn. ctx is the context of the library (see scan), so a client
+// that leaves does not stop it.
+func (l *modelLibrary) scanTurn(ctx context.Context, began time.Time, wait time.Duration) (scanned, error) {
+	l.times = scanTimes{wait: wait}
 	models, complete := 0, false
-	// The deferred log runs before the unlock above, so it reads times that no
-	// other scan writes.
-	defer func() { l.logTimes(ctx, l.times, l.now().Sub(begin), models, complete) }()
+	// The deferred log runs before turn is given back, so it reads times that
+	// no other scan writes.
+	defer func() { l.logTimes(ctx, l.times, l.now().Sub(began), models, complete) }()
 
 	budget := l.limit
 	limitHit := false
@@ -286,7 +296,7 @@ func (l *modelLibrary) scan(ctx context.Context) (*fleet.StaticModels, error) {
 	for _, root := range l.dirs {
 		if err := ctx.Err(); err != nil {
 			l.times.walk = l.now().Sub(walkStart)
-			return nil, fmt.Errorf("scan the model folders: %w", err)
+			return scanned{}, fmt.Errorf("scan the model folders: %w", err)
 		}
 		files, subdirs, lk, full, err := readFolder(root, 1, &budget)
 		limitHit = limitHit || full
@@ -344,7 +354,7 @@ func (l *modelLibrary) scan(ctx context.Context) (*fleet.StaticModels, error) {
 		}
 		rec, ok, err := l.readOne(ctx, c, &setBudget, &writerWait)
 		if err != nil {
-			return nil, fmt.Errorf("scan the model folders: %w", err)
+			return scanned{}, fmt.Errorf("scan the model folders: %w", err)
 		}
 		if !ok {
 			continue // the file or folder vanished between the listing and the stat
@@ -397,10 +407,10 @@ func (l *modelLibrary) scan(ctx context.Context) (*fleet.StaticModels, error) {
 	})
 	s, err := fleet.NewStaticModels(entries)
 	if err != nil {
-		return nil, fmt.Errorf("scan the model folders: %w", err)
+		return scanned{}, fmt.Errorf("scan the model folders: %w", err)
 	}
 	complete = true
-	return s, nil
+	return scanned{models: s, unlisted: slices.Clone(l.unlisted), dirs: slices.Clone(l.dirs)}, nil
 }
 
 // skipped is an item of a model folder that the scan leaves out and names
@@ -573,12 +583,11 @@ func inHiddenFolder(path string, dirs []string) bool {
 // again only when its size or its time changed, so a call costs a walk of the
 // folders and a stat for each model. The returned slices are copies.
 func (l *modelLibrary) Unlisted(ctx context.Context) (items []skipped, dirs []string, err error) {
-	if _, err := l.scan(ctx); err != nil {
+	s, err := l.scan(ctx)
+	if err != nil {
 		return nil, nil, err
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return slices.Clone(l.unlisted), slices.Clone(l.dirs), nil
+	return s.unlisted, s.dirs, nil
 }
 
 // fileFormat returns the format that the extension of a file name names, or

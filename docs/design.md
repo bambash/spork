@@ -812,6 +812,9 @@ remove of a registered copy, which only forgets it.
 
 - **Roots**: the managed models folder plus any folder the user adds. Spork scans roots,
   never the whole disk.
+- **Scan**: Spork scans the model folders once in the background when it starts, and again at
+  each list. A scan goes on when the client that asked for it leaves, and the next scan uses
+  what it read (D1678-2).
 - **Formats**: a Basalt pack (header and `meta` section), a GGUF build (one file or a
   complete split set, plus projector files), a safetensors checkpoint (`config.json` and
   weight shards).
