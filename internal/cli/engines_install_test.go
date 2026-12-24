@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"strings"
 	"testing"
@@ -585,7 +586,9 @@ func TestEnginesCancel(t *testing.T) {
 func TestInstallRefusesAnInstalledVersion(t *testing.T) {
 	rel := verifiedRelease("0.10.0")
 	rel.Installed = true
-	f := newInstallFake(listingOf(rel))
+	all := listingOf(rel)
+	all.DefaultVersion = "0.9.0"
+	f := newInstallFake(all)
 	var out, errOut bytes.Buffer
 	code := runWith(t, installDeps(f, nil), strings.NewReader(""), &out, &errOut, "install", "basalt", "0.10.0", "--yes")
 	wantExit(t, code, exitRefused, &out, &errOut)
@@ -594,4 +597,132 @@ func TestInstallRefusesAnInstalledVersion(t *testing.T) {
 	if len(f.posts) != 0 {
 		t.Errorf("an installed version sent %d requests", len(f.posts))
 	}
+}
+
+func TestInstallVersionThatIsEmptyAfterItsPrefixSendsNothing(t *testing.T) {
+	cases := []struct {
+		arg      string
+		wantCode int
+	}{
+		{"v", exitNotFound},
+		{"v ", exitNotFound},
+		{"  ", ExitUsage},
+	}
+	for _, c := range cases {
+		t.Run(strings.TrimSpace(c.arg)+"|"+c.arg, func(t *testing.T) {
+			f := newInstallFake(listingOf(verifiedRelease("0.11.0")))
+			var out, errOut bytes.Buffer
+			code := runWith(t, installDeps(f, nil), strings.NewReader(""), &out, &errOut, "install", "basalt", c.arg, "--yes")
+			wantExit(t, code, c.wantCode, &out, &errOut)
+			if len(f.posts) != 0 {
+				t.Errorf("VERSION %q sent %d requests, want none", c.arg, len(f.posts))
+			}
+		})
+	}
+	t.Run("the message names the argument as typed", func(t *testing.T) {
+		f := newInstallFake(listingOf(verifiedRelease("0.11.0")))
+		var out, errOut bytes.Buffer
+		runWith(t, installDeps(f, nil), strings.NewReader(""), &out, &errOut, "install", "basalt", "v", "--yes")
+		wantContains(t, "the refusal", errOut.String(), "Spork found no release v of Basalt that it can install. [engine_release_not_found]")
+	})
+}
+
+func TestInstallOfTheDefaultWithoutVersionSaysOnlyWhatItIs(t *testing.T) {
+	rel := verifiedRelease("0.11.0")
+	rel.Installed = true
+	all := listingOf(rel)
+	all.DefaultVersion = "0.11.0"
+	f := newInstallFake(all)
+	var out, errOut bytes.Buffer
+	code := runWith(t, installDeps(f, nil), strings.NewReader(""), &out, &errOut, "install", "basalt", "--yes")
+	wantExit(t, code, exitRefused, &out, &errOut)
+	wantContains(t, "the refusal", errOut.String(), "Basalt 0.11.0 is installed, and it is the default. [engine_version_installed]")
+	if strings.Contains(errOut.String(), "Make it the default") {
+		t.Errorf("the default copy is told to be made the default:\n%s", errOut.String())
+	}
+	if len(f.posts) != 0 {
+		t.Errorf("an installed default sent %d requests", len(f.posts))
+	}
+}
+
+func TestInstallReadErrorDuringTheWaitSaysTheStateIsNotKnown(t *testing.T) {
+	f := newInstallFake(listingOf(verifiedRelease("0.11.0")))
+	f.looks = []installLook{{err: errors.New("the connection broke")}}
+	var out, errOut bytes.Buffer
+	err := runEngineInstall(context.Background(), installDeps(f, nil), "basalt", "0.11.0",
+		installOptions{json: true}, strings.NewReader(""), &out, &errOut)
+	if got := exitCodeOf(err, &errOut); got != ExitError {
+		t.Fatalf("exit code = %d, want %d\nstderr:\n%s", got, ExitError, errOut.String())
+	}
+	wantContains(t, "the message", errOut.String(),
+		"The state of the install is not known. See it with spork engines list.")
+	var doc installOutput
+	if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+		t.Fatalf("stdout is not one JSON document: %v\n%s", err, out.String())
+	}
+	if doc.Outcome != outcomeUnknown {
+		t.Errorf("outcome = %q, want %q", doc.Outcome, outcomeUnknown)
+	}
+}
+
+func TestInstallRepositoryChangedIsRefusedWithItsMessage(t *testing.T) {
+	f := newInstallFake(listingOf(verifiedRelease("0.11.0")))
+	f.postErr = &client.Error{Status: 409, Code: apitypes.CodeEngineRepositoryChanged, Message: "The page is out of date."}
+	var out, errOut bytes.Buffer
+	code := runWith(t, installDeps(f, nil), strings.NewReader(""), &out, &errOut, "install", "basalt", "0.11.0", "--yes")
+	wantExit(t, code, exitRefused, &out, &errOut)
+	wantContains(t, "the refusal", errOut.String(),
+		"The repository of Basalt changed while the command ran. Run the command again. [repository_changed]")
+	if strings.Contains(errOut.String(), "page") {
+		t.Errorf("the message of the daemon, which speaks of a page, is shown:\n%s", errOut.String())
+	}
+}
+
+// TestInstallPrintsNoControlCharacter puts an escape character into each text
+// that the daemon or the publisher sends. Each text must reach the person as an
+// escape, on standard output or standard error, and never as the character.
+func TestInstallPrintsNoControlCharacter(t *testing.T) {
+	const esc = "\x1b[2J"
+	t.Run("a notice and a failed job", func(t *testing.T) {
+		all := listingOf(verifiedRelease("0.11.0"))
+		all.Repository = "example/basalt" + esc
+		all.Install = apitypes.EngineInstallFacts{NeedsConfirm: true, Hosts: []string{"downloads.example.invalid" + esc}}
+		f := newInstallFake(all)
+
+		running := installJob("j-0a1b2c3d4e5f", "basalt", "0.11.0", apitypes.EngineInstallRunning)
+		running.Warnings = []string{"the driver is old" + esc}
+		running.Steps = []apitypes.EngineInstallStep{
+			{Name: apitypes.EngineInstallStepRelease, State: apitypes.EngineStepDone},
+			{Name: apitypes.EngineInstallStepPreflight, State: apitypes.EngineStepSkipped, Note: "not needed" + esc},
+			{Name: apitypes.EngineInstallStepDownload, State: apitypes.EngineStepRunning, DoneBytes: 50, TotalBytes: 100},
+		}
+		failed := installJob("j-0a1b2c3d4e5f", "basalt", "0.11.0", apitypes.EngineInstallFailed)
+		failed.FailedStep = apitypes.EngineInstallStepDownload
+		failed.Code = "hash_mismatch" + esc
+		failed.Message = "the archive is bad" + esc
+		failed.Detail = "the last line" + esc + "\n"
+		f.looks = []installLook{{jobs: []apitypes.EngineInstall{running}}, {jobs: []apitypes.EngineInstall{failed}}}
+
+		var out, errOut bytes.Buffer
+		code := runWith(t, installDeps(f, nil), strings.NewReader(""), &out, &errOut, "install", "basalt", "0.11.0", "--yes")
+		wantExit(t, code, exitFailed, &out, &errOut)
+		assertNoControlText(t, out.String())
+		assertNoControlText(t, errOut.String())
+		wantContains(t, "the output", out.String()+errOut.String(),
+			`downloads.example.invalid\u001b[2J`, `example/basalt\u001b[2J`, `not needed\u001b[2J`,
+			`the driver is old\u001b[2J`, `the archive is bad\u001b[2J`, `the last line\u001b[2J`, `hash_mismatch\u001b[2J`)
+	})
+	t.Run("the refusal for a repository that is not accepted", func(t *testing.T) {
+		rel := verifiedRelease("0.11.0")
+		rel.Verified, rel.Checksum, rel.Installable, rel.Blocked = false, apitypes.EngineChecksumForge, false, apitypes.EngineReleaseBlockedNotAccepted
+		all := listingOf(rel)
+		all.Engine, all.Repository = "llamacpp", "ggml-org/llama.cpp"+esc
+		f := newInstallFake(all)
+		f.releases["llamacpp"] = all
+		var out, errOut bytes.Buffer
+		code := runWith(t, installDeps(f, nil), strings.NewReader(""), &out, &errOut, "install", "llamacpp", "0.11.0", "--yes")
+		wantExit(t, code, exitRefused, &out, &errOut)
+		assertNoControlText(t, errOut.String())
+		wantContains(t, "the refusal", errOut.String(), `ggml-org/llama.cpp\u001b[2J`)
+	})
 }

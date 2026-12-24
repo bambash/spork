@@ -130,3 +130,72 @@ func TestInstallNoticeNamesTheFactsOfAConfirmation(t *testing.T) {
 		}
 	}
 }
+
+// TestInstallWarnsBeforeTheQuestion checks the words of a release that Spork
+// cannot verify. They come on standard error before the question, and the
+// checksum sentence and the signed-manifest sentence follow the rule of the
+// workbench.
+func TestInstallWarnsBeforeTheQuestion(t *testing.T) {
+	const question = "Install llama.cpp 0.11.0? [y/N]"
+	unverified := func(checksum string, signed bool) apitypes.EngineRelease {
+		rel := verifiedRelease("0.11.0")
+		rel.Verified, rel.Checksum, rel.Signed = false, checksum, signed
+		return rel
+	}
+	cases := []struct {
+		name    string
+		rel     apitypes.EngineRelease
+		want    []string
+		notWant []string
+	}{
+		{
+			name: "checksum from the forge",
+			rel:  unverified(apitypes.EngineChecksumForge, false),
+			want: []string{
+				"llama.cpp 0.11.0 comes from ggml-org/llama.cpp. Spork cannot check who published this release.",
+				"Installing it runs its code on this machine.",
+				"The checksum comes from GitHub, not from the publisher.",
+			},
+			notWant: []string{"The release carries a signed manifest."},
+		},
+		{
+			name: "signed manifest",
+			rel:  unverified(apitypes.EngineChecksumSigned, true),
+			want: []string{
+				"llama.cpp 0.11.0 comes from ggml-org/llama.cpp. Spork cannot verify this release.",
+				"Installing it runs its code on this machine.",
+				"The release carries a signed manifest. Spork checks the signature during the install.",
+			},
+			notWant: []string{"The checksum comes from GitHub"},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := newInstallFake(listingOf(verifiedRelease("0.1.0")))
+			f.releases["llamacpp"] = listingOf(c.rel)
+			all := f.releases["llamacpp"]
+			all.Engine, all.Repository = "llamacpp", "ggml-org/llama.cpp"
+			f.releases["llamacpp"] = all
+			in := strings.NewReader("n\n")
+			var out, errOut bytes.Buffer
+			code := runWith(t, installDeps(f, in), in, &out, &errOut, "install", "llamacpp", "0.11.0")
+			wantExit(t, code, ExitOK, &out, &errOut)
+			log := errOut.String()
+			q := strings.Index(log, question)
+			if q < 0 {
+				t.Fatalf("the question is not on standard error:\n%s", log)
+			}
+			for _, w := range c.want {
+				i := strings.Index(log, w)
+				if i < 0 || i > q {
+					t.Errorf("warning %q is missing or comes after the question:\n%s", w, log)
+				}
+			}
+			for _, w := range c.notWant {
+				if strings.Contains(log, w) {
+					t.Errorf("warning %q is shown, and it does not belong here:\n%s", w, log)
+				}
+			}
+		})
+	}
+}

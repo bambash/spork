@@ -12,12 +12,12 @@ with `--json`.
   of the workbench, with its link.
 - The command asks when the workbench opens a dialog: for a release that Spork
   cannot verify, and for an engine whose facts need a confirmation. `--yes`
-  answers. Without a terminal and without `--yes`, the command stops before the
-  request.
+  answers. When the workbench asks and the input is not a terminal, the command
+  stops before the request unless `--yes` is given.
 - `--yes` does not accept a repository. An install from a repository that is not
   accepted is refused before any request. The refusal names the command that
   accepts the repository.
-- The request names the repository of the notice, so the daemon refuses the
+- The request names the repository of the release list, so the daemon refuses the
   install when the repository changed.
 - The command refuses a version that is not in the list of releases, because the
   list holds the facts that the notice shows.

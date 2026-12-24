@@ -21,6 +21,8 @@ const (
 	// codeEngineDefaultFailed: the install is done, but the copy did not become
 	// the default that the command asked for.
 	codeEngineDefaultFailed = "engine_default_failed"
+	// codeReadFailed: a read of the install failed while the install may run.
+	codeReadFailed = "read_failed"
 	// codeInstallFailed is the code of a failed install that the daemon gave no
 	// code for.
 	codeInstallFailed = "install_failed"
@@ -32,6 +34,7 @@ const (
 const (
 	outcomeInstalled = "installed"
 	outcomeStarted   = "started"
+	outcomeUnknown   = "unknown"
 	outcomeCancelled = "cancelled"
 )
 
@@ -46,8 +49,9 @@ type installOptions struct{ yes, noWait, json, makeDefault bool }
 // installOutput is the JSON document of spork engines install. Install is the
 // job as the daemon sent it, or null when no job started.
 type installOutput struct {
-	// Outcome is installed, started, failed, cancelled, interrupted or
-	// daemon_stopped.
+	// Outcome is installed, started, failed, cancelled, interrupted,
+	// daemon_stopped or unknown. unknown: a read of the install failed, and the
+	// install may still run.
 	Outcome string `json:"outcome"`
 	Version string `json:"version"`
 	// Install is the job as the daemon sent it.
@@ -180,9 +184,12 @@ func (r *installRun) run(ctx context.Context, engineArg, version string, in io.R
 		return err
 	}
 	if rel.Installed {
-		return serveError{exit: exitRefused, code: apitypes.CodeEngineVersionInstalled,
-			message: fmt.Sprintf("%s %s is installed already. Make it the default with spork engines default %s %s.",
-				plain(engineName(e)), plain(rel.Version), plain(e.ID), plain(rel.Version))}
+		name, ver := plain(engineName(e)), plain(rel.Version)
+		if all.DefaultVersion == rel.Version {
+			return releaseRefused(apitypes.CodeEngineVersionInstalled, fmt.Sprintf("%s %s is installed, and it is the default.", name, ver))
+		}
+		return releaseRefused(apitypes.CodeEngineVersionInstalled, fmt.Sprintf("%s %s is installed already. Make it the default with spork engines default %s %s.",
+			name, ver, plain(e.ID), ver))
 	}
 	if err := releaseRefusal(e, all, rel); err != nil {
 		return err
@@ -248,15 +255,17 @@ func (r *installRun) release(ctx context.Context, version string) (apitypes.Engi
 	if all.CheckError != "" {
 		fmt.Fprintln(r.stderr, plain(all.CheckError))
 	}
-	want := trimV(version)
-	if want == "" {
-		want = all.Latest
+	// Only a missing VERSION means the newest release. A VERSION that is empty
+	// after its v is removed names no release.
+	want := all.Latest
+	if version != "" {
+		want = trimV(version)
 	}
 	rel := releaseOf(all, want)
 	if rel == nil {
 		message := fmt.Sprintf("Spork found no release of %s that it can install.", plain(engineName(r.e)))
 		if version != "" {
-			message = fmt.Sprintf("Spork found no release %s of %s that it can install.", plain(want), plain(engineName(r.e)))
+			message = fmt.Sprintf("Spork found no release %s of %s that it can install.", plain(version), plain(engineName(r.e)))
 		}
 		return all, apitypes.EngineRelease{}, serveError{exit: exitNotFound, code: apitypes.CodeEngineReleaseNotFound, message: message}
 	}
@@ -463,7 +472,11 @@ func (r *installRun) wait(ctx context.Context, job apitypes.EngineInstall) error
 		return r.reportEnd(last, outcomeDaemonStopped, serveError{exit: exitNotRunning, code: codeNotRunning,
 			message: fmt.Sprintf("Spork stopped during the install of %s %s. An install ends when Spork stops.", name, plain(last.Version))})
 	case err != nil:
-		return r.reportEnd(last, outcomeFailed, engineError(err))
+		// The install may still run, so its state is not known. The command
+		// does not say that it failed.
+		return r.reportEnd(last, outcomeUnknown, serveError{exit: ExitError, code: codeReadFailed,
+			message: fmt.Sprintf("Spork could not read the install of %s %s: %s. The state of the install is not known. See it with spork engines list.",
+				name, plain(last.Version), readFailure(err))})
 	}
 	return r.reportDone(got)
 }
