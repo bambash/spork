@@ -969,6 +969,10 @@ func TestFitSharedNameAsksForNoFit(t *testing.T) {
 	f := &fakeFit{models: library, answers: []apitypes.FitAnswer{fitTestAnswer("demo-a", apitypes.FitLabelFits)}}
 	got := runFitTest(t, fitTestDeps(t, f), "shared")
 	got.wantCode(t, exitNotFound)
+	if !strings.Contains(got.stderr, codeModelAmbiguous) || !strings.Contains(got.stderr, "demo-a") ||
+		!strings.Contains(got.stderr, "demo-c") {
+		t.Errorf("stderr = %q, want model_ambiguous and both IDs", got.stderr)
+	}
 	for _, call := range f.calls {
 		if strings.HasPrefix(call, "fit:") {
 			t.Errorf("calls = %v, want no fit", f.calls)

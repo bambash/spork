@@ -79,13 +79,13 @@ spork unload --all
   | Name | Where Spork shows it |
   |---|---|
   | Model ID | **MODEL** in `spork ps` and `spork models list` |
-  | Served name | **SERVED AS** in `spork ps` |
-  | Short name | **Short name** on the **Models** page |
+  | Served name or short name | **SERVED AS** in `spork ps`, and **Short name** on the **Models** page |
   | Display name, in upper or lower case | **NAME** in `spork models list` |
   | The start of the ID or the display name, when one model fits | |
 
 - When two models share a served name, the name means the one that is loaded. When neither or both are loaded, the command changes nothing, lists the models, and exits with 5 and `[model_ambiguous]`. Pass the model ID.
-- A draft model for speculative decoding fits `MODEL` only by its full ID, and shell completion leaves it out. `load` and `run` refuse a draft with `[model_is_draft]`, because a draft runs only beside another model.
+- When the name is the served name of one model and the short name of another, the command refuses, also when one of them is loaded.
+- A draft model for speculative decoding fits `MODEL` only by its full ID, unless it is loaded, and shell completion leaves it out. `load` and `run` refuse a draft with `[model_is_draft]`, because a draft runs only beside another model.
 - `load` refuses a model whose architecture the engine does not know, with `[model_not_supported]`. Update the engine. To try the load, pass `--ignore-unsupported`.
 - `load` refuses while another model is loaded. Run `spork unload` first, or pass `--replace`.
 - `--replace` and `--replace-pinned` apply to `spork load` only. `spork run` has no replace flag.

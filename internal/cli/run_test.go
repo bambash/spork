@@ -1007,6 +1007,10 @@ func TestRunSharedNameSendsNothing(t *testing.T) {
 	c := &fakeChat{fakeFleet: f, body: scripted(textEvent("hi back") + done)}
 	got := runWithInput(t, newRunCmd(chatDeps(c, nil)), strings.NewReader(""), "garnish-2b", "hi")
 	got.wantCode(t, exitNotFound)
+	if !strings.Contains(got.stderr, codeModelAmbiguous) || !strings.Contains(got.stderr, "demo-garnish-2b-vision") ||
+		!strings.Contains(got.stderr, "  demo-garnish-2b  ") {
+		t.Errorf("stderr = %q, want model_ambiguous and both IDs", got.stderr)
+	}
 	if started, _, _ := f.calls(); len(started) != 0 {
 		t.Errorf("starts = %+v, want none", started)
 	}
