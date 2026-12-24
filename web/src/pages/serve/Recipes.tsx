@@ -144,8 +144,11 @@ export function Recipes({
   }, [saveAnswered, outcome]);
 
   const onSave = (): void => {
-    // An older refusal of a delete does not stay on the page after a save.
-    remove.reset();
+    // An older refusal of a delete does not stay on the page after a save. A delete that is still
+    // pending keeps its answer: its refusal shows in its row when it comes.
+    if (!remove.isPending) {
+      remove.reset();
+    }
     if (busy || save.isPending || target === "") {
       return;
     }
@@ -182,8 +185,11 @@ export function Recipes({
     if (asking === null || remove.isPending) {
       return;
     }
-    // An older answer of a save does not stay on the page after a delete.
-    save.reset();
+    // An older answer of a save does not stay on the page after a delete. A save that is still
+    // pending keeps its answer: its refusal or its success shows when it comes.
+    if (!save.isPending) {
+      save.reset();
+    }
     setOutcome(null);
     const gone = asking;
     leaving.current = gone;

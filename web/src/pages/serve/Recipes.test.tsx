@@ -90,6 +90,26 @@ async function readAgain(): Promise<void> {
   });
 }
 
+/**
+ * Holds the deletes of recipes until the returned function is called. The page sends them through the
+ * client, so a delete waits there and no change of the fake daemon is needed.
+ */
+function holdDeletes(made: TestApi): () => void {
+  const client = made.api.client;
+  const original = client.request.bind(client);
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  vi.spyOn(client, "request").mockImplementation(async (...args: Parameters<typeof original>) => {
+    if (args[0] === "DELETE") {
+      await gate;
+    }
+    return original(...args);
+  });
+  return release;
+}
+
 describe("Recipes", () => {
   test("stays closed at first, and shows only its button when the model has no recipe", async () => {
     const { user } = await renderForm(fakeModelSettings);
@@ -324,6 +344,84 @@ describe("Recipes", () => {
     await waitFor(() =>
       expect(screen.queryByText("The recipe leaves out the full context of the model, and a load adds it.")).not.toBeInTheDocument(),
     );
+  });
+
+  test("a delete that is still pending keeps its refusal when the person saves another recipe", async () => {
+    const daemon = new FakeDaemon();
+    daemon.refuseRecipeDelete = {
+      status: 500,
+      code: "internal_error",
+      message: "Spork could not delete the recipe. The daemon log has the details.",
+    };
+    const { user } = await renderForm(withRecipes([long, short]), {}, daemon);
+    await openRecipes(user);
+    const release = holdDeletes(current as TestApi);
+    await user.click(screen.getByRole("button", { name: "Delete the recipe long" }));
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete" }));
+    // The person closes the question while the delete waits, and saves another recipe.
+    await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Keep it" }));
+    await changeContext(user, "4096");
+    await user.type(screen.getByRole("textbox", { name: /^Recipe name/ }), "mid");
+    await user.click(screen.getByRole("button", { name: "Save as a recipe" }));
+    expect(await screen.findByText("The recipe mid is saved. The next load with it uses these settings.")).toBeInTheDocument();
+    release();
+    const row = screen.getByRole("button", { name: "Delete the recipe long" }).closest("li");
+    expect(row).not.toBeNull();
+    await waitFor(() => expect(within(row as HTMLElement).getByRole("alert")).toHaveTextContent("Spork could not delete the recipe."));
+    // Another tab deletes the recipe. The read that follows moves no focus to the Recipes button.
+    daemon.refuseRecipeDelete = null;
+    daemon.modelSettings = withRecipes([short]);
+    await readAgain();
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Delete the recipe long" })).not.toBeInTheDocument());
+    expect(screen.getByRole("button", { name: /^Recipes/ })).not.toHaveFocus();
+  });
+
+  test("a focus that the person moves while a delete runs stays where it is", async () => {
+    const { user } = await renderForm(withRecipes([long, short]));
+    await openRecipes(user);
+    const release = holdDeletes(current as TestApi);
+    await user.click(screen.getByRole("button", { name: "Delete the recipe long" }));
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete" }));
+    await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Keep it" }));
+    const field = screen.getByRole("textbox", { name: /^Recipe name/ });
+    await user.click(field);
+    release();
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Delete the recipe long" })).not.toBeInTheDocument());
+    expect(field).toHaveFocus();
+  });
+
+  test("after a refused delete, a list read again without the recipe does not move the focus to the Recipes button", async () => {
+    const daemon = new FakeDaemon();
+    daemon.refuseRecipeDelete = {
+      status: 500,
+      code: "internal_error",
+      message: "Spork could not delete the recipe. The daemon log has the details.",
+    };
+    const { user } = await renderForm(withRecipes([long, short]), {}, daemon);
+    await openRecipes(user);
+    await confirmDelete(user, "long");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Delete the recipe long" })).toHaveFocus());
+    daemon.refuseRecipeDelete = null;
+    daemon.modelSettings = withRecipes([short]);
+    await readAgain();
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Delete the recipe long" })).not.toBeInTheDocument());
+    expect(screen.getByRole("button", { name: /^Recipes/ })).not.toHaveFocus();
+  });
+
+  test("a save with no setting changed says so, and does not keep an older refusal", async () => {
+    const daemon = new FakeDaemon();
+    daemon.refuseRecipeSave = { status: 400, code: "option_value_invalid", message: "The value is not allowed." };
+    const { user } = await renderForm(fakeModelSettings, {}, daemon);
+    await openRecipes(user);
+    await changeContext(user, "4096");
+    await user.type(screen.getByRole("textbox", { name: /^Recipe name/ }), "short");
+    await user.click(screen.getByRole("button", { name: "Save as a recipe" }));
+    expect(await screen.findByText("The recipe was not changed.")).toBeInTheDocument();
+    // The form is back at its saved values, so the next save holds no setting.
+    await user.clear(screen.getByRole("textbox", { name: /^Context/ }));
+    await user.click(screen.getByRole("button", { name: "Save as a recipe" }));
+    expect(await screen.findAllByText("Change a setting first. A recipe needs at least one.")).not.toHaveLength(0);
+    expect(screen.queryByText("The recipe was not changed.")).not.toBeInTheDocument();
   });
 });
 
