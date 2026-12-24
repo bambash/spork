@@ -55,10 +55,11 @@ func visionExecutable(goos string) string {
 	return "basalt-vision"
 }
 
-// versionPattern is the text of a version: three numbers, an optional "v" in
-// front, and an optional suffix that a fork may add. The whole answer is one
-// line.
-var versionPattern = regexp.MustCompile(`^v?\d+\.\d+\.\d+(?:[-+.][0-9A-Za-z.+-]{0,40})?$`)
+// versionAnswer is the one line that "basalt --version" prints: three
+// numbers, an optional "v" in front and an optional suffix that a fork may
+// add. From Basalt 0.11.0 a build identifier in round brackets follows after
+// one space. The first group is the version without it.
+var versionAnswer = regexp.MustCompile(`^(v?\d+\.\d+\.\d+(?:[-+.][0-9A-Za-z.+-]{0,40})?)(?: \([0-9A-Za-z][0-9A-Za-z._+-]{0,39}\))?$`)
 
 // Probe looks at one folder and describes the copy of Basalt in it. The
 // folder is the install root, or its bin folder: the answer holds the root
@@ -165,12 +166,12 @@ func (a *Adapter) readVersion(ctx context.Context, exe, root string, env []strin
 	if len(strings.TrimSpace(string(answer))) == 0 {
 		answer = res.Stderr
 	}
-	version := strings.TrimSpace(string(answer))
-	if !versionPattern.MatchString(version) {
+	m := versionAnswer.FindStringSubmatch(strings.TrimSpace(string(answer)))
+	if m == nil {
 		return "", &engine.Problem{Code: ProblemVersion, Message: program + " answered \"--version\" with text that is not a version, so it may not be Basalt. " +
 			"Check the install folder, or reinstall the engine."}
 	}
-	return version, nil
+	return m[1], nil
 }
 
 // missingLibraries returns the cuBLAS libraries that are neither in binDir

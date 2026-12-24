@@ -1027,6 +1027,12 @@ func (w *work) cleanup(err error) {
 		}
 		if rmErr := removeAllRetry(w.final); rmErr != nil {
 			w.in.log.Warn("the folder of a failed engine install stays", "folder", w.final, "error", rmErr)
+			// The marker went with the files that were removed. Write it
+			// again, so that the next install does not take the rest for a
+			// copy that a person put there (D1618).
+			if mErr := restoreMarker(w.final, w.j.id); mErr != nil {
+				w.in.log.Warn("the marker of a folder that stays is not written again", "folder", w.final, "error", mErr)
+			}
 		}
 	}
 }
@@ -1258,6 +1264,16 @@ func hasMarker(dir string) bool {
 func markerHolds(dir, jobID string) bool {
 	b, err := os.ReadFile(filepath.Join(dir, markerName))
 	return err == nil && string(b) == jobID
+}
+
+// restoreMarker writes the marker of the job jobID into dir. A folder that no
+// longer exists is not an error: there is nothing to mark.
+func restoreMarker(dir, jobID string) error {
+	err := os.WriteFile(filepath.Join(dir, markerName), []byte(jobID), 0o600)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("write the marker again: %w", err)
+	}
+	return nil
 }
 
 // removeAllRetry removes path and everything under it. A process that was

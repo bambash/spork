@@ -1,0 +1,66 @@
+package enginemgr
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+)
+
+// keepFromRemoval makes the removal of the folder of file fail until the test
+// ends. Windows refuses to delete a file that a program holds open. Other
+// systems refuse to change a folder that has no write permission.
+func keepFromRemoval(t *testing.T, file string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		f, err := os.Open(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = f.Close() })
+		return
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root removes a folder without write permission")
+	}
+	dir := filepath.Dir(file)
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+}
+
+// TestCleanupPutsTheMarkerBackWhenTheFolderStays: a failed install that cannot
+// remove its version folder writes its marker again. Otherwise the next install
+// takes the rest of the folder for a copy that a person put there.
+func TestCleanupPutsTheMarkerBackWhenTheFolderStays(t *testing.T) {
+	fx := newFixture(t)
+	folder := fx.finalDir()
+	writeFiles(t, folder, map[string]string{markerName: "j-9", "python/lib.pyd": "locked"})
+	keepFromRemoval(t, filepath.Join(folder, "python", "lib.pyd"))
+	w := &work{
+		in: fx.installer(), j: &job{id: "j-9"}, ch: fx.basaltOf(), final: folder,
+		staging: filepath.Join(fx.layout.EnginesDir(), ".staging", "j-9"), placed: true,
+	}
+	w.cleanup(errors.New("the install failed"))
+	if !markerHolds(folder, "j-9") {
+		t.Error("the folder that stays holds no marker of the failed job")
+	}
+	if _, err := os.Stat(filepath.Join(folder, "python", "lib.pyd")); err != nil {
+		t.Errorf("the folder was removed, so the test did not keep it: %v", err)
+	}
+}
+
+func TestRestoreMarkerWritesTheJobID(t *testing.T) {
+	dir := t.TempDir()
+	if err := restoreMarker(dir, "j-9"); err != nil {
+		t.Fatal(err)
+	}
+	if !markerHolds(dir, "j-9") {
+		t.Error("the marker does not hold the job ID")
+	}
+	if err := restoreMarker(filepath.Join(dir, "gone"), "j-9"); err != nil {
+		t.Errorf("a folder that is gone gave %v, want no error", err)
+	}
+}
