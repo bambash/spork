@@ -8268,7 +8268,7 @@
         "description": "VitalsGPU holds the numbers of the GPU, as the NVIDIA tool prints them. The GPU is the device with the largest memory size, as in the machine profile.",
         "properties": {
           "memory_total_bytes": {
-            "description": "MemoryTotalBytes is the memory of the GPU. On an RTX Spark it is the share that the firmware gives to the GPU.",
+            "description": "MemoryTotalBytes is the memory of the GPU. On an RTX Spark it is the share that the firmware gives to the GPU. It stays while the NVIDIA tool is silent, and the other numbers are then null.",
             "format": "int64",
             "type": [
               "integer",
@@ -8284,7 +8284,7 @@
             ]
           },
           "name": {
-            "description": "Name is the name of the GPU. It is empty when Spork has no numbers of the GPU.",
+            "description": "Name is the name of the GPU. It is empty when Spork has not read the GPU yet, or when there is none.",
             "type": "string"
           },
           "power_watts": {
