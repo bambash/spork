@@ -302,7 +302,7 @@ func Rules() []Rule {
 		{
 			Code:         "commit_limit",
 			Classes:      []engine.ExitClass{engine.ExitOutOfMemory},
-			Patterns:     []string{"paging file is too small"},
+			Patterns:     []string{"paging file is too small", "commit charge used up while loading"},
 			WordPatterns: []string{"free commit", "commit limit"},
 			Certain:      true,
 			Cause:        "Windows reached its commit limit. The RAM and the page file together are too small for this load.",
@@ -316,6 +316,33 @@ func Rules() []Rule {
 				FieldNote: "FN-78",
 			},
 			Source: "internal/engine/status.go:218; internal/engine/basalt/exit.go:123",
+		},
+		{
+			// The engine names a budget. This text comes after the words that the
+			// next rule matches, so on such a line this rule wins.
+			Code:      "ram_tier_too_large",
+			Engines:   []engine.ID{engine.Basalt},
+			Classes:   []engine.ExitClass{engine.ExitOutOfMemory},
+			Patterns:  []string{"mib free); use --resident-budget-gib"},
+			Certain:   true,
+			Cause:     "Basalt kept so much of the model in RAM that the RAM ran out, so it stopped the load.",
+			NextStep:  "Set the RAM tier (resident-budget-gib) in the launch settings to the value that the engine log names, and load again.",
+			Action:    ActionLaunchSettings,
+			FieldNote: "FN-97",
+			Source:    "Basalt v0.10.0 and v0.11.0 src/platform/memory_available.cpp, ram_exhausted_message",
+		},
+		{
+			// The engine can also name options here. Only some models take them,
+			// so the advice does not.
+			Code:      "ram_ran_out",
+			Classes:   []engine.ExitClass{engine.ExitOutOfMemory},
+			Patterns:  []string{"ram ran out loading"},
+			Certain:   true,
+			Cause:     "The free RAM ran out while the engine loaded the model, so the engine stopped the load.",
+			NextStep:  "Close programs that use much RAM, and load the model again. If the RAM runs out again, choose a smaller model.",
+			Action:    ActionLoadAgain,
+			FieldNote: "FN-97",
+			Source:    "Basalt v0.10.0 and v0.11.0 src/platform/memory_available.cpp, ram_exhausted_message",
 		},
 		{
 			Code:     "windows_ram",
@@ -394,7 +421,7 @@ func Rules() []Rule {
 			LacksSetting: "resident-budget-gib",
 			Certain:      false,
 			Cause:        "Basalt probably kept too much of the model in RAM. A large pack needs a cap on the RAM that Basalt keeps.",
-			NextStep:     "Set the RAM tier (resident-budget-gib) to the proposed value in the launch settings, and load again.",
+			NextStep:     "Set the RAM tier (resident-budget-gib) in the launch settings, and load again. If Spork proposes a value there, use it.",
 			Action:       ActionLaunchSettings,
 			FieldNote:    "FN-39",
 			Source:       "internal/engine/basalt/exit.go:123; FN-46",

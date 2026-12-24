@@ -125,12 +125,14 @@ On Linux, some codes have other texts. See the second table in this section.
 | The engine probably tried to page-lock host memory for a table that must stay on the GPU, and the start failed. | Report it on GitHub with the vLLM version. | [FN-63](field-notes.md) | `vllm_host_memory` |
 | The driver refused to lock the RAM that the engine asked for. It locks only part of the RAM that Windows sees. | Lower the RAM tier (`resident-budget-gib`) in the launch settings, and load again. | [FN-08](field-notes.md) | `locked_ram` |
 | Windows reached its commit limit. The RAM and the page file together are too small for this load. | Read the page file finding. Spork does not change the page file for you. | [FN-07](field-notes.md) | `commit_limit` |
+| Basalt kept so much of the model in RAM that the RAM ran out, so it stopped the load. | Set the RAM tier (`resident-budget-gib`) in the launch settings to the value that the engine log names, and load again. | [FN-97](field-notes.md) | `ram_tier_too_large` |
+| The free RAM ran out while the engine loaded the model, so the engine stopped the load. | Close programs that use much RAM, and load the model again. If the RAM runs out again, choose a smaller model. | [FN-97](field-notes.md) | `ram_ran_out` |
 | Windows probably ran out of free RAM while the engine loaded the model. | Close programs that use much RAM, and load the model again. | | `windows_ram` |
 | The vLLM install probably lacks a Python module that this model needs. | Report it on GitHub with the vLLM version and the module that the log names. | [FN-62](field-notes.md) | `python_module_missing` |
 | Basalt cannot load its cuBLAS libraries. | Install Basalt again. The install puts the two libraries beside the program. | [FN-32](field-notes.md) | `cublas_missing` |
 | The NVIDIA driver is too old for this engine. Windows on Arm needs driver branch R616 or newer. | Update the NVIDIA driver, then load again. | [FN-32](field-notes.md) | `driver_too_old` |
 | The NVIDIA driver is probably too old for this engine. Windows on Arm needs driver branch R616 or newer. | If Doctor also marks the driver, update the NVIDIA driver, then load again. | [FN-32](field-notes.md) | `driver_too_old` |
-| Basalt probably kept too much of the model in RAM. A large pack needs a cap on the RAM that Basalt keeps. | Set the RAM tier (`resident-budget-gib`) to the proposed value in the launch settings, and load again. | [FN-39](field-notes.md) | `basalt_ram_tier` |
+| Basalt probably kept too much of the model in RAM. A large pack needs a cap on the RAM that Basalt keeps. | Set the RAM tier (`resident-budget-gib`) in the launch settings, and load again. If Spork proposes a value there, use it. | [FN-39](field-notes.md) | `basalt_ram_tier` |
 | The engine probably ran out of memory while it loaded the model. The log does not say which memory. | Load it again with a shorter context. | | `out_of_memory` |
 | A CUDA runtime library is probably missing beside the llama.cpp program. | Install llama.cpp again. The install puts the runtime files beside the program. | [FN-50](field-notes.md) | `cuda_runtime_missing` |
 | The engine probably could not load a library that it needs. | Install the engine again. | | `library_missing` |
@@ -169,6 +171,9 @@ Other facts for the rows above:
 
 - On Windows, the page file finding is `memory.pagefile` in Doctor. The steps to set the page file are under [Doctor reports a problem](#doctor-reports-a-problem).
 - On Linux, the memory finding is `memory.headroom` in Doctor. It shows the commit limit only when the system enforces it.
+- For `ram_tier_too_large`, open **Details** to read the engine log. The value is the number after `--resident-budget-gib`.
+- For `ram_ran_out`, the engine stops a load when less than 1 GiB of RAM is free. On Linux, a memory limit on the service that runs Spork counts too, so you can also raise that limit.
+- For `ram_ran_out` with a model that keeps a part of its weights in RAM, you can also set a smaller `resident-budget-gib`.
 - For `out_of_memory` and `gpu_memory`, you can also close programs that use much RAM, check `memory.pagefile` in Doctor on Windows, or choose a smaller variant of the model.
 - The driver check in Doctor is `driver.version`. The oldest branch is R616 on Windows on Arm, also for WSL2 there, and R580 on other Linux systems.
 - For llama.cpp, the CUDA runtime libraries must sit beside `llama-server.exe` ([FN-50](field-notes.md)).
