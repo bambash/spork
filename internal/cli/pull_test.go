@@ -8,6 +8,8 @@ import (
 	"io"
 	"net/http"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -962,5 +964,59 @@ func TestPullAgainstDemoDaemon(t *testing.T) {
 	got.wantCode(t, ExitError)
 	if !strings.Contains(got.stderr, "["+apitypes.CodeNotAvailable+"]") {
 		t.Errorf("stderr lacks the code %s:\n%s", apitypes.CodeNotAvailable, got.stderr)
+	}
+}
+
+// TestPullJoinShowsTheRealPercent: a download that is joined shows its real
+// percent in the first line of a log, and the later lines come in steps of ten
+// that never go back. The first line never says 0% for a download at 7%.
+func TestPullJoinShowsTheRealPercent(t *testing.T) {
+	h := pullFake()
+	running := func(done int64) apitypes.HubDownload {
+		d := pullDownload(pullID, apitypes.HubDownloadRunning, pullFolder)
+		d.TotalBytes = 100
+		d.DoneBytes = done
+		return d
+	}
+	h.lists = [][]apitypes.HubDownload{
+		{running(7)}, {running(8)}, {running(12)},
+		{pullDownload(pullID, apitypes.HubDownloadDone, pullFolder)},
+	}
+	h.models = [][]apitypes.Model{{{ID: "basalt-tern-9b-q4-1a2b3c4d", Name: "Tern 9B", Path: pullFolder + "/tern.basalt"}}}
+	got := runPullCmd(t, h, false, "basalt-tern-9b-q4", "--yes")
+	got.wantCode(t, ExitOK)
+	var shown []int
+	for _, m := range regexp.MustCompile(`: (\d+)%`).FindAllStringSubmatch(got.stderr, -1) {
+		n, _ := strconv.Atoi(m[1])
+		shown = append(shown, n)
+	}
+	if len(shown) == 0 || shown[0] == 0 {
+		t.Fatalf("first line shows %v, want the real percent of the download:\n%s", shown, got.stderr)
+	}
+	for i := 1; i < len(shown); i++ {
+		if shown[i] < shown[i-1] {
+			t.Errorf("percent goes back: %v", shown)
+		}
+	}
+}
+
+// TestChoiceLinesAreInColumns: the sizes of the choices start at one column,
+// whatever the length of the IDs.
+func TestChoiceLinesAreInColumns(t *testing.T) {
+	short, long := 1*gib, 18*gib
+	text := choiceLines([]apitypes.HubChoice{
+		{ID: "pack:a.basalt", SizeBytes: &short},
+		{ID: "pack:example-long-name-q4.basalt", SizeBytes: &long},
+	})
+	var starts []int
+	for _, line := range strings.Split(strings.TrimPrefix(text, "\n"), "\n") {
+		size := bytesText(short)
+		if strings.Contains(line, bytesText(long)) {
+			size = bytesText(long)
+		}
+		starts = append(starts, strings.Index(line, size))
+	}
+	if len(starts) != 2 || starts[0] != starts[1] || starts[0] < 0 {
+		t.Errorf("size columns = %v, want the same column for both choices:\n%s", starts, text)
 	}
 }

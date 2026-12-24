@@ -138,7 +138,7 @@ func reportCallError(err error) error {
 	case errors.Is(err, client.ErrNoAnswer):
 		return noAnswerError(err)
 	case errors.Is(err, context.DeadlineExceeded):
-		return exitWithError{exitNoAnswer, fmt.Errorf("the Spork daemon did not answer within %d seconds, the time limit of this command. Try again", int(reportTimeout/time.Second))}
+		return exitWithError{exitNoAnswer, errors.New(lateText(reportTimeout))}
 	}
 	return daemonRefusal(err)
 }

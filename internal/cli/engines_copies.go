@@ -264,6 +264,9 @@ func runEnginesDefault(ctx context.Context, api enginesAPI, engineArg, version s
 		return api.SetDefaultEngineCopy(cctx, e.ID, c.ID)
 	})
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return lateAction("The change of the default may still happen. See spork engines list.")
+		}
 		return copyError(err)
 	}
 	_, err = fmt.Fprintf(stdout, "%s %s is the default now. A model that runs keeps its engine until it is loaded again.\n", name, ver)
@@ -376,6 +379,9 @@ func runEnginesRm(ctx context.Context, deps *enginesDeps, engineArg, version str
 		return api.RemoveEngineCopy(cctx, e.ID, c.ID)
 	})
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return lateAction("The removal may still happen. See spork engines list.")
+		}
 		return copyError(err)
 	}
 	_, err = fmt.Fprintf(stdout, "%s\n", removedText(name, c))
@@ -398,7 +404,7 @@ func removedText(name string, c apitypes.EngineInstallation) string {
 	if c.Version == "" {
 		return fmt.Sprintf("Removed this copy of %s from Spork.", name)
 	}
-	return fmt.Sprintf("Removed %s %s from Spork.", name, plain(c.Version))
+	return fmt.Sprintf("Removed %s %s from Spork.", name, plain(shownVersion(c.Version)))
 }
 
 // otherCanRun reports whether a copy other than c can run.
@@ -424,7 +430,7 @@ func writeRemovePreview(w io.Writer, e apitypes.Engine, c apitypes.EngineInstall
 		text = fmt.Sprintf("Spork installed this copy, so it also deletes its folder %s from the disk.", folder)
 	default:
 		text = fmt.Sprintf("Spork installed this copy, version %s, so it also deletes its folder %s from the disk.",
-			plain(c.Version), folder)
+			plain(shownVersion(c.Version)), folder)
 	}
 	if !c.Adopted {
 		if len(e.Installations) == 1 {

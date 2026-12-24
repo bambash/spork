@@ -409,3 +409,36 @@ func TestPickNumber(t *testing.T) {
 		}
 	})
 }
+
+// TestPullPickMarksAModelLargerThanTheFreeSpace: a pick larger than the free
+// space says so, a pick that fits does not, and an unknown free space marks
+// nothing. The order does not change.
+func TestPullPickMarksAModelLargerThanTheFreeSpace(t *testing.T) {
+	const gb = 1000 * 1000 * 1000
+	big := pickFamily("example-big", "Example Big", pickVariant("example-big-q4", setupEngine, true))
+	big.Variants[0].Download.SizeBytes = 18 * gb
+	fit := pickFamily("example-fit", "Example Fit", pickVariant("example-fit-q4", setupEngine, true))
+	fit.Variants[0].Download.SizeBytes = 12 * gb
+	picks := []catalogPick{{family: big, variant: big.Variants[0]}, {family: fit, variant: fit.Variants[0]}}
+	free := int64(12 * gb)
+
+	var out strings.Builder
+	printPicks(&out, picks, nil, &free)
+	lines := strings.Split(out.String(), "\n")
+	want := "Needs " + bytesText(18*gb) + ". The disk has " + bytesText(12*gb) + " free."
+	if !strings.Contains(out.String(), want) {
+		t.Errorf("output lacks the mark of the larger model:\n%s", out.String())
+	}
+	if strings.Count(out.String(), "Needs ") != 1 {
+		t.Errorf("output marks more than the larger model:\n%s", out.String())
+	}
+	if !strings.Contains(lines[2], "Example Big") || !strings.Contains(lines[3], "Example Fit") {
+		t.Errorf("order changed:\n%s", out.String())
+	}
+
+	out.Reset()
+	printPicks(&out, picks, nil, nil)
+	if strings.Contains(out.String(), "Needs ") {
+		t.Errorf("unknown free space marks a model:\n%s", out.String())
+	}
+}
