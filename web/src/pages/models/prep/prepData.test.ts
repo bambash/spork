@@ -78,8 +78,10 @@ import {
   recipeLabel,
   runningJob,
   shownDoneBytes,
+  recipeVersions,
   sourcesWithRecipes,
   stateKey,
+  versionWithoutRecipe,
   warningKeys,
   withJob,
 } from "./prepData";
@@ -555,6 +557,35 @@ describe("the list of jobs", () => {
       jobs: [],
     };
     expect(sourcesWithRecipes(overview).map((source) => source.model_id)).toEqual(["a", "c"]);
+  });
+
+  test("lists each version that the recipes support once", () => {
+    const overview: PrepOverview = {
+      engine: { version: "99.1.0", converter: "not_supported" },
+      recipes: [
+        { id: "gguf-glm5next", source: "gguf", architectures: ["glm"], engine_versions: ["99.0.0", "99.2.0"], measured: false, field_notes: [] },
+        { id: "checkpoint-qwen35", source: "checkpoint", architectures: ["qwen35"], engine_versions: ["99.0.0"], measured: false, field_notes: [] },
+      ],
+      sources: [],
+      jobs: [],
+    };
+    expect(recipeVersions(overview)).toEqual(["99.0.0", "99.2.0"]);
+  });
+
+  test("reports a default copy whose version no recipe supports, and nothing else", () => {
+    const recipes = [
+      { id: "gguf-glm5next", source: "gguf" as const, architectures: ["glm"], engine_versions: ["99.0.0"], measured: false, field_notes: [] },
+    ];
+    const withVersion = (version: string, list: typeof recipes = recipes): PrepOverview => ({
+      engine: { version, converter: "not_supported" },
+      recipes: list,
+      sources: [],
+      jobs: [],
+    });
+    expect(versionWithoutRecipe(withVersion("99.1.0"))).toBe(true);
+    expect(versionWithoutRecipe(withVersion("99.0.0"))).toBe(false);
+    expect(versionWithoutRecipe(withVersion(""))).toBe(false);
+    expect(versionWithoutRecipe(withVersion("99.1.0", []))).toBe(false);
   });
 });
 

@@ -222,6 +222,21 @@ Keep these limits in mind:
 - A notification tells you when a conversion ends or fails, or when Spork stopped unexpectedly during it.
   A conversion that you cancel raises none.
 
+### Versions of Basalt that prep supports
+
+Prep uses the default copy of Basalt. When Spork has no recipe for its version, **Prep** offers no
+model and names the versions that it supports.
+
+Do one of these:
+
+- Make a copy with a supported version the default. On the **Engines** tab, open **Details and
+  sources**, then select **Make default** on that copy. Or run
+  `spork engines default basalt VERSION`.
+- [Update Spork](install.md#update-spork).
+
+If you have no copy with a supported version, install one first. Run
+`spork engines install basalt VERSION`.
+
 ### Files that a checkpoint needs
 
 A checkpoint folder needs the files of its recipe. **Check** finds most faults in these files
