@@ -54,19 +54,6 @@ func TestCleanupPutsTheMarkerBackWhenTheFolderStays(t *testing.T) {
 	}
 }
 
-func TestRestoreMarkerWritesTheJobID(t *testing.T) {
-	dir := t.TempDir()
-	if err := restoreMarker(dir, "j-9"); err != nil {
-		t.Fatal(err)
-	}
-	if !markerHolds(dir, "j-9") {
-		t.Error("the marker does not hold the job ID")
-	}
-	if err := restoreMarker(filepath.Join(dir, "gone"), "j-9"); err != nil {
-		t.Errorf("a folder that is gone gave %v, want no error", err)
-	}
-}
-
 // TestInstallKeepsTheMarkerOfALeftoverThatStays: the start of an install of the
 // same version cannot remove a leftover folder whose file is held. The folder
 // keeps its marker, so the next install does not refuse it as a copy that a
