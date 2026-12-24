@@ -554,3 +554,13 @@ func TestKeptEvidenceOfAnOverlappingRead(t *testing.T) {
 		t.Errorf("evidence = %+v, want %+v", rows, want)
 	}
 }
+
+// TestAMachineReadFitsInOneCheck checks that the limit of the NVIDIA tool and
+// the limit of the disks together stay below the time limit of one Doctor
+// check. A longer read would end the check before the read ends, and the kept
+// facts would not show (D1560-3).
+func TestAMachineReadFitsInOneCheck(t *testing.T) {
+	if sum := machine.ToolTimeout + machine.DiskTimeout; sum >= DefaultTimeout {
+		t.Errorf("ToolTimeout + DiskTimeout = %v, want less than DefaultTimeout %v", sum, DefaultTimeout)
+	}
+}
