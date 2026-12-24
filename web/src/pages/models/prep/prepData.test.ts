@@ -290,6 +290,14 @@ describe("blockerText", () => {
       blockerText(t, { code: CodePrepSourceFileMissing, detail: { file: "model.safetensors.index.json", need: "future" } }),
     ).toBe("The checkpoint folder has no model.safetensors.index.json.");
   });
+
+  test("says what preprocessor_config.json is for, and where to get it", () => {
+    expect(
+      blockerText(t, { code: CodePrepSourceFileMissing, detail: { file: "preprocessor_config.json", need: PrepNeedFile } }),
+    ).toBe(
+      "The checkpoint folder has no preprocessor_config.json. The converter needs it for the vision part of the model. Get the file from the repository of the model, put it in the folder, then select Check again.",
+    );
+  });
 });
 
 describe("foundKey", () => {
