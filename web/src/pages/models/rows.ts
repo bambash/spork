@@ -3,7 +3,7 @@
 
 import { HubDownloadFailed, HubDownloadPaused, HubDownloadQueued, HubDownloadRunning, InstanceFailed, InstanceQueued, InstanceReady, InstanceStarting, InstanceLoading, InstanceStopping, ReplaceUnloadNotStarted, type HubDownload, type Instance, type Model } from "../../api/types.gen";
 import type { Translate } from "../../strings";
-import { formatAmount } from "../../ui/format";
+import { formatAmount, sizeText } from "../../ui/format";
 import { faultWord } from "./engineFault";
 import { stateView } from "../serve/InstanceTicket";
 import { canLoad, isActive, isDraft, isOther } from "../serve/fleet";
@@ -152,6 +152,11 @@ export function rowFacts(t: Translate, model: Model, instance: Instance | null):
   }
   if (model.vision) {
     parts.push(t("models.facts.vision"));
+  }
+  // The GPU memory that a ready engine holds. Without a reading there is no fact.
+  const held = instance !== null && instance.state === InstanceReady ? sizeText(t, instance.gpu_memory_bytes) : null;
+  if (held !== null) {
+    parts.push(t("instance.held.gpu", { size: held }));
   }
   return parts;
 }

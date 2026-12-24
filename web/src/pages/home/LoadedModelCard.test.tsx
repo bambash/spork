@@ -57,6 +57,33 @@ describe("LoadedModelCard", () => {
     expect(screen.getByText("Loaded 2 min ago")).toBeInTheDocument();
   });
 
+  test("shows the GPU memory that a ready model holds, as the last fact", async () => {
+    const daemon = new FakeDaemon();
+    daemon.instances = [
+      fakeInstance({ state: "ready", ready_at: minutesAgo(2), gpu_memory_bytes: Math.round(55.1 * GIB) }),
+    ];
+    await renderCard(daemon);
+    expect(await screen.findByText("Holds 55.1 GB of GPU memory")).toBeInTheDocument();
+    const facts = screen.getByText("Loaded 2 min ago").closest("ul") as HTMLElement;
+    expect(within(facts).getAllByRole("listitem").at(-1)).toHaveTextContent("Holds 55.1 GB of GPU memory");
+  });
+
+  test("shows no GPU memory line without a reading or before the model is ready", async () => {
+    const daemon = new FakeDaemon();
+    daemon.instances = [fakeInstance({ state: "ready", ready_at: minutesAgo(2), gpu_memory_bytes: null })];
+    await renderCard(daemon);
+    expect(await screen.findByText("Loaded 2 min ago")).toBeInTheDocument();
+    expect(screen.queryByText(/^Holds /)).toBeNull();
+  });
+
+  test("shows no GPU memory line for a loading model, even with a number", async () => {
+    const daemon = new FakeDaemon();
+    daemon.instances = [fakeInstance({ state: "loading", gpu_memory_bytes: Math.round(55.1 * GIB) })];
+    await renderCard(daemon);
+    expect(await screen.findByRole("heading", { level: 3, name: "Demo Chat 1B" })).toBeInTheDocument();
+    expect(screen.queryByText(/^Holds /)).toBeNull();
+  });
+
   test("says the engine stopped, and never Ready, after a failure inside a request", async () => {
     const daemon = new FakeDaemon();
     daemon.instances = [

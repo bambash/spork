@@ -204,6 +204,21 @@ describe("rowFacts", () => {
       "8,192 tokens",
     ]);
   });
+
+  it("adds the GPU memory of a ready engine last, when it has a reading", () => {
+    const held = instance(tern, "ready", 0, { context_length: 4096, gpu_memory_bytes: Math.round(55.1 * 2 ** 30) });
+    // The number and its unit are joined by a no-break space (amount.unit).
+    expect(rowFacts(t, tern, held)).toEqual(["GGUF", "4,096 tokens", "Holds 55.1\u00a0GB of GPU memory"]);
+  });
+
+  it("adds no GPU memory without a reading, or for an engine that is not ready", () => {
+    expect(rowFacts(t, tern, instance(tern, "ready", 0, { context_length: 4096, gpu_memory_bytes: null }))).toEqual([
+      "GGUF",
+      "4,096 tokens",
+    ]);
+    const loading = instance(tern, "loading", 0, { context_length: 4096, gpu_memory_bytes: Math.round(55.1 * 2 ** 30) });
+    expect(rowFacts(t, tern, loading)).toEqual(["GGUF", "4,096 tokens"]);
+  });
 });
 
 describe("orderRows", () => {
