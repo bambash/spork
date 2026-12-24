@@ -266,3 +266,42 @@ func TestToolParserChoicesAreInTheRecordedBuild(t *testing.T) {
 		t.Fatalf("the choices of the schema differ from the recorded build:\n%v\n%v", opt.Choices, toolParsers())
 	}
 }
+
+func TestCapabilityFilesNamesTheFilesOfAWholeCopy(t *testing.T) {
+	root := buildCopy(t, t.TempDir(), copyShape{})
+	a := New(Options{})
+	got := a.CapabilityFiles(testInstallation(root))
+	record := filepath.Join(root, ".venv", "Lib", "site-packages", "vllm-"+testVersion+".dist-info")
+	want := []string{
+		filepath.Join(root, ".venv", "Scripts", "vllm.exe"),
+		filepath.Join(root, ".venv", "pyvenv.cfg"),
+		filepath.Join(record, "METADATA"),
+		filepath.Join(record, "RECORD"),
+	}
+	if len(got) != len(want) {
+		t.Fatalf("CapabilityFiles = %q, want %q", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("file %d = %q, want %q", i, got[i], want[i])
+		}
+	}
+}
+
+func TestCapabilityFilesIsNilWithoutExactlyOneRecord(t *testing.T) {
+	a := New(Options{})
+	for name, shape := range map[string]copyShape{
+		"no record":   {noRecord: true},
+		"two records": {twoRecords: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := buildCopy(t, t.TempDir(), shape)
+			if got := a.CapabilityFiles(testInstallation(root)); got != nil {
+				t.Errorf("CapabilityFiles = %q, want nil", got)
+			}
+		})
+	}
+	if got := a.CapabilityFiles(testInstallation(t.TempDir())); got != nil {
+		t.Errorf("CapabilityFiles of a folder with no site-packages = %q, want nil", got)
+	}
+}

@@ -1,5 +1,6 @@
 # Every field that reaches a file that Spork writes without the named secret write.
 # Add a line only for a field that never holds a secret.
+# A digest of the whole request address. The address itself is kept without its query string.
 internal/api.setupFile.Version int
 internal/api/apitypes.BenchCaseResult.ID string
 internal/api/apitypes.BenchCaseResult.Kind BenchCaseKind
@@ -218,6 +219,21 @@ internal/config.Power.ThrottleGuard bool
 internal/config.UI.PlainSpeech bool
 internal/config.UI.Theme string
 internal/config.Updates.Check bool
+internal/daemon.savedCopy.Capabilities engine.Capabilities
+internal/daemon.savedCopy.Engine engine.ID
+internal/daemon.savedCopy.Executable string
+internal/daemon.savedCopy.Files []savedFile
+internal/daemon.savedCopy.Root string
+internal/daemon.savedCopy.Version string
+internal/daemon.savedFile.ModTime int64
+internal/daemon.savedFile.Path string
+internal/daemon.savedFile.Size int64
+internal/daemon.savedOptions.Copies []savedCopy
+internal/daemon.savedOptions.Program string
+internal/daemon.savedOptions.Version int
+internal/engine.Capabilities.APIs []API
+internal/engine.Capabilities.Features []string
+internal/engine.Capabilities.Options []string
 internal/engine.Problem.Code string
 internal/engine.Problem.Message string
 internal/engine.StopRule.Grace time.Duration
@@ -280,7 +296,6 @@ internal/fetch.partState.LastModified string
 internal/fetch.partState.Size int64
 internal/fetch.partState.Synced int64
 internal/fetch.partState.URL string
-# A digest of the whole request address. The address itself is kept without its query string.
 internal/fetch.partState.URLSHA256 string
 internal/fetch.partState.Unproven bool
 internal/fleet.OwnerFacts.Alias string

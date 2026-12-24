@@ -213,7 +213,7 @@ tools\uv\<version>\    the pinned uv that Spork manages, with the SHA-256 of its
 tools\python\          the Pythons that uv installs for the environments of engines
 logs\                  daemon log, one log per engine start, job logs (rotated)
 logs\installs\         the output of uv and of the doctor of an engine, per install
-cache\                 release feeds (cache\releases), the cache of uv (cache\uv), catalog, model cards
+cache\                 release feeds (cache\releases), the cache of uv (cache\uv), catalog, model cards, the options of the vLLM copies (cache\engine-options.json)
 history\               request log, usage history, benchmark results (bench\, one JSON file per run)
 history\chats\<id>.json one saved conversation each (readable by the user only): title, instructions and the other settings, prompts, replies, and thinking; at most 500, kept until the user deletes them
 ```

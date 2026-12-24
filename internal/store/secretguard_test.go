@@ -153,6 +153,7 @@ var plainStoreWriters = []plainWriter{
 	{allowedWriter{"internal/bench/store.go", "Service.save", []string{"store.WriteJSON(s.fileOf(run.ID), run, 0o644)"}, "a benchmark holds numbers and names, and no prompt or reply"}, "internal/api/apitypes.BenchRun", nil},
 	{allowedWriter{"internal/cli/cert.go", "runCertExport", []string{"store.WriteFileAtomic(file, info.AuthorityPEM, certFileMode)"}, "the exported certificate is public"}, dataLocal, nil},
 	{allowedWriter{"internal/config/file.go", "write", []string{"store.WriteFileAtomic(path, data, fileMode)"}, "the config file holds settings and no secret"}, "internal/config.Config", nil},
+	{allowedWriter{"internal/daemon/installs_saved.go", "foundInstalls.writeOptions", []string{"store.WriteJSON(f.optionsFile, savedOptions{Version: savedOptionsVersion, Program: f.program, Copies: f.saved}, 0o600)"}, "the saved options of the engine copies hold option names, paths, sizes and times, and no secret"}, "internal/daemon.savedOptions", nil},
 	{allowedWriter{"internal/engine/launch.go", "writeFile", []string{"store.WriteFileAtomic(f.Path, []byte(f.Content), mode)"}, "a plain file of a plan holds no secret: WriteFiles sends a secret to the named write"}, "", []string{"internal/engine/launch.go LaunchPlan.WriteFiles: writeFile(f)"}},
 	{allowedWriter{"internal/enginemgr/store.go", "Store.writeLocked", []string{"store.WriteJSON(path, recordFile{Records: records, Defaults: s.defaults}, 0o600)"}, "the engine records hold folders, versions and checksums"}, "internal/enginemgr.recordFile", nil},
 	{allowedWriter{"internal/enginemgr/uv.go", "Installer.ensureUV", []string{"store.WriteJSON(filepath.Join(unpack, uvRecordName), uvRecord{Version: pin.Version, ArchiveSHA256: pin.SHA256, ExeSHA256: sum}, 0o600)"}, "the record of uv holds a version and checksums"}, "internal/enginemgr.uvRecord", nil},
@@ -816,6 +817,8 @@ func pathIsParam(call *ast.CallExpr, fd *ast.FuncDecl) bool {
 // store that moves to File removes its entries. An entry whose write is
 // guarded, or gone, fails the guard.
 var unguardedWriters = map[string]unguardedWriter{
+	"internal/daemon/installs_saved.go foundInstalls.writeOptions": {reason: "a cache: a missing or damaged file costs one read of the options at the next start"},
+
 	"internal/api/client/runinfo.go WriteRunInfo":          {reason: "written new for one run", callers: []string{"internal/daemon/daemon.go run", "internal/daemon/gatewayhost.go gatewayHost.updateRunFile"}},
 	"internal/api/client/stoprecord.go WriteStopRecord":    {reason: "written new for one run", callers: []string{"internal/daemon/drain.go wiring.writeStopRecord"}},
 	"internal/api/password/password.go Write":              {reason: "a person sets the password, and the new record replaces the old one on purpose", callers: []string{"internal/api/password_signin.go passwordGate.set", "internal/cli/password.go runPasswordSet"}},

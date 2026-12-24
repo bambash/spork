@@ -3,6 +3,7 @@ package vllm
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -106,6 +107,40 @@ func (a *Adapter) Survey(ctx context.Context, inst engine.Installation) (Survey,
 			"count", len(s.Unsorted), "options", s.Unsorted)
 	}
 	return s, nil
+}
+
+// CapabilityFiles returns the files that decide what Capabilities reads: the
+// program, pyvenv.cfg, and the METADATA and RECORD of the one record folder of
+// the vllm package. It returns nil when the copy does not have exactly one
+// such folder. The daemon keeps the result of Capabilities only while each of
+// these files keeps its size and change time.
+func (a *Adapter) CapabilityFiles(inst engine.Installation) []string {
+	if inst.Engine != engine.VLLM {
+		return nil
+	}
+	venv := filepath.Join(inst.Root, venvDir)
+	site := filepath.Join(venv, "Lib", "site-packages")
+	entries, err := a.files.ReadDir(site)
+	if err != nil {
+		return nil
+	}
+	var records []string
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() && strings.HasPrefix(strings.ToLower(name), distPrefix) && strings.HasSuffix(strings.ToLower(name), distSuffix) {
+			records = append(records, name)
+		}
+	}
+	if len(records) != 1 {
+		return nil
+	}
+	record := filepath.Join(site, records[0])
+	return []string{
+		filepath.Join(venv, scriptsDir, executable),
+		filepath.Join(venv, venvConfig),
+		filepath.Join(record, metadataFile),
+		filepath.Join(record, "RECORD"),
+	}
 }
 
 // readHelp runs the program for its help text.

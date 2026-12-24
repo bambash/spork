@@ -31,6 +31,10 @@ type machineDeps struct {
 	// recordsFile is the record file of the engine copies. Empty keeps the
 	// record in memory only.
 	recordsFile string
+	// optionsFile is the file of the saved options of the copies. Empty keeps
+	// them in memory only. program is programID of this Spork program.
+	optionsFile string
+	program     string
 	// modelDirs are the model folders to scan.
 	modelDirs []string
 	// getenv returns an environment variable, as os.Getenv does. An adapter
@@ -45,8 +49,8 @@ type machineDeps struct {
 // at the first start of a model of its engine, at the first list of the
 // engines for a folder that the record of the engine copies does not hold
 // (foundInstalls.listCopies), at the adoption of a folder, and at a check on
-// demand.
-func newMachineSources(cfg config.Config, recordsFile string, log *slog.Logger, getenv func(string) string) *machineSources {
+// demand. optionsFile and program are passed to machineDeps.
+func newMachineSources(cfg config.Config, recordsFile, optionsFile, program string, log *slog.Logger, getenv func(string) string) *machineSources {
 	return newMachineSourcesWith(machineDeps{
 		engines: []engine.Engine{
 			basalt.New(basalt.Options{Logger: log, CublasDir: cfg.Engines.CublasDir}),
@@ -55,6 +59,8 @@ func newMachineSources(cfg config.Config, recordsFile string, log *slog.Logger, 
 		},
 		engineDirs:  cfg.Engines.Dirs,
 		recordsFile: recordsFile,
+		optionsFile: optionsFile,
+		program:     program,
 		modelDirs:   modelFolders(cfg.Models),
 		getenv:      getenv,
 		log:         log,
@@ -65,9 +71,12 @@ func newMachineSources(cfg config.Config, recordsFile string, log *slog.Logger, 
 // engine copies and runs nothing: the copies are found at the first start,
 // and the folders are scanned at each list.
 func newMachineSourcesWith(d machineDeps) *machineSources {
+	installs := newFoundInstallsWith(d.engines, d.engineDirs, d.getenv, d.log, d.recordsFile)
+	installs.optionsFile = d.optionsFile
+	installs.program = d.program
 	return &machineSources{
 		engines:  slices.Clone(d.engines),
-		installs: newFoundInstallsWith(d.engines, d.engineDirs, d.getenv, d.log, d.recordsFile),
+		installs: installs,
 		models:   newModelLibrary(d.modelDirs, d.log),
 	}
 }
