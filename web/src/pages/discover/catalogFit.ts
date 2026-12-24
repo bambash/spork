@@ -66,7 +66,7 @@ export function useCatalogFit(enabled: boolean, key: string): UseQueryResult<Fit
     // Off, the query has a key of its own with no data. So no label of an earlier state shows,
     // and the labels are read again when the query is on again.
     queryKey: on ? [CATALOG_FIT_KEY, key] : [CATALOG_FIT_KEY, key, "off"],
-    queryFn: ({ signal }) => client.request<FitListResponse>("GET", "/catalog/fit", { signal }),
+    queryFn: ({ signal }) => client.call("catalogFit", { signal }),
     enabled: on,
     placeholderData: (previous) => (on ? previous : undefined),
     staleTime: Number.POSITIVE_INFINITY,
@@ -93,7 +93,7 @@ export function useCatalogFitAnswer(id: string, enabled: boolean, key: string): 
   const state = useSessionState();
   return useQuery({
     queryKey: [CATALOG_ANSWER_KEY, id, key],
-    queryFn: ({ signal }) => client.request<FitAnswer>("GET", `/catalog/fit/${encodeURIComponent(id)}`, { signal }),
+    queryFn: ({ signal }) => client.call("catalogModelFit", { params: { id }, signal }),
     enabled: state.kind === "signedIn" && enabled,
     placeholderData: keepPreviousData,
     staleTime: 0,

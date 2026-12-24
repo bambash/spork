@@ -28,7 +28,7 @@ export function useUpdateSettings(): UseQueryResult<UpdateSettings> {
   const enabled = useUpdateCheckEnabled();
   return useQuery({
     queryKey: UPDATE_SETTINGS_KEY,
-    queryFn: ({ signal }) => client.request<UpdateSettings>("GET", "/settings/updates", { signal }),
+    queryFn: ({ signal }) => client.call("updateSettings", { signal }),
     enabled: state.kind === "signedIn" && enabled,
   });
 }
@@ -38,7 +38,7 @@ export function useSaveUpdates(): UseMutationResult<UpdateSettings, unknown, Upd
   const client = useApiClient();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (body: UpdateSettingsRequest) => client.request<UpdateSettings>("PUT", "/settings/updates", { body }),
+    mutationFn: (body: UpdateSettingsRequest) => client.call("updateSettingsPut", { body }),
     onSuccess: (data) => {
       queryClient.setQueryData(UPDATE_SETTINGS_KEY, data);
     },

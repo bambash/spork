@@ -140,7 +140,7 @@ export function useDoctorReport(): UseQueryResult<DoctorReport> {
   const state = useSessionState();
   return useQuery({
     queryKey: queryKeys.doctor,
-    queryFn: ({ signal }) => client.request<DoctorReport>("GET", "/doctor", { signal }),
+    queryFn: ({ signal }) => client.call("doctor", { signal }),
     enabled: state.kind === "signedIn",
   });
 }
@@ -150,7 +150,7 @@ export function useRunDoctor(): UseMutationResult<DoctorReport, unknown, void> {
   const client = useApiClient();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: () => client.request<DoctorReport>("GET", "/doctor", { query: { fresh: "true" } }),
+    mutationFn: () => client.call("doctor", { query: { fresh: true } }),
     onSuccess: (report) => queryClient.setQueryData(queryKeys.doctor, report),
   });
 }
@@ -160,7 +160,7 @@ export function usePreviewFix(): UseMutationResult<DoctorFixPreview, unknown, st
   const client = useApiClient();
   return useMutation({
     mutationFn: (id: string) =>
-      client.request<DoctorFixPreview>("POST", `/doctor/fixes/${encodeURIComponent(id)}/preview`),
+      client.call("doctorFixPreview", { params: { id } }),
   });
 }
 
@@ -180,7 +180,8 @@ export function useApplyFix(): UseMutationResult<DoctorFixResult, unknown, Apply
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ id, token }: ApplyRequest) =>
-      client.request<DoctorFixResult>("POST", `/doctor/fixes/${encodeURIComponent(id)}/apply`, {
+      client.call("doctorFixApply", {
+        params: { id },
         body: { token } satisfies DoctorFixApplyRequest,
       }),
     onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.doctor }),
@@ -193,7 +194,7 @@ export function useUndoFix(): UseMutationResult<DoctorFixResult, unknown, string
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (id: string) =>
-      client.request<DoctorFixResult>("POST", `/doctor/fixes/${encodeURIComponent(id)}/undo`),
+      client.call("doctorFixUndo", { params: { id } }),
     onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.doctor }),
   });
 }

@@ -25,7 +25,7 @@ export function useNotifications(): UseQueryResult<NotificationList> {
   const enabled = useNotificationsEnabled();
   return useQuery({
     queryKey: queryKeys.notifications,
-    queryFn: ({ signal }) => client.request<NotificationList>("GET", "/notifications", { signal }),
+    queryFn: ({ signal }) => client.call("notifications", { signal }),
     enabled: state.kind === "signedIn" && enabled,
   });
 }
@@ -49,25 +49,25 @@ function useListChange<V>(send: (client: ApiClient, variables: V) => Promise<Not
 /** POST /api/v1/notifications/{id}/read. */
 export function useMarkRead(): UseMutationResult<NotificationList, unknown, string> {
   return useListChange<string>((client, id) =>
-    client.request<NotificationList>("POST", `/notifications/${encodeURIComponent(id)}/read`),
+    client.call("notificationRead", { params: { id } }),
   );
 }
 
 /** POST /api/v1/notifications/read. */
 export function useMarkAllRead(): UseMutationResult<NotificationList, unknown, void> {
-  return useListChange<void>((client) => client.request<NotificationList>("POST", "/notifications/read"));
+  return useListChange<void>((client) => client.call("notificationsRead"));
 }
 
 /** DELETE /api/v1/notifications/{id}. */
 export function useDismiss(): UseMutationResult<NotificationList, unknown, string> {
   return useListChange<string>((client, id) =>
-    client.request<NotificationList>("DELETE", `/notifications/${encodeURIComponent(id)}`),
+    client.call("notificationDismiss", { params: { id } }),
   );
 }
 
 /** DELETE /api/v1/notifications. */
 export function useDismissAll(): UseMutationResult<NotificationList, unknown, void> {
-  return useListChange<void>((client) => client.request<NotificationList>("DELETE", "/notifications"));
+  return useListChange<void>((client) => client.call("notificationsDismiss"));
 }
 
 /** Reports whether a value has the form of a NotificationEntry. */

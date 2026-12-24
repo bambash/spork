@@ -24,7 +24,7 @@ export function useMachineProfile(enabled: boolean): UseQueryResult<MachineProfi
   const state = useSessionState();
   return useQuery({
     queryKey: machineKey,
-    queryFn: ({ signal }) => client.request<MachineProfile>("GET", "/machine", { signal }),
+    queryFn: ({ signal }) => client.call("machine", { signal }),
     enabled: state.kind === "signedIn" && enabled,
   });
 }
