@@ -636,6 +636,15 @@ func TestFitAgainstDemoDaemon(t *testing.T) {
 	if err := json.Unmarshal([]byte(r.stdout), &doc); err != nil {
 		t.Fatalf("stdout is not JSON: %v\n%s", err, r.stdout)
 	}
+	listed := make(map[string]bool, len(doc.Models))
+	for _, m := range doc.Models {
+		listed[m.Model] = true
+	}
+	for _, id := range []string{"demo-mirepoix-9b", "demo-brioche-27b", "demo-garnish-2b-vision"} {
+		if !listed[id] {
+			t.Errorf("--all --json lacks the demo model %s", id)
+		}
+	}
 	c, err := client.New(d.layout)
 	if err != nil {
 		t.Fatal(err)
@@ -778,5 +787,123 @@ func TestFitCtrlCWhileWaitingForAReading(t *testing.T) {
 	}
 	if f.fitCalls != 1 {
 		t.Errorf("asks = %d, want 1", f.fitCalls)
+	}
+}
+
+// fitUnsupportedLibrary returns the test library with demo-a, a model that the
+// engine copy cannot load.
+func fitUnsupportedLibrary() []apitypes.Model {
+	models := fitTestLibrary()
+	models[0].Unsupported = &apitypes.ModelUnsupported{Code: apitypes.CodeModelNotSupported, Message: "Example message."}
+	return models
+}
+
+// TestFitUnsupportedEndsWithSix checks that a model the engine does not support
+// ends with 6 whatever its label says, and that its message goes to standard
+// error (D1635).
+func TestFitUnsupportedEndsWithSix(t *testing.T) {
+	tests := []struct {
+		name  string
+		label apitypes.FitLabel
+		head  string
+	}{
+		{"fits", apitypes.FitLabelFits, "Demo A: Fits"},
+		{"will not fit", apitypes.FitLabelWillNotFit, "Demo A: Will not fit"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := &fakeFit{models: fitUnsupportedLibrary(), answers: []apitypes.FitAnswer{fitTestAnswer("demo-a", tt.label)}}
+			r := runFitTest(t, fitTestDeps(t, f), "demo-a")
+			r.wantCode(t, exitRefused)
+			if first := strings.SplitN(r.stdout, "\n", 2)[0]; first != tt.head {
+				t.Errorf("first line = %q, want %q", first, tt.head)
+			}
+			if strings.Contains(r.stdout, "Example message.") {
+				t.Errorf("stdout holds the message:\n%s", r.stdout)
+			}
+			if got := strings.TrimSpace(r.stderr); got != "spork: Example message. [model_not_supported]" {
+				t.Errorf("stderr = %q, want the message and the code", got)
+			}
+		})
+	}
+}
+
+// TestFitUnsupportedWithoutVerdict checks that a model the engine does not
+// support ends with 6 when Spork has no verdict, and prints nothing on stdout.
+func TestFitUnsupportedWithoutVerdict(t *testing.T) {
+	f := &fakeFit{models: fitUnsupportedLibrary(), answers: []apitypes.FitAnswer{fitTestSettling("demo-a")}}
+	r := runFitTest(t, fitTestDeps(t, f), "demo-a")
+	r.wantCode(t, exitRefused)
+	if r.stdout != "" {
+		t.Errorf("stdout = %q, want none", r.stdout)
+	}
+	if !strings.Contains(r.stderr, "Example message. [model_not_supported]") {
+		t.Errorf("stderr = %q, want the message and the code", r.stderr)
+	}
+}
+
+// TestFitUnsupportedJSON checks that the JSON of one model holds the key
+// unsupported, true for a model the engine does not support and false for
+// one it does, and that the document is printed before the error.
+func TestFitUnsupportedJSON(t *testing.T) {
+	f := &fakeFit{models: fitUnsupportedLibrary(), answers: []apitypes.FitAnswer{fitTestAnswer("demo-a", apitypes.FitLabelFits)}}
+	r := runFitTest(t, fitTestDeps(t, f), "demo-a", "--json")
+	r.wantCode(t, exitRefused)
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(r.stdout), &doc); err != nil {
+		t.Fatalf("stdout is not JSON: %v\n%s", err, r.stdout)
+	}
+	if doc["unsupported"] != true || doc["label"] != "fits" {
+		t.Errorf("unsupported = %v, label = %v, want true and fits", doc["unsupported"], doc["label"])
+	}
+
+	ok := &fakeFit{models: fitTestLibrary(), answers: []apitypes.FitAnswer{fitTestAnswer("demo-a", apitypes.FitLabelFits)}}
+	r = runFitTest(t, fitTestDeps(t, ok), "demo-a", "--json")
+	r.wantCode(t, 0)
+	doc = nil
+	if err := json.Unmarshal([]byte(r.stdout), &doc); err != nil {
+		t.Fatalf("stdout is not JSON: %v\n%s", err, r.stdout)
+	}
+	if v, present := doc["unsupported"]; !present || v != false {
+		t.Errorf("unsupported = %v (present %v), want false", v, present)
+	}
+}
+
+// TestFitAllNamesUnsupportedModels checks that --all still ends with 0, names
+// each model the engine does not support below the table, and marks it in
+// the JSON.
+func TestFitAllNamesUnsupportedModels(t *testing.T) {
+	fits := apitypes.FitLabelFits
+	list := apitypes.FitListResponse{Models: []apitypes.FitListEntry{
+		{Model: "demo-a", Label: &fits}, {Model: "demo-b", Label: &fits}, {Model: "demo-c", Label: &fits},
+	}}
+	f := &fakeFit{models: fitUnsupportedLibrary(), lists: []apitypes.FitListResponse{list}}
+	r := runFitTest(t, fitTestDeps(t, f), "--all")
+	r.wantCode(t, 0)
+	lines := strings.Split(strings.TrimRight(r.stdout, "\n"), "\n")
+	if last := lines[len(lines)-1]; last != "Demo A: Example message. [model_not_supported]" {
+		t.Errorf("last line = %q, want the line of the model\n%s", last, r.stdout)
+	}
+
+	j := &fakeFit{models: fitUnsupportedLibrary(), lists: []apitypes.FitListResponse{list}}
+	jr := runFitTest(t, fitTestDeps(t, j), "--all", "--json")
+	jr.wantCode(t, 0)
+	var doc struct {
+		Models []struct {
+			Model       string `json:"model"`
+			Unsupported bool   `json:"unsupported"`
+		} `json:"models"`
+	}
+	if err := json.Unmarshal([]byte(jr.stdout), &doc); err != nil {
+		t.Fatalf("stdout is not JSON: %v\n%s", err, jr.stdout)
+	}
+	want := map[string]bool{"demo-a": true, "demo-b": false, "demo-c": false}
+	if len(doc.Models) != len(want) {
+		t.Fatalf("models = %d rows, want %d", len(doc.Models), len(want))
+	}
+	for _, m := range doc.Models {
+		if m.Unsupported != want[m.Model] {
+			t.Errorf("%s: unsupported = %v, want %v", m.Model, m.Unsupported, want[m.Model])
+		}
 	}
 }
