@@ -7,7 +7,7 @@ import { useT, type StringKey, type Translate } from "../../strings";
 import { Status, type StatusTone } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
 import { Card } from "../../ui/Card";
-import { formatAmount, formatPercent } from "../../ui/format";
+import { formatAmount, formatPercent, sizeText } from "../../ui/format";
 import { IconUnload } from "../../ui/icons";
 import { Link } from "../../ui/Link";
 import { Meter } from "../../ui/Meter";
@@ -56,6 +56,11 @@ function factsOf(t: Translate, instance: Instance, now: number): string[] {
   const since = instance.state === "ready" ? sinceLoadText(t, instance.ready_at, now) : null;
   if (since !== null) {
     facts.push(since);
+  }
+  // The GPU memory that the engine holds. A ready model with no reading shows no line.
+  const held = instance.state === "ready" ? sizeText(t, instance.gpu_memory_bytes) : null;
+  if (held !== null) {
+    facts.push(t("instance.held.gpu", { size: held }));
   }
   return facts;
 }

@@ -397,6 +397,7 @@ export const table = {
   "instance.state.failed": "Failed",
   "instance.state.unknown": "Unknown state",
   "instance.loadTime": "Loaded in {time}",
+  "instance.held.gpu": "Holds {size} of GPU memory",
 
   // Serve.
   "serve.instance.title": "Running model",
