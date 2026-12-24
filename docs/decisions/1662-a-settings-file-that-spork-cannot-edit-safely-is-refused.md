@@ -11,13 +11,15 @@ double quotes with escapes, also after a byte-order mark.
 Spork refuses a file when an added line would define a setting a second time, or when it cannot read
 the file in full. These forms are refused:
 
-- TOML: a setting that is there twice, a setting or its table in dotted, inline, or array form, and a
-  string over more than one line.
-- YAML: a key in quotes, with a tag, or with an anchor.
+- TOML: a setting that Spork writes and that is there twice, a setting that Spork writes or its table
+  in dotted, inline, or array form, a string over more than one line anywhere in the file, and a
+  header or a key with more than 32 parts.
+- YAML: a key in quotes, with a tag, or with an anchor, at the top level or in the block that Spork
+  edits.
 - JSON: a byte-order mark.
 
-The answer is `integration_cannot_apply`. The text names the line where Spork knows it, and holds no
-text of the file. The list and the preview give the same text.
+The preview and the apply answer with `integration_cannot_apply`. The text names the line where Spork
+knows it, and holds no text of the file. The list gives the same text as the reason of the preview.
 
 A JSON key that is there twice is not refused. Spork reads and replaces the last one.
 

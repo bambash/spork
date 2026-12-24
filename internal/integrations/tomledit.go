@@ -9,6 +9,11 @@ import (
 	"unicode/utf8"
 )
 
+// maxKeyParts limits the parts of a header or a key. Each key line keeps a
+// copy of the path of its table, so a path without a limit lets a small file
+// use a great deal of memory (D1662).
+const maxKeyParts = 32
+
 // tomlEntry is one table header or one key line of a document. The value of
 // a key line can go on over more lines.
 type tomlEntry struct {
@@ -136,7 +141,8 @@ func (r *tomlReader) keyLine(e *tomlEntry, table []string) error {
 	return nil
 }
 
-// path reads a key of one part, or of more parts with dots between them.
+// path reads a key of one part, or of more parts with dots between them. It
+// refuses a path of more than maxKeyParts parts.
 func (r *tomlReader) path() ([]string, bool) {
 	var out []string
 	for {
@@ -146,6 +152,9 @@ func (r *tomlReader) path() ([]string, bool) {
 			return nil, false
 		}
 		out = append(out, part)
+		if len(out) > maxKeyParts {
+			return nil, false
+		}
 		r.space()
 		if !r.take(".") {
 			return out, true

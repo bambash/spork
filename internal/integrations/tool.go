@@ -206,31 +206,22 @@ func formatName(f Format) string {
 }
 
 // applyEdits checks that doc is a document that the editors can change, makes
-// the edits in order, and checks the result.
+// the edits in order, and checks the result. Each edit first runs alone on doc,
+// so that a refusal names a line of the file as the person has it, and not a
+// line that an earlier edit added (D1662).
 func applyEdits(f Format, doc []byte, edits []Edit) ([]byte, error) {
 	if err := checkFormat(f, doc); err != nil {
 		return nil, err
 	}
+	for _, e := range edits {
+		if _, err := applyEdit(f, doc, e); err != nil {
+			return nil, err
+		}
+	}
 	out := doc
 	for _, e := range edits {
 		var err error
-		switch f {
-		case FormatJSON, FormatJSONC:
-			out, err = setJSON(out, e.Path, e.Value)
-		case FormatTOML:
-			if len(e.Path) != 1 {
-				return nil, fmt.Errorf("a TOML edit needs one key, not %d", len(e.Path))
-			}
-			out, err = setTOML(out, e.Table, e.Path[0], e.Value)
-		case FormatYAML:
-			if len(e.Path) != 2 {
-				return nil, fmt.Errorf("a YAML edit needs two keys, not %d", len(e.Path))
-			}
-			out, err = setYAML(out, e.Path, e.Value)
-		default:
-			return nil, fmt.Errorf("the format %q is not known", f)
-		}
-		if err != nil {
+		if out, err = applyEdit(f, out, e); err != nil {
 			return nil, err
 		}
 	}
@@ -238,6 +229,25 @@ func applyEdits(f Format, doc []byte, edits []Edit) ([]byte, error) {
 		return nil, fmt.Errorf("the changed file is not valid %s: %w", formatName(f), err)
 	}
 	return out, nil
+}
+
+// applyEdit makes one edit of doc.
+func applyEdit(f Format, doc []byte, e Edit) ([]byte, error) {
+	switch f {
+	case FormatJSON, FormatJSONC:
+		return setJSON(doc, e.Path, e.Value)
+	case FormatTOML:
+		if len(e.Path) != 1 {
+			return nil, fmt.Errorf("a TOML edit needs one key, not %d", len(e.Path))
+		}
+		return setTOML(doc, e.Table, e.Path[0], e.Value)
+	case FormatYAML:
+		if len(e.Path) != 2 {
+			return nil, fmt.Errorf("a YAML edit needs two keys, not %d", len(e.Path))
+		}
+		return setYAML(doc, e.Path, e.Value)
+	}
+	return nil, fmt.Errorf("the format %q is not known", f)
 }
 
 // checkFormat reports whether the editors can change doc. An empty file is

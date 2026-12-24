@@ -1559,3 +1559,118 @@ func TestCodexKeyTwiceAfterAnApplyIsRefused(t *testing.T) {
 		t.Errorf("the file changed:\n%s", got)
 	}
 }
+
+// TestApplyEditsNamesTheLineOfTheFile checks that a refusal names a line of
+// the file as the person has it, and not a line of a document that earlier
+// edits changed (D1662). Each input is refused by a Codex edit, with and
+// without a context length.
+func TestApplyEditsNamesTheLineOfTheFile(t *testing.T) {
+	tests := []struct{ name, doc, line string }{
+		{"table array", "[[model_providers]]\nname = \"x\"\n", "line 1 "},
+		{"key twice", "[model_providers.spork]\nname = \"a\"\nname = \"b\"\n", "line 3 "},
+		{"value not scalar", "[model_providers.spork]\nbase_url = []\n", "line 2 "},
+	}
+	sets := map[string]Settings{
+		"without a context length": {Key: SnippetKey, Model: SnippetModel},
+		"with a context length":    {Key: SnippetKey, Model: SnippetModel, ContextLength: 1},
+	}
+	for _, tt := range tests {
+		for name, set := range sets {
+			t.Run(tt.name+" "+name, func(t *testing.T) {
+				_, err := applyEdits(FormatTOML, []byte(tt.doc), toolByID(t, "codex").Edits(set))
+				if err == nil {
+					t.Fatal("no error")
+				}
+				if !strings.HasPrefix(err.Error(), tt.line) {
+					t.Fatalf("error = %q, want it to start with %q", err.Error(), tt.line)
+				}
+			})
+		}
+	}
+}
+
+// TestApplyEditsChecksTheFormatFirst checks that a file the editors cannot
+// read gives its own refusal, not the text of a check of the result.
+func TestApplyEditsChecksTheFormatFirst(t *testing.T) {
+	doc := "{\n  // note\n  \"theme\": \"dark\"\n}\n"
+	edits := toolByID(t, "claude-code").Edits(Settings{Key: SnippetKey, Model: SnippetModel})
+	_, err := applyEdits(FormatJSON, []byte(doc), edits)
+	if err == nil || err.Error() != "the file is not valid JSON" {
+		t.Fatalf("error = %v, want %q", err, "the file is not valid JSON")
+	}
+}
+
+// TestCodexContextKeyInAFormThatCannotChangeIsRefused checks the trial edit of
+// the list, which writes a context length. A file in which that key cannot be
+// changed is listed as manual, with the text of the preview.
+func TestCodexContextKeyInAFormThatCannotChangeIsRefused(t *testing.T) {
+	tool := toolByID(t, "codex")
+	e := newTestEnv(t, func(d *Deps) {
+		d.LookPath = func(string) (string, error) { return "/example/bin/" + tool.Program, nil }
+	})
+	ctx := context.Background()
+	path := filepath.Join(append([]string{e.home}, tool.File...)...)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, path, "model_context_window = [1]\n")
+
+	list, err := e.svc.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var state apitypes.IntegrationState
+	var reason string
+	for _, in := range list.Integrations {
+		if in.ID == "codex" {
+			state, reason = in.State, in.Reason
+		}
+	}
+	if state != apitypes.IntegrationManual {
+		t.Fatalf("state = %q, want manual", state)
+	}
+	_, err = e.svc.Preview(ctx, "codex")
+	if codeOf(err) != apitypes.CodeIntegrationCannotApply {
+		t.Fatalf("preview error = %v, want the cannot-apply code", err)
+	}
+	if reason != err.Error() {
+		t.Errorf("list reason = %q, preview = %q", reason, err.Error())
+	}
+	if !strings.HasPrefix(reason, "Spork cannot change this file: line 1 ") {
+		t.Errorf("reason = %q", reason)
+	}
+}
+
+// TestCodexListAndPreviewGiveTheSameLine checks a file that is refused by a
+// second definition, when the model has a known context length. The list and
+// the preview give the same line.
+func TestCodexListAndPreviewGiveTheSameLine(t *testing.T) {
+	tool := toolByID(t, "codex")
+	e := newTestEnv(t, func(d *Deps) {
+		d.LookPath = func(string) (string, error) { return "/example/bin/" + tool.Program, nil }
+	})
+	ctx := context.Background()
+	path := filepath.Join(append([]string{e.home}, tool.File...)...)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, path, "[model_providers.spork]\nname = \"a\"\nname = \"b\"\n")
+
+	list, err := e.svc.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reason string
+	for _, in := range list.Integrations {
+		if in.ID == "codex" {
+			reason = in.Reason
+		}
+	}
+	_, err = e.svc.Preview(ctx, "codex")
+	if codeOf(err) != apitypes.CodeIntegrationCannotApply {
+		t.Fatalf("preview error = %v, want the cannot-apply code", err)
+	}
+	if reason != err.Error() || !strings.HasPrefix(reason, "Spork cannot change this file: line 3 ") {
+		t.Errorf("list reason = %q, preview = %q", reason, err.Error())
+	}
+}

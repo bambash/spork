@@ -2,9 +2,11 @@ package integrations
 
 import (
 	"bytes"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 )
 
@@ -182,6 +184,12 @@ func TestSetTOMLFindsEveryFormOfAKey(t *testing.T) {
 			"# \"\"\"\nmodel = \"new\"\n",
 		},
 		{
+			"a value is replaced in a CRLF file, and the line ends stay",
+			"model = \"old\"\r\nx = 1\r\n",
+			"", "model", `"new"`,
+			"model = \"new\"\r\nx = 1\r\n",
+		},
+		{
 			"a key in an array of tables is not the top key",
 			"[[other]]\nmodel = \"x\"\n",
 			"", "model", `"new"`,
@@ -198,6 +206,7 @@ func TestSetTOMLFindsEveryFormOfAKey(t *testing.T) {
 				t.Fatalf("got %q\nwant %q", got, tt.want)
 			}
 			checkOnceWithValue(t, got, tt.table, tt.key, strings.Trim(tt.value, `"`))
+			checkOneSpan(t, []byte(tt.doc), got, tt.value)
 		})
 	}
 }
@@ -354,6 +363,7 @@ func fuzzSetOne(t *testing.T, doc []byte, table, key, value string) {
 		t.Fatalf("the output is not UTF-8: %q", got)
 	}
 	checkOnceWithValue(t, got, table, key, value)
+	checkOneSpan(t, doc, got, TOMLString(value))
 	// The key lines that are not the target keep their paths and their order.
 	src, err := readTOML(doc)
 	if err != nil {
@@ -389,4 +399,89 @@ func mustReadTOML(t *testing.T, doc []byte) []tomlEntry {
 		t.Fatalf("the output does not read: %v\n%q", err, doc)
 	}
 	return entries
+}
+
+// TestPathLimitRefusesALongPath checks that a header or a key with more parts
+// than maxKeyParts is refused with its line and no bytes. A path of exactly
+// the limit is read.
+func TestPathLimitRefusesALongPath(t *testing.T) {
+	path := func(n int) string { return strings.TrimSuffix(strings.Repeat("a.", n), ".") }
+	tests := []struct{ name, doc, want string }{
+		{"header over the limit", "x = 1\n[" + path(maxKeyParts+1) + "]\nk = 1\n", "line 2 is not a table header that Spork can read"},
+		{"key over the limit", path(maxKeyParts+1) + " = 1\n", "line 1 holds a key that Spork cannot read"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := setTOML([]byte(tt.doc), "", "model", `"v"`)
+			if err == nil {
+				t.Fatalf("no error; file:\n%s", got)
+			}
+			if got != nil {
+				t.Fatalf("bytes with an error: %q", got)
+			}
+			if err.Error() != tt.want {
+				t.Fatalf("error = %q\nwant  %q", err.Error(), tt.want)
+			}
+		})
+	}
+	atLimit := "[" + path(maxKeyParts) + "]\nk = 1\n" + path(maxKeyParts) + " = 2\n"
+	if _, err := readTOML([]byte(atLimit)); err != nil {
+		t.Fatalf("a path of the limit is refused: %v", err)
+	}
+}
+
+// TestReadTOMLShapeOfAFileIsCheap checks the shape of a small file that once
+// used a great deal of memory: a long header and many key lines under it.
+// The bound is generous, so it holds on a loaded machine.
+func TestReadTOMLShapeOfAFileIsCheap(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("[" + strings.TrimSuffix(strings.Repeat("a.", maxKeyParts), ".") + "]\n")
+	for range 16384 {
+		b.WriteString("a=1\n")
+	}
+	doc := []byte(b.String())
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	start := time.Now()
+	entries, err := readTOML(doc)
+	elapsed := time.Since(start)
+	runtime.ReadMemStats(&after)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 16385 {
+		t.Fatalf("entries = %d, want 16385", len(entries))
+	}
+	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 64<<20 {
+		t.Errorf("reading allocated %d bytes", allocated)
+	}
+	if elapsed > 10*time.Second {
+		t.Errorf("reading took %v", elapsed)
+	}
+}
+
+// checkOneSpan checks the byte rule of a set: the output is the input with one
+// value replaced by value, or with one text inserted. The bytes outside that
+// span, such as a comment, a line end or a byte-order mark, are the input's.
+func checkOneSpan(t *testing.T, doc, got []byte, value string) {
+	t.Helper()
+	// One value replaced.
+	if src, err := readTOML(doc); err == nil {
+		for _, e := range src {
+			if !e.header && bytes.Equal(got, splice(doc, e.start, e.end, value)) {
+				return
+			}
+		}
+	}
+	// One text inserted.
+	p := 0
+	for p < len(doc) && p < len(got) && doc[p] == got[p] {
+		p++
+	}
+	for n := len(got) - len(doc); n > 0 && p >= 0; p-- {
+		if bytes.Equal(got[p+n:], doc[p:]) {
+			return
+		}
+	}
+	t.Fatalf("more than one span changed:\n%q\n%q", doc, got)
 }
