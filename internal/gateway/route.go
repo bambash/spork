@@ -121,6 +121,11 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, public bool) {
 		if c.failed != 0 {
 			status = c.failed
 		}
+		// A stream sends 200 before the engine fails in it. The log and the
+		// observer get a failure (D1585).
+		if c.code == codeEngineError && status < http.StatusInternalServerError {
+			status = http.StatusInternalServerError
+		}
 		// forward panics when a reply breaks off after its head. The client saw
 		// the status of the head; the log and the observer get the failure. A
 		// caller that went away, and a cut by the stop of Spork, are not a
