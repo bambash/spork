@@ -559,3 +559,68 @@ func TestEnginesRmRemovedLineForACopyWithNoVersion(t *testing.T) {
 		t.Errorf("the output shows a placeholder: %q", out.String())
 	}
 }
+
+// TestEnginesChangesThatRunOutOfTimeSayTheyMayStillHappen: a removal and a
+// new default that ran out of time end with 4, and say that the change may
+// still happen and where to look.
+func TestEnginesChangesThatRunOutOfTimeSayTheyMayStillHappen(t *testing.T) {
+	const see = " See spork engines list. [no_answer]"
+	t.Run("removal", func(t *testing.T) {
+		f := newCopyFake(inventedEngines())
+		f.removeErr = context.DeadlineExceeded
+		var out, errOut bytes.Buffer
+		err := runEnginesRm(context.Background(), copyDeps(f), "basalt", "0.9.0",
+			rmOptions{yes: true}, strings.NewReader(""), &out, &errOut)
+		checkLateChange(t, err, "Spork did not answer in time. The removal may still happen."+see)
+	})
+	t.Run("default", func(t *testing.T) {
+		f := newCopyFake(inventedEngines())
+		f.defaultErr = context.DeadlineExceeded
+		var out bytes.Buffer
+		err := runEnginesDefault(context.Background(), f, "basalt", "0.9.0", &out)
+		checkLateChange(t, err, "Spork did not answer in time. The change of the default may still happen."+see)
+	})
+}
+
+// checkLateChange checks that err ends with exit 4 and the text, and that no
+// output holds the Go text of the deadline.
+func checkLateChange(t *testing.T, err error, text string) {
+	t.Helper()
+	if err == nil {
+		t.Fatal("error = nil, want the late text")
+	}
+	if exitOf(err) != exitNoAnswer {
+		t.Errorf("exit = %d, want %d: %v", exitOf(err), exitNoAnswer, err)
+	}
+	if err.Error() != text {
+		t.Errorf("error = %q, want %q", err.Error(), text)
+	}
+	if strings.Contains(err.Error(), "context deadline exceeded") {
+		t.Errorf("error holds the Go text of the deadline: %q", err)
+	}
+}
+
+// TestEnginesRemovedLineWordsTheVersionWithoutTheV: the preview and the
+// "Removed" line of a removal show the version without the v of a tag.
+func TestEnginesRemovedLineWordsTheVersionWithoutTheV(t *testing.T) {
+	engines := []apitypes.Engine{{ID: "basalt", Name: "Basalt", State: apitypes.EngineStateWorking,
+		Installations: []apitypes.EngineInstallation{
+			{ID: "c-tag", Folder: "/tools/basalt", Version: "v0.9.0", Health: apitypes.EngineHealthOK},
+		}}}
+	f := newCopyFake(engines)
+	var out bytes.Buffer
+	err := runEnginesRm(context.Background(), copyDeps(f), "basalt", "c-tag",
+		rmOptions{yes: true}, strings.NewReader(""), &out, new(bytes.Buffer))
+	if err != nil {
+		t.Fatalf("error = %v", err)
+	}
+	if !strings.Contains(out.String(), "version 0.9.0, so it also deletes") {
+		t.Errorf("the preview = %q, want the version without the v", out.String())
+	}
+	if !strings.Contains(out.String(), "Removed Basalt 0.9.0 from Spork.") {
+		t.Errorf("the removed line = %q, want the version without the v", out.String())
+	}
+	if strings.Contains(out.String(), "v0.9.0") {
+		t.Errorf("output shows the v of the tag: %q", out.String())
+	}
+}

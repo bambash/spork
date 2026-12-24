@@ -301,7 +301,7 @@ func noAnswerError(err error) error {
 		return exitWithError{exitNoAnswer, errors.New("the Spork daemon is running and does not answer at the moment. " +
 			"The machine may be busy, for example with the load of a model. Try again in a moment")}
 	}
-	return exitWithError{exitNoAnswer, fmt.Errorf("the Spork daemon did not answer within %d seconds, the time limit of this command. Try again", int(callTimeout/time.Second))}
+	return exitWithError{exitNoAnswer, errors.New(lateText(callTimeout))}
 }
 
 // busyError is the error of a command that needs an answer from a daemon
@@ -892,7 +892,7 @@ func (d *daemonDeps) stop(cmd *cobra.Command, layout config.Layout, opts stopOpt
 		// run file without a creation stamp names no process for sure.
 		if id.Created != 0 && !d.alive(id) {
 			writeStopped(out, layout, p.info.PID)
-			fmt.Fprintf(out, "Its run file could not be removed: %s. The next start replaces it.\n", layout.DaemonFile())
+			fmt.Fprintln(out, "Its run file could not be removed. The next start replaces it.")
 			return stopDone, nil
 		}
 		select {

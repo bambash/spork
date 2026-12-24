@@ -830,6 +830,10 @@ func TestStopWaitsForTheRunFile(t *testing.T) {
 	if code != ExitOK || !strings.Contains(out, "Spork stopped.") || !strings.Contains(out, "run file could not be removed") {
 		t.Errorf("stop of a daemon that left its run file: code %d, stdout %q, stderr %q", code, out, errOut)
 	}
+	// The message names the kind of file, and not the folder that holds it (D1635-2).
+	if strings.Contains(out+errOut, layout.DaemonFile()) || strings.Contains(out+errOut, layout.Home) {
+		t.Errorf("stop names the path of the run file: stdout %q, stderr %q", out, errOut)
+	}
 
 	// A daemon that takes the request and does not go.
 	alive = true
