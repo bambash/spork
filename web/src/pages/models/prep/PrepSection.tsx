@@ -39,6 +39,7 @@ import {
   noticeKey,
   recipeKey,
   recipeLabel,
+  recipeVersions,
   refusalText,
   runningJob,
   sourcesWithRecipes,
@@ -48,6 +49,7 @@ import {
   usePrepPlan,
   usePrepTopics,
   useStartPrep,
+  versionWithoutRecipe,
 } from "./prepData";
 import { FinishedJob, RunningJob } from "./PrepJobView";
 import styles from "./Prep.module.css";
@@ -62,6 +64,10 @@ function EngineLine({ overview }: { readonly overview: PrepOverview }) {
         {t("prep.engine.none")} <Link href="/models/engines">{t("prep.engine.open")}</Link>
       </p>
     );
+  }
+  // The body shows the reason when no recipe supports this version, so this line is left out.
+  if (versionWithoutRecipe(overview)) {
+    return null;
   }
   let note: string | null = null;
   if (converter === PrepConverterReady) {
@@ -192,6 +198,8 @@ function PrepBody({ overview, openedAt }: { readonly overview: PrepOverview; rea
   const source = sources.find((entry) => entry.model_id === sourceId) ?? sources[0] ?? null;
   const recipes = source?.recipes ?? [];
   const recipe = recipes.includes(recipeId) ? recipeId : (recipes[0] ?? "");
+  // The version of the default copy has no recipe, so no model can be chosen.
+  const noRecipe = versionWithoutRecipe(overview);
   const planned = plan.data;
   // The plan on screen counts only while it is for the choice on screen. A
   // refetch that removes the chosen model makes it stale.
@@ -199,7 +207,7 @@ function PrepBody({ overview, openedAt }: { readonly overview: PrepOverview; rea
     planned !== undefined && source !== null && planned.model_id === source.model_id && planned.recipe_id === recipe
       ? planned
       : undefined;
-  const stale = planned !== undefined && checked === undefined;
+  const stale = !noRecipe && planned !== undefined && checked === undefined;
   const confirmed = confirmFor !== null && checked === confirmFor ? confirmFor : null;
   const confirmedTitle =
     confirmed === null ? "" : (overview.sources.find((entry) => entry.model_id === confirmed.model_id)?.title ?? confirmed.model_id);
@@ -257,7 +265,17 @@ function PrepBody({ overview, openedAt }: { readonly overview: PrepOverview; rea
 
   return (
     <>
-      {sources.length === 0 ? (
+      {noRecipe ? (
+        <Notice
+          kind="caution"
+          live={planned !== undefined}
+          title={t("prep.version.noRecipe", {
+            version: overview.engine.version,
+            versions: recipeVersions(overview).join(", "),
+          })}
+          actions={<Link href="/models/engines">{t("prep.engine.open")}</Link>}
+        />
+      ) : sources.length === 0 ? (
         <EmptyState title={t("prep.empty")}>{t("prep.emptyHint")}</EmptyState>
       ) : (
         <div className={styles.form}>

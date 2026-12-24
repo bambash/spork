@@ -111,3 +111,37 @@ func TestVersionWithoutAPinIsNotSupported(t *testing.T) {
 		})
 	}
 }
+
+// TestPlanNamesTheVersionThatHasNoRecipe: a copy whose version no recipe supports
+// gives one blocker, the converter with the version. The model is not the reason,
+// so no recipe blocker is added.
+func TestPlanNamesTheVersionThatHasNoRecipe(t *testing.T) {
+	h, _, _ := pinnedHarness(t, "99.0.0")
+	plan, err := h.svc.Plan(context.Background(), h.request())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Blockers) != 1 {
+		t.Fatalf("blockers = %+v, want exactly one", plan.Blockers)
+	}
+	b := plan.Blockers[0]
+	if b.Code != apitypes.CodePrepConverterMissing {
+		t.Errorf("blocker code = %s, want %s", b.Code, apitypes.CodePrepConverterMissing)
+	}
+	if got := b.Detail["version"]; got != "99.0.0" {
+		t.Errorf("blocker version = %v, want 99.0.0", got)
+	}
+}
+
+// TestStartNamesTheVersionThatHasNoRecipe: a start for that copy is refused with the
+// converter code, and no process starts.
+func TestStartNamesTheVersionThatHasNoRecipe(t *testing.T) {
+	h, _, _ := pinnedHarness(t, "99.0.0")
+	_, err := h.svc.Start(context.Background(), h.request())
+	if got := errorCode(err); got != apitypes.CodePrepConverterMissing {
+		t.Fatalf("Start error code = %q (%v), want %q", got, err, apitypes.CodePrepConverterMissing)
+	}
+	if h.procs.startedSpecs() != nil {
+		t.Errorf("a refused start ran a process")
+	}
+}

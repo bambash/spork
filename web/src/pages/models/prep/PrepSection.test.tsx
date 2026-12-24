@@ -206,7 +206,7 @@ async function renderPrep(prep: PrepFake, daemon = new FakeDaemon()) {
       </PrefsProvider>
     </Router>,
   );
-  return { ...view, daemon };
+  return { ...view, daemon, api: made.api };
 }
 
 /** The role of the element that holds a text: a live notice has role status or alert. */
@@ -577,5 +577,76 @@ describe("PrepSection", () => {
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("No prep job has run yet.")).toBeInTheDocument();
+  });
+});
+
+describe("PrepSection, a version of Basalt that no recipe supports", () => {
+  const NOTICE_012 =
+    "This version of Spork cannot convert with Basalt 0.12.0, so make a copy with a supported version (0.10.0) the default, or update Spork.";
+
+  test("names the reason and the way out, and leaves out the form and the old lines", async () => {
+    const prep = new PrepFake();
+    prep.overview = overview({ engine: { version: "0.12.0", converter: "not_supported" } });
+    await renderPrep(prep);
+    expect(await screen.findByText(NOTICE_012)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open Engines" })).toHaveAttribute("href", "/models/engines");
+    expect(screen.queryByText("No model to convert")).not.toBeInTheDocument();
+    expect(screen.queryByText("Basalt 0.12.0 is installed.")).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Model" })).not.toBeInTheDocument();
+    expect(screen.getByText("Recent prep jobs")).toBeInTheDocument();
+  });
+
+  test("keeps a running job beside the notice", async () => {
+    const prep = new PrepFake();
+    prep.overview = overview({ engine: { version: "0.12.0", converter: "not_supported" }, jobs: [job()] });
+    await renderPrep(prep);
+    expect(await screen.findByText(NOTICE_012)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Cancel the prep of Tern 9B" })).toBeInTheDocument();
+  });
+
+  test("a Check that meets the new version shows the notice, and no stale line", async () => {
+    const user = userEvent.setup();
+    const prep = new PrepFake();
+    await renderPrep(prep);
+    // The page has read the overview with 0.10.0. The default copy changes before the check.
+    prep.overview = overview({ engine: { version: "0.12.0", converter: "not_supported" } });
+    prep.blockers = [{ code: "prep_converter_missing", detail: { version: "0.12.0" } }];
+    await user.click(await screen.findByRole("button", { name: "Check" }));
+    expect(await screen.findByText(NOTICE_012)).toBeInTheDocument();
+    expect(roleOf(NOTICE_012)).toBe("alert");
+    expect(screen.queryByText("The choice changed. Check again before you start.")).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Model" })).not.toBeInTheDocument();
+  });
+
+  test("reads the overview again on each visit", async () => {
+    const prep = new PrepFake();
+    const first = await renderPrep(prep);
+    expect(await screen.findByRole("combobox", { name: "Model" })).toBeInTheDocument();
+    first.unmount();
+
+    // Another copy became the default while the page was away.
+    prep.overview = overview({ engine: { version: "0.12.0", converter: "not_supported" } });
+    const { hook } = memoryLocation({ path: "/models" });
+    const api = first.api;
+    render(
+      <Router hook={hook}>
+        <PrefsProvider>
+          <ApiProvider api={api}>
+            <PrepSection />
+          </ApiProvider>
+        </PrefsProvider>
+      </Router>,
+    );
+    expect(await screen.findByText(NOTICE_012)).toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Model" })).not.toBeInTheDocument();
+  });
+
+  test("another repository keeps the converter line and the form", async () => {
+    const prep = new PrepFake();
+    prep.overview = overview({ engine: { version: "0.10.0", converter: "not_supported" } });
+    await renderPrep(prep);
+    expect(await screen.findByText("Spork has no converter for Basalt 0.10.0.")).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Model" })).toBeInTheDocument();
+    expect(screen.queryByText(NOTICE_012)).not.toBeInTheDocument();
   });
 });
