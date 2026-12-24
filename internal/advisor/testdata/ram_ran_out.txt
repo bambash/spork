@@ -1,0 +1,3 @@
+basalt: loading the weights
+[server] error: Example-27B-NVFP4 did not load: RAM ran out loading (655 MiB free); the resident copy is only 96 MiB, so something else is holding the memory (other programs, or file pages read while loading)
+[server] stopped
