@@ -132,7 +132,7 @@ func TestEnginesRmAsksFirst(t *testing.T) {
 	at := strings.Index(both.String(), preview)
 	asked := strings.Index(both.String(), "Remove this copy of Basalt from Spork? [y/N]")
 	answered := strings.Index(both.String(), "Nothing was removed.")
-	if at < 0 || asked < 0 || answered < 0 || !(at < asked && asked < answered) {
+	if at < 0 || asked < 0 || answered < 0 || at >= asked || asked >= answered {
 		t.Errorf("a no: output = %q, want the preview, then the question, then the answer", both.String())
 	}
 
