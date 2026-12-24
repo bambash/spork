@@ -48,6 +48,8 @@ export interface LoadInput {
   readonly model: string;
   readonly name: string;
   readonly options?: StartOptions;
+  /** The recipe of the model that the load uses. A load with a recipe names no options. */
+  readonly recipe?: string;
   readonly replaces: Replaced | null;
   /** True when the person confirmed that the loaded model is pinned. */
   readonly replacePinned: boolean;
@@ -57,14 +59,17 @@ export interface LoadInput {
 export interface StartBody {
   model: string;
   options?: StartOptions;
+  recipe?: string;
   replace?: string;
   replace_pinned?: boolean;
 }
 
-/** The body of the start for a load. The options are left out when the load names none. */
+/** The body of the start for a load. The options are left out when the load names none, and a load with a recipe sends no options. */
 export function startBody(input: LoadInput): StartBody {
   const body: StartBody = { model: input.model };
-  if (input.options !== undefined) {
+  if (input.recipe !== undefined) {
+    body.recipe = input.recipe;
+  } else if (input.options !== undefined) {
     body.options = input.options;
   }
   if (input.replaces !== null) {
@@ -76,9 +81,15 @@ export function startBody(input: LoadInput): StartBody {
   return body;
 }
 
-/** The ready instance of another model, which a load replaces, or null. */
-export function replacedBy(instances: readonly Instance[], model: string): Replaced | null {
-  const ready = instances.find((instance) => instance.state === InstanceReady && instance.model !== model);
+/**
+ * The ready instance that a load replaces, or null. It is the ready instance of another model. With
+ * sameModel, a load of the same model with a recipe replaces the ready instance of that model too,
+ * because its launch settings may differ.
+ */
+export function replacedBy(instances: readonly Instance[], model: string, sameModel = false): Replaced | null {
+  const ready = instances.find(
+    (instance) => instance.state === InstanceReady && (sameModel || instance.model !== model),
+  );
   return ready === undefined ? null : { id: ready.id, name: ready.model_name };
 }
 
@@ -162,7 +173,13 @@ export interface ModelLoad {
   readonly cancelled: Instance | null;
   /** The error of the newest cancel, or null. */
   readonly cancelFailed: unknown;
-  start(model: Model, options: StartOptions | undefined, instances: readonly Instance[], onStarted?: (instance: Instance) => void): void;
+  start(
+    model: Model,
+    options: StartOptions | undefined,
+    instances: readonly Instance[],
+    onStarted?: (instance: Instance) => void,
+    recipe?: string,
+  ): void;
   /** Sends the load of the pinned model again, with the confirmation. It runs the same onStarted as the first press. */
   confirmPinned(): void;
   /**
@@ -252,7 +269,7 @@ export function useModelLoad(): ModelLoad {
     pinned: pinnedRefusal ? last.variables : null,
     cancelled: cancelMutation.data ?? null,
     cancelFailed: cancelMutation.isError ? cancelMutation.error : null,
-    start: (model, options, instances, onStarted) => {
+    start: (model, options, instances, onStarted, recipe) => {
       if (pending !== null || mutation.isPending) {
         return;
       }
@@ -261,8 +278,8 @@ export function useModelLoad(): ModelLoad {
       const input: LoadInput = {
         model: model.id,
         name: model.name,
-        ...(options === undefined ? {} : { options }),
-        replaces: replacedBy(instances, model.id),
+        ...(recipe !== undefined ? { recipe } : options === undefined ? {} : { options }),
+        replaces: replacedBy(instances, model.id, recipe !== undefined),
         replacePinned: false,
       };
       started.current = onStarted;

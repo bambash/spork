@@ -85,3 +85,23 @@ describe("RequestName", () => {
     expect(await screen.findByText("Selected. Copy it with Ctrl+C.")).toBeVisible();
   });
 });
+
+describe("RequestName with a recipe", () => {
+  test("shows the name with the recipe after a colon, without the label, and copies that", async () => {
+    const user = userEvent.setup();
+    const daemon = new FakeDaemon();
+    daemon.modelFacts = { ...fakeModelFacts, request_name: "coder" };
+    current = await signedInApi(daemon);
+    render(
+      <PrefsProvider>
+        <ApiProvider api={current.api}>
+          <RequestName model="demo-chat" fallback={null} recipe="long" />
+        </ApiProvider>
+      </PrefsProvider>,
+    );
+    expect(await screen.findByText("coder:long")).toBeInTheDocument();
+    expect(screen.queryByText("Name to use in requests")).not.toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: "Copy" }));
+    expect(await navigator.clipboard.readText()).toBe("coder:long");
+  });
+});

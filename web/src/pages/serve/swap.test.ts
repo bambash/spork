@@ -214,3 +214,17 @@ describe("cancelNoteOf: the note of a cancel", () => {
     ).toBe("Prev 3B was unloaded for this load, so no model is loaded.");
   });
 });
+
+describe("a load with a recipe", () => {
+  it("names the recipe and sends no options", () => {
+    expect(startBody(load({ recipe: "long", options: { context_length: 4096 } }))).toEqual({
+      model: "next-9b",
+      recipe: "long",
+    });
+  });
+
+  it("replaces the ready instance of the same model, which a load of the same model without a recipe keeps", () => {
+    expect(replacedBy([instance("a", "same", "ready")], "same", true)).toEqual({ id: "a", name: "Prev 3B" });
+    expect(replacedBy([instance("a", "same", "ready")], "same")).toBeNull();
+  });
+});

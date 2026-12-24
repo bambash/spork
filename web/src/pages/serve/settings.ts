@@ -15,6 +15,7 @@ import {
   SettingJSON,
   SettingSourceDefaultContext,
   SettingSourceProposal,
+  SettingSourceRecipe,
   SettingSourceRequest,
   SettingSourceSaved,
   type ModelSettingsResponse,
@@ -385,11 +386,47 @@ export function plannedValues(settings: ModelSettingsResponse, options: StartOpt
   return out;
 }
 
+/** The launch settings that a recipe saves from the fields, with where each comes from. */
+export interface RecipeDraft {
+  /** The settings of the recipe, by option name. */
+  readonly options: StartOptions;
+  /** The same settings in the order of the settings of the model, each with its source. */
+  readonly planned: PlannedValue[];
+  /** The fields whose text is no number. A recipe is not saved while one is left. */
+  readonly notNumbers: readonly string[];
+}
+
+/**
+ * Returns the launch settings that a recipe saves. They are the values of
+ * "Settings for this load": the values of a changed form, or the saved and
+ * proposed values that a load with no settings sends. The full-context row is
+ * left out, because a start adds it again by itself. So a recipe holds what a
+ * load from this form would send, and no value that the load would not send.
+ */
+export function recipeOf(settings: ModelSettingsResponse, draft: Draft): RecipeDraft {
+  const baseline = initialDraft(settings.settings, savedOptions(settings), settings.context_key);
+  const changed = !sameDraft(draft, baseline);
+  const { options: readNow, notNumbers } = optionsOf(settings.settings, draft, settings.context_key);
+  if (notNumbers.length > 0) {
+    return { options: {}, planned: [], notNumbers };
+  }
+  const planned = plannedValues(settings, changed ? readNow : {}).filter(
+    (entry) => entry.source !== SettingSourceDefaultContext,
+  );
+  const options: StartOptions = {};
+  for (const entry of planned) {
+    options[entry.key] = entry.value;
+  }
+  return { options, planned, notNumbers: [] };
+}
+
 /** Returns where a value of a load comes from, for people, or null for a source that the workbench does not know. */
 export function sourceLabel(t: Translate, source: string): string | null {
   switch (source) {
     case SettingSourceRequest:
       return t("serve.launch.source.request");
+    case SettingSourceRecipe:
+      return t("serve.launch.source.recipe");
     case SettingSourceSaved:
       return t("serve.launch.source.saved");
     case SettingSourceDefaultContext:

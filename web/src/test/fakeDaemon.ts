@@ -710,6 +710,12 @@ export class FakeDaemon {
   readonly settingsSaves: { model: string; options: Record<string, unknown> }[] = [];
   /** The models whose saved launch settings were cleared, in order. */
   readonly settingsClears: string[] = [];
+  /** The saves of a recipe of a model, in order: the model, the name and the options. */
+  readonly recipeSaves: { model: string; name: string; options: Record<string, unknown> }[] = [];
+  /** The deletes of a recipe of a model, in order: the model and the name. */
+  readonly recipeDeletes: { model: string; name: string }[] = [];
+  /** Set to refuse the saves of a recipe with this error. */
+  refuseRecipeSave: { status: number; code: string; message: string; detail?: Record<string, unknown> } | null = null;
   /** Set to refuse the saves of the launch settings with this error. */
   refuseSettingsSave: { status: number; code: string; message: string; detail?: Record<string, unknown> } | null =
     null;
@@ -1410,6 +1416,13 @@ export class FakeDaemon {
         this.models.some((model) => model.id === id)
           ? json(200, { ...this.modelSettings, model: id })
           : error(404, "model_not_found", "There is no such model."),
+      );
+    }
+    const recipeRoute = /^(PUT|DELETE) \/api\/v1\/models\/([^/]+)\/recipes\/([^/]+)$/.exec(route);
+    if (recipeRoute) {
+      const [, method = "", rawModel = "", rawName = ""] = recipeRoute;
+      return this.#service(this.modelSettingsService, "model_settings", () =>
+        this.#recipe(method, decodeURIComponent(rawModel), decodeURIComponent(rawName), init.body),
       );
     }
     const proposalRoute = /^PUT \/api\/v1\/models\/([^/]+)\/settings\/proposal$/.exec(route);
@@ -2291,6 +2304,32 @@ export class FakeDaemon {
     return json(200, { ...this.modelSettings, model: id });
   }
 
+  // Saves (PUT) or deletes (DELETE) a recipe of a model, and answers the
+  // settings of the model after that, as the daemon does.
+  #recipe(method: string, id: string, name: string, body: BodyInit | null | undefined): Response {
+    if (!this.models.some((model) => model.id === id)) {
+      return error(404, "model_not_found", "There is no such model.");
+    }
+    const others = (this.modelSettings.recipes ?? []).filter((recipe) => recipe.name !== name);
+    if (method === "PUT") {
+      const parsed = parseBody(body);
+      const options =
+        typeof parsed.options === "object" && parsed.options !== null
+          ? (parsed.options as Record<string, string | number | boolean>)
+          : {};
+      this.recipeSaves.push({ model: id, name, options });
+      if (this.refuseRecipeSave) {
+        const { status, code, message, detail = {} } = this.refuseRecipeSave;
+        return error(status, code, message, detail);
+      }
+      this.modelSettings = { ...this.modelSettings, recipes: [...others, { name, options }].sort((a, b) => a.name.localeCompare(b.name)) };
+    } else {
+      this.recipeDeletes.push({ model: id, name });
+      this.modelSettings = { ...this.modelSettings, recipes: others };
+    }
+    return json(200, { ...this.modelSettings, model: id });
+  }
+
   // Records the choice of the owner about the proposal of a model, and
   // answers the settings of the model after that, as the daemon does.
   #proposal(id: string, body: BodyInit | null | undefined): Response {
@@ -2338,6 +2377,7 @@ export class FakeDaemon {
       served_name: model.id,
       state: "starting",
       settings: typeof parsed.options === "object" && parsed.options !== null ? (parsed.options as Instance["settings"]) : {},
+      ...(typeof parsed["recipe"] === "string" ? { recipe: parsed["recipe"] } : {}),
     });
     this.instances.unshift(instance);
     this.publish(TopicFleetInstance, instance);

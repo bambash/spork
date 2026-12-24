@@ -30,6 +30,7 @@ import { useEngines } from "../engines/engineData";
 import { useClearModelSettings, useSaveModelSettings } from "./fleet";
 import { checkJSONSetting, jsonHint, jsonHintVars, type JSONProblem } from "./jsonSetting";
 import { ProposalNotice } from "./ProposalNotice";
+import { Recipes } from "./Recipes";
 import { plainLabel } from "./settingWords";
 import {
   fieldErrors,
@@ -40,6 +41,7 @@ import {
   placeholderOf,
   plannedValues,
   changedCount,
+  recipeOf,
   sameDraft,
   savedOptions,
   sourcedText,
@@ -242,6 +244,12 @@ export interface LaunchSettingsProps {
   readonly onDraftChange?: ((options: StartOptions | null, changed: boolean) => void) | undefined;
   /** Shown above the action row, beside Load. The fit of the model goes here. */
   readonly fit?: ReactNode;
+  /** The name of the model, for the labels of its recipes. Default: the ID of the model. */
+  readonly modelName?: string | undefined;
+  /** Loads the model with a recipe of this name. Without it, the recipes of the model show no Load. */
+  readonly onLoadRecipe?: ((name: string) => void) | undefined;
+  /** The recipe that a loaded instance of the model holds, or null. */
+  readonly loadedRecipe?: string | null | undefined;
 }
 
 interface SettingsFormProps {
@@ -262,6 +270,9 @@ interface SettingsFormProps {
   readonly onDraftChange?: ((options: StartOptions | null, changed: boolean) => void) | undefined;
   /** The fit of the model, above the action row. */
   readonly fit?: ReactNode;
+  readonly modelName: string;
+  readonly onLoadRecipe?: ((name: string) => void) | undefined;
+  readonly loadedRecipe: string | null;
 }
 
 /** What the panel says after a save or a clear. */
@@ -283,6 +294,9 @@ function SettingsForm({
   loadRef,
   onDraftChange,
   fit,
+  modelName,
+  onLoadRecipe,
+  loadedRecipe,
 }: SettingsFormProps) {
   const t = useT();
   const planId = useId();
@@ -377,6 +391,12 @@ function SettingsForm({
   }, [readKey, unreadable, changed]);
   // An unchanged row sends no options, so it shows the values that the daemon gives.
   const planned = plannedValues(settings, changed ? readNow : {});
+  // A recipe saves what the box under it lists: the values of the form and the proposal that a load keeps.
+  const recipe = recipeOf(settings, draft);
+  const readRecipe = (): StartOptions | null => {
+    setNotNumbers(recipe.notNumbers);
+    return recipe.notNumbers.length === 0 ? recipe.options : null;
+  };
   const hasSaved = Object.keys(settings.saved).length > 0;
   const noOptions = hasSaved && Object.keys(readNow).length === 0;
   const failed: unknown = save.isError ? save.error : clear.isError ? clear.error : null;
@@ -504,6 +524,25 @@ function SettingsForm({
             </Button>
           ) : null}
         </div>
+        <Recipes
+          settings={settings}
+          modelName={modelName}
+          holds={recipe.planned}
+          readOptions={readRecipe}
+          onEdit={(entry) => {
+            if (save.isError) {
+              save.reset();
+            }
+            setNotNumbers([]);
+            setOutcome(null);
+            setDraft(initialDraft(settings.settings, entry.options, settings.context_key));
+          }}
+          onLoad={onLoadRecipe}
+          loaded={loadedRecipe}
+          busy={busy || save.isPending || clear.isPending}
+          locked={locked}
+          describeError={describeError}
+        />
       </Disclosure>
     </form>
   );
@@ -558,6 +597,9 @@ export function LaunchSettings({
   lockedText,
   onDraftChange,
   fit,
+  modelName,
+  onLoadRecipe,
+  loadedRecipe,
 }: LaunchSettingsProps) {
   const t = useT();
   // Set when the bare Load of a row had the focus and leaves for the form.
@@ -623,6 +665,9 @@ export function LaunchSettings({
       loadRef={loadRef}
       onDraftChange={onDraftChange}
       fit={fit}
+      modelName={modelName ?? settings.model}
+      onLoadRecipe={onLoadRecipe}
+      loadedRecipe={loadedRecipe ?? null}
     />
   );
 }
