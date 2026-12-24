@@ -220,7 +220,7 @@ spork recipes set MODEL long --from-current max-context=32768
 ```
 
 - `--from-current` keeps the settings that a load uses now, such as the RAM cap.
-- With `--from-current`, the recipe also holds the full context of the model.
+- With `--from-current`, the recipe also holds the context size in use. Here the pair `max-context=32768` replaces it.
 - [Manage recipes from the terminal](cli.md#manage-recipes-from-the-terminal) lists the other commands.
 
 | Request `model` | Result |
