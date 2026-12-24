@@ -9,6 +9,7 @@
 // a refusal of its own credential from a late refusal of an older one.
 
 import { CodeUnauthorized, type ErrorBody } from "./types.gen";
+import { routes, type Operations } from "./routes.gen";
 import { abortError, ApiError, isAbort, NoAnswerError, NotSignedInError, UnexpectedAnswerError } from "./errors";
 
 /** The prefix of every route of the control API. */
@@ -60,6 +61,61 @@ export interface RequestOptions {
 
 /** The method of a request. */
 export type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+
+/** The parts of a request that the description names. */
+type Part = "params" | "query" | "body" | "auth";
+
+/** The operation ID of a route that answers with a stream. */
+export type StreamId = {
+  [K in keyof Operations]: Operations[K] extends { stream: true } ? K : never;
+}[keyof Operations];
+
+/** The operation ID of a route that answers with JSON or with no body. */
+export type CallId = Exclude<keyof Operations, StreamId>;
+
+/** What a call of the route takes. A part that the route does not have is refused. */
+export type CallOptions<K extends CallId> = Readonly<Pick<Operations[K], Extract<keyof Operations[K], Part>>> & {
+  readonly [P in Exclude<Part, keyof Operations[K]>]?: never;
+} & Pick<RequestOptions, "signal" | "timeoutMs">;
+
+/** The options can be left out only when the route needs none. */
+type CallArguments<K extends CallId> =
+  Record<never, never> extends CallOptions<K> ? [options?: CallOptions<K>] : [options: CallOptions<K>];
+
+/** What a stream of the route takes. */
+export type StreamOptions<K extends StreamId> = Readonly<
+  Pick<Operations[K], Extract<keyof Operations[K], "body">>
+> & { readonly signal: AbortSignal };
+
+type QueryValues = Readonly<Record<string, string | number | boolean | undefined>>;
+
+/** The options of any call, without the types of its route. */
+interface AnyOptions extends Omit<RequestOptions, "query"> {
+  readonly params?: Readonly<Record<string, string>>;
+  readonly query?: QueryValues;
+}
+
+/** Returns the method and the path of a route, with its parameters escaped. */
+function routeOf(id: keyof Operations, params: Readonly<Record<string, string>> = {}): readonly [Method, string] {
+  const [method, template] = routes[id].split(" ") as [Method, string];
+  const path = template.replace(/\{(\w+)\}/g, (_, name: string) => {
+    const value = params[name];
+    if (value === undefined) {
+      throw new Error(`The route ${id} needs the parameter ${name}.`);
+    }
+    return encodeURIComponent(value);
+  });
+  return [method, path];
+}
+
+/** Returns the query as text. A value that is undefined is left out. */
+function textOf(query: QueryValues): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(query)
+      .filter(([, value]) => value !== undefined)
+      .map(([name, value]) => [name, String(value)]),
+  );
+}
 
 function isErrorBody(value: unknown): value is ErrorBody {
   if (typeof value !== "object" || value === null || !("error" in value)) {
@@ -119,6 +175,37 @@ export class ApiClient {
   async request<T>(method: Method, path: string, options: RequestOptions = {}): Promise<T> {
     const response = await this.#send(method, path, options, "application/json");
     return (await this.#read(response, options.auth ?? true)) as T;
+  }
+
+  /**
+   * Calls a route by its operation ID. The types of its parameters, its body
+   * and its answer come from the Go routes. It fails as request does.
+   */
+  call<K extends CallId>(id: K, ...[options]: CallArguments<K>): Promise<Operations[K]["answer"]> {
+    const { params, query, ...rest }: AnyOptions = options ?? {};
+    // Not async: the request starts in this turn, as it does when request is
+    // called directly. A missing parameter is a rejection, not a throw.
+    try {
+      const [method, path] = routeOf(id, params);
+      return this.request<Operations[K]["answer"]>(
+        method,
+        path,
+        query === undefined ? rest : { ...rest, query: textOf(query) },
+      );
+    } catch (error) {
+      return Promise.reject(error);
+    }
+  }
+
+  /** Opens the stream of a route by its operation ID. It fails as openStream (GET) and postStream (POST) do. */
+  stream<K extends StreamId>(id: K, options: StreamOptions<K>): Promise<Response> {
+    const { body, signal }: { readonly body?: unknown; readonly signal: AbortSignal } = options;
+    try {
+      const [method, path] = routeOf(id);
+      return method === "GET" ? this.openStream(path, signal) : this.postStream(path, body, signal);
+    } catch (error) {
+      return Promise.reject(error);
+    }
   }
 
   /**

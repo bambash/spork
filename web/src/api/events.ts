@@ -210,7 +210,7 @@ export class EventStream {
     };
     let refused = false;
     try {
-      const response = await this.#session.client.openStream("/events", controller.signal);
+      const response = await this.#session.client.stream("events", { signal: controller.signal });
       const body = response.body;
       if (!body) {
         throw new Error("The event stream has no body.");

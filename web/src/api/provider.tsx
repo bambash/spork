@@ -162,7 +162,7 @@ export function useMeta(): UseQueryResult<Meta> {
   const state = useSessionState();
   return useQuery({
     queryKey: queryKeys.meta,
-    queryFn: ({ signal }) => client.request<Meta>("GET", "/meta", { signal }),
+    queryFn: ({ signal }) => client.call("meta", { signal }),
     enabled: state.kind === "signedIn",
   });
 }

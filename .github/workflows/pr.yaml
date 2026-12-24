@@ -68,6 +68,7 @@ jobs:
               # A test of the device report reads the field IDs of the form.
               - '.github/ISSUE_TEMPLATE/**'
               - 'web/src/api/types.gen.ts'
+              - 'web/src/api/routes.gen.ts'
               # A test compares the words of spork fit with this table.
               - 'web/src/strings/table.ts'
               - 'web/src/pages/about/notices.*.gen.json'
