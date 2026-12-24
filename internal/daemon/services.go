@@ -193,6 +193,11 @@ func buildServices(ctx context.Context, w *wiring) error {
 		w.onShutdown("model library", w.library.close)
 		w.library.start()
 	}
+	if w.installs != nil {
+		// Registered before the fleet, so it ends after the fleet: a start of an
+		// instance waits for a search of an engine copy until the fleet closes.
+		w.onShutdown("engine search", w.installs.close)
+	}
 	w.onShutdown("fleet", fleetMgr.Close)
 	w.daemon.setUnloader(fleetMgr.StopAll)
 	w.daemon.setLoadCanceler(fleetMgr.CancelQueued)

@@ -48,7 +48,9 @@ type candidateLister interface {
 // folders change (setDirs) or the default copy moves to another folder. A
 // search that finds no copy is not kept, so a copy that the user adds is
 // found at the next start. A search tries the folder of the default copy
-// first.
+// first. A search runs under the life of the finder, not under the context of
+// the caller that waits for it, so a caller that leaves ends only its own wait
+// (D1678-3).
 //
 // The engine list of the workbench reads the record (listCopies). A folder
 // of engines.dirs without a record of an engine is probed once for it, and
@@ -79,6 +81,21 @@ type foundInstalls struct {
 	// Kept never waits behind a search.
 	keptMu     sync.Mutex
 	keptCopies map[engine.ID]fleet.Install
+
+	// The searches run under life, not under the context of a caller, so a
+	// caller that leaves ends its own wait only (D1678-3). The lock order is
+	// mu, then searchMu; keptMu is taken alone or inside mu, never before mu.
+	// Installation takes searchMu alone and never waits for a search while it
+	// holds it. searches and running are guarded by searchMu.
+	searchMu sync.Mutex
+	// searches is the running search of each engine. A search leaves it
+	// before it gives mu back.
+	searches map[engine.ID]*engineSearch
+	// running counts the searches that run, so close can wait for them.
+	running sync.WaitGroup
+	// life is the context of the searches. end ends it at close.
+	life context.Context
+	end  context.CancelFunc
 }
 
 // emptyKey names one engine and one folder of engines.dirs.
@@ -104,6 +121,7 @@ func newFoundInstallsWith(engines []engine.Engine, dirs []string, getenv func(st
 	known := func(id engine.ID) bool {
 		return slices.ContainsFunc(adapters, func(e engine.Engine) bool { return e.ID() == id })
 	}
+	life, end := context.WithCancel(context.Background())
 	f := &foundInstalls{
 		engines:      adapters,
 		dirs:         cleanFolders(dirs),
@@ -113,6 +131,9 @@ func newFoundInstallsWith(engines []engine.Engine, dirs []string, getenv func(st
 		checkTimeout: defaultCheckTimeout,
 		found:        make(map[engine.ID]fleet.Install),
 		empty:        make(map[emptyKey]bool),
+		searches:     make(map[engine.ID]*engineSearch),
+		life:         life,
+		end:          end,
 	}
 	if err := f.records.Keep(f.dirs); err != nil {
 		log.Warn("the record of the engine copies could not be saved", "error", err)
@@ -121,12 +142,38 @@ func newFoundInstallsWith(engines []engine.Engine, dirs []string, getenv func(st
 }
 
 // Installation returns the copy of the engine to start, and what that copy
-// can do. It searches the first time, and keeps a copy that it finds.
+// can do. A kept copy is given at once. Otherwise the caller waits for the
+// search of the engine, which it joins or starts. The search goes on when ctx
+// ends: the caller returns at once and the next caller gets what the search
+// finds (D1678-3). The search keeps a copy that it finds.
 func (f *foundInstalls) Installation(ctx context.Context, id engine.ID) (engine.Installation, engine.Capabilities, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if in, ok := f.found[id]; ok {
+	if err := ctx.Err(); err != nil {
+		return engine.Installation{}, engine.Capabilities{}, fmt.Errorf("find a copy of the engine %q: %w", id, err)
+	}
+	if in, ok := f.Kept(id); ok {
 		return in.Installation, in.Capabilities, nil
+	}
+	s, err := f.joinSearch(id)
+	if err != nil {
+		return engine.Installation{}, engine.Capabilities{}, err
+	}
+	select {
+	case <-s.done:
+		if s.err != nil {
+			return engine.Installation{}, engine.Capabilities{}, s.err
+		}
+		return s.in.Installation, s.in.Capabilities, nil
+	case <-ctx.Done():
+		return engine.Installation{}, engine.Capabilities{}, fmt.Errorf("find a copy of the engine %q: %w", id, ctx.Err())
+	}
+}
+
+// findLocked is the search of the engine for a copy that a start can use. It
+// returns the kept copy when there is one, and otherwise it probes the folders
+// in turn and keeps the copy that it finds. The caller holds mu.
+func (f *foundInstalls) findLocked(ctx context.Context, id engine.ID) (fleet.Install, error) {
+	if in, ok := f.found[id]; ok {
+		return in, nil
 	}
 	var adapter engine.Engine
 	for _, e := range f.engines {
@@ -136,25 +183,35 @@ func (f *foundInstalls) Installation(ctx context.Context, id engine.ID) (engine.
 		}
 	}
 	if adapter == nil {
-		return engine.Installation{}, engine.Capabilities{}, fmt.Errorf("find a copy of the engine %q: %w", id, fleet.ErrNotInstalled)
+		return fleet.Install{}, fmt.Errorf("find a copy of the engine %q: %w", id, fleet.ErrNotInstalled)
 	}
 	// The search reads the default copy from the records. When the records were
 	// unknown before the search, the copy was found without the default and is
 	// not kept, also when the records are read during the search or after it.
-	unknown := f.records.Known() != nil
+	recordsKnown := f.records.Known() == nil
+	in, err := f.searchCopy(ctx, adapter)
+	if err != nil {
+		return fleet.Install{}, err
+	}
+	if recordsKnown {
+		f.found[id] = in
+		f.keep(id, in)
+	}
+	return in, nil
+}
+
+// searchCopy returns the first copy of the engine that can run, from a search
+// of the folders. Its error wraps the search error, or fleet.ErrNotInstalled
+// when no folder holds a copy that can run.
+func (f *foundInstalls) searchCopy(ctx context.Context, adapter engine.Engine) (fleet.Install, error) {
 	in, ok, err := f.search(ctx, adapter)
 	if err != nil {
-		return engine.Installation{}, engine.Capabilities{}, fmt.Errorf("find a copy of the engine %q: %w", id, err)
+		return fleet.Install{}, fmt.Errorf("find a copy of the engine %q: %w", adapter.ID(), err)
 	}
 	if !ok {
-		return engine.Installation{}, engine.Capabilities{}, fmt.Errorf("find a copy of the engine %q: no folder holds a copy that can run: %w", id, fleet.ErrNotInstalled)
+		return fleet.Install{}, fmt.Errorf("find a copy of the engine %q: no folder holds a copy that can run: %w", adapter.ID(), fleet.ErrNotInstalled)
 	}
-	if unknown {
-		return in.Installation, in.Capabilities, nil
-	}
-	f.found[id] = in
-	f.keep(id, in)
-	return in.Installation, in.Capabilities, nil
+	return in, nil
 }
 
 // Likely returns the copy that the next start of the engine takes when no
@@ -208,12 +265,10 @@ func (f *foundInstalls) setDirs(dirs []string) {
 
 // known returns the copy of the engine that a start or a search kept, and
 // false when none is kept. It never searches and never runs a program: a
-// copy that is not kept is not found here. It takes the same lock as the
-// other methods, so it waits for a search or a list that runs.
+// copy that is not kept is not found here. It reads the kept copy only, so
+// it never waits for a search or a list that runs.
 func (f *foundInstalls) known(id engine.ID) (engine.Installation, bool) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	in, ok := f.found[id]
+	in, ok := f.Kept(id)
 	return in.Installation, ok
 }
 
