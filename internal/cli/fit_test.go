@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -925,5 +926,52 @@ func TestFitUnsupportedWontFitOmitsTheLoadSentence(t *testing.T) {
 	r.wantCode(t, exitWontFit)
 	if !strings.Contains(r.stdout, sentence) {
 		t.Errorf("a supported model lacks the sentence:\n%s", r.stdout)
+	}
+}
+
+// TestFitTakesTheServedNameAndTheShortName: fit takes the served name and the
+// short name of a model of the library, and the recipe after the colon.
+func TestFitTakesTheServedNameAndTheShortName(t *testing.T) {
+	library := fitTestLibrary()
+	library[0].ServedName = "a-served"
+	library[0].Alias = "coder"
+	recipe := apitypes.LaunchRecipe{Name: "long", Options: map[string]any{"max-context": float64(16384)}}
+	tests := []struct {
+		name   string
+		args   []string
+		recipe bool
+	}{
+		{name: "the served name", args: []string{"a-served"}},
+		{name: "the short name", args: []string{"coder"}},
+		{name: "the served name with a recipe", args: []string{"a-served:long"}, recipe: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := &fakeFit{models: library, settings: apitypes.ModelSettingsResponse{Recipes: []apitypes.LaunchRecipe{recipe}},
+				answers: []apitypes.FitAnswer{fitTestAnswer("demo-a", apitypes.FitLabelFits)}}
+			runFitTest(t, fitTestDeps(t, f), tt.args...).wantCode(t, ExitOK)
+			if !slices.Contains(f.calls, "fit:demo-a") {
+				t.Errorf("calls = %v, want a fit of demo-a", f.calls)
+			}
+			if tt.recipe && (len(f.fitOptions) != 1 || f.fitOptions[0]["max-context"] != float64(16384)) {
+				t.Errorf("fit options = %v, want the recipe options", f.fitOptions)
+			}
+		})
+	}
+}
+
+// TestFitSharedNameAsksForNoFit: a served name that two models share, with none
+// loaded, is refused, and no fit is asked for.
+func TestFitSharedNameAsksForNoFit(t *testing.T) {
+	library := fitTestLibrary()
+	library[0].ServedName = "shared"
+	library[2].ServedName = "shared"
+	f := &fakeFit{models: library, answers: []apitypes.FitAnswer{fitTestAnswer("demo-a", apitypes.FitLabelFits)}}
+	got := runFitTest(t, fitTestDeps(t, f), "shared")
+	got.wantCode(t, exitNotFound)
+	for _, call := range f.calls {
+		if strings.HasPrefix(call, "fit:") {
+			t.Errorf("calls = %v, want no fit", f.calls)
+		}
 	}
 }

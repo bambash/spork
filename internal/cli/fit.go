@@ -125,7 +125,7 @@ func newFitCmd(deps *fitDeps) *cobra.Command {
 		Short: "Say whether a model fits before a load",
 		Long: "Say whether a model fits this machine, with the launch settings that a load would use.\n" +
 			"The command loads nothing and unloads nothing. Spork must be running.\n\n" +
-			"MODEL is matched as in spork load. To check a recipe, pass --recipe NAME or MODEL:NAME.\n\n" +
+			modelArgHelp + " To check a recipe, pass --recipe NAME or MODEL:NAME.\n\n" +
 			"Exit codes:\n" +
 			"  0  the model fits, streams from disk, or is tight, unless the engine does not support it; --all has its list\n" +
 			"  1  an error, or Spork has no verdict\n" +
@@ -152,20 +152,6 @@ func newFitCmd(deps *fitDeps) *cobra.Command {
 	cmd.Flags().BoolVar(&o.details, "details", false, "also print the parts of each limit and where each number comes from")
 	cmd.Flags().BoolVar(&o.json, "json", false, "print as JSON")
 	return cmd
-}
-
-// fitRefs returns the models that a fit can name: every model of the library
-// except the files of an unknown kind. A draft is kept, so that the command
-// can say why it is refused.
-func fitRefs(models []apitypes.Model) []modelRef {
-	var refs []modelRef
-	for _, m := range models {
-		if m.Kind == apitypes.ModelKindOther {
-			continue
-		}
-		refs = append(refs, modelRef{ID: m.ID, Name: m.Name, Draft: m.Kind == apitypes.ModelKindDraft})
-	}
-	return refs
 }
 
 // fitModelsOf returns the models that --all lists: no drafts and no files of
@@ -442,7 +428,14 @@ func runFit(ctx context.Context, deps *fitDeps, arg string, o fitOptions, stdout
 	if err != nil {
 		return apiError(err)
 	}
-	ref, recipe, err := matchModelRecipe(fitRefs(models), arg, o.recipe)
+	// A draft is kept by modelRefs, so that the command can say why it is refused.
+	var ref modelRef
+	var recipe string
+	err = matchLibrary(ctx, models, api.Fleet, func(cands []modelRef) error {
+		var merr error
+		ref, recipe, merr = matchModelRecipe(cands, arg, o.recipe)
+		return merr
+	})
 	if err != nil {
 		return err
 	}

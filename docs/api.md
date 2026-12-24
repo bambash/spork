@@ -337,6 +337,10 @@ where the table says otherwise. The wire types are in
 
 A route of a service that this daemon does not have answers 503 with the code `not_available`.
 
+Each model of `GET /api/v1/models` states `served_name`, the name under which an engine serves it, and `alias`, the short name that the owner set.
+Two models can have the same `served_name`.
+`alias` is absent when the model has no short name, and a draft never has one.
+
 The facts of a model (`/api/v1/models/{id}/facts`) hold two names for the request:
 
 - `owner.alias` is the short name that the owner sets. A `PUT` without the field clears it, because

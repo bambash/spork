@@ -74,13 +74,22 @@ echo "Name three herbs." | spork run demo-mirepoix-9b
 spork unload --all
 ```
 
-- `MODEL` is a model ID, a served name, or a name. It can also be the start of an ID or a name when one model fits.
+- `MODEL` is one of these names. The first row that fits wins:
+
+  | Name | Where Spork shows it |
+  |---|---|
+  | Model ID | **MODEL** in `spork ps` and `spork models list` |
+  | Served name | **SERVED AS** in `spork ps` |
+  | Short name | **Short name** on the **Models** page |
+  | Display name, in upper or lower case | **NAME** in `spork models list` |
+  | The start of the ID or the display name, when one model fits | |
+
+- When two models share a served name, the name means the one that is loaded. When neither or both are loaded, the command changes nothing, lists the models, and exits with 5 and `[model_ambiguous]`. Pass the model ID.
 - A draft model for speculative decoding fits `MODEL` only by its full ID, and shell completion leaves it out. `load` and `run` refuse a draft with `[model_is_draft]`, because a draft runs only beside another model.
 - `load` refuses a model whose architecture the engine does not know, with `[model_not_supported]`. Update the engine. To try the load, pass `--ignore-unsupported`.
 - `load` refuses while another model is loaded. Run `spork unload` first, or pass `--replace`.
 - `--replace` and `--replace-pinned` apply to `spork load` only. `spork run` has no replace flag.
 - `unload` names only the model that you pass. A prefix of a loaded model stops nothing when the library holds the name exactly.
-- `logs` matches MODEL against the models that Spork knows, as `unload` does.
 - For a model that has no instance, `logs` prints one line on standard error and exits with 5. The line ends with `[no_instance]`, and standard output stays empty, also with `--json`.
 - `logs` prints the lines of the engine. It writes them nowhere else.
 - Ctrl+C during a wait ends the wait. The load or unload goes on, and `spork unload` stops a load.

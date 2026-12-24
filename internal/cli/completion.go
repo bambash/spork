@@ -7,8 +7,6 @@ import (
 	"unicode"
 
 	"github.com/spf13/cobra"
-
-	"github.com/bambash/spork/internal/api/apitypes"
 )
 
 // completeLimit is the longest wait for the daemon while a shell completes a
@@ -27,15 +25,7 @@ func libraryRefs(ctx context.Context, api fleetAPI) ([]modelRef, error) {
 	if err != nil {
 		return nil, err
 	}
-	refs := make([]modelRef, 0, len(models))
-	for _, m := range models {
-		// A file of an unknown type is left out: no command can load it.
-		if m.Kind == apitypes.ModelKindOther {
-			continue
-		}
-		refs = append(refs, modelRef{ID: m.ID, Name: m.Name, Draft: m.Kind == apitypes.ModelKindDraft})
-	}
-	return refs, nil
+	return modelRefs(models, nil), nil
 }
 
 // instanceRefs lists the models of the instances. Without endedToo, the
