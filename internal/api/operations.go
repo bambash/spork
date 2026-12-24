@@ -90,7 +90,7 @@ func operationRecords() map[string]operation {
 	out := map[string]operation{}
 	for _, part := range []map[string]operation{
 		daemonOperations, authOperations, machineOperations, settingsOperations,
-		modelOperations, fleetOperations,
+		modelOperations, fleetOperations, engineOperations, hubOperations, prepOperations,
 	} {
 		for pattern, rec := range part {
 			if _, dup := out[pattern]; dup {

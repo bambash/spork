@@ -144,20 +144,21 @@ func TestEngineCopyRoutesPassTheEngineAndTheID(t *testing.T) {
 func TestEngineCopyRefusalsKeepTheirCodes(t *testing.T) {
 	tests := []struct {
 		name   string
+		route  int // the index of the request in copyRequests
 		err    error
 		status int
 		code   string
 	}{
-		{"not found", &enginemgr.Error{Code: apitypes.CodeEngineCopyNotFound, Message: "Example refusal."}, http.StatusNotFound, apitypes.CodeEngineCopyNotFound},
-		{"broken", &enginemgr.Error{Code: apitypes.CodeEngineCopyBroken, Message: "Example refusal."}, http.StatusConflict, apitypes.CodeEngineCopyBroken},
-		{"in use", &enginemgr.Error{Code: apitypes.CodeEngineCopyInUse, Message: "Example refusal."}, http.StatusConflict, apitypes.CodeEngineCopyInUse},
-		{"default", &enginemgr.Error{Code: apitypes.CodeEngineCopyDefault, Message: "Example refusal."}, http.StatusConflict, apitypes.CodeEngineCopyDefault},
-		{"failure", errors.New("example failure"), http.StatusInternalServerError, "internal_error"},
+		{"not found", 2, &enginemgr.Error{Code: apitypes.CodeEngineCopyNotFound, Message: "Example refusal."}, http.StatusNotFound, apitypes.CodeEngineCopyNotFound},
+		{"broken", 0, &enginemgr.Error{Code: apitypes.CodeEngineCopyBroken, Message: "Example refusal."}, http.StatusConflict, apitypes.CodeEngineCopyBroken},
+		{"in use", 2, &enginemgr.Error{Code: apitypes.CodeEngineCopyInUse, Message: "Example refusal."}, http.StatusConflict, apitypes.CodeEngineCopyInUse},
+		{"default", 2, &enginemgr.Error{Code: apitypes.CodeEngineCopyDefault, Message: "Example refusal."}, http.StatusConflict, apitypes.CodeEngineCopyDefault},
+		{"failure", 2, errors.New("example failure"), http.StatusInternalServerError, "internal_error"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			h := newHarness(t, func(o *Options) { o.Services.EngineCopies = &stubEngineCopies{err: tt.err} })
-			rec := h.serve(copyRequests(h)[2])
+			rec := h.serve(copyRequests(h)[tt.route])
 			wantError(t, rec, tt.status, tt.code)
 		})
 	}
