@@ -528,17 +528,17 @@ func TestFitCompletesModels(t *testing.T) {
 	r := completeCmd(t, newFitCmd(deps), "fit", "")
 	got := completedLines(r)
 	for _, id := range []string{"demo-a", "demo-b", "demo-c"} {
-		if !containsLine(got, id) {
+		if !hasLineStarting(got, id) {
 			t.Errorf("completion lacks %s: %v", id, got)
 		}
 	}
-	if containsLine(got, "demo-d") {
+	if hasLineStarting(got, "demo-d") {
 		t.Errorf("completion offers the draft: %v", got)
 	}
 }
 
 // containsLine reports whether a line starts with the text.
-func containsLine(lines []string, text string) bool {
+func hasLineStarting(lines []string, text string) bool {
 	for _, l := range lines {
 		if strings.HasPrefix(l, text) {
 			return true
