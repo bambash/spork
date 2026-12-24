@@ -8,6 +8,11 @@ import (
 	"testing"
 )
 
+// holdKeepsReleasedPort is true where the hold keeps a released port from
+// other programs until the test ends. A socket with SO_REUSEADDR keeps the
+// port, so the test can require a listener on each released port (D1644).
+const holdKeepsReleasedPort = true
+
 // portHold keeps one port of 127.0.0.1 for a test with a socket that is bound
 // and does not listen. Linux gives a bound port to no listener on port 0 and
 // to no outgoing connection (D1644).
