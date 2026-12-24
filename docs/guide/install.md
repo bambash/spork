@@ -108,7 +108,7 @@ only Basalt and proposes no launch settings.
 | System | Linux x86-64, also under WSL2, or Linux on Arm64 under WSL2. Under WSL2, the NVIDIA driver for WSL. |
 | Driver | NVIDIA driver branch R580 or newer. Use a current driver for WSL2. On an RTX Spark, the driver of Windows, branch R616 or newer. |
 | System libraries | glibc 2.38 or newer, and a libstdc++ that provides `GLIBCXX_3.4.32`. |
-| CUDA | The CUDA 13 cuBLAS libraries, `libcublas.so.13` and `libcublasLt.so.13`. From version 0.7.0, an install of Basalt uses the first of these that has both libraries: the folder that `engines.cublas_dir` names, the cuBLAS of the system, or another copy of Basalt that Spork installed. When none of them has them, the install downloads the libraries from NVIDIA's package `nvidia-cublas` on PyPI, up to 520 MB, after you can read NVIDIA's license notice. No root is needed. An install with the download was not tried on any system yet. |
+| CUDA | The CUDA 13 cuBLAS libraries, `libcublas.so.13` and `libcublasLt.so.13`. From version 0.7.0, an install of Basalt uses the first of these that has both libraries: the folder that `engines.cublas_dir` names, the cuBLAS of the system, or another copy of Basalt that Spork installed. When none of them has them, the install downloads the libraries from NVIDIA's package `nvidia-cublas` on PyPI, up to 520 MB, after you can read NVIDIA's license notice. No root is needed. On an RTX Spark under WSL2, an install with the download ended with `done` in 69 s ([FN-94](../field-notes.md)). Not tried on Linux x86-64. |
 | GPU | An NVIDIA Blackwell GPU. The upstream platform guide names `sm_120` for Linux x86-64 and `sm_121` for Arm64. |
 | Python | None to install. Spork downloads `uv`, and `uv` installs a Python from 3.12 through 3.14 for the engine. |
 
@@ -183,8 +183,9 @@ This section covers Linux on Arm64 under WSL2 on an RTX Spark. The two trials ra
 under WSL2 on Windows 11 on Arm. Linux on Arm64 without WSL2 was not tried, so Spork makes no
 promise there.
 
-From version 0.7.0, a release holds the archive for Linux on Arm64. The archive of a release was
-not tried on a machine yet. Issue [#590](https://github.com/bambash/spork/issues/590) covers that check.
+From version 0.7.0, a release holds the archive for Linux on Arm64. On an RTX Spark, the archive of
+release 0.7.0 passed its checksum and attestation, and it starts under WSL2. An install of Basalt 0.11.0
+ends with `done` after 69 s ([FN-94](../field-notes.md)).
 
 In the trials, these parts worked with Basalt 0.10.0:
 
@@ -209,10 +210,10 @@ These parts do not work, or work with a limit:
 | RTX Spark | Versions 0.6.0 and older do not recognize an RTX Spark under WSL2. From version 0.7.0, Doctor checks the libraries of Basalt there. It checks that the files exist and that their folder is safe. It does not load them, so a load can still fail. | Update Spork. |
 | Launch settings | Spork proposes no launch settings on this system. Basalt starts with its own defaults. | Enter the settings that you want. Issue [#573](https://github.com/bambash/spork/issues/573) covers a proposal. |
 | Memory of WSL2 | Basalt can take more RAM than Windows can spare. Doctor warns when Spork has no memory limit and 45% of the RAM that Linux reports is 8 GiB or more. | Lower the RAM. See [Memory under WSL2](#memory-under-wsl2). |
-| cuBLAS | From version 0.7.0, an install of Basalt downloads the cuBLAS libraries when the system has none, up to 520 MB. The pinned package was checked against its sizes and SHA-256 values. An install with the download, and a load with the downloaded libraries, are not measured on Arm64 yet. | Put both libraries into a folder that no other account can change, and name it with `spork config set engines.cublas_dir <folder>`. See [`engines.cublas_dir`](cli.md#settings). To run the install again with the download, remove the copy of Basalt and install it again. Issue [#574](https://github.com/bambash/spork/issues/574) tracks the measurement. |
+| cuBLAS | From version 0.7.0, an install of Basalt downloads the cuBLAS libraries when the system has none, up to 520 MB. The pinned package was checked against its sizes and SHA-256 values. On an RTX Spark, a load of Muse Glimmer 1.5 30B NVFP4 from the Linux disk ran with the downloaded libraries in 9.2 s ([FN-95](../field-notes.md)). Not measured: Linux x86-64, and a pack that keeps experts in RAM. | Put both libraries into a folder that no other account can change, and name it with `spork config set engines.cublas_dir <folder>`. See [`engines.cublas_dir`](cli.md#settings). To run the install again with the download, remove the copy of Basalt and install it again. Issue [#574](https://github.com/bambash/spork/issues/574) tracks the remaining measurement. |
 | Engines | Spork installs Basalt only. It refuses an install of llama.cpp and vLLM. | Install Basalt. |
 | Models on a Windows drive | A load is slow. See [Loads and speeds](#loads-and-speeds). | Keep the models folder on the Linux disk. |
-| Linked model files | Spork skips a model file that is a symbolic link, and shows no message. | Copy the file into the models folder. Issue [#575](https://github.com/bambash/spork/issues/575) adds a message. |
+| Linked model files | Spork skips a model file that is a symbolic link. `spork doctor` counts it in an info line, and `GET /api/v1/library/notes` gives the reason `link`. | Copy the file into the models folder. |
 | Fit labels | In the first trial, Spork labeled all six packs that were tried as **Tight**, also the two that loaded. | Do not read **Tight** as a sign that a load fails: both packs that loaded read **Tight**. Issue [#573](https://github.com/bambash/spork/issues/573) covers the fit on this system. A Basalt pack still reads **Tight** at best. |
 | Ports | With mirrored networking, Windows and Linux share ports. | If Spork also runs on Windows, set other ports in Linux. |
 
@@ -428,6 +429,11 @@ To turn the check off, clear **Check for updates once a day** on the **Settings*
 5. Delete the folder that holds `spork.exe`. On Linux, delete `$HOME/.local/bin/spork` and the
    `spork` folder that you unpacked in step 3 of [Download the program](#download-the-program).
 6. Optional: delete your model folders. Spork never deletes them for you.
+7. Optional, on Linux: delete the folders that the engine writes outside the home folder of Spork:
+   - `~/.cache/basalt`, the engine log of Basalt.
+   - `~/.nv/ComputeCache`, the compute cache of CUDA. Other CUDA programs share it.
+
+   Delete a folder only when no other program uses it.
 
 Spork changes no registry key, service, scheduled task, or firewall rule, so there is nothing more
 to remove.
