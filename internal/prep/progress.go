@@ -50,7 +50,7 @@ var (
 	usageRow = regexp.MustCompile(`^convert\.py: error: (.+)$`)
 	// exceptionRow is the last line of a Python traceback, such as "KeyError: 'x'".
 	// The converter ends with one when it did not expect a fault.
-	exceptionRow = regexp.MustCompile(`^(?:[A-Za-z_]\w*\.)*[A-Za-z_]\w*(?:Error|Exception)(?:: .+)?$`)
+	exceptionRow = regexp.MustCompile(`^(?:(?:[A-Za-z_]\w*\.)*[A-Za-z_]\w*(?:Error|Exception)|(?:[A-Za-z_]\w*\.)+error)(?:: .+)?$`)
 	warningRow   = regexp.MustCompile(`^WARNING: (.+)$`)
 	stageRow     = regexp.MustCompile(`^(reading the source GGUFs|writing sections:|planning sections:)`)
 )

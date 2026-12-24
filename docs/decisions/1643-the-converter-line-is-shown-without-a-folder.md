@@ -10,9 +10,12 @@ it stores no text." It covers the text of an engine. The last error line of the 
 own rule.
 
 Spork replaces the source folder, the work folder and the converter folder in the line. A path of a
-file becomes the name of the file. A line that can still hold a path, or that holds a character
-outside printable ASCII, is dropped whole. A longer reason is cut to 300 characters. The state file
-keeps the reason with the job.
+file below one of these folders becomes its path from that folder. A folder is replaced only when a
+path ends after it: at the end of the line, or before one of `"`, `'`, `:`, `,`, `;`, `)` or `]`, and
+a space also ends it unless the next word holds a slash or a backslash. A line that still holds a
+backslash, a slash that starts a path, or `../`, or that holds a character outside printable ASCII, is
+dropped whole. A slash between two names stays, so a relative path stays. A longer reason is cut to
+300 characters. The state file keeps the reason with the job.
 
 An error line is a line that starts with `convert:`, an error of the argument parser, or a line that
 names a Python exception, such as the last line of a traceback. When no safe line is left, the job

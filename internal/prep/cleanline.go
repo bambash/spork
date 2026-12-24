@@ -42,6 +42,10 @@ func newLineCleaner(fold bool, names ...folderName) lineCleaner {
 
 func isSeparator(r rune) bool { return r == '/' || r == '\\' }
 
+// endsAfterPath holds the characters that may follow a folder or a path behind it.
+// Any other character means that the name goes on, so the folder is not replaced.
+const endsAfterPath = `"':,;)]`
+
 // folderPattern returns the pattern of a folder: the character before it, the relative
 // name behind it, and the character after it. It returns nil for a path with fewer than
 // two parts, which would match too much, and for a path that is not valid UTF-8. A line
@@ -70,18 +74,55 @@ func folderPattern(path string, fold bool) *regexp.Regexp {
 }
 
 // replace puts the relative name, or the words of the folder, in place of each path.
+// A match that the rule of replaceable refuses stays as it is, so that clean drops
+// the line.
 func (f knownFolder) replace(line string) string {
-	return f.pattern.ReplaceAllStringFunc(line, func(match string) string {
-		g := f.pattern.FindStringSubmatch(match)
-		if g == nil {
-			return match
+	var b strings.Builder
+	last := 0
+	for _, loc := range f.pattern.FindAllStringSubmatchIndex(line, -1) {
+		prefix := line[loc[2]:loc[3]]
+		rel := group(line, loc, 4)
+		suffix := group(line, loc, 6)
+		if !replaceable(rel, suffix, line[loc[1]:]) {
+			continue
 		}
 		name := f.words
-		if g[2] != "" {
-			name = strings.Join(strings.FieldsFunc(g[2], isSeparator), "/")
+		if rel != "" {
+			name = strings.Join(strings.FieldsFunc(rel, isSeparator), "/")
 		}
-		return g[1] + name + g[3]
-	})
+		b.WriteString(line[last:loc[0]])
+		b.WriteString(prefix + name + suffix)
+		last = loc[1]
+	}
+	b.WriteString(line[last:])
+	return b.String()
+}
+
+// group returns the text of a group of a match, or "" when the group did not take part.
+func group(line string, loc []int, i int) string {
+	if loc[i] < 0 {
+		return ""
+	}
+	return line[loc[i]:loc[i+1]]
+}
+
+// replaceable says whether a folder match may be replaced. The folder, or the path
+// behind it, must end where a path ends. A name that goes on, such as "Example-27B-NVFP4
+// old" or "sub dir/x", holds a part of another folder name, so the match stays.
+// The rest is the text of the line after the match.
+func replaceable(rel, suffix, rest string) bool {
+	switch {
+	case suffix == "":
+		return true
+	case strings.Contains(endsAfterPath, suffix):
+		return true
+	case rel != "" && suffix == " ":
+		// A space ends a relative name, unless the next word holds a separator.
+		next, _, _ := strings.Cut(rest, " ")
+		return !strings.ContainsAny(next, `/\`)
+	default:
+		return false
+	}
 }
 
 // clean returns the line without the path of a folder. It returns false when no safe

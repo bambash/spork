@@ -905,3 +905,56 @@ func TestAnOldRecordHasNoReason(t *testing.T) {
 		t.Errorf("the record gives the message %q, want %q", got, "bad input")
 	}
 }
+
+func TestAJobNamesNoWorkOrConverterFolder(t *testing.T) {
+	tests := []struct {
+		name   string
+		folder func(h *harness, spec proc.Spec) string
+	}{
+		{"the work folder", func(_ *harness, spec proc.Spec) string { return spec.Dir }},
+		{"the converter folder", func(h *harness, _ proc.Spec) string { return filepath.Dir(h.convs.conv.Script) }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var h *harness
+			h = newHarness(t, func(_ context.Context, spec proc.Spec) int {
+				appendLine(spec.LogFile, "convert: "+filepath.Join(tt.folder(h, spec), "x.json")+": bad")
+				return 1
+			}, nil)
+			if _, err := h.svc.Start(context.Background(), h.request()); err != nil {
+				t.Fatal(err)
+			}
+			end := h.waitEnd()
+			if end.Message != "x.json: bad" {
+				t.Errorf("message = %q, want %q", end.Message, "x.json: bad")
+			}
+		})
+	}
+}
+
+func TestACheckpointJobNamesNoFolder(t *testing.T) {
+	var h *harness
+	h = newHarness(t, func(_ context.Context, spec proc.Spec) int {
+		line := "convert: " + filepath.Join(h.src.Path, "tensors", "model-1-of-2.safetensors") + ": too short"
+		appendLine(spec.LogFile, line)
+		return 1
+	}, nil)
+	req := checkpointHarness(t, h, qwen35Config(48, "qwen3_5_text", "", quantModelOptMixed))
+	if _, err := h.svc.Start(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	end := h.waitEnd()
+	want := "tensors/model-1-of-2.safetensors: too short"
+	if end.Message != want {
+		t.Errorf("message = %q, want %q", end.Message, want)
+	}
+	for field, text := range map[string]string{
+		"message":  end.Message,
+		"detail":   end.Detail,
+		"log_tail": strings.Join(end.LogTail, "\n"),
+	} {
+		if strings.Contains(text, h.src.Path) {
+			t.Errorf("%s %q holds the checkpoint folder", field, text)
+		}
+	}
+}
