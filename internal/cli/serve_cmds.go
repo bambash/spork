@@ -326,6 +326,9 @@ func apiError(err error) error {
 	if errors.Is(err, client.ErrNoAnswer) {
 		return serveError{exit: exitNoAnswer, code: codeNoAnswer, message: noAnswerError(err).Error()}
 	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return lateError(serveCallTimeout)
+	}
 	var ce *client.Error
 	if errors.As(err, &ce) && ce.Code != "" {
 		return refusal(ce)
@@ -766,6 +769,10 @@ func pinModel(ctx context.Context, api fleetAPI, model string) error {
 		_, err = bounded(ctx, func(c context.Context) (apitypes.FleetPolicy, error) {
 			return api.SetFleetPolicy(c, p)
 		})
+	}
+	if noAnswer(err) {
+		return serveError{exit: ExitError, code: codePinFailed, message: fmt.Sprintf(
+			"Spork did not confirm the pin of %s: it did not answer in time. Spork goes on loading it. See spork ps.", plain(model))}
 	}
 	if err != nil {
 		return serveError{exit: ExitError, code: codePinFailed, message: fmt.Sprintf(
@@ -1250,6 +1257,9 @@ func loadModel(ctx context.Context, deps *serveDeps, api fleetAPI, model modelRe
 			if errors.As(err, &ce) && ce.Code == apitypes.CodeModelPinned {
 				return pinnedRefusal(ctx, api, ce)
 			}
+			if errors.Is(err, context.DeadlineExceeded) {
+				return lateAction("The load may have started. See spork ps.")
+			}
 			return apiError(err)
 		}
 		cur = started
@@ -1528,6 +1538,11 @@ loop:
 			}
 			failure := serveError{exit: exitFailed, code: codeUnloadFailed,
 				message: name + " did not stop.", detail: "\n  " + reason.Error()}
+			if errors.Is(err, context.DeadlineExceeded) {
+				// The stop request may have reached the daemon, which goes on with it.
+				failure = serveError{exit: exitNoAnswer, code: codeNoAnswer,
+					message: "Spork did not answer in time. The unload of " + name + " may go on. See spork ps."}
+			}
 			fmt.Fprintln(stderr, "spork: "+failure.Error())
 			entries = append(entries, unloadEntry{psEntry: entryOf(in, pinnedOf(in.Model)), Outcome: outcomeFailed, Error: failure.Error()})
 			worst = worseOf(worst, failure)
@@ -1815,12 +1830,15 @@ func exitOf(err error) int {
 }
 
 // rankExit orders the exit codes of an unload: a daemon that stopped is the
-// worst, then a failure, then an interrupt.
+// worst, then a failure, then a call that ran out of its time, then an
+// interrupt.
 func rankExit(code int) int {
 	switch code {
 	case exitNotRunning:
-		return 3
+		return 4
 	case exitFailed:
+		return 3
+	case exitNoAnswer:
 		return 2
 	case exitInterrupted:
 		return 1

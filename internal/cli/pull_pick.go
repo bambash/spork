@@ -78,17 +78,29 @@ func pickFitWords(ctx context.Context, api hubAPI) map[string]string {
 }
 
 // printPicks prints the recommended models as a numbered list. A model with no
-// fit label shows a dash.
-func printPicks(out io.Writer, picks []catalogPick, fit map[string]string) {
+// fit label shows a dash. free is the free space of the main folder, or nil
+// when it is not known: a model larger than it says so.
+func printPicks(out io.Writer, picks []catalogPick, fit map[string]string, free *int64) {
 	fmt.Fprintln(out, "Recommended models:")
 	fmt.Fprintln(out)
 	tw := newTable(out)
 	for i, p := range picks {
-		fmt.Fprintf(tw, "  %d\t%s\t%s\t%s\n", i+1, pickName(p),
-			bytesText(p.variant.Download.SizeBytes), dashIfEmpty(fit[p.variant.ID]))
+		fmt.Fprintf(tw, "  %d\t%s\t%s\t%s\t%s\n", i+1, pickName(p),
+			bytesText(p.variant.Download.SizeBytes), dashIfEmpty(fit[p.variant.ID]), pickSpaceWords(p, free))
 	}
 	tw.Flush()
 	fmt.Fprintln(out)
+}
+
+// pickSpaceWords says that a model is larger than the free space, in the words
+// of Setup. It is empty for a model that fits, and when the free space is not
+// known.
+func pickSpaceWords(p catalogPick, free *int64) string {
+	size := p.variant.Download.SizeBytes
+	if free == nil || size <= *free {
+		return ""
+	}
+	return fmt.Sprintf("Needs %s. The disk has %s free.", bytesText(size), bytesText(*free))
 }
 
 // printChoices prints the choices of a repository as a numbered list, with the
@@ -136,9 +148,11 @@ func pickNumber(in *bufio.Reader, out io.Writer, n int) (int, bool) {
 func (r *pullRun) pickRecommended(ctx context.Context) (pullTarget, error) {
 	// A daemon that cannot download (demo mode) refuses here, before the list.
 	// The same read happens again for the plan, after the pick.
-	if _, err := bounded(ctx, r.api.LibraryStorage); err != nil {
+	storage, err := bounded(ctx, r.api.LibraryStorage)
+	if err != nil {
 		return pullTarget{}, hubError(err)
 	}
+	free, _ := mainFolderFree(storage)
 	catalog, err := bounded(ctx, r.api.Catalog)
 	if err != nil {
 		return pullTarget{}, hubError(err)
@@ -148,7 +162,7 @@ func (r *pullRun) pickRecommended(ctx context.Context) (pullTarget, error) {
 		return pullTarget{}, serveError{exit: exitNotFound, code: apitypes.CodeModelNotFound,
 			message: "The catalog has no recommended model. Pass a name of the catalog, or a repository as owner/name."}
 	}
-	printPicks(r.result, picks, pickFitWords(ctx, r.api))
+	printPicks(r.result, picks, pickFitWords(ctx, r.api), free)
 	n, ok := pickNumber(r.reader, r.result, len(picks))
 	if !ok {
 		return pullTarget{}, errNothingPicked

@@ -132,20 +132,11 @@ func engineCall[T any](ctx context.Context, call func(context.Context) (T, error
 	return call(cctx)
 }
 
-// noAnswerWords is the text of a call that ran out of its time. The other
-// commands of Spork word it the same way.
-func noAnswerWords() string {
-	return fmt.Sprintf("the Spork daemon did not answer within %d seconds, the time limit of this command. Try again",
-		int(engineCallTimeout/time.Second))
-}
-
 // engineError turns an error of an engine call into the error of the command.
 // A wait that ran out says that Spork did not answer in time.
 func engineError(err error) error {
 	if errors.Is(err, context.DeadlineExceeded) {
-		return serveError{exit: exitNoAnswer, code: codeNoAnswer,
-			message: fmt.Sprintf("The Spork daemon did not answer within %d seconds, the time limit of this command. Try again.",
-				int(engineCallTimeout/time.Second))}
+		return lateError(engineCallTimeout)
 	}
 	return apiError(err)
 }
@@ -243,7 +234,7 @@ func quietRead(err error) bool {
 // an answer.
 func readFailure(err error) string {
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, client.ErrNoAnswer) {
-		return noAnswerWords()
+		return lateText(engineCallTimeout)
 	}
 	var ce *client.Error
 	if errors.As(err, &ce) && ce.Code != "" {
@@ -265,7 +256,16 @@ func versionText(version string) string {
 	if version == "" {
 		return "?"
 	}
-	return plain(version)
+	return plain(shownVersion(version))
+}
+
+// shownVersion is a version without the v of a release tag, as the releases
+// show it. A word that only starts with a v stays as it is.
+func shownVersion(version string) string {
+	if len(version) > 1 && version[0] == 'v' && version[1] >= '0' && version[1] <= '9' {
+		return version[1:]
+	}
+	return version
 }
 
 // orDash is the text of a field, or "-" when the field is empty.
@@ -575,13 +575,13 @@ func completeCopies(deps *enginesDeps) func(*cobra.Command, []string, string) ([
 		shared := map[string]int{}
 		for _, in := range e.Installations {
 			if in.Version != "" {
-				shared[in.Version]++
+				shared[shownVersion(in.Version)]++
 			}
 		}
 		var entries []string
 		for _, in := range e.Installations {
-			ref := modelRef{ID: in.Version}
-			if in.Version == "" || shared[in.Version] > 1 {
+			ref := modelRef{ID: shownVersion(in.Version)}
+			if in.Version == "" || shared[shownVersion(in.Version)] > 1 {
 				ref = modelRef{ID: in.ID, Name: versionText(in.Version)}
 			}
 			if entry, ok := completionEntry(ref); ok {

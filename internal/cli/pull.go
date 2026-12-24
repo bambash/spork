@@ -307,20 +307,16 @@ func (r *pullRun) end(job apitypes.HubDownload, model *pullModel, err error) err
 }
 
 // pullNoAnswer is the refusal of a call that ran out of its time. Its words
-// follow the other commands of Spork (noAnswerWords on engines.go), and the
-// exit code is the one of a missing answer.
+// are those of every command of Spork (lateError on no_answer.go).
 func pullNoAnswer() error {
-	return serveError{exit: exitNoAnswer, code: codeNoAnswer,
-		message: fmt.Sprintf("The Spork daemon did not answer within %d seconds, the time limit of this command. Try again.",
-			int(hubCallTimeout/time.Second))}
+	return lateError(hubCallTimeout)
 }
 
 // pullAddError is the error of the add of a download. old is the cancelled
 // download of the same target, when there is one.
 func pullAddError(err error, old *apitypes.HubDownload) error {
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, client.ErrNoAnswer) {
-		return serveError{exit: exitNoAnswer, code: codeNoAnswer,
-			message: "Spork did not answer in time. The download may have started. See spork downloads."}
+		return lateAction("The download may have started. See spork downloads.")
 	}
 	var ce *client.Error
 	if errors.As(err, &ce) && ce.Code == apitypes.CodeHubFolderRefused {
@@ -347,6 +343,8 @@ func (r *pullRun) wait(ctx context.Context, job apitypes.HubDownload) error {
 	last := job
 	missing := 0
 	var endErr error
+	// from is the percent of the first line of a log, or -1 before that line.
+	from := -1
 	p := jobPoll[apitypes.HubDownload]{
 		interrupts: r.deps.interrupts,
 		every:      r.deps.poll,
@@ -371,6 +369,18 @@ func (r *pullRun) wait(ctx context.Context, job apitypes.HubDownload) error {
 			if ended, err := pullEnd(got); ended {
 				endErr = err
 				return true
+			}
+			if !prog.terminal && got.State == apitypes.HubDownloadRunning {
+				// The first line of a log says how far the download is. The later lines
+				// come in steps of ten and never go back.
+				pct := percentOf(got)
+				if from < 0 {
+					from = pct
+				} else {
+					pct = max(pct/10*10, from)
+				}
+				prog.show(pullLogLine(got, pct))
+				return false
 			}
 			prog.show(pullLine(got, prog.terminal))
 			return false
@@ -546,12 +556,15 @@ func choiceNeeded(repo apitypes.HubRepo) error {
 }
 
 // choiceLines lists choices, one on each line, with the ID and the size of each.
+// The sizes start in one column.
 func choiceLines(choices []apitypes.HubChoice) string {
 	var b strings.Builder
+	tw := newTable(&b)
 	for _, c := range choices {
-		fmt.Fprintf(&b, "\n  %s  %s", plain(c.ID), sizeOrUnknown(c.SizeBytes))
+		fmt.Fprintf(tw, "  %s\t%s\n", plain(c.ID), sizeOrUnknown(c.SizeBytes))
 	}
-	return b.String()
+	_ = tw.Flush()
+	return "\n" + strings.TrimSuffix(b.String(), "\n")
 }
 
 // choiceLabel is the label of a choice for people. A checkpoint has no label.
@@ -778,11 +791,7 @@ func pullLine(job apitypes.HubDownload, terminal bool) string {
 	}
 	pct := percentOf(job)
 	if !terminal {
-		pct = pct / 10 * 10
-		if job.TotalBytes <= 0 {
-			return fmt.Sprintf("Downloading %s: %d%%", name, pct)
-		}
-		return fmt.Sprintf("Downloading %s: %d%% of %s", name, pct, bytesText(job.TotalBytes))
+		return pullLogLine(job, pct/10*10)
 	}
 	line := fmt.Sprintf("Downloading %s: %d%%", name, pct)
 	if job.TotalBytes > 0 {
@@ -792,6 +801,15 @@ func pullLine(job apitypes.HubDownload, terminal bool) string {
 		line += ", " + bytesText(int64(job.BytesPerSecond)) + "/s"
 	}
 	return line
+}
+
+// pullLogLine is the line of progress for a log. The caller gives the percent.
+func pullLogLine(job apitypes.HubDownload, pct int) string {
+	name := downloadName(job)
+	if job.TotalBytes <= 0 {
+		return fmt.Sprintf("Downloading %s: %d%%", name, pct)
+	}
+	return fmt.Sprintf("Downloading %s: %d%% of %s", name, pct, bytesText(job.TotalBytes))
 }
 
 // sizeOrUnknown is a size for people, or "not known" when there is none.

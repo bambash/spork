@@ -602,3 +602,55 @@ func TestFindEngine(t *testing.T) {
 		}
 	}
 }
+
+// TestEngineVersionsHaveOneForm: a copy shows its version as the releases do,
+// without the v of a tag, in the list and in the completion. A word that only
+// starts with a v stays as it is.
+func TestEngineVersionsHaveOneForm(t *testing.T) {
+	cmd := &cobra.Command{Use: "engines"}
+	engines := []apitypes.Engine{{ID: "basalt", Name: "Basalt", State: apitypes.EngineStateWorking,
+		Installations: []apitypes.EngineInstallation{
+			{ID: "c-tag", Folder: "/engines/basalt/a", Version: "v0.10.0", Health: apitypes.EngineHealthOK},
+			{ID: "c-word", Folder: "/engines/basalt/b", Version: "vnext", Health: apitypes.EngineHealthOK},
+			{ID: "c-id", Folder: "/engines/basalt/c", Version: "b4242", Health: apitypes.EngineHealthOK},
+		}}}
+
+	t.Run("the list", func(t *testing.T) {
+		f := &fakeEngines{engines: engines}
+		got := runCmd(t, newEnginesCmd(fakeEnginesDeps(f)), "list")
+		got.wantCode(t, ExitOK)
+		rows := fieldLines(got.stdout)
+		for _, row := range []string{
+			"Basalt 0.10.0 - can run Spork c-tag /engines/basalt/a",
+			"Basalt vnext - can run Spork c-word /engines/basalt/b",
+			"Basalt b4242 - can run Spork c-id /engines/basalt/c",
+		} {
+			if !hasEngineLine(rows, row) {
+				t.Errorf("rows lack %q:\n%s", row, got.stdout)
+			}
+		}
+		if strings.Contains(got.stdout, "v0.10.0") {
+			t.Errorf("stdout shows the v of the tag:\n%s", got.stdout)
+		}
+	})
+	t.Run("the completion", func(t *testing.T) {
+		f := &fakeEngines{engines: engines}
+		entries, _ := completeCopies(fakeEnginesDeps(f))(cmd, []string{"basalt"}, "")
+		if want := []string{"0.10.0", "vnext", "b4242"}; strings.Join(entries, "|") != strings.Join(want, "|") {
+			t.Errorf("entries = %q, want %q", entries, want)
+		}
+	})
+	t.Run("copies of one version with and without the v", func(t *testing.T) {
+		shared := []apitypes.EngineInstallation{
+			{ID: "c-tag", Version: "v0.10.0", Health: apitypes.EngineHealthOK},
+			{ID: "c-bare", Version: "0.10.0", Health: apitypes.EngineHealthOK},
+		}
+		f := &fakeEngines{engines: []apitypes.Engine{{ID: "basalt", Name: "Basalt", Installations: shared}}}
+		entries, _ := completeCopies(fakeEnginesDeps(f))(cmd, []string{"basalt"}, "")
+		for _, want := range []string{"c-tag\t0.10.0", "c-bare\t0.10.0"} {
+			if !hasEngineLine(entries, want) {
+				t.Errorf("entries = %q, want %q", entries, want)
+			}
+		}
+	})
+}

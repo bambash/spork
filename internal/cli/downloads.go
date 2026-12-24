@@ -365,6 +365,9 @@ func runDownloadVerb(ctx context.Context, deps *hubDeps, v downloadVerb, id stri
 		return v.run(c, api, id, removeFiles)
 	})
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return lateAction("The change may still happen. See spork downloads --all.")
+		}
 		return hubError(err)
 	}
 	_, err = fmt.Fprintln(stdout, v.say(job, id, removeFiles))
