@@ -174,3 +174,17 @@ func TestExitCodeOf(t *testing.T) {
 		})
 	}
 }
+
+// TestLoadRecipeFlagWithoutValueIsAWrongUse runs the flag through the root
+// command. A flag with no value is a wrong use, with exit 2, and the flag error
+// comes before any request, so nothing starts.
+func TestLoadRecipeFlagWithoutValueIsAWrongUse(t *testing.T) {
+	t.Setenv("SPORK_HOME", t.TempDir())
+	code, _, stderr := run(t, "load", "demo-mirepoix-9b", "--recipe")
+	if code != ExitUsage {
+		t.Errorf("exit = %d, want %d; stderr %q", code, ExitUsage, stderr)
+	}
+	if !strings.Contains(stderr, "flag needs an argument") {
+		t.Errorf("stderr = %q, want the flag error", stderr)
+	}
+}

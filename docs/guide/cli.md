@@ -91,9 +91,10 @@ spork unload --all
 - `--replace` and `--replace-pinned` apply to `spork load` only. `spork run` has no replace flag.
 - `--recipe NAME` loads the model with that recipe. `MODEL:NAME` does the same for `load` and `run`. When you name a recipe in both ways, the command exits with 2.
 - `load` and `run` without a recipe take the model as it is loaded, with any recipe.
-- When the model is loaded with other settings than the recipe, `load --recipe` refuses with `[busy]`. Pass `--replace` to load the model again with the recipe.
+- When the model is loaded with other settings than the recipe, `load --recipe` and `run --recipe` refuse with `[busy]`. `load` takes `--replace` to load the model again with the recipe. With `run`, unload the model first, or run `spork load MODEL --recipe NAME --replace`.
 - A recipe that the model does not have ends the command with 6 and `[recipe_not_found]`. The message lists the saved recipes, and Spork loads and unloads nothing.
 - For `run`, put `--recipe NAME` before `MODEL` or directly after it. Any later word is part of the prompt.
+- When another client loads the model with other settings during a chat, the next turn asks for the recipe again. With load on demand on, Spork loads the recipe and unloads the other settings. With load on demand off, the turn fails.
 - `unload` names only the model that you pass. A prefix of a loaded model stops nothing when the library holds the name exactly.
 - For a model that has no instance, `logs` prints one line on standard error and exits with 5. The line ends with `[no_instance]`, and standard output stays empty, also with `--json`.
 - `logs` prints the lines of the engine. It writes them nowhere else.

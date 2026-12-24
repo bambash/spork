@@ -206,8 +206,11 @@ func runChat(ctx context.Context, deps *runDeps, arg, flag string, words []strin
 		return err
 	}
 
-	// A chat with a recipe names the model and the recipe in each request, so a
-	// swap by another client is seen as a change of settings (D1606).
+	// A chat with a recipe names the model and the recipe in each request. When
+	// another client loads the model with other settings, the next turn asks for
+	// the recipe again. With load on demand on, that loads the recipe and unloads
+	// the other settings (D1440-2). With it off, the turn fails (D1440-3). The
+	// plain name would go on with the other settings, so the recipe is named (D1606).
 	name := inst.ServedName
 	if recipe != "" {
 		name = inst.Model + ":" + recipe
