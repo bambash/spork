@@ -1043,6 +1043,11 @@ func (s *Service) preflight(ctx context.Context, req apitypes.PrepRequest, v sta
 	if fits && !fileBad && !configBlocked && !r.Files.isZero() {
 		code, detail, err := checkSource(ctx, src.Path, r, cfg, eng.Version, s.foldNames)
 		if err != nil {
+			// A canceled request is not a folder that cannot be judged: the start stops here,
+			// so no job runs for a request that its caller has given up.
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return preflight{}, fmt.Errorf("check the files of the checkpoint: %w", ctxErr)
+			}
 			s.opts.Logger.Debug("the folder of a checkpoint cannot be judged", "model_id", req.ModelID)
 		} else if code != "" {
 			block(p, code, detail)
@@ -1277,6 +1282,8 @@ func blockerMessage(code string) string {
 		return "The converter does not take the vision_config of config.json."
 	case apitypes.CodePrepSourcePreprocessorInvalid:
 		return "The converter cannot use preprocessor_config.json of the checkpoint."
+	case apitypes.CodePrepSourceVisionTensor:
+		return "The converter cannot use a vision tensor of the checkpoint."
 	case apitypes.CodePrepModelLoaded:
 		return "Unload the models before you convert a model."
 	case apitypes.CodePrepRAMLow:

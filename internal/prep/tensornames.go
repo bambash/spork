@@ -57,41 +57,60 @@ func openWeight(path string) (io.ReadCloser, int64, error) {
 // A header that prep cannot read, or that is above a limit, returns errHeaderNotJudged: the
 // check does not refuse what it cannot judge.
 func holdsTensor(r io.Reader, size int64, prefix string, budget *int64) (bool, error) {
+	hit := false
+	// The whole header is read before a hit counts. A header that is damaged after the
+	// prefixed name is not judged, as one that is damaged before it is not.
+	err := walkHeader(r, size, budget, func(key string, _ json.RawMessage) error {
+		if strings.HasPrefix(key, prefix) {
+			hit = true
+		}
+		return nil
+	})
+	if err != nil {
+		return false, err
+	}
+	return hit, nil
+}
+
+// walkHeader calls visit for each member of the header of a safetensors file, in the order
+// of the header. The header is the 8-byte little-endian length and the JSON object that it
+// counts, and the length comes out of budget. A header that prep cannot read, or that is
+// above a limit, returns errHeaderNotJudged. An error of visit is returned as it is. A
+// result of visit counts only when walkHeader returns nil, because the header can be
+// damaged after the member.
+func walkHeader(r io.Reader, size int64, budget *int64, visit func(name string, value json.RawMessage) error) error {
 	var lenBuf [8]byte
 	if _, err := io.ReadFull(r, lenBuf[:]); err != nil {
-		return false, errHeaderNotJudged
+		return errHeaderNotJudged
 	}
 	// The length is compared as uint64 before any conversion, so no value wraps.
 	n := binary.LittleEndian.Uint64(lenBuf[:])
 	if n == 0 || n > maxTensorHeader || n > uint64(*budget) || size < 8 || n > uint64(size-8) {
-		return false, errHeaderNotJudged
+		return errHeaderNotJudged
 	}
 	*budget -= int64(n)
 	dec := json.NewDecoder(io.LimitReader(r, int64(n)))
 	if !expectDelim(dec, '{') {
-		return false, errHeaderNotJudged
+		return errHeaderNotJudged
 	}
-	// The whole header is read before a hit counts. A header that is damaged after the
-	// prefixed name is not judged, as one that is damaged before it is not.
-	hit := false
 	for dec.More() {
 		tok, err := dec.Token()
 		key, ok := tok.(string)
 		if err != nil || !ok {
-			return false, errHeaderNotJudged
+			return errHeaderNotJudged
 		}
-		if strings.HasPrefix(key, prefix) {
-			hit = true
+		var value json.RawMessage
+		if err := dec.Decode(&value); err != nil {
+			return errHeaderNotJudged
 		}
-		var skip json.RawMessage
-		if err := dec.Decode(&skip); err != nil {
-			return false, errHeaderNotJudged
+		if err := visit(key, value); err != nil {
+			return err
 		}
 	}
 	if !expectDelim(dec, '}') {
-		return false, errHeaderNotJudged
+		return errHeaderNotJudged
 	}
-	return hit, nil
+	return nil
 }
 
 // expectDelim reads the next token and reports whether it is the delimiter want.
@@ -174,10 +193,10 @@ func checkDraftHead(ctx context.Context, f *sourceFolder, prefix string) (string
 	if len(others) == 0 {
 		return "", nil, nil
 	}
-	budget := f.headerBudget
+	budget := &f.headerBudget
 	found := ""
 	for _, name := range others {
-		hit, err := f.holdsDraftHead(ctx, name, prefix, &budget)
+		hit, err := f.holdsDraftHead(ctx, name, prefix, budget)
 		if errors.Is(err, errHeaderNotJudged) {
 			return "", nil, nil
 		}
@@ -193,7 +212,7 @@ func checkDraftHead(ctx context.Context, f *sourceFolder, prefix string) (string
 		return "", nil, nil
 	}
 	for _, name := range shards {
-		hit, err := f.holdsDraftHead(ctx, name, prefix, &budget)
+		hit, err := f.holdsDraftHead(ctx, name, prefix, budget)
 		if errors.Is(err, errHeaderNotJudged) {
 			return "", nil, nil
 		}
@@ -205,6 +224,73 @@ func checkDraftHead(ctx context.Context, f *sourceFolder, prefix string) (string
 		}
 	}
 	return apitypes.CodePrepSourceDraftHeadUnused, map[string]any{"file": safeDetailName(found)}, nil
+}
+
+// weightTensor is what the header of a weights file says of one tensor.
+type weightTensor struct {
+	DType string  `json:"dtype"`
+	Shape []int64 `json:"shape"`
+	// File is the weights file, relative to the folder.
+	File string `json:"-"`
+}
+
+// tensorsWithPrefix returns the tensors of every weights file whose name starts with prefix.
+// The converter reads these tensors from the numbered shards and from the other files. The
+// error is errHeaderNotJudged when one file cannot be judged, because that file can hold the
+// tensor that seems to be missing. A name in two files is not judged either: the converter
+// stops for it before it writes.
+func (f *sourceFolder) tensorsWithPrefix(ctx context.Context, prefix string) (map[string]weightTensor, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("check vision tensors: %w", err)
+	}
+	sub, err := f.tensorsFolder()
+	if err != nil {
+		return nil, err
+	}
+	// A broken link can stand for any weights file, so its name is not judged as absent.
+	for _, names := range []folderNames{f.top, sub} {
+		for _, name := range names.files {
+			if strings.HasSuffix(foldName(name, true), ".safetensors") && !names.isFile[foldName(name, f.fold)] {
+				return nil, errHeaderNotJudged
+			}
+		}
+	}
+	shards, others, err := f.weights()
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]weightTensor{}
+	for _, rel := range slices.Concat(shards, others) {
+		if err := ctx.Err(); err != nil {
+			return nil, fmt.Errorf("check vision tensors: %w", err)
+		}
+		if err := f.addTensors(rel, prefix, out); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// addTensors adds the tensors of the weights file rel whose names start with prefix to out.
+// A file that cannot be opened is not judged.
+func (f *sourceFolder) addTensors(rel, prefix string, out map[string]weightTensor) error {
+	r, size, err := f.openFile(filepath.Join(f.dir, filepath.FromSlash(rel)))
+	if err != nil {
+		return errHeaderNotJudged
+	}
+	defer func() { _ = r.Close() }()
+	return walkHeader(r, size, &f.headerBudget, func(name string, value json.RawMessage) error {
+		if !strings.HasPrefix(name, prefix) {
+			return nil
+		}
+		t := weightTensor{File: rel}
+		_, twice := out[name]
+		if twice || json.Unmarshal(value, &t) != nil || t.DType == "" || t.Shape == nil {
+			return errHeaderNotJudged
+		}
+		out[name] = t
+		return nil
+	})
 }
 
 // safeDetailName replaces each character that cannot be printed, and each byte that is not

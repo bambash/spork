@@ -314,6 +314,18 @@ const (
 	CodePrepSourceVisionUnsupported = "prep_source_vision_unsupported"
 	// CodePrepSourcePreprocessorInvalid means that the converter cannot use preprocessor_config.json of the checkpoint. It is a 409 with the details "file" and "key". The value of "key" is the key that is missing or wrong, or "" when the file is not a JSON object.
 	CodePrepSourcePreprocessorInvalid = "prep_source_preprocessor_invalid"
+	// CodePrepSourceVisionTensor means that the converter cannot use a vision tensor of the checkpoint. It is a 409 with the details "tensor", "problem" and "file". The values of "problem" are PrepTensorMissing, PrepTensorType and PrepTensorShape. The value of "file" is the weights file relative to the checkpoint folder, or "" for a missing tensor.
+	CodePrepSourceVisionTensor = "prep_source_vision_tensor"
+)
+
+// The values of the "problem" detail of CodePrepSourceVisionTensor.
+const (
+	// PrepTensorMissing means that no weights file holds the tensor.
+	PrepTensorMissing = "missing"
+	// PrepTensorType means that the converter does not read the type of the tensor.
+	PrepTensorType = "type"
+	// PrepTensorShape means that the converter does not take the shape of the tensor.
+	PrepTensorShape = "shape"
 )
 
 // PrepFileShardPattern is the "file" detail of a missing numbered shard. It names the pattern of the shards

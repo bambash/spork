@@ -52,7 +52,7 @@ var prepOperations = map[string]operation{
 				apitypes.CodePrepSourceNotNVFP4, apitypes.CodePrepSourceShapeUnsupported,
 				apitypes.CodePrepSourceFileMissing, apitypes.CodePrepSourceDraftHeadUnused,
 				apitypes.CodePrepSourceVisionMissing, apitypes.CodePrepSourceVisionUnsupported,
-				apitypes.CodePrepSourcePreprocessorInvalid,
+				apitypes.CodePrepSourcePreprocessorInvalid, apitypes.CodePrepSourceVisionTensor,
 			},
 		},
 	},
