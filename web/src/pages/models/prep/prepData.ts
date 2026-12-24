@@ -88,7 +88,7 @@ export function usePrep(): UseQueryResult<PrepOverview> {
   const state = useSessionState();
   return useQuery({
     queryKey: PREP_KEY,
-    queryFn: ({ signal }) => client.request<PrepOverview>("GET", "/prep", { signal }),
+    queryFn: ({ signal }) => client.call("prep", { signal }),
     enabled: state.kind === "signedIn",
     // No event says that another copy became the default, so each visit reads again.
     refetchOnMount: "always",
@@ -101,7 +101,7 @@ export function usePrepPlan(): UseMutationResult<PrepPlan, unknown, PrepRequest>
   const queryClient = useQueryClient();
   return useMutation({
     mutationKey: ["prep.plan"],
-    mutationFn: (body: PrepRequest) => client.request<PrepPlan>("POST", "/prep/plan", { body }),
+    mutationFn: (body: PrepRequest) => client.call("prepPlan", { body }),
     onSuccess: (plan) => {
       // The default copy changed after the page read the overview.
       if (plan.blockers.some((blocker) => blocker.code === CodePrepConverterMissing)) {
@@ -116,7 +116,7 @@ export function useStartPrep(): UseMutationResult<PrepJob, unknown, PrepRequest>
   const client = useApiClient();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (body: PrepRequest) => client.request<PrepJob>("POST", "/prep/jobs", { body }),
+    mutationFn: (body: PrepRequest) => client.call("prepStart", { body }),
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: PREP_KEY });
     },
@@ -129,7 +129,7 @@ export function useCancelPrep(): UseMutationResult<PrepJob, unknown, string> {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (jobId: string) =>
-      client.request<PrepJob>("POST", `/prep/jobs/${encodeURIComponent(jobId)}/cancel`),
+      client.call("prepCancel", { params: { id: jobId } }),
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: PREP_KEY });
     },

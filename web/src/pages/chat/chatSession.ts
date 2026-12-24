@@ -11,12 +11,10 @@ import {
   CodeChatRevisionStale,
   CodeChatStoreFull,
   CodeChatTooLarge,
-  type Conversation,
   type ConversationCreateRequest,
   type ConversationSaveRequest,
   type ConversationSettings,
   type ChatPromptProgress,
-  type ConversationSummary,
   type Instance,
 } from "../../api/types.gen";
 import { NO_SETTINGS, sameSettings } from "./chatSettings";
@@ -373,7 +371,8 @@ export class ChatSession {
       settings: this.#state.settings,
       messages: messagesOf(exchanges),
     } satisfies ConversationSaveRequest;
-    const saved = await this.#client.request<ConversationSummary>("PUT", `/chats/${encodeURIComponent(id)}`, {
+    const saved = await this.#client.call("chatSave", {
+      params: { id },
       body: request,
       timeoutMs: WRITE_WAIT_MS,
     });
@@ -420,7 +419,8 @@ export class ChatSession {
       this.#set({ reloading: true });
     }
     try {
-      const answer = await this.#client.request<Conversation>("GET", `/chats/${encodeURIComponent(id)}`, {
+      const answer = await this.#client.call("chat", {
+        params: { id },
         timeoutMs: LOAD_WAIT_MS,
       });
       this.#revision = answer.revision;
@@ -492,7 +492,7 @@ export class ChatSession {
     const messages = messagesOf(exchanges);
     if (id === null) {
       const request = { title, model, settings, messages } satisfies ConversationCreateRequest;
-      const made = await this.#client.request<ConversationSummary>("POST", "/chats", {
+      const made = await this.#client.call("chatCreate", {
         body: request,
         timeoutMs: WRITE_WAIT_MS,
       });
@@ -501,7 +501,8 @@ export class ChatSession {
       return;
     }
     const request = { revision: this.#revision, title, model, settings, messages } satisfies ConversationSaveRequest;
-    const saved = await this.#client.request<ConversationSummary>("PUT", `/chats/${encodeURIComponent(id)}`, {
+    const saved = await this.#client.call("chatSave", {
+      params: { id },
       body: request,
       timeoutMs: WRITE_WAIT_MS,
     });

@@ -22,7 +22,6 @@ import {
   ReplaceUnloadDone,
   ReplaceUnloadNotStarted,
   ReplaceUnloadStarted,
-  type FleetResponse,
   type Instance,
   type InstanceReplaces,
   type Model,
@@ -206,7 +205,7 @@ export function useModelLoad(): ModelLoad {
     mutationKey: LOAD_KEY,
     mutationFn: async (input) => {
       try {
-        return await client.request<Instance>("POST", "/fleet/instances", { body: startBody(input) });
+        return await client.call("instanceStart", { body: startBody(input) });
       } catch (error) {
         // A daemon answer is a refusal, and nothing was taken. No answer at all may still mean that the
         // daemon took the request. The list decides before the page says anything.
@@ -216,7 +215,7 @@ export function useModelLoad(): ModelLoad {
         const fleet = await queryClient.fetchQuery({
           queryKey: queryKeys.fleet,
           staleTime: 0,
-          queryFn: ({ signal }) => client.request<FleetResponse>("GET", "/fleet", { signal }),
+          queryFn: ({ signal }) => client.call("fleet", { signal }),
         });
         const taken = fleet.instances.find((instance) => instance.model === input.model && TAKEN.includes(instance.state));
         if (taken === undefined) {
@@ -231,7 +230,8 @@ export function useModelLoad(): ModelLoad {
     mutationKey: CANCEL_KEY,
     // The stop is limited to a queued load, so a cancel never stops a model that is ready.
     mutationFn: (id) =>
-      client.request<Instance>("DELETE", `/fleet/instances/${encodeURIComponent(id)}`, {
+      client.call("instanceStop", {
+        params: { id },
         query: { [InstanceStopWhileParameter]: InstanceQueued },
       }),
     onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.fleet }),

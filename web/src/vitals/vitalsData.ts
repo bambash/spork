@@ -146,7 +146,7 @@ function historyQuery(client: ApiClient) {
   return {
     queryKey: queryKeys.vitalsHistory,
     queryFn: ({ signal }: { signal: AbortSignal }) =>
-      client.request<VitalsHistoryResponse>("GET", "/vitals/history", { signal }),
+      client.call("vitalsHistory", { signal }),
   };
 }
 
