@@ -182,6 +182,13 @@ func TestARouteWithNoRuleIsAnError(t *testing.T) {
 			},
 		},
 		{
+			name: "a stream with another method",
+			op: api.Operation{
+				Method: "PUT", Path: "/api/v1/things/events", ID: "thingEvents", Access: "session",
+				Stream: &api.Stream{}, Answers: map[int]any{http.StatusOK: nil},
+			},
+		},
+		{
 			name: "a path without the prefix",
 			op: api.Operation{
 				Method: "GET", Path: "/things", ID: "thingGet", Access: "session",

@@ -116,6 +116,26 @@ describe("ApiClient.stream", () => {
     controller.abort();
   });
 
+  test("sends the query of a stream as the request does", async () => {
+    const { client } = setup(
+      async () => new Response("", { status: 200, headers: { "Content-Type": "text/event-stream" } }),
+    );
+    const controller = new AbortController();
+    await client.stream("events", { signal: controller.signal, query: { topics: "a,b" } });
+    expect(fetchCalls()[0]?.url).toBe("/api/v1/events?topics=a%2Cb");
+    controller.abort();
+  });
+
+  test("sends no question mark when a stream has no query", async () => {
+    const { client } = setup(
+      async () => new Response("", { status: 200, headers: { "Content-Type": "text/event-stream" } }),
+    );
+    const controller = new AbortController();
+    await client.stream("events", { signal: controller.signal });
+    expect(fetchCalls()[0]?.url).toBe("/api/v1/events");
+    controller.abort();
+  });
+
   test("uses POST with the body for chatCompletions", async () => {
     const { client } = setup(
       async () => new Response("", { status: 200, headers: { "Content-Type": "text/event-stream" } }),

@@ -73,19 +73,37 @@ export type StreamId = {
 /** The operation ID of a route that answers with JSON or with no body. */
 export type CallId = Exclude<keyof Operations, StreamId>;
 
-/** What a call of the route takes. A part that the route does not have is refused. */
-export type CallOptions<K extends CallId> = Readonly<Pick<Operations[K], Extract<keyof Operations[K], Part>>> & {
+/** The members of a union of types, as one intersection. */
+type UnionToIntersection<U> = (U extends unknown ? (value: U) => void : never) extends (value: infer I) => void
+  ? I
+  : never;
+
+/** What a call of one route takes. A part that the route does not have is refused. */
+type OneCallOptions<K extends CallId> = Readonly<Pick<Operations[K], Extract<keyof Operations[K], Part>>> & {
   readonly [P in Exclude<Part, keyof Operations[K]>]?: never;
 } & Pick<RequestOptions, "signal" | "timeoutMs">;
+
+/**
+ * What a call takes. For a union of IDs, the call needs what every member
+ * needs, so that a union that holds a route with a required part is refused
+ * without that part.
+ */
+export type CallOptions<K extends CallId> = UnionToIntersection<K extends CallId ? OneCallOptions<K> : never>;
 
 /** The options can be left out only when the route needs none. */
 type CallArguments<K extends CallId> =
   Record<never, never> extends CallOptions<K> ? [options?: CallOptions<K>] : [options: CallOptions<K>];
 
-/** What a stream of the route takes. */
-export type StreamOptions<K extends StreamId> = Readonly<
-  Pick<Operations[K], Extract<keyof Operations[K], "body">>
-> & { readonly signal: AbortSignal };
+/** The parts of a stream that the description names. */
+type StreamPart = "params" | "query" | "body";
+
+/** What a stream of one route takes. A part that the route does not have is refused. */
+type OneStreamOptions<K extends StreamId> = Readonly<Pick<Operations[K], Extract<keyof Operations[K], StreamPart>>> & {
+  readonly [P in Exclude<StreamPart, keyof Operations[K]>]?: never;
+} & { readonly signal: AbortSignal };
+
+/** What a stream takes, with the same rule for a union of IDs as CallOptions. */
+export type StreamOptions<K extends StreamId> = UnionToIntersection<K extends StreamId ? OneStreamOptions<K> : never>;
 
 type QueryValues = Readonly<Record<string, string | number | boolean | undefined>>;
 
@@ -93,6 +111,14 @@ type QueryValues = Readonly<Record<string, string | number | boolean | undefined
 interface AnyOptions extends Omit<RequestOptions, "query"> {
   readonly params?: Readonly<Record<string, string>>;
   readonly query?: QueryValues;
+}
+
+/** The options of any stream, without the types of its route. */
+interface AnyStreamOptions {
+  readonly params?: Readonly<Record<string, string>>;
+  readonly query?: QueryValues;
+  readonly body?: unknown;
+  readonly signal: AbortSignal;
 }
 
 /** Returns the method and the path of a route, with its parameters escaped. */
@@ -199,10 +225,13 @@ export class ApiClient {
 
   /** Opens the stream of a route by its operation ID. It fails as openStream (GET) and postStream (POST) do. */
   stream<K extends StreamId>(id: K, options: StreamOptions<K>): Promise<Response> {
-    const { body, signal }: { readonly body?: unknown; readonly signal: AbortSignal } = options;
+    const { params, query, body, signal } = options as AnyStreamOptions;
     try {
-      const [method, path] = routeOf(id);
-      return method === "GET" ? this.openStream(path, signal) : this.postStream(path, body, signal);
+      const [method, path] = routeOf(id, params);
+      const text = query === undefined ? undefined : textOf(query);
+      return method === "GET"
+        ? this.openStream(path, signal, text)
+        : this.postStream(path, body, signal, text);
     } catch (error) {
       return Promise.reject(error);
     }
@@ -213,8 +242,8 @@ export class ApiClient {
    * answer when its status is 200, and reads any other answer as request
    * does.
    */
-  async openStream(path: string, signal: AbortSignal): Promise<Response> {
-    const response = await this.#send("GET", path, { signal }, "text/event-stream");
+  async openStream(path: string, signal: AbortSignal, query?: Readonly<Record<string, string>>): Promise<Response> {
+    const response = await this.#send("GET", path, query === undefined ? { signal } : { signal, query }, "text/event-stream");
     const type = response.headers.get("Content-Type") ?? "";
     if (response.status === 200 && response.body && type.startsWith("text/event-stream")) {
       return response;
@@ -239,8 +268,18 @@ export class ApiClient {
    * @throws UnexpectedAnswerError for any other answer.
    * @throws NoAnswerError, NotSignedInError and the AbortError as request does.
    */
-  async postStream(path: string, body: unknown, signal: AbortSignal): Promise<Response> {
-    const response = await this.#send("POST", path, { body, signal }, "text/event-stream");
+  async postStream(
+    path: string,
+    body: unknown,
+    signal: AbortSignal,
+    query?: Readonly<Record<string, string>>,
+  ): Promise<Response> {
+    const response = await this.#send(
+      "POST",
+      path,
+      query === undefined ? { body, signal } : { body, signal, query },
+      "text/event-stream",
+    );
     const type = response.headers.get("Content-Type") ?? "";
     if (response.status === 200 && response.body && type.startsWith("text/event-stream")) {
       return response;

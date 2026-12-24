@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"maps"
+	"net/http"
 	"reflect"
 	"slices"
 	"strconv"
@@ -132,6 +133,10 @@ func (f *routesFile) parts(op api.Operation) ([]string, error) {
 // statuses have other types has no rule.
 func (f *routesFile) answer(op api.Operation) (string, error) {
 	if op.Stream != nil {
+		// The workbench sends a stream by GET or by POST, and no other method has a rule.
+		if op.Method != http.MethodGet && op.Method != http.MethodPost {
+			return "", fmt.Errorf("the stream has the method %s, which has no rule", op.Method)
+		}
 		return "stream: true", nil
 	}
 	name := ""

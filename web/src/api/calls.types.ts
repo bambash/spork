@@ -1,6 +1,6 @@
 // Calls that the type check must refuse. "npm run check" fails when one of
 // them becomes legal. Nothing imports this file, so no build holds it.
-import type { ApiClient } from "./client";
+import type { ApiClient, CallId } from "./client";
 
 export function refusedCalls(client: ApiClient): void {
   // @ts-expect-error no route has this operation ID
@@ -38,4 +38,36 @@ export function refusedCalls(client: ApiClient): void {
 export async function refusedAnswer(client: ApiClient): Promise<string> {
   // @ts-expect-error the answer of the route is no text
   return client.call("benchList");
+}
+
+/** The actions of a download that take no body. Each one is a route with the same shape. */
+const plainActions = {
+  pause: "hubDownloadPause",
+  resume: "hubDownloadResume",
+  retry: "hubDownloadRetry",
+} as const;
+
+// A union of routes with the same shape is legal, with the parts they share.
+export function acceptedUnion(client: ApiClient, action: keyof typeof plainActions): void {
+  void client.call(plainActions[action], { params: { id: "a" } });
+}
+
+// A union needs what each member needs: models takes no parameter.
+export function refusedUnion(client: ApiClient, flag: boolean): void {
+  // @ts-expect-error a union of a route with a parameter and one without needs the parameter
+  void client.call(flag ? "modelFacts" : "models");
+}
+
+// A variable of the type of every call ID needs the options of every route.
+export function refusedVariable(client: ApiClient, id: CallId): void {
+  // @ts-expect-error a variable of the type CallId needs options
+  void client.call(id);
+}
+
+// The stream takes the query that the description names.
+export function streamQueries(client: ApiClient): void {
+  const signal = new AbortController().signal;
+  void client.stream("events", { signal, query: { topics: "vitals" } });
+  // @ts-expect-error the events stream has the query topics, not this name
+  void client.stream("events", { signal, query: { topic: "vitals" } });
 }
