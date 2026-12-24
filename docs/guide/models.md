@@ -222,8 +222,9 @@ Keep these limits in mind:
 
 ### Files that a checkpoint needs
 
-**Check** refuses a checkpoint folder that lacks a file of its recipe, or that holds the draft head
-in a file that the converter does not read. It names the file.
+A checkpoint folder needs the files of its recipe. **Check** finds most faults in these files
+before a start, and names the file. It also refuses a draft head in a file that the converter does
+not read.
 
 | Recipe | Files in the folder |
 |---|---|

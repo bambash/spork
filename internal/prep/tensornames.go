@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -104,7 +105,7 @@ func expectDelim(dec *json.Decoder, want json.Delim) bool {
 // the numbered shards, and the other files whose name ends in .safetensors. The top folder
 // and tensors/ both count. Each list is sorted, because a folder gives no order.
 func (f *sourceFolder) weights() (shards, others []string, err error) {
-	sub, err := f.listSub("tensors")
+	sub, err := f.tensorsFolder()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -126,6 +127,18 @@ func (f *sourceFolder) weights() (shards, others []string, err error) {
 	slices.Sort(shards)
 	slices.Sort(others)
 	return shards, others, nil
+}
+
+// tensorsFolder returns the names of tensors/. A folder that is not there holds no names. A
+// folder that is there and cannot be listed is an error, so the draft-head check does not
+// judge the checkpoint: a shard in that folder may hold the draft head. listSub gives no such
+// error, because its other callers only need a name to be absent.
+func (f *sourceFolder) tensorsFolder() (folderNames, error) {
+	dir := filepath.Join(f.dir, "tensors")
+	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
+		return folderNames{}, nil
+	}
+	return listFolder(dir, f.fold)
 }
 
 // holdsDraftHead reads the header of the weights file rel, a name relative to the folder.
@@ -161,7 +174,7 @@ func checkDraftHead(ctx context.Context, f *sourceFolder, prefix string) (string
 	if len(others) == 0 {
 		return "", nil, nil
 	}
-	budget := int64(maxTensorHeaders)
+	budget := f.headerBudget
 	found := ""
 	for _, name := range others {
 		hit, err := f.holdsDraftHead(ctx, name, prefix, &budget)

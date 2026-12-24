@@ -299,9 +299,10 @@ func TestDraftHeadRefusalShowsAnUnprintableNameAsOneLine(t *testing.T) {
 		other: tensorHeader("mtp.norm.weight"),
 	}
 	f := &sourceFolder{
-		dir: t.TempDir(),
-		top: folderNames{files: []string{shard, other}, isFile: map[string]bool{shard: true, other: true}},
-		sub: map[string]folderNames{},
+		dir:          t.TempDir(),
+		top:          folderNames{files: []string{shard, other}, isFile: map[string]bool{shard: true, other: true}},
+		sub:          map[string]folderNames{},
+		headerBudget: maxTensorHeaders,
 		openFile: func(path string) (io.ReadCloser, int64, error) {
 			data := safetensorsFile(headers[filepath.Base(path)], 4)
 			return io.NopCloser(bytes.NewReader(data)), int64(len(data)), nil
@@ -313,5 +314,93 @@ func TestDraftHeadRefusalShowsAnUnprintableNameAsOneLine(t *testing.T) {
 	}
 	if want := "a_b.safetensors"; detail["file"] != want {
 		t.Errorf("file = %q, want %q", detail["file"], want)
+	}
+}
+
+// TestDraftHeadStaysUnjudgedWhenTheTensorsFolderCannotBeListed checks that a tensors/ entry
+// that exists and cannot be listed is not read as an empty folder. A shard there may hold the
+// draft head, so the check passes instead of refusing the side file.
+func TestDraftHeadStaysUnjudgedWhenTheTensorsFolderCannotBeListed(t *testing.T) {
+	dir := writeSourceFolder(t, "model-00001-of-00001.safetensors", "model-auxiliary.safetensors")
+	writeWeights(t, dir, map[string]string{
+		"model-00001-of-00001.safetensors": tensorHeader("mtp.norm.weight"),
+		"model-auxiliary.safetensors":      tensorHeader("mtp.norm.weight"),
+	})
+	// A file where the folder should be: the entry exists, and it cannot be listed.
+	writeFile(t, filepath.Join(dir, "tensors"), "not a folder")
+	f, err := openSourceFolder(dir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, detail, err := checkDraftHead(context.Background(), f, "mtp.")
+	if code != "" || detail != nil || err == nil {
+		t.Errorf("checkDraftHead = (%q, %v, %v), want no refusal and an error that stops the judgment", code, detail, err)
+	}
+}
+
+// TestDraftHeadPassesWhenTheBudgetRunsOutBetweenShards checks that a shard which the budget
+// does not cover is not read, so the check passes. Without the budget the shard holds no
+// draft head, and the side file would be refused.
+func TestDraftHeadPassesWhenTheBudgetRunsOutBetweenShards(t *testing.T) {
+	first, second := tensorHeader("lm_head.weight"), tensorHeader("model.layers.weight")
+	side := tensorHeader("mtp.norm.weight")
+	dir := writeSourceFolder(t, "model-00001-of-00002.safetensors", "model-00002-of-00002.safetensors", "model-auxiliary.safetensors")
+	writeWeights(t, dir, map[string]string{
+		"model-00001-of-00002.safetensors": first,
+		"model-00002-of-00002.safetensors": second,
+		"model-auxiliary.safetensors":      side,
+	})
+	f, err := openSourceFolder(dir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The side file and the first shard fit; the second shard does not.
+	f.headerBudget = int64(len(side) + len(first) + len(second) - 1)
+	code, detail, err := checkDraftHead(context.Background(), f, "mtp.")
+	if code != "" || detail != nil || err != nil {
+		t.Errorf("checkDraftHead = (%q, %v, %v), want a pass: the second shard is not judged", code, detail, err)
+	}
+}
+
+// TestDraftHeadPassesWithOneUnreadableShard checks that one shard whose header cannot be read,
+// or which cannot be opened, is not judged, even when another shard reads well and holds no
+// draft head.
+func TestDraftHeadPassesWithOneUnreadableShard(t *testing.T) {
+	tests := []struct {
+		name string
+		// damaged is the header of the first shard, which is written as it is.
+		damaged string
+		// unopened, when true, makes the first shard fail to open, and writes a valid header.
+		unopened bool
+	}{
+		{name: "a damaged header", damaged: `{"lm_head.weight":`},
+		{name: "a shard that cannot be opened", damaged: tensorHeader("lm_head.weight"), unopened: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := writeSourceFolder(t, "model-00001-of-00002.safetensors", "model-00002-of-00002.safetensors", "model-auxiliary.safetensors")
+			writeWeights(t, dir, map[string]string{
+				"model-00001-of-00002.safetensors": tt.damaged,
+				"model-00002-of-00002.safetensors": tensorHeader("model.layers.weight"),
+				"model-auxiliary.safetensors":      tensorHeader("mtp.norm.weight"),
+			})
+			f, err := openSourceFolder(dir, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tt.unopened {
+				open := f.openFile
+				f.openFile = func(path string) (io.ReadCloser, int64, error) {
+					if filepath.Base(path) == "model-00001-of-00002.safetensors" {
+						return nil, 0, errors.New("cannot open")
+					}
+					return open(path)
+				}
+			}
+			code, detail, err := checkDraftHead(context.Background(), f, "mtp.")
+			if code != "" || detail != nil || err != nil {
+				t.Errorf("checkDraftHead = (%q, %v, %v), want a pass: the first shard is not judged", code, detail, err)
+			}
+		})
 	}
 }

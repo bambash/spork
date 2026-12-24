@@ -552,9 +552,9 @@ func TestDraftHeadPassesWhenNoRefusalIsRight(t *testing.T) {
 	}
 }
 
-// TestDraftHeadRefusalCountsTheMtpLayersOfTheConfig checks that the refusal does not depend on
+// TestDraftHeadRefusalIgnoresTheMtpLayersOfTheConfig checks that the refusal does not depend on
 // the mtp_num_hidden_layers of config.json: the converter needs the tensors in any case.
-func TestDraftHeadRefusalCountsTheMtpLayersOfTheConfig(t *testing.T) {
+func TestDraftHeadRefusalIgnoresTheMtpLayersOfTheConfig(t *testing.T) {
 	h := newHarness(t, nil, nil)
 	req := draftHeadFolder(t, h, qwen35Config(48, "qwen3_5_text", `,"mtp_num_hidden_layers":0`, quantModelOptMixed), map[string]string{
 		"model-00001-of-00001.safetensors": tensorHeader("lm_head.weight"),

@@ -110,6 +110,9 @@ type sourceFolder struct {
 	// openFile opens a weights file for its header. It is openWeight, and a test replaces
 	// it to see which files are read.
 	openFile func(path string) (io.ReadCloser, int64, error)
+	// headerBudget is the header bytes that the draft-head check may read for this folder. It
+	// is maxTensorHeaders, and a test lowers it to see the budget run out.
+	headerBudget int64
 }
 
 // openSourceFolder lists the top folder of a checkpoint. An error here stops the check,
@@ -119,7 +122,7 @@ func openSourceFolder(dir string, fold bool) (*sourceFolder, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &sourceFolder{dir: dir, fold: fold, top: top, sub: map[string]folderNames{}, openFile: openWeight}, nil
+	return &sourceFolder{dir: dir, fold: fold, top: top, sub: map[string]folderNames{}, openFile: openWeight, headerBudget: maxTensorHeaders}, nil
 }
 
 // listSub returns the names of the folder directly under the top folder. A folder that
