@@ -148,6 +148,8 @@ jobs:
         run: go build ./...
       - name: Check the generated files
         run: bash tools/check-generated.sh
+      - name: Validate the OpenAPI description
+        run: bash tools/ci.sh api-schema
       - name: Check the licences
         run: bash tools/ci.sh go-licences
       - name: Format and vet

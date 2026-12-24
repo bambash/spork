@@ -1,0 +1,26 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Test API",
+    "version": "v1"
+  },
+  "paths": {
+    "/api/v1/ping": {
+      "get": {
+        "operationId": "ping",
+        "parameters": [
+          {
+            "name": "challenge",
+            "in": "query",
+            "schema": 5
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The answer."
+          }
+        }
+      }
+    }
+  }
+}
