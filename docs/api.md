@@ -470,6 +470,15 @@ when the list is empty.
 |---|---|
 | `addresses` | `network.addresses`: the other IPv4 addresses at which other devices reach this machine, such as the address of Windows in front of WSL2. Each is a private address, and there are at most 8. A `PUT` with a list that the rules refuse gets `400`, the code of the rule, such as `invalid_address`, and the detail `field` set to `addresses`. Nothing is saved. |
 
+### Fields of the request log
+
+`GET /api/v1/usage/requests` returns the last requests that reached a model. Spork keeps them in memory only.
+
+| Field | Meaning |
+|---|---|
+| `status` | The status of the reply. A reply that broke off has `502`. A stream in which the engine failed has `500`, although the client got the status `200`. |
+| `code` | The code of the gateway for a request that failed, such as `engine_error`. The field is empty for a request with no such code. The code `reply_aborted` means that the reply broke off. |
+
 ### Fields of the usage history
 
 `GET /api/v1/usage/history` returns the totals of each model in each hour. The fields below count replies without token counts, and streamed replies with a speed. An hour that an older build wrote has `0` in each of them.

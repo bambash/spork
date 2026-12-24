@@ -1,12 +1,14 @@
 package daemon
 
 import (
+	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bambash/spork/internal/api/apitypes"
 )
@@ -68,6 +70,44 @@ func TestDemoAnEngineFailureInsideARequestIsRecorded(t *testing.T) {
 	})
 	if status, _, body := askGateway(t, base+"/v1/chat/completions", stream); status != http.StatusOK {
 		t.Fatalf("request 4: status = %d, want 200: %s", status, body)
+	}
+
+	// The request log has the four requests. The first request and the failed
+	// stream are 500 with the code engine_error; the other two are 200 with no
+	// code. A record comes when its handler returns, after the client has its
+	// reply, so the log is polled.
+	var usageLog apitypes.UsageRequestsResponse
+	var usageText string
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		status, body := a.do(http.MethodGet, "/api/v1/usage/requests", "", a.token)
+		if status != http.StatusOK {
+			t.Fatalf("usage requests: status = %d: %s", status, body)
+		}
+		usageText = body
+		if err := json.Unmarshal([]byte(body), &usageLog); err != nil {
+			t.Fatalf("usage requests: decode: %v", err)
+		}
+		if len(usageLog.Requests) >= 4 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	failedWithCode, answered := 0, 0
+	for _, rec := range usageLog.Requests {
+		switch {
+		case rec.Status == http.StatusInternalServerError && rec.Code == "engine_error":
+			failedWithCode++
+		case rec.Status == http.StatusOK && rec.Code == "":
+			answered++
+		}
+	}
+	if len(usageLog.Requests) != 4 || failedWithCode != 2 || answered != 2 {
+		t.Errorf("usage log: %d requests, %d failed with engine_error, %d answered; want 4, 2 and 2: %+v",
+			len(usageLog.Requests), failedWithCode, answered, usageLog.Requests)
+	}
+	if strings.Contains(usageText, prompt) {
+		t.Error("the request log holds the prompt")
 	}
 
 	// The prompt is in neither the fleet nor the daemon log.
