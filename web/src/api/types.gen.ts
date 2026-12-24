@@ -7421,7 +7421,8 @@ export const NotifyParamLabel = "label";
 export const NotifyParamCode = "code";
 /**
  * NotifyParamSource is the name of the model that a conversion reads. It
- * is the name of the pack when the name of the model holds a slash.
+ * is the name of the pack when the name of the model holds a slash or a
+ * backslash, or is blank.
  */
 export const NotifyParamSource = "source";
 /**
@@ -7591,8 +7592,8 @@ export const NotifyParamRunningOnPrevious = "running_on_previous";
 export const NotifyParamStep = "step";
 /**
  * NotifyParamMessage is what went wrong in an install or a conversion that
- * failed. It holds no path of a folder. It is empty when there is no text
- * to show.
+ * failed. For a conversion it holds no path of a folder. For an install it
+ * is the text of the installer. It is empty when there is no text to show.
  */
 export const NotifyParamMessage = "message";
 /**

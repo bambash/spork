@@ -47,23 +47,23 @@ describe("textOf", () => {
     {
       name: "a conversion that failed with a reason",
       kind: "prep_failed",
-      params: { source: "Example 27B", code: "converter_failed", message: "The converter stopped with an error." },
-      title: "The prep of Example 27B failed",
+      params: { source: "Example-27B-NVFP4", code: "converter_failed", message: "The converter stopped with an error." },
+      title: "The prep of Example-27B-NVFP4 failed",
       body: "Reason: The converter stopped with an error.",
     },
     {
       name: "a conversion that failed with no reason",
       kind: "prep_failed",
-      params: { source: "Example 27B", code: "converter_failed", message: "" },
-      title: "The prep of Example 27B failed",
+      params: { source: "Example-27B-NVFP4", code: "converter_failed", message: "" },
+      title: "The prep of Example-27B-NVFP4 failed",
       body: "The Prep section of the Models page has the details.",
     },
     {
       name: "a conversion whose pack did not pass verification",
       kind: "prep_failed",
-      params: { source: "Example 27B", code: "verify_failed", message: "" },
-      title: "The prep of Example 27B failed",
-      body: "The pack did not pass verification, so Spork did not add it to the library.",
+      params: { source: "Example-27B-NVFP4", code: "verify_failed", message: "" },
+      title: "The prep of Example-27B-NVFP4 failed",
+      body: "The conversion made no pack that passed verification, so Spork did not add one to the library.",
     },
   ])("writes the words of $name from its parameters", ({ kind, params, title, body }) => {
     const text = textOf(t, fakeNotification({ kind, params }));

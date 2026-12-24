@@ -4,9 +4,9 @@ Date: 2026-12-23
 
 ## Decision
 
-Adds to D43 and D1643. A conversion that ends well raises `prep_finished` with the name of the
-pack. A conversion that fails raises `prep_failed` with the name of the source, the code, and the
-reason. A cancelled conversion raises nothing.
+Adds to D43 and D1643. A conversion that ends well while Spork runs raises `prep_finished` with the
+name of the pack. A conversion that fails while Spork runs raises `prep_failed` with the name of the
+source, the code, and the reason. A cancelled conversion raises nothing.
 
 Every kind uses the same key for a job, so a job raises one notification. Nothing withdraws it.
 

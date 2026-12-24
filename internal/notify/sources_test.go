@@ -233,7 +233,7 @@ func TestAReadyInstanceWithoutAFaultRaisesNothing(t *testing.T) {
 // endedPrep is a conversion job that has ended in the state of the argument.
 func endedPrep(id, state string) apitypes.PrepJob {
 	return apitypes.PrepJob{
-		ID: id, State: state, SourceTitle: "Example 27B", OutputName: "Example-27B-NVFP4",
+		ID: id, State: state, SourceTitle: "Example-27B-NVFP4", OutputName: "Example-27B-NVFP4",
 		OutputPath: "/data/models/Example-27B-NVFP4/model.bin",
 	}
 }
@@ -271,7 +271,7 @@ func TestAFailedPrepCarriesItsReason(t *testing.T) {
 		t.Errorf("entry = %+v, want prep_failed, problem, models", e)
 	}
 	want := map[string]string{
-		apitypes.NotifyParamSource:  "Example 27B",
+		apitypes.NotifyParamSource:  "Example-27B-NVFP4",
 		apitypes.NotifyParamCode:    apitypes.PrepFailureConverter,
 		apitypes.NotifyParamMessage: "The converter stopped with an error.",
 	}
@@ -298,14 +298,14 @@ func TestAFailedPrepHoldsNoPath(t *testing.T) {
 			mutate: func(j *apitypes.PrepJob) { j.SourceTitle = "example-org/" + pack }},
 		{name: "a title that is blank uses the pack name", wantSource: pack,
 			mutate: func(j *apitypes.PrepJob) { j.SourceTitle = "  " }},
-		{name: "the detail and the log hold no path", wantSource: "Example 27B", wantBanned: "/data/x",
+		{name: "the detail and the log hold no path", wantSource: "Example-27B-NVFP4", wantBanned: "/data/x",
 			mutate: func(j *apitypes.PrepJob) {
 				j.Detail = "wrote /data/x/secret.bin"
 				j.LogTail = []string{"read /data/x/secret.bin"}
 				j.Code = apitypes.PrepFailureConverter
 				j.Message = "The converter stopped with an error."
 			}},
-		{name: "a failed check gives no message", wantSource: "Example 27B", wantBanned: "section",
+		{name: "a failed check gives no message", wantSource: "Example-27B-NVFP4", wantBanned: "section",
 			mutate: func(j *apitypes.PrepJob) {
 				j.Code = apitypes.PrepFailureVerify
 				j.Message = "The section tensor.embed of the pack is wrong."
@@ -420,6 +420,39 @@ func TestAPrepRaisesOneNotification(t *testing.T) {
 	reopened.NotePrepFinished(t.Context(), done)
 	if n := len(reopened.List(t.Context()).Notifications); n != 0 {
 		t.Errorf("list has %d entries after a restart, want 0", n)
+	}
+}
+
+// TestFollowReadsOnlyTheEndOfAPrep: the progress topic of a job carries the
+// same data, so Follow must pass it over. The end of another job then shows
+// that the follower read the events in order.
+func TestFollowReadsOnlyTheEndOfAPrep(t *testing.T) {
+	f := newFixture(t)
+	c := f.open()
+	hub := events.NewHub()
+	sub := hub.Subscribe(nil, 8)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		c.Follow(t.Context(), sub)
+	}()
+	failed := endedPrep("p-0123456789ab", apitypes.PrepJobFailed)
+	failed.Code = apitypes.PrepFailureConverter
+	failed.Message = "The converter stopped with an error."
+	hub.Publish(apitypes.TopicPrepJob, failed)
+	hub.Publish(apitypes.TopicPrepJobFinished, endedPrep("p-ba9876543210", apitypes.PrepJobDone))
+	deadline := time.Now().Add(5 * time.Second)
+	for len(c.List(t.Context()).Notifications) == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the end of the second job raised no notification")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	sub.Close()
+	<-done
+	list := c.List(t.Context()).Notifications
+	if len(list) != 1 || list[0].Kind != apitypes.NotifyKindPrepFinished {
+		t.Errorf("list = %+v, want one prep_finished, and no entry for the progress event", list)
 	}
 }
 

@@ -978,7 +978,7 @@ export const table = {
   "prep.job.interrupted": "The prep of {source} stopped when Spork stopped",
   "prep.job.failure.converter_failed": "The converter stopped with an error.",
   "prep.job.failure.converter_failed.reason": "The converter stopped with an error. If the text below names a model file, replace that file or use another download of the model. Then start prep again.",
-  "prep.job.failure.verify_failed": "The pack failed its hash check, so Spork removed it.",
+  "prep.job.failure.verify_failed": "The conversion made no pack that passed verification, so Spork did not add one to the library.",
   "prep.job.failure.converter_download_failed": "Spork could not download the converter.",
   "prep.job.failure.converter_verify_failed": "A file of the converter did not match its hash.",
   "prep.job.failure.converter_missing": "Spork has no converter for this Basalt version.",
@@ -2012,7 +2012,7 @@ export const table = {
   "notify.prepFailed.title": "The prep of {source} failed",
   "notify.prepFailed.body": "The Prep section of the Models page has the details.",
   "notify.prepFailed.body.message": "Reason: {message}",
-  "notify.prepFailed.body.verify": "The pack did not pass verification, so Spork did not add it to the library.",
+  "notify.prepFailed.body.verify": "The conversion made no pack that passed verification, so Spork did not add one to the library.",
   "notify.list.failed": "Spork could not change the notifications. Try again.",
 
   // The releases of an engine and its installs, on the Engines tab.

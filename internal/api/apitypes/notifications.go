@@ -81,7 +81,8 @@ const (
 	// NotifyParamCode is the code of a failure.
 	NotifyParamCode = "code"
 	// NotifyParamSource is the name of the model that a conversion reads. It
-	// is the name of the pack when the name of the model holds a slash.
+	// is the name of the pack when the name of the model holds a slash or a
+	// backslash, or is blank.
 	NotifyParamSource = "source"
 	// NotifyParamOutput is the name of the pack that a conversion makes.
 	NotifyParamOutput = "output"
@@ -197,8 +198,8 @@ const (
 	// NotifyParamStep is the step of an install that failed.
 	NotifyParamStep = "step"
 	// NotifyParamMessage is what went wrong in an install or a conversion that
-	// failed. It holds no path of a folder. It is empty when there is no text
-	// to show.
+	// failed. For a conversion it holds no path of a folder. For an install it
+	// is the text of the installer. It is empty when there is no text to show.
 	NotifyParamMessage = "message"
 	// NotifyParamURL is the address of the release page of Spork on GitHub.
 	// The daemon builds it from its release repository and the tag, never
