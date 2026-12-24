@@ -85,7 +85,9 @@ func missingFields(t reflect.Type, body []byte) []string {
 	var missing []string
 	for i := range t.NumField() {
 		name, opts, _ := strings.Cut(t.Field(i).Tag.Get("json"), ",")
-		if name == "" || name == "-" || slices.Contains(strings.Split(opts, ","), "omitempty") {
+		// omitzero leaves a field out too, when it is zero.
+		optOut := slices.Contains(strings.Split(opts, ","), "omitempty") || slices.Contains(strings.Split(opts, ","), "omitzero")
+		if name == "" || name == "-" || optOut {
 			continue
 		}
 		if _, ok := got[name]; !ok {
@@ -259,5 +261,21 @@ func TestWantDescribedFindsAWrongAnswer(t *testing.T) {
 				t.Errorf("describedProblem = %q, want a problem: %t", got, tc.wantProblem)
 			}
 		})
+	}
+}
+
+// TestMissingFieldsTakesOmitzeroAsOmitempty checks that a field which the JSON
+// options omitempty or omitzero can leave out is not missing from an answer.
+func TestMissingFieldsTakesOmitzeroAsOmitempty(t *testing.T) {
+	type answer struct {
+		Plain string `json:"plain"`
+		Empty int    `json:"empty,omitempty"`
+		Zero  *int   `json:"zero,omitzero"`
+	}
+	if got := missingFields(reflect.TypeOf(answer{}), []byte(`{"plain":"a"}`)); len(got) != 0 {
+		t.Errorf("missingFields = %v, want none: omitempty and omitzero fields can be left out", got)
+	}
+	if got := missingFields(reflect.TypeOf(answer{}), []byte(`{}`)); !slices.Equal(got, []string{"plain"}) {
+		t.Errorf("missingFields = %v, want [plain]", got)
 	}
 }
