@@ -55,6 +55,12 @@ func TestAConstantThatCannotGoIntoTheEnumIsAnError(t *testing.T) {
 			constant: "StateC",
 		},
 		{
+			name: "a type on an imported type with a constant of another form",
+			files: map[string]string{"api.go": "package api\n\nimport o \"example.com/other\"\n\n" +
+				"type Role o.Role\n\nconst RoleA Role = \"a\"\nconst RoleB = RoleA\n"},
+			constant: "RoleB",
+		},
+		{
 			name: "a constant in another file",
 			files: map[string]string{
 				"a.go": "package api\n\nconst StateB = StateA\n",
@@ -73,8 +79,8 @@ func TestAConstantThatCannotGoIntoTheEnumIsAnError(t *testing.T) {
 			if !strings.Contains(msg, tt.constant) {
 				t.Errorf("the error does not name the constant %s: %v", tt.constant, msg)
 			}
-			if !strings.Contains(msg, "of the type State ") {
-				t.Errorf("the error does not name the type State: %v", msg)
+			if !strings.Contains(msg, "of the type ") {
+				t.Errorf("the error does not name the type: %v", msg)
 			}
 		})
 	}
@@ -83,23 +89,66 @@ func TestAConstantThatCannotGoIntoTheEnumIsAnError(t *testing.T) {
 // TestConstantsOfTheEnum shows which constants go into an enum, and in which
 // order their values come.
 func TestConstantsOfTheEnum(t *testing.T) {
-	src := "package api\n\n" +
-		"type State string\n\n" +
-		"const (\n" +
-		"\tStateA State = \"a\"\n" +
-		"\tStateRaw State = `raw`\n" +
-		"\tStateX, StateY State = \"x\", \"y\"\n" +
-		"\t_ State = \"skipped\"\n" +
-		"\tMax = 5\n" +
-		"\tCode = \"x\"\n" +
-		"\tPlain = string(StateA)\n" +
-		")\n"
-	got, err := writeSource(t, map[string]string{"api.go": src})
-	if err != nil {
-		t.Fatalf("readComments: %v", err)
+	const head = "import o \"example.com/other\"\n\n"
+	tests := []struct {
+		name string
+		src  string
+		want map[string][]string
+	}{
+		{
+			name: "literals, a raw string, two names, a skipped name and plain constants",
+			src: "type State string\n\n" +
+				"const (\n" +
+				"\tStateA State = \"a\"\n" +
+				"\tStateRaw State = `raw`\n" +
+				"\tStateX, StateY State = \"x\", \"y\"\n" +
+				"\t_ State = \"skipped\"\n" +
+				"\tMax = 5\n" +
+				"\tCode = \"x\"\n" +
+				"\tPlain = string(StateA)\n" +
+				")\n",
+			want: map[string][]string{"State": {"a", "raw", "x", "y"}},
+		},
+		{
+			name: "a type on an imported type",
+			src: head + "type Role o.Role\n\n" +
+				"const RoleA Role = \"a\"\nconst RoleB Role = \"b\"\n",
+			want: map[string][]string{"Role": {"a", "b"}},
+		},
+		{
+			name: "an alias of an imported type",
+			src: head + "type Code = o.Code\n\n" +
+				"const CodeA Code = \"a\"\n",
+			want: map[string][]string{"Code": {"a"}},
+		},
+		{
+			name: "a parenthesized type",
+			src: "type P (string)\n\n" +
+				"const PA P = \"a\"\n",
+			want: map[string][]string{"P": {"a"}},
+		},
+		{
+			name: "comparisons, selectors and calls of another package are not the local type",
+			src: head + "type State string\n\n" +
+				"const StateA State = \"a\"\n" +
+				"const Same = StateA == \"a\"\n" +
+				"const Other = StateA != \"b\"\n" +
+				"const Size = unsafe.Sizeof(StateA)\n" +
+				"const X = o.State(\"x\")\n" +
+				"const Y = o.State\n" +
+				"const Plain string = \"p\"\n",
+			want: map[string][]string{"State": {"a"}},
+		},
 	}
-	want := map[string][]string{"State": {"a", "raw", "x", "y"}}
-	if !reflect.DeepEqual(got.values, want) {
-		t.Errorf("values = %v, want %v", got.values, want)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := writeSource(t, map[string]string{"api.go": "package api\n\n" + tt.src})
+			if err != nil {
+				t.Fatalf("readComments: %v", err)
+			}
+			if !reflect.DeepEqual(got.values, tt.want) {
+				t.Errorf("values = %v, want %v", got.values, tt.want)
+			}
+		})
 	}
 }

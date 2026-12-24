@@ -116,6 +116,7 @@ type wireNames struct {
 func namesOf(files []*ast.File) wireNames {
 	names := wireNames{texts: map[string]bool{}, constants: map[string]string{}}
 	under := map[string]string{}
+	declared := map[string]bool{}
 	var consts []*ast.ValueSpec
 	for _, file := range files {
 		for _, decl := range file.Decls {
@@ -126,6 +127,7 @@ func namesOf(files []*ast.File) wireNames {
 			for _, spec := range gen.Specs {
 				switch spec := spec.(type) {
 				case *ast.TypeSpec:
+					declared[spec.Name.Name] = true
 					if id, ok := spec.Type.(*ast.Ident); ok {
 						under[spec.Name.Name] = id.Name
 					}
@@ -136,6 +138,17 @@ func namesOf(files []*ast.File) wireNames {
 				}
 			}
 		}
+	}
+	// A declared type with a constant that states it and gives a string
+	// literal is a string type. This also covers a type on a type of another
+	// package, an alias and a parenthesized type, which the parser cannot
+	// resolve. A type whose constants are all non-literals stays unknown.
+	for _, spec := range consts {
+		id, ok := spec.Type.(*ast.Ident)
+		if !ok || !declared[id.Name] || !hasStringLiteral(spec) {
+			continue
+		}
+		names.texts[id.Name] = true
 	}
 	// A named string type can stand on another one.
 	for again := true; again; {
@@ -157,9 +170,21 @@ func namesOf(files []*ast.File) wireNames {
 	return names
 }
 
+// hasStringLiteral reports whether a spec gives a string literal as a value.
+func hasStringLiteral(spec *ast.ValueSpec) bool {
+	for _, value := range spec.Values {
+		if lit, ok := value.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+			return true
+		}
+	}
+	return false
+}
+
 // typeOf returns the named string type of the constants of a spec, or "". A
 // spec without a type takes it from a conversion or from another constant in
-// its value. The result of another call, such as string(x), has its own type.
+// its value. A selector names something of another package, so its name is
+// not read. A call of another package, such as o.State(x) or unsafe.Sizeof(x),
+// has its own type. A comparison is a boolean.
 func (n wireNames) typeOf(spec *ast.ValueSpec) string {
 	if spec.Type != nil {
 		if id, ok := spec.Type.(*ast.Ident); ok && n.texts[id.Name] {
@@ -171,7 +196,14 @@ func (n wireNames) typeOf(spec *ast.ValueSpec) string {
 	for _, value := range spec.Values {
 		ast.Inspect(value, func(node ast.Node) bool {
 			switch node := node.(type) {
+			case *ast.SelectorExpr:
+				return false
+			case *ast.BinaryExpr:
+				return !isComparison(node.Op)
 			case *ast.CallExpr:
+				if _, ok := node.Fun.(*ast.SelectorExpr); ok {
+					return false
+				}
 				fn, ok := node.Fun.(*ast.Ident)
 				return !ok || n.texts[fn.Name]
 			case *ast.Ident:
@@ -185,6 +217,16 @@ func (n wireNames) typeOf(spec *ast.ValueSpec) string {
 		})
 	}
 	return found
+}
+
+// isComparison reports whether an operator compares two values. Its result is
+// a boolean, whatever the operands are.
+func isComparison(op token.Token) bool {
+	switch op {
+	case token.EQL, token.NEQ, token.LSS, token.LEQ, token.GTR, token.GEQ:
+		return true
+	}
+	return false
 }
 
 // collectConsts adds the values of the constants of a named string type, such
