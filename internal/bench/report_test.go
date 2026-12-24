@@ -250,6 +250,57 @@ func TestRenderReportSaysWhatIsMissing(t *testing.T) {
 	}
 }
 
+// TestReportLeavesOutADriverVersionOfAnEarlierRead checks a profile whose GPU
+// facts come from an earlier read. The report states no driver version for the
+// machine and for a run with such a profile. A run that read its own version
+// keeps it.
+func TestReportLeavesOutADriverVersionOfAnEarlierRead(t *testing.T) {
+	profile := reportProfile()
+	earlier := reportNow.Add(-time.Hour)
+	profile.DevicesReadAt = &earlier
+
+	late := reportRun(reportCase(caseConversation, 0, 90, 0.3, 0))
+	late.Machine = machineOf(*profile)
+	own := reportRun(reportCase(caseConversation, 0, 90, 0.3, 0))
+	own.Machine = machineOf(*profile)
+	own.Machine.DriverVersion = "617.01"
+
+	got := RenderReport(ReportInput{Now: reportNow, Profile: profile, Version: reportVersion,
+		Runs: []ReportRun{{Run: late}, {Run: own}}, Private: privateTest})
+
+	for _, row := range []string{
+		"| GPU | NVIDIA Example GPU |",
+		"| Memory | 32 GB visible to Windows, 96 GB given to the GPU |",
+		"| NVIDIA driver | " + notRead + " |",
+	} {
+		wantContains(t, got.Markdown, row)
+	}
+	if strings.Contains(got.Markdown, "618.03") {
+		t.Errorf("the report holds the driver version of the earlier read:\n%s", got.Markdown)
+	}
+	query := formQuery(t, got.FormURL)
+	if driver := query.Get("driver"); driver != notRead {
+		t.Errorf("the driver field of the form = %q, want %q", driver, notRead)
+	}
+	if strings.Contains(query.Get("speeds"), "618.03") {
+		t.Errorf("the form holds the driver version of the earlier read: %s", query.Get("speeds"))
+	}
+
+	lines := benchTable(t, got.Markdown)
+	if len(lines) != 4 {
+		t.Fatalf("the table has %d lines, want the head, the separator and two runs: %q", len(lines), lines)
+	}
+	if strings.Contains(lines[0], "| Machine |") {
+		t.Errorf("the table marks a run of this machine as another one: %s", lines[0])
+	}
+	if !strings.HasSuffix(lines[2], "| "+notRecorded+" |") {
+		t.Errorf("the run without a version ends with another cell: %s", lines[2])
+	}
+	if !strings.HasSuffix(lines[3], "| 617.01 |") {
+		t.Errorf("the run with its own version lost it: %s", lines[3])
+	}
+}
+
 // TestReportOnLinux checks the rows of a report made on Linux: the device, the
 // memory and the system. The form keeps its field "windows" with the same
 // value of the system.

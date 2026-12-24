@@ -14,32 +14,35 @@ import (
 	"github.com/bambash/spork/internal/api/apitypes"
 )
 
-// outsideDescription holds the codes that a request outside the description
-// gets, on any route: a method or a path with no route, or a body that is too
-// large, too slow or of another type. The description does not list them.
-var outsideDescription = map[string]bool{
-	apitypes.CodeMethodNotAllowed:     true,
-	apitypes.CodeNotFound:             true,
-	apitypes.CodeBodyTooLarge:         true,
-	apitypes.CodeUnsupportedMediaType: true,
-	apitypes.CodeRequestTimeout:       true,
+// codeWithoutBody is the code that a route without a body gives for a body
+// that is too slow, too large or of another type. The description states
+// these codes once for all such routes. A route with a body lists its own.
+var codeWithoutBody = map[int]string{
+	http.StatusRequestTimeout:        apitypes.CodeRequestTimeout,
+	http.StatusRequestEntityTooLarge: apitypes.CodeBodyTooLarge,
+	http.StatusUnsupportedMediaType:  apitypes.CodeUnsupportedMediaType,
 }
 
 // describedProblem returns what is wrong with an answer of a route, or "" when
 // the record of the route names it. op is the joined record of the route. An
-// error answer must carry a code that the record names for its status. A
-// success answer must be the type of its status, with no unknown field.
+// error answer must carry a code that the record names for its status, except
+// the codes of a body on a route without one. A success answer must be the
+// type of its status, with no unknown field and with each field that the type
+// does not leave out when empty.
 func describedProblem(pattern string, op Operation, status int, body []byte) string {
 	if status >= http.StatusBadRequest {
 		var errBody apitypes.ErrorBody
 		err := json.Unmarshal(body, &errBody)
 		code := errBody.Error.Code
-		if err == nil && (slices.Contains(op.Errors[status], code) || outsideDescription[code]) {
+		if err == nil && slices.Contains(op.Errors[status], code) {
 			return ""
 		}
-		// A route that the gateway answers takes the gateway's shape too. Any
-		// other body is still a problem.
-		if op.GatewayErrors && isGatewayFault(body) {
+		if err == nil && op.Body == nil && code != "" && code == codeWithoutBody[status] {
+			return ""
+		}
+		// A route that the gateway answers takes the gateway's shape too. An
+		// error of this API must still have a code of the record.
+		if op.GatewayErrors && isGatewayFault(body) && !isControlFault(body) {
 			return ""
 		}
 		if err != nil {
@@ -64,7 +67,32 @@ func describedProblem(pattern string, op Operation, status int, body []byte) str
 	if err := dec.Decode(reflect.New(reflect.TypeOf(want)).Interface()); err != nil {
 		return fmt.Sprintf("%s: the answer is not a %T: %v", pattern, want, err)
 	}
+	if missing := missingFields(reflect.TypeOf(want), body); len(missing) > 0 {
+		return fmt.Sprintf("%s: the answer is a %T without %s", pattern, want, strings.Join(missing, ", "))
+	}
 	return ""
+}
+
+// missingFields returns the fields that an answer of the struct type t must
+// have and the body does not. An answer holds each field without omitempty.
+// The tag openapi:"optional" is about a request, so it does not count here.
+// The body null has no field, and it is not an object.
+func missingFields(t reflect.Type, body []byte) []string {
+	var got map[string]json.RawMessage
+	if err := json.Unmarshal(body, &got); err != nil || got == nil {
+		return []string{"a JSON object"}
+	}
+	var missing []string
+	for i := range t.NumField() {
+		name, opts, _ := strings.Cut(t.Field(i).Tag.Get("json"), ",")
+		if name == "" || name == "-" || slices.Contains(strings.Split(opts, ","), "omitempty") {
+			continue
+		}
+		if _, ok := got[name]; !ok {
+			missing = append(missing, name)
+		}
+	}
+	return missing
 }
 
 // isGatewayFault reports whether the body is an error in the shape of the
@@ -82,6 +110,21 @@ func isGatewayFault(body []byte) bool {
 		return false
 	}
 	return fault.Error != nil && fault.Error.Message != nil
+}
+
+// isControlFault reports whether the body is an error in the shape of this
+// API: it has a detail and no type. An error of the gateway or of an engine
+// has a type, or has no detail.
+func isControlFault(body []byte) bool {
+	var fault struct {
+		Error map[string]json.RawMessage `json:"error"`
+	}
+	if err := json.Unmarshal(body, &fault); err != nil {
+		return false
+	}
+	_, hasDetail := fault.Error["detail"]
+	_, hasType := fault.Error["type"]
+	return hasDetail && !hasType
 }
 
 // wantDescribed fails the test when an answer does not fit the record of its
@@ -127,6 +170,8 @@ func TestGatewayErrorsTakeTheGatewayShape(t *testing.T) {
 		{"an error object with no message", http.StatusBadGateway, `{"error":{"type":"server_error"}}`, true},
 		{"a control error that the route names", http.StatusServiceUnavailable,
 			`{"error":{"code":"not_available","message":"x","detail":{}}}`, false},
+		{"a control error that the route does not name", http.StatusServiceUnavailable,
+			`{"error":{"code":"busy","message":"x","detail":{}}}`, true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -149,11 +194,40 @@ func TestGatewayShapeIsRefusedOnARouteOfTheControlAPI(t *testing.T) {
 	}
 }
 
+// TestARouteWithABodyListsItsOwnCodes proves that a route with a body does not
+// take the codes of a body that is too large. It must list them itself.
+func TestARouteWithABodyListsItsOwnCodes(t *testing.T) {
+	op := Operation{
+		Method: http.MethodPost, Path: "/api/v1/example", Body: apitypes.Ping{},
+		Answers: map[int]any{http.StatusOK: apitypes.Ping{}},
+	}
+	body := `{"error":{"code":"body_too_large","message":"x","detail":{}}}`
+	if describedProblem("POST /api/v1/example", op, http.StatusRequestEntityTooLarge, []byte(body)) == "" {
+		t.Error("the code body_too_large passed on a route with a body and no record of it")
+	}
+}
+
+// TestAnAnswerNeedsTheFieldsOfARequestToo proves that the fields of a type with
+// the tag openapi:"optional" are still fields of an answer. The tag is about a
+// request, so an empty answer is a problem.
+func TestAnAnswerNeedsTheFieldsOfARequestToo(t *testing.T) {
+	const pattern = "GET /api/v1/fleet/policy"
+	op := join(pattern, session, records[pattern])
+	if describedProblem(pattern, op, http.StatusOK, []byte(`{}`)) == "" {
+		t.Error("an empty answer of the fleet policy passed")
+	}
+}
+
 // TestWantDescribedFindsAWrongAnswer proves the check itself. Each case is an
 // answer that the record of the ping route should accept or refuse.
 func TestWantDescribedFindsAWrongAnswer(t *testing.T) {
 	const pattern = "GET /api/v1/ping"
 	op := join(pattern, open, records[pattern])
+	// The answer of the type, so that the test holds the fields of the type.
+	pingAnswer, err := json.Marshal(apitypes.Ping{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	tests := []struct {
 		name        string
 		status      int
@@ -166,9 +240,17 @@ func TestWantDescribedFindsAWrongAnswer(t *testing.T) {
 			`{"error":{"code":"busy","message":"x","detail":{}}}`, true},
 		{"an undeclared status", http.StatusTeapot,
 			`{"error":{"code":"invalid_request","message":"x","detail":{}}}`, true},
-		{"a declared answer", http.StatusOK, `{}`, false},
+		{"a declared answer", http.StatusOK, string(pingAnswer), false},
+		{"an empty answer that lacks the fields of the type", http.StatusOK, `{}`, true},
+		{"a null answer", http.StatusOK, `null`, true},
 		{"an answer with an extra field", http.StatusOK, `{"no_such_field":true}`, true},
 		{"an undeclared success status", http.StatusNoContent, ``, true},
+		{"an unsupported media type, which a route without a body gives", http.StatusUnsupportedMediaType,
+			`{"error":{"code":"unsupported_media_type","message":"x","detail":{}}}`, false},
+		{"an unsupported media type with the status of a bad request", http.StatusBadRequest,
+			`{"error":{"code":"unsupported_media_type","message":"x","detail":{}}}`, true},
+		{"a not found that the route does not name", http.StatusNotFound,
+			`{"error":{"code":"not_found","message":"x","detail":{}}}`, true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
