@@ -121,6 +121,136 @@
       }
     },
     "schemas": {
+      "ChatSettings": {
+        "description": "ChatSettings is the answer of the setting of the conversations.",
+        "properties": {
+          "keep_history": {
+            "description": "KeepHistory is the value of chat.keep_history.",
+            "type": "boolean"
+          },
+          "stored": {
+            "description": "Stored is the number of conversations in the store. It counts also when KeepHistory is false.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "keep_history",
+          "stored"
+        ],
+        "type": "object"
+      },
+      "ChatSettingsRequest": {
+        "description": "ChatSettingsRequest is the body of the request that changes the setting of the conversations.",
+        "properties": {
+          "keep_history": {
+            "description": "KeepHistory is the new value of chat.keep_history.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "ControlSettings": {
+        "description": "ControlSettings is the answer of GET and PUT /api/v1/settings/control: the workbench address in the config file, and where the control listener listens now. A change takes effect at the next start of the daemon.",
+        "properties": {
+          "addresses": {
+            "description": "Addresses is network.addresses in the config file: the further addresses at which other devices reach this machine. It is empty when none is saved, and never null. A change takes effect at the next start.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "bound_addr": {
+            "description": "BoundAddr is where the control listener listens now, as host:port, such as 127.0.0.1:8765 or 0.0.0.0:8765.",
+            "type": "string"
+          },
+          "can_change": {
+            "description": "CanChange says that the caller may change the address and the password: the admin token, a session of this machine, or a session made over HTTPS.",
+            "type": "boolean"
+          },
+          "certificate": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkbenchCertificate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Certificate is the certificate of the workbench on the network, or null in loopback mode."
+          },
+          "host": {
+            "description": "Host is control.host in the config file: 127.0.0.1 or 0.0.0.0.",
+            "type": "string"
+          },
+          "lan": {
+            "description": "LAN is control.lan in the config file. A save sets it: true when Host is not a loopback address.",
+            "type": "boolean"
+          },
+          "lan_fallback": {
+            "description": "LANFallback says that the config file names every address, but the workbench does not serve the network as the settings say. It is true exactly when LANFallbackReason is set. Set a password and start Spork again, or see the reason.",
+            "type": "boolean"
+          },
+          "lan_fallback_reason": {
+            "description": "LANFallbackReason says why the workbench does not serve the network as the settings say: no_password, or certificate. It is empty without a fallback. With no_password the listener holds 127.0.0.1; with certificate it holds every address, and it refuses other machines.",
+            "type": "string"
+          },
+          "password_set": {
+            "description": "PasswordSet says that a workbench password is set.",
+            "type": "boolean"
+          },
+          "port": {
+            "description": "Port is control.port in the config file.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "workbench_urls": {
+            "description": "WorkbenchURLs are the addresses at which a browser opens the workbench now: http://127.0.0.1:<port>/, and on every address one for each IPv4 address of the machine.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "host",
+          "port",
+          "lan",
+          "bound_addr",
+          "workbench_urls",
+          "certificate",
+          "password_set",
+          "can_change",
+          "addresses"
+        ],
+        "type": "object"
+      },
+      "ControlSettingsRequest": {
+        "description": "ControlSettingsRequest is the body of PUT /api/v1/settings/control. The daemon sets control.lan from the host. Only the admin token and a session of this machine may send it; a session of the network gets 403 with the code local_session_required.",
+        "properties": {
+          "addresses": {
+            "description": "Addresses, when present, replaces network.addresses: the further private IPv4 addresses at which other devices reach this machine, each once. An empty list removes them. Absent keeps the saved list. A list that the rules refuse gets 400 with the field addresses, and nothing is saved.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "host": {
+            "description": "Host is 127.0.0.1 for this machine only, or 0.0.0.0 for every IPv4 address of the machine.",
+            "type": "string"
+          },
+          "port": {
+            "description": "Port is the TCP port, from 1 to 65535.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "host",
+          "port"
+        ],
+        "type": "object"
+      },
       "ConversationChange": {
         "description": "ConversationChange is the data of the event with the topic TopicChats. The event holds no title and no text. An empty ID means that more than one conversation can have changed.",
         "properties": {
@@ -180,6 +310,35 @@
           "serving"
         ],
         "type": "string"
+      },
+      "EngineFolders": {
+        "description": "EngineFolders is the answer of GET and PUT /api/v1/settings/engines: engines.dirs as the config file holds it.",
+        "properties": {
+          "dirs": {
+            "description": "Dirs are the folders that hold a copy of an engine that Spork did not install: the install folder of a copy, or its bin folder.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "dirs"
+        ],
+        "type": "object"
+      },
+      "EngineFoldersRequest": {
+        "description": "EngineFoldersRequest is the body of PUT /api/v1/settings/engines. It holds the whole list: a folder that it leaves out is removed. The next start of a model and the next list of the engines use the new folders. The daemon probes each new folder with every engine. The codes of a refusal are CodeFolderNotFound, CodeFolderRepeated, CodeNotAnEngine and the codes of the config rules for a folder.",
+        "properties": {
+          "dirs": {
+            "description": "Dirs are the engine folders as full paths.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
       },
       "EngineInstall": {
         "description": "EngineInstall is one install job: one version of one engine.",
@@ -498,6 +657,194 @@
         "required": [
           "idle_unload_minutes",
           "pinned"
+        ],
+        "type": "object"
+      },
+      "GatewayEngine": {
+        "description": "GatewayEngine is an engine whose models the gateway can load on demand.",
+        "properties": {
+          "id": {
+            "description": "ID is the engine ID, such as \"basalt\".",
+            "type": "string"
+          },
+          "name": {
+            "description": "Name is the name that people read, such as \"Basalt\".",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
+      "GatewayKey": {
+        "description": "GatewayKey is one API key of the gateway. It never holds the value of the key.",
+        "properties": {
+          "created_at": {
+            "description": "CreatedAt is when the key was created.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "description": "ID names the key in the routes and in the log.",
+            "type": "string"
+          },
+          "last_used_at": {
+            "description": "LastUsedAt is the last request with the key, to the minute, or null for a key that no request has used.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "Name says where the key is used. The user chooses it.",
+            "type": "string"
+          },
+          "scope": {
+            "description": "Scope is GatewayScopeInference or GatewayScopeInferenceModels.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "scope",
+          "created_at",
+          "last_used_at"
+        ],
+        "type": "object"
+      },
+      "GatewayKeyCreateRequest": {
+        "description": "GatewayKeyCreateRequest is the body of POST /api/v1/gateway/keys.",
+        "properties": {
+          "name": {
+            "description": "Name has 1 to 64 characters and no control character.",
+            "type": "string"
+          },
+          "scope": {
+            "description": "Scope is GatewayScopeInference or GatewayScopeInferenceModels. Empty means GatewayScopeInference.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "GatewayKeyCreated": {
+        "description": "GatewayKeyCreated is the answer of POST /api/v1/gateway/keys. It is the only answer that holds the value of a key: Spork keeps a hash.",
+        "properties": {
+          "key": {
+            "$ref": "#/components/schemas/GatewayKey"
+          },
+          "value": {
+            "description": "Value is the key, for the Authorization or the x-api-key header.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "value"
+        ],
+        "type": "object"
+      },
+      "GatewayKeyList": {
+        "description": "GatewayKeyList is the answer of GET /api/v1/gateway/keys, oldest first.",
+        "properties": {
+          "keys": {
+            "items": {
+              "$ref": "#/components/schemas/GatewayKey"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "keys"
+        ],
+        "type": "object"
+      },
+      "GatewaySettings": {
+        "description": "GatewaySettings is the answer of GET and PUT /api/v1/settings/gateway: the gateway settings in the config file, and where the gateway listens now. The two differ when the file was changed and the daemon has not bound it yet.",
+        "properties": {
+          "bound_addr": {
+            "description": "BoundAddr is the address of the first gateway listener now, as host:port. It is empty when the gateway listens on nothing.",
+            "type": "string"
+          },
+          "client_urls": {
+            "description": "ClientURLs are the base URLs that a client of the OpenAI or the Anthropic API uses, such as http://127.0.0.1:7775/v1. On every address there is one for 127.0.0.1 and one for each address of the machine. The list is empty when the gateway listens on nothing.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "host": {
+            "description": "Host is gateway.host in the config file: an IP address.",
+            "type": "string"
+          },
+          "lan": {
+            "description": "LAN is gateway.lan in the config file. A save sets it: true when Host is not a loopback address.",
+            "type": "boolean"
+          },
+          "lan_fallback": {
+            "description": "LANFallback says that Host is an address that other machines can reach, but no API key existed when the daemon started, so the gateway listens on 127.0.0.1. Create a key and save the address again.",
+            "type": "boolean"
+          },
+          "on_demand_choices": {
+            "description": "OnDemandChoices are the engines that OnDemandEngines can hold, in the order of the engines of Spork, with the names that people read. It is empty in demo mode, where the gateway loads the models of the fake engine on demand by itself.",
+            "items": {
+              "$ref": "#/components/schemas/GatewayEngine"
+            },
+            "type": "array"
+          },
+          "on_demand_engines": {
+            "description": "OnDemandEngines is gateway.on_demand_engines in the config file: the IDs of the engines whose models the gateway loads on demand. Empty means that the gateway loads no model on demand.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "port": {
+            "description": "Port is gateway.port in the config file.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "host",
+          "port",
+          "lan",
+          "bound_addr",
+          "client_urls",
+          "on_demand_engines",
+          "on_demand_choices"
+        ],
+        "type": "object"
+      },
+      "GatewaySettingsRequest": {
+        "description": "GatewaySettingsRequest is the body of PUT /api/v1/settings/gateway. The daemon sets gateway.lan from the host. A host that other machines can reach needs an API key: without one the answer is 400 with the code key_required and the field host.",
+        "properties": {
+          "host": {
+            "description": "Host is the IP address to bind: 127.0.0.1 for this machine only, 0.0.0.0 for every address of the machine, or one address of the machine.",
+            "type": "string"
+          },
+          "on_demand_engines": {
+            "description": "OnDemandEngines, when present, replaces gateway.on_demand_engines: the IDs of the engines whose models the gateway loads on demand, each once. An empty list turns the load on demand off. Absent keeps the saved list. The running gateway follows a new list at once. A list that the rules refuse gets 400 with the field on_demand_engines.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "port": {
+            "description": "Port is the TCP port, from 1 to 65535.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "host",
+          "port"
         ],
         "type": "object"
       },
@@ -1131,6 +1478,131 @@
         },
         "type": "object"
       },
+      "MachineAbsent": {
+        "description": "MachineAbsent says why a part of a Profile is missing.",
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/MachineAbsentCode",
+            "description": "Code is stable and for programs."
+          },
+          "message": {
+            "description": "Message is for people. It says in whole sentences what Spork could not read. Its words can change from version to version.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "type": "object"
+      },
+      "MachineAbsentCode": {
+        "description": "MachineAbsentCode is the reason why a part of a Profile is missing, for programs.",
+        "enum": [
+          "not_supported",
+          "read_failed",
+          "not_found",
+          "tool_missing",
+          "tool_failed",
+          "timed_out",
+          "bad_output"
+        ],
+        "type": "string"
+      },
+      "MachineCoreClass": {
+        "description": "MachineCoreClass is the cores of one efficiency class.",
+        "properties": {
+          "cores": {
+            "description": "Cores is the number of cores of the class.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "efficiency_class": {
+            "description": "EfficiencyClass is the number that Windows gives the class. A core of a higher class is faster and uses more power than a core of a lower class. The number says nothing else.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "efficiency_class",
+          "cores"
+        ],
+        "type": "object"
+      },
+      "MachineDevice": {
+        "description": "MachineDevice names the machine with the texts that its firmware gives to Windows. A text is empty when the firmware gives none. The part is missing when all three are empty.",
+        "properties": {
+          "firmware_version": {
+            "description": "FirmwareVersion is the version of the firmware (BIOS or UEFI).",
+            "type": "string"
+          },
+          "maker": {
+            "description": "Maker is the name of the company that made the machine.",
+            "type": "string"
+          },
+          "model": {
+            "description": "Model is the product name of the machine.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "maker",
+          "model",
+          "firmware_version"
+        ],
+        "type": "object"
+      },
+      "MachineDisk": {
+        "description": "MachineDisk is one disk that holds a folder of Spork. A disk is what Windows calls a volume: a drive with a letter, or a share.",
+        "properties": {
+          "folders": {
+            "description": "Folders holds the folders of Spork on the disk. It has one entry at least.",
+            "items": {
+              "$ref": "#/components/schemas/MachineDiskFolder"
+            },
+            "type": "array"
+          },
+          "free_bytes": {
+            "description": "FreeBytes is the free space that the user of Spork can use, in bytes. It can be zero: the disk is then full.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "description": "Name names the disk: the drive, such as \"K:\", or the share, such as `\\\\server\\share`. It is the part of the path of a folder that names its volume.",
+            "type": "string"
+          },
+          "total_bytes": {
+            "description": "TotalBytes is the size of the disk for that user, in bytes. It is above zero.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "free_bytes",
+          "total_bytes",
+          "folders"
+        ],
+        "type": "object"
+      },
+      "MachineDiskFolder": {
+        "description": "MachineDiskFolder is a folder of Spork on a disk.",
+        "properties": {
+          "path": {
+            "description": "Path is the path of the folder, as the settings of Spork hold it.",
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/MachineFolderRole",
+            "description": "Role says what Spork keeps in the folder."
+          }
+        },
+        "required": [
+          "role",
+          "path"
+        ],
+        "type": "object"
+      },
       "MachineFolderRole": {
         "description": "MachineFolderRole says what Spork keeps in a folder.",
         "enum": [
@@ -1139,6 +1611,534 @@
           "extra_models"
         ],
         "type": "string"
+      },
+      "MachineFolderWithoutDisk": {
+        "description": "MachineFolderWithoutDisk is a folder of Spork whose disk Spork could not read.",
+        "properties": {
+          "absent": {
+            "$ref": "#/components/schemas/MachineAbsent",
+            "description": "Absent says why the disk is missing. Its code is MachineAbsentNotFound for a folder that does not exist."
+          },
+          "path": {
+            "description": "Path is the path of the folder, as the settings of Spork hold it.",
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/MachineFolderRole",
+            "description": "Role says what Spork keeps in the folder."
+          }
+        },
+        "required": [
+          "role",
+          "path",
+          "absent"
+        ],
+        "type": "object"
+      },
+      "MachineGPU": {
+        "description": "MachineGPU is a device of the NVIDIA tool that reports a memory size.",
+        "properties": {
+          "driver_version": {
+            "description": "DriverVersion is the version of the NVIDIA driver, such as \"621.12\". It is empty when the tool gives none.",
+            "type": "string"
+          },
+          "index": {
+            "description": "Index is the number that the NVIDIA tool gives the device. It can change with a restart or with a new driver. Find a device again by its name.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "memory_share_bytes": {
+            "description": "MemoryShareBytes is the memory of the GPU in bytes, as the driver reports it. It is above zero. On an RTX Spark it is the share of the memory of the machine that the firmware gives to the GPU. Windows does not see that share: MachineMemory.VisibleBytes is the rest. On a machine whose GPU has memory of its own, it is that memory.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "description": "Name is the name of the device, as the driver reports it. It is empty when the tool gives none.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "index",
+          "name",
+          "driver_version",
+          "memory_share_bytes"
+        ],
+        "type": "object"
+      },
+      "MachineLinux": {
+        "description": "MachineLinux holds the facts of Linux that the profile reads. A text is empty when Spork cannot read it.",
+        "properties": {
+          "distribution": {
+            "description": "Distribution is the name of the distribution, such as \"Ubuntu\". It is the NAME of the file os-release.",
+            "type": "string"
+          },
+          "kernel": {
+            "description": "Kernel is the version of the kernel, such as \"6.8.0\". Spork keeps the numbers only: a person can add any text to the name of a kernel.",
+            "type": "string"
+          },
+          "version": {
+            "description": "Version is the version of the distribution, such as \"24.04\". It is empty for a distribution that has no version number.",
+            "type": "string"
+          },
+          "wsl2": {
+            "description": "WSL2 is true when the kernel is the one of WSL2, the Linux of Windows on the computer. Under WSL2, the profile reads no device, and the memory that Linux sees is the memory of the virtual machine.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "distribution",
+          "version",
+          "kernel",
+          "wsl2"
+        ],
+        "type": "object"
+      },
+      "MachineListedDevice": {
+        "description": "MachineListedDevice is a device of the NVIDIA tool that reports no memory size.",
+        "properties": {
+          "driver_version": {
+            "description": "DriverVersion is the version of the NVIDIA driver. It is empty when the tool gives none.",
+            "type": "string"
+          },
+          "index": {
+            "description": "Index is the number that the NVIDIA tool gives the device. It can change with a restart or with a new driver.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "description": "Name is the name of the device, as the driver reports it. It is empty when the tool gives none.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "index",
+          "name",
+          "driver_version"
+        ],
+        "type": "object"
+      },
+      "MachineMemory": {
+        "description": "MachineMemory is the memory that Windows sees.",
+        "properties": {
+          "visible_bytes": {
+            "description": "VisibleBytes is the physical memory that Windows can use, in bytes. It is above zero. On an RTX Spark it does not hold the share of the GPU. Spork does not add the two up: the firmware and the hardware keep more memory than both. Under WSL2 it is the RAM of the virtual machine.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "visible_bytes"
+        ],
+        "type": "object"
+      },
+      "MachineMemoryKind": {
+        "description": "MachineMemoryKind says whether the GPU has memory of its own.",
+        "enum": [
+          "unified",
+          "discrete",
+          "unknown"
+        ],
+        "type": "string"
+      },
+      "MachinePageFileSetting": {
+        "description": "MachinePageFileSetting is one entry of the page file settings of Windows.",
+        "properties": {
+          "any_drive": {
+            "description": "AnyDrive is true when Windows chooses the drive of the page file.",
+            "type": "boolean"
+          },
+          "path": {
+            "description": "Path is the path of the page file, as the setting holds it. Windows writes \"?\" for the drive letter when it chooses the drive itself.",
+            "type": "string"
+          },
+          "size": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MachinePageFileSize"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Size holds the sizes that the setting gives. It is nil when SystemManaged is true, and never else."
+          },
+          "system_managed": {
+            "description": "SystemManaged is true when Windows chooses the size of the page file. Size is then missing.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "path",
+          "any_drive",
+          "system_managed"
+        ],
+        "type": "object"
+      },
+      "MachinePageFileSize": {
+        "description": "MachinePageFileSize holds the two sizes of a page file setting.",
+        "properties": {
+          "initial_bytes": {
+            "description": "InitialBytes is the size that the page file starts with, in bytes.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "maximum_bytes": {
+            "description": "MaximumBytes is the size that the page file can grow to, in bytes.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "initial_bytes",
+          "maximum_bytes"
+        ],
+        "type": "object"
+      },
+      "MachinePageFiles": {
+        "description": "MachinePageFiles holds the page file settings of Windows and the page files that exist.",
+        "properties": {
+          "existing": {
+            "description": "Existing holds the paths of the page files that Windows uses now. It is empty when Windows runs without a page file.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "settings": {
+            "description": "Settings has one entry for each page file that Windows is set to use. It is empty when the machine is set to have no page file. Windows reads the settings when it starts, so they say what was asked for.",
+            "items": {
+              "$ref": "#/components/schemas/MachinePageFileSetting"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "settings",
+          "existing"
+        ],
+        "type": "object"
+      },
+      "MachineProcessor": {
+        "description": "MachineProcessor names the processor and counts its cores.",
+        "properties": {
+          "core_classes": {
+            "description": "CoreClasses divides Cores by efficiency class, the fastest class first. It has one entry when Windows puts every core in one class: Windows then knows no fast and no efficient cores. On Linux on x86-64 it has one entry, with every core, because Linux gives no class. On Linux on Arm64 it has one entry for each kind of core that the file names, and one entry when the file names one kind.",
+            "items": {
+              "$ref": "#/components/schemas/MachineCoreClass"
+            },
+            "type": "array"
+          },
+          "cores": {
+            "description": "Cores is the number of processor cores. It does not count logical processors.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "logical_processors": {
+            "description": "LogicalProcessors is the number of logical processors: the places where Windows can run a thread. It is larger than Cores when a core runs more than one thread at the same time.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "description": "Name is the name of the processor, as Settings and Task Manager show it. It is empty when Windows holds no name.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "cores",
+          "logical_processors",
+          "core_classes"
+        ],
+        "type": "object"
+      },
+      "MachineProfile": {
+        "description": "MachineProfile says what machine Spork runs on and how its memory is divided. A part of the profile that Spork could not read is missing, and the profile says why. Every such part is a pointer, and beside it stands a field with the same name and the ending Absent. Exactly one of the two is set: the part, or the reason why it is missing. So no caller can take a zero for a value that was read. In JSON the missing part is left out and the reason is there. A list is never nil. It is empty when it has no entry. The facts of the system and the kind of memory are not parts: they are plain values, and a value that Spork could not read is left out. Linux is a stated exception to the rule above. It has no Absent field, because the system decides whether it exists: it is set on Linux and left out on every other system. The profile holds no serial number, no host name, no user name and no network address, and the reader reads none of them.",
+        "properties": {
+          "architecture": {
+            "description": "Architecture is the processor architecture of the system, such as \"arm64\" or \"amd64\". On Windows it is the architecture that Windows runs on, not the one that Spork was built for. It is left out when not read.",
+            "type": "string"
+          },
+          "device": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MachineDevice"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Device names the machine."
+          },
+          "device_absent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MachineAbsent"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "DeviceAbsent says why Device is missing."
+          },
+          "disks": {
+            "description": "Disks holds the disks that matter to Spork: each disk that holds the home directory of Spork or a models folder of the settings.",
+            "items": {
+              "$ref": "#/components/schemas/MachineDisk"
+            },
+            "type": "array"
+          },
+          "folders_without_disk": {
+            "description": "FoldersWithoutDisk holds each of these folders whose disk Spork could not read, with the reason. Every folder is in Disks or in this list.",
+            "items": {
+              "$ref": "#/components/schemas/MachineFolderWithoutDisk"
+            },
+            "type": "array"
+          },
+          "gpu": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MachineGPU"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "GPU is the GPU that Spork uses: the device of the NVIDIA tool that reports a memory size. When the tool lists more than one such device, it is the one with the largest memory share, and of two with the same share the one with the lower number. The verdict then says so."
+          },
+          "gpu_absent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MachineAbsent"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "GPUAbsent says why GPU is missing."
+          },
+          "linux": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MachineLinux"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Linux holds the facts of Linux. It is set on Linux and left out on every other system."
+          },
+          "memory": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MachineMemory"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Memory is the memory that Windows sees."
+          },
+          "memory_absent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MachineAbsent"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "MemoryAbsent says why Memory is missing."
+          },
+          "memory_kind": {
+            "$ref": "#/components/schemas/MachineMemoryKind",
+            "description": "MemoryKind says whether the GPU has memory of its own, or shares the memory of the CPU. Read always sets it."
+          },
+          "npu": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MachineListedDevice"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "NPU is the device of the NVIDIA tool that reports no memory size and has the word NPU in its name. Of two such devices it is the one with the lower number."
+          },
+          "npu_absent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MachineAbsent"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "NPUAbsent says why NPU is missing. Its code is MachineAbsentNotFound when the tool gave its list and the list has no NPU."
+          },
+          "os": {
+            "description": "OS is the system that the profile describes: MachineOSWindows, MachineOSLinux, or another name that runtime.GOOS gives. Read always sets it.",
+            "type": "string"
+          },
+          "other_devices": {
+            "description": "OtherDevices holds every device of the NVIDIA tool that is neither a GPU nor the NPU, in the order of their numbers. The list is empty when the tool lists no such device, and when the tool gave no list.",
+            "items": {
+              "$ref": "#/components/schemas/MachineListedDevice"
+            },
+            "type": "array"
+          },
+          "other_gpus": {
+            "description": "OtherGPUs holds every other device that reports a memory size, in the order of their numbers. Spork does not add their memory to the share. The list is empty on a machine with one GPU, and when GPU is missing.",
+            "items": {
+              "$ref": "#/components/schemas/MachineGPU"
+            },
+            "type": "array"
+          },
+          "page_files": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MachinePageFiles"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "PageFiles holds the page file settings and the page files that exist."
+          },
+          "page_files_absent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MachineAbsent"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "PageFilesAbsent says why PageFiles is missing."
+          },
+          "processor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MachineProcessor"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Processor names the processor and counts its cores."
+          },
+          "processor_absent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MachineAbsent"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ProcessorAbsent says why Processor is missing."
+          },
+          "read_at": {
+            "description": "ReadAt is the time at which the read of the profile began.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "verdict": {
+            "$ref": "#/components/schemas/MachineVerdict",
+            "description": "Verdict says whether the machine is an RTX Spark."
+          },
+          "windows": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MachineWindows"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Windows names the Windows that runs on the machine."
+          },
+          "windows_absent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MachineAbsent"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "WindowsAbsent says why Windows is missing. Its code is MachineAbsentNotSupported on a system that is not Windows."
+          }
+        },
+        "required": [
+          "os",
+          "memory_kind",
+          "other_gpus",
+          "other_devices",
+          "disks",
+          "folders_without_disk",
+          "verdict",
+          "read_at"
+        ],
+        "type": "object"
+      },
+      "MachineVerdict": {
+        "description": "MachineVerdict says what kind of machine this is, and why. The verdict is information for the workbench and for Doctor. It switches nothing off: Spork runs on a machine that is not an RTX Spark, and makes no promise about it. Basalt on `rtx_linux` needs a Blackwell GPU.",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/MachineVerdictKind",
+            "description": "Kind is the verdict."
+          },
+          "reason": {
+            "description": "Reason is for people. It says in whole sentences why the machine got this verdict. For VerdictNotSpark and VerdictUnknown it names the first thing that is missing. When the machine has more than one GPU, it names the one that Spork uses.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "MachineVerdictKind": {
+        "description": "MachineVerdictKind is the verdict about the machine.",
+        "enum": [
+          "spark",
+          "spark_untested",
+          "rtx_linux",
+          "spark_wsl2",
+          "not_spark",
+          "unknown"
+        ],
+        "type": "string"
+      },
+      "MachineWindows": {
+        "description": "MachineWindows names the Windows that runs on the machine.",
+        "properties": {
+          "architecture": {
+            "description": "Architecture is the processor architecture that Windows runs on: ArchARM64, ArchAMD64 or ArchX86, or the number of Windows for an architecture that has no name here, such as \"0x01c4\". It is not the architecture that Spork was built for: Windows on Arm also runs programs for x64.",
+            "type": "string"
+          },
+          "build": {
+            "description": "Build is the build number, such as 26100.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "edition": {
+            "description": "Edition is the edition as Windows names it, such as \"Professional\". It is empty when Windows holds no such value.",
+            "type": "string"
+          },
+          "version": {
+            "description": "Version is the major and the minor version number, such as \"10.0\". Windows 10 and Windows 11 both have 10.0. The build tells them apart.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "build",
+          "edition",
+          "architecture"
+        ],
+        "type": "object"
       },
       "MemorySystem": {
         "description": "MemorySystem names the system whose memory rules the counters follow.",
@@ -1218,6 +2218,44 @@
           "network_urls",
           "certificate_fingerprint"
         ],
+        "type": "object"
+      },
+      "ModelFolders": {
+        "description": "ModelFolders is the answer of GET and PUT /api/v1/settings/models: the folders that the model library scans, as the config file holds them.",
+        "properties": {
+          "dir": {
+            "description": "Dir is models.dir: the main model folder, which Spork manages. It is empty until the user chooses one.",
+            "type": "string"
+          },
+          "extra_dirs": {
+            "description": "ExtraDirs is models.extra_dirs: the other folders that Spork reads models from.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "dir",
+          "extra_dirs"
+        ],
+        "type": "object"
+      },
+      "ModelFoldersRequest": {
+        "description": "ModelFoldersRequest is the body of PUT /api/v1/settings/models. It holds the whole list: a folder that it leaves out is removed. The library scans the new folders at the next list of the models.",
+        "properties": {
+          "dir": {
+            "description": "Dir is the main model folder as a full path, or empty for none.",
+            "type": "string"
+          },
+          "extra_dirs": {
+            "description": "ExtraDirs are the other model folders as full paths.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
         "type": "object"
       },
       "NonceResponse": {
@@ -1323,6 +2361,19 @@
           "read",
           "target",
           "action"
+        ],
+        "type": "object"
+      },
+      "PasswordRequest": {
+        "description": "PasswordRequest is the body of POST /api/v1/auth/password, which signs a workbench in with the workbench password, and of PUT /api/v1/auth/password, which sets the password.",
+        "properties": {
+          "password": {
+            "description": "Password is the workbench password, at most 256 bytes. A new password has at least 12 characters and no control character.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "password"
         ],
         "type": "object"
       },
@@ -1777,6 +2828,114 @@
           }
         ]
       },
+      "SessionRequest": {
+        "description": "SessionRequest is the body of POST /api/v1/auth/session. The workbench trades the login code of its address for a session.",
+        "properties": {
+          "code": {
+            "description": "Code is the login code.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "type": "object"
+      },
+      "SessionResponse": {
+        "description": "SessionResponse is the answer of POST /api/v1/auth/session.",
+        "properties": {
+          "expires_at": {
+            "description": "ExpiresAt is the time at which the session ends at the latest: 90 days after the sign-in. The session ends earlier when nothing uses it for 30 days, and when it is signed out.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "token": {
+            "description": "Token is the session token. The workbench turns it into two keys at once and keeps no token: a credential is made from the keys for each run of the daemon. The daemon shows the token this one time and keeps only a digest.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "expires_at"
+        ],
+        "type": "object"
+      },
+      "SetupRequest": {
+        "description": "SetupRequest is the body of PUT /api/v1/setup. It replaces the whole state. A step that is not known, or that is named twice, gets CodeInvalidRequest with the step in the detail. A list of more than six steps is refused the same way. The answer is the SetupState after the save.",
+        "properties": {
+          "dismissed": {
+            "description": "Dismissed is the new value of SetupState.Dismissed.",
+            "type": "boolean"
+          },
+          "finished": {
+            "description": "Finished is the new value of SetupState.Finished.",
+            "type": "boolean"
+          },
+          "replied": {
+            "description": "Replied is the new value of SetupState.Replied.",
+            "type": "boolean"
+          },
+          "skipped": {
+            "description": "Skipped is the new list of skipped steps. A null or empty list skips no step.",
+            "items": {
+              "$ref": "#/components/schemas/SetupStep"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "SetupState": {
+        "description": "SetupState is the answer of GET and PUT /api/v1/setup: the choices that the person made in setup. It holds no fact about the machine. The workbench works out what is done from the other routes.",
+        "properties": {
+          "dismissed": {
+            "description": "Dismissed says that the person chose Not now. The invite of Home then stays away on every device.",
+            "type": "boolean"
+          },
+          "finished": {
+            "description": "Finished says that the person selected Finish.",
+            "type": "boolean"
+          },
+          "replied": {
+            "description": "Replied says that the person got a first reply in setup.",
+            "type": "boolean"
+          },
+          "skipped": {
+            "description": "Skipped are the steps that the person skipped, in the order of the SetupStep constants. It is never null.",
+            "items": {
+              "$ref": "#/components/schemas/SetupStep"
+            },
+            "type": "array"
+          },
+          "updated_at": {
+            "description": "UpdatedAt is the time of the last save in RFC 3339 form, or null when no state was saved.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "dismissed",
+          "finished",
+          "replied",
+          "skipped",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "SetupStep": {
+        "description": "SetupStep names one step of the first-run setup. The steps come in this order, and a list of skipped steps is kept in this order too.",
+        "enum": [
+          "engine",
+          "folder",
+          "model",
+          "load",
+          "reply",
+          "connect"
+        ],
+        "type": "string"
+      },
       "SporkUpdate": {
         "description": "SporkUpdate is a release of Spork that is newer than the running daemon.",
         "properties": {
@@ -1792,6 +2951,275 @@
         "required": [
           "version",
           "url"
+        ],
+        "type": "object"
+      },
+      "UpdateSettings": {
+        "description": "UpdateSettings is the answer of GET and PUT /api/v1/settings/updates.",
+        "properties": {
+          "check": {
+            "description": "Check is updates.check: whether Spork reads the release feeds of the engines and the release list of Spork once a day.",
+            "type": "boolean"
+          },
+          "check_failed": {
+            "description": "CheckFailed is true when the last check could not read a feed.",
+            "type": "boolean"
+          },
+          "checked_at": {
+            "description": "CheckedAt is when the last check ended, or null before the first check since the start of the daemon.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "check",
+          "checked_at",
+          "check_failed"
+        ],
+        "type": "object"
+      },
+      "UpdateSettingsRequest": {
+        "description": "UpdateSettingsRequest is the body of PUT /api/v1/settings/updates.",
+        "properties": {
+          "check": {
+            "description": "Check turns the daily check on or off. It takes effect at the next check, without a restart.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "UsageAPI": {
+        "description": "UsageAPI is the API of a request: one of the UsageAPI constants.",
+        "enum": [
+          "openai_chat",
+          "openai_completions",
+          "anthropic_messages",
+          "other"
+        ],
+        "type": "string"
+      },
+      "UsageHistoryResponse": {
+        "description": "UsageHistoryResponse is the answer of GET /api/v1/usage/history.",
+        "properties": {
+          "enabled": {
+            "description": "Enabled says whether the history is on (the setting history.enabled). When it is off, Hours is empty.",
+            "type": "boolean"
+          },
+          "hours": {
+            "description": "Hours holds the totals of each model in each hour of the span, oldest first, and by model within an hour.",
+            "items": {
+              "$ref": "#/components/schemas/UsageHour"
+            },
+            "type": "array"
+          },
+          "retention_days": {
+            "description": "RetentionDays is how many days of history are kept.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "enabled",
+          "retention_days",
+          "hours"
+        ],
+        "type": "object"
+      },
+      "UsageHour": {
+        "description": "UsageHour is the totals of one model in one hour.",
+        "properties": {
+          "cached_tokens": {
+            "description": "CachedTokens counts the prompt tokens that came from the cache.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "decode_requests": {
+            "description": "DecodeRequests counts the streamed replies that DecodeTokens and DecodeSeconds cover.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "decode_seconds": {
+            "description": "DecodeSeconds is the sum of the times from the first byte to the end of each of these replies, as the gateway measured them.",
+            "type": "number"
+          },
+          "decode_tokens": {
+            "description": "DecodeTokens is the sum of the output tokens after the first of each of these replies.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "errors": {
+            "description": "Errors counts the requests whose status was 400 or higher.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "hour": {
+            "description": "Hour is the start of the hour, in UTC.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "model": {
+            "description": "Model is the served name of the model.",
+            "type": "string"
+          },
+          "output_tokens": {
+            "description": "OutputTokens counts the tokens of the replies.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "prompt_tokens": {
+            "description": "PromptTokens counts the prompt tokens, the cached ones included.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "requests": {
+            "description": "Requests counts the requests.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "seconds": {
+            "description": "Seconds is the sum of the total times of the requests.",
+            "type": "number"
+          },
+          "uncounted_requests": {
+            "description": "UncountedRequests counts the requests whose status was below 400 and whose reply had no usage object. A token count request is not one of them: its answer is the count itself. The tokens of a counted request are in the totals. It is 0 in an hour that an earlier version of Spork wrote.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "hour",
+          "model",
+          "requests",
+          "errors",
+          "prompt_tokens",
+          "cached_tokens",
+          "output_tokens",
+          "seconds",
+          "uncounted_requests",
+          "decode_requests",
+          "decode_tokens",
+          "decode_seconds"
+        ],
+        "type": "object"
+      },
+      "UsageRequest": {
+        "description": "UsageRequest is one entry of the request log: a request that the gateway passed to a model. It holds counts, times and names. It never holds a text of the prompt or of the reply, a header or a key.",
+        "properties": {
+          "api": {
+            "$ref": "#/components/schemas/UsageAPI",
+            "description": "API is the API of the request."
+          },
+          "at": {
+            "description": "At is when the gateway received the request.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "cached_tokens": {
+            "description": "CachedTokens counts the prompt tokens that came from the cache of the engine. It is null when the reply had no usage object.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "decode_tokens_per_second": {
+            "description": "DecodeTokensPerSecond is the output tokens after the first, over the time from the first byte to the end of a streamed reply, as the gateway measured it. It is null when it cannot be known.",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "engine": {
+            "description": "Engine is the ID of the engine that served the model, such as \"fake\".",
+            "type": "string"
+          },
+          "first_token_seconds": {
+            "description": "FirstTokenSeconds is the time from the start of the request to the first byte of a streamed reply. It is null for a reply that was not a stream: its first byte comes with the whole reply.",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "key_name": {
+            "description": "KeyName is the name of the gateway key of the request. It is empty for a request without a key.",
+            "type": "string"
+          },
+          "load_wait_seconds": {
+            "description": "LoadWaitSeconds is the time that the request waited for its model to load. It is null when the request did not wait for a load.",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "model": {
+            "description": "Model is the served name of the model that answered.",
+            "type": "string"
+          },
+          "output_tokens": {
+            "description": "OutputTokens counts the tokens of the reply. It is null when the reply had no usage object.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "prompt_tokens": {
+            "description": "PromptTokens counts the tokens of the prompt, the cached ones included. It is null when the reply had no usage object.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "status": {
+            "description": "Status is the HTTP status of the reply. A reply that broke off is 502.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "total_seconds": {
+            "description": "TotalSeconds is the time from the start of the request to the end of the reply.",
+            "type": "number"
+          }
+        },
+        "required": [
+          "at",
+          "model",
+          "engine",
+          "api",
+          "status",
+          "prompt_tokens",
+          "cached_tokens",
+          "output_tokens",
+          "load_wait_seconds",
+          "first_token_seconds",
+          "total_seconds",
+          "decode_tokens_per_second",
+          "key_name"
+        ],
+        "type": "object"
+      },
+      "UsageRequestsResponse": {
+        "description": "UsageRequestsResponse is the answer of GET /api/v1/usage/requests.",
+        "properties": {
+          "capacity": {
+            "description": "Capacity is how many requests the log keeps.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "requests": {
+            "description": "Requests holds the last requests, newest first.",
+            "items": {
+              "$ref": "#/components/schemas/UsageRequest"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "requests",
+          "capacity"
         ],
         "type": "object"
       },
@@ -1926,6 +3354,22 @@
         ],
         "type": "object"
       },
+      "VitalsHistoryResponse": {
+        "description": "VitalsHistoryResponse is the answer of GET /api/v1/vitals/history.",
+        "properties": {
+          "samples": {
+            "description": "Samples holds the samples of the last ten minutes, oldest first. It is empty before the first sample.",
+            "items": {
+              "$ref": "#/components/schemas/Vitals"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "samples"
+        ],
+        "type": "object"
+      },
       "VitalsMemory": {
         "description": "VitalsMemory holds the memory counters of Windows. They do not hold the share of the GPU. On Linux they hold the counters of the system, or the memory limit of Spork when it is smaller.",
         "properties": {
@@ -2004,6 +3448,63 @@
           "unknown"
         ],
         "type": "string"
+      },
+      "VitalsResponse": {
+        "description": "VitalsResponse is the answer of GET /api/v1/vitals.",
+        "properties": {
+          "sample": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Vitals"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Sample is the last sample. It is null before the first one."
+          }
+        },
+        "required": [
+          "sample"
+        ],
+        "type": "object"
+      },
+      "WorkbenchCertificate": {
+        "description": "WorkbenchCertificate is the certificate that the workbench sends to other devices. It holds no key.",
+        "properties": {
+          "addresses": {
+            "description": "Addresses are the IP addresses that the certificate names.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "authority_fingerprint": {
+            "description": "AuthorityFingerprint is the SHA-256 fingerprint of the certificate authority of Spork, which signed it. It stays the same when the certificate is issued again.",
+            "type": "string"
+          },
+          "authority_pem": {
+            "description": "AuthorityPEM is the certificate of the authority in PEM, for a device to trust. It is public.",
+            "type": "string"
+          },
+          "fingerprint": {
+            "description": "Fingerprint is the SHA-256 fingerprint of the certificate that the workbench sends now, as upper-case hex pairs joined by colons.",
+            "type": "string"
+          },
+          "not_after": {
+            "description": "NotAfter is the end of the certificate that the workbench sends.",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "fingerprint",
+          "authority_fingerprint",
+          "authority_pem",
+          "not_after",
+          "addresses"
+        ],
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -2281,6 +3782,643 @@
         ],
         "summary": "Clear the workbench password.",
         "x-spork-local-only": true
+      },
+      "post": {
+        "description": "After five wrong passwords in a minute, the route takes no password until the minute is over. A 429 answer has the header Retry-After, which holds the seconds to wait.",
+        "operationId": "passwordSignIn",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_json",
+                                "invalid_request"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "password_refused"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "request_timeout"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Timeout"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "body_too_large"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "unsupported_media_type"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "too_many_tries"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "busy",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [],
+        "summary": "Sign in with the workbench password."
+      },
+      "put": {
+        "description": "Setting the password ends every session of the network. A session that uses plain HTTP from another machine cannot call this route. The admin token, a session of this machine, and a session over HTTPS can.",
+        "operationId": "passwordSet",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_json",
+                                "password_invalid"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "forbidden_host",
+                                "forbidden_origin",
+                                "https_required",
+                                "local_session_required"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "request_timeout"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Timeout"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "body_too_large"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "unsupported_media_type"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "busy",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Set the workbench password.",
+        "x-spork-local-only": true
+      }
+    },
+    "/api/v1/auth/session": {
+      "post": {
+        "description": "A login code works once, and for 60 seconds.",
+        "operationId": "session",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_json"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_login_code"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "request_timeout"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Timeout"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "body_too_large"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "unsupported_media_type"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/StateUnreadable"
+          }
+        },
+        "security": [],
+        "summary": "Trade a login code for a session."
       }
     },
     "/api/v1/daemon/stop": {
@@ -2590,6 +4728,565 @@
         ]
       }
     },
+    "/api/v1/gateway/keys": {
+      "get": {
+        "description": "The list never holds the value of a key.",
+        "operationId": "gatewayKeys",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayKeyList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "List the API keys of the gateway, oldest first.",
+        "x-spork-features": [
+          "gateway_keys"
+        ]
+      },
+      "post": {
+        "description": "The answer is the only one that holds the value of the key. A session that uses plain HTTP from another machine cannot call this route. The admin token, a session of this machine, and a session over HTTPS can.",
+        "operationId": "gatewayKeyCreate",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GatewayKeyCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayKeyCreated"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_json",
+                                "key_name_invalid",
+                                "key_scope_invalid"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "forbidden_host",
+                                "forbidden_origin",
+                                "https_required",
+                                "local_session_required"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "request_timeout"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Timeout"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "body_too_large"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "unsupported_media_type"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Make an API key for the gateway.",
+        "x-spork-features": [
+          "gateway_keys"
+        ],
+        "x-spork-local-only": true
+      }
+    },
+    "/api/v1/gateway/keys/{id}": {
+      "delete": {
+        "description": "A session that uses plain HTTP from another machine cannot call this route. The admin token, a session of this machine, and a session over HTTPS can.",
+        "operationId": "gatewayKeyRevoke",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayKey"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_request"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "forbidden_host",
+                                "forbidden_origin",
+                                "https_required",
+                                "local_session_required"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "key_not_found"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "key_last_on_lan"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Revoke an API key of the gateway.",
+        "x-spork-features": [
+          "gateway_keys"
+        ],
+        "x-spork-local-only": true
+      }
+    },
+    "/api/v1/machine": {
+      "get": {
+        "description": "A part of the profile that cannot be read has its reason in the profile.",
+        "operationId": "machine",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MachineProfile"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Read the profile of this machine.",
+        "x-spork-features": [
+          "machine"
+        ]
+      }
+    },
     "/api/v1/meta": {
       "get": {
         "operationId": "meta",
@@ -2701,6 +5398,2623 @@
         },
         "security": [],
         "summary": "Say that this is Spork."
+      }
+    },
+    "/api/v1/settings/chat": {
+      "get": {
+        "operationId": "chatSettings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatSettings"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "file_unreadable",
+                                "internal_error",
+                                "invalid_file"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Read the keeping of conversations.",
+        "x-spork-features": [
+          "chats"
+        ]
+      },
+      "put": {
+        "operationId": "chatSettingsPut",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatSettingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatSettings"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_json"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "request_timeout"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Timeout"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "body_too_large"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "unsupported_media_type"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "file_unreadable",
+                                "file_unwritable",
+                                "internal_error",
+                                "invalid_file"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "file_busy",
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Turn the keeping of conversations on or off.",
+        "x-spork-features": [
+          "chats"
+        ]
+      }
+    },
+    "/api/v1/settings/control": {
+      "get": {
+        "operationId": "controlSettings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ControlSettings"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "file_unreadable",
+                                "internal_error",
+                                "invalid_file"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/StateUnreadable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Read the workbench address."
+      },
+      "put": {
+        "description": "The listener does not move now. The next start of the daemon uses the new address. A session that uses plain HTTP from another machine cannot call this route. The admin token, a session of this machine, and a session over HTTPS can.",
+        "operationId": "controlSettingsPut",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ControlSettingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ControlSettings"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_address",
+                                "invalid_host",
+                                "invalid_json",
+                                "lan_required_for_host",
+                                "port_http_default",
+                                "port_https_default",
+                                "port_out_of_range",
+                                "port_range_invalid",
+                                "ports_equal",
+                                "repeated_entry",
+                                "too_many_entries"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "forbidden_host",
+                                "forbidden_origin",
+                                "https_required",
+                                "local_session_required"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "request_timeout"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Timeout"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "body_too_large"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "unsupported_media_type"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "file_unreadable",
+                                "file_unwritable",
+                                "internal_error",
+                                "invalid_file"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "file_busy",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Save the workbench address for the next start.",
+        "x-spork-local-only": true
+      }
+    },
+    "/api/v1/settings/engines": {
+      "get": {
+        "operationId": "engineFolders",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineFolders"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "file_unreadable",
+                                "internal_error",
+                                "invalid_file"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Read the engine folders.",
+        "x-spork-features": [
+          "engine_folders"
+        ]
+      },
+      "put": {
+        "description": "Spork looks for an engine in each new folder before it saves the list. The request holds the whole list. A session that uses plain HTTP from another machine cannot call this route. The admin token, a session of this machine, and a session over HTTPS can.",
+        "operationId": "engineFoldersPut",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EngineFoldersRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineFolders"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "folder_not_found",
+                                "folder_repeated",
+                                "invalid_json",
+                                "invalid_path",
+                                "not_an_engine",
+                                "path_not_absolute"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "forbidden_host",
+                                "forbidden_origin",
+                                "https_required",
+                                "local_session_required"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "request_timeout"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Timeout"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "body_too_large"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "unsupported_media_type"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "file_busy",
+                                "file_unreadable",
+                                "file_unwritable",
+                                "internal_error",
+                                "invalid_file"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Save the engine folders.",
+        "x-spork-features": [
+          "engine_folders"
+        ],
+        "x-spork-local-only": true
+      }
+    },
+    "/api/v1/settings/gateway": {
+      "get": {
+        "description": "The answer also says where the gateway listens now.",
+        "operationId": "gatewaySettings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewaySettings"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "file_unreadable",
+                                "internal_error",
+                                "invalid_file"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Read the gateway settings.",
+        "x-spork-features": [
+          "gateway_settings"
+        ]
+      },
+      "put": {
+        "description": "The answer comes after the gateway listens on the new address. A port that another program holds answers 409 with the programs in the detail. A session that uses plain HTTP from another machine cannot call this route. The admin token, a session of this machine, and a session over HTTPS can.",
+        "operationId": "gatewaySettingsPut",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GatewaySettingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewaySettings"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "gateway_host_refused",
+                                "gateway_port_invalid",
+                                "invalid_choice",
+                                "invalid_host",
+                                "invalid_json",
+                                "key_required",
+                                "lan_required_for_host",
+                                "port_http_default",
+                                "port_out_of_range",
+                                "port_range_invalid",
+                                "ports_equal",
+                                "repeated_entry"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "forbidden_host",
+                                "forbidden_origin",
+                                "https_required",
+                                "local_session_required"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "request_timeout"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Timeout"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "port_in_use"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "body_too_large"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "unsupported_media_type"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "file_busy",
+                                "file_unreadable",
+                                "file_unwritable",
+                                "internal_error",
+                                "invalid_file"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Move the gateway to another address or port.",
+        "x-spork-features": [
+          "gateway_settings"
+        ],
+        "x-spork-local-only": true
+      }
+    },
+    "/api/v1/settings/models": {
+      "get": {
+        "operationId": "modelFolders",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelFolders"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "file_unreadable",
+                                "internal_error",
+                                "invalid_file"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Read the model folders.",
+        "x-spork-features": [
+          "model_folders"
+        ]
+      },
+      "put": {
+        "description": "The next list of the models scans the new folders. The request holds the whole list.",
+        "operationId": "modelFoldersPut",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelFoldersRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelFolders"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "folder_not_found",
+                                "folder_repeated",
+                                "invalid_json",
+                                "invalid_path",
+                                "path_not_absolute"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "request_timeout"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Timeout"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "body_too_large"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "unsupported_media_type"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "file_busy",
+                                "file_unreadable",
+                                "file_unwritable",
+                                "internal_error",
+                                "invalid_file"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Save the model folders.",
+        "x-spork-features": [
+          "model_folders"
+        ]
+      }
+    },
+    "/api/v1/settings/updates": {
+      "get": {
+        "operationId": "updateSettings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdateSettings"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "file_unreadable",
+                                "internal_error",
+                                "invalid_file"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Read the daily check of the engine releases.",
+        "x-spork-features": [
+          "update_check"
+        ]
+      },
+      "put": {
+        "description": "The next check reads the new value. A switch that turns on runs a check at once.",
+        "operationId": "updateSettingsPut",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateSettingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdateSettings"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_json"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "request_timeout"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Timeout"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "body_too_large"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "unsupported_media_type"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "file_unreadable",
+                                "file_unwritable",
+                                "internal_error",
+                                "invalid_file"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "file_busy",
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Turn the daily check of the engine releases on or off.",
+        "x-spork-features": [
+          "update_check"
+        ]
+      }
+    },
+    "/api/v1/setup": {
+      "get": {
+        "operationId": "setup",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupState"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/StateUnreadable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Read the choices that the person made in setup."
+      },
+      "put": {
+        "description": "The request replaces the whole state.",
+        "operationId": "setupPut",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupState"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_json",
+                                "invalid_request"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "request_timeout"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Timeout"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "body_too_large"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "unsupported_media_type"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/StateUnreadable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Save the choices that the person made in setup."
+      }
+    },
+    "/api/v1/usage/clear": {
+      "post": {
+        "description": "A 503 answer names the files that could not be deleted, in the detail.",
+        "operationId": "usageClear",
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable",
+                                "usage_not_cleared"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Clear the request log and the usage history.",
+        "x-spork-features": [
+          "usage"
+        ]
+      }
+    },
+    "/api/v1/usage/history": {
+      "get": {
+        "operationId": "usageHistory",
+        "parameters": [
+          {
+            "description": "The start of the span, in RFC 3339. Leave it out to start 30 days before the end.",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The end of the span, in RFC 3339. Leave it out for now.",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsageHistoryResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_request"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Read the hourly usage totals of a span.",
+        "x-spork-features": [
+          "usage"
+        ]
+      }
+    },
+    "/api/v1/usage/requests": {
+      "get": {
+        "operationId": "usageRequests",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsageRequestsResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Read the request log, newest first.",
+        "x-spork-features": [
+          "usage"
+        ]
+      }
+    },
+    "/api/v1/vitals": {
+      "get": {
+        "description": "The sample is null until the first sample is taken.",
+        "operationId": "vitals",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VitalsResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Read the last sample of the vitals.",
+        "x-spork-features": [
+          "vitals"
+        ]
+      }
+    },
+    "/api/v1/vitals/history": {
+      "get": {
+        "description": "The samples are in order, the oldest first.",
+        "operationId": "vitalsHistory",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VitalsHistoryResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Read the samples of the last ten minutes.",
+        "x-spork-features": [
+          "vitals"
+        ]
       }
     }
   }

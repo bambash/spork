@@ -46,12 +46,12 @@ type SetupState struct {
 // save.
 type SetupRequest struct {
 	// Dismissed is the new value of SetupState.Dismissed.
-	Dismissed bool `json:"dismissed"`
+	Dismissed bool `json:"dismissed" openapi:"optional"`
 	// Finished is the new value of SetupState.Finished.
-	Finished bool `json:"finished"`
+	Finished bool `json:"finished" openapi:"optional"`
 	// Replied is the new value of SetupState.Replied.
-	Replied bool `json:"replied"`
+	Replied bool `json:"replied" openapi:"optional"`
 	// Skipped is the new list of skipped steps. A null or empty list skips
 	// no step.
-	Skipped []SetupStep `json:"skipped"`
+	Skipped []SetupStep `json:"skipped" openapi:"optional"`
 }

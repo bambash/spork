@@ -67,7 +67,7 @@ type EngineFolders struct {
 // the config rules for a folder.
 type EngineFoldersRequest struct {
 	// Dirs are the engine folders as full paths.
-	Dirs []string `json:"dirs"`
+	Dirs []string `json:"dirs" openapi:"optional"`
 }
 
 // EngineFoldersFieldDirs is the value of the detail "field" of an error of

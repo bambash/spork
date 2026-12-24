@@ -165,7 +165,7 @@ type ChatSettings struct {
 // the conversations.
 type ChatSettingsRequest struct {
 	// KeepHistory is the new value of chat.keep_history.
-	KeepHistory bool `json:"keep_history"`
+	KeepHistory bool `json:"keep_history" openapi:"optional"`
 }
 
 // The codes of the conversation routes. A service puts its codes beside its

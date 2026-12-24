@@ -78,7 +78,9 @@ var records = operationRecords()
 // that two files hold is a mistake in the source, and it stops the package.
 func operationRecords() map[string]operation {
 	out := map[string]operation{}
-	for _, part := range []map[string]operation{daemonOperations} {
+	for _, part := range []map[string]operation{
+		daemonOperations, authOperations, machineOperations, settingsOperations,
+	} {
 		for pattern, rec := range part {
 			if _, dup := out[pattern]; dup {
 				panic("api: the route " + pattern + " has two records")

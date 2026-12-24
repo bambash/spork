@@ -89,9 +89,9 @@ type ModelFolders struct {
 // the new folders at the next list of the models.
 type ModelFoldersRequest struct {
 	// Dir is the main model folder as a full path, or empty for none.
-	Dir string `json:"dir"`
+	Dir string `json:"dir" openapi:"optional"`
 	// ExtraDirs are the other model folders as full paths.
-	ExtraDirs []string `json:"extra_dirs"`
+	ExtraDirs []string `json:"extra_dirs" openapi:"optional"`
 }
 
 // The codes of PUT /api/v1/settings/models, beside the codes of the config
