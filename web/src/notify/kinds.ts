@@ -143,6 +143,10 @@ export function targetPath(entry: NotificationEntry): string | null {
     }
     return `${path}?${query.toString()}`;
   }
+  // The reason of a failed conversion is in the Prep section, which is closed until a person opens it.
+  if (entry.kind === NotifyKindPrepFailed) {
+    return `${path}#prep`;
+  }
   return path;
 }
 
