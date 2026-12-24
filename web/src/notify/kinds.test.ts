@@ -96,7 +96,7 @@ describe("targetPath", () => {
     { kind: "download_finished", target: "models", path: "/models" },
     { kind: "download_failed", target: "discover", path: "/models/discover" },
     { kind: "prep_finished", target: "models", path: "/models" },
-    { kind: "prep_failed", target: "models", path: "/models" },
+    { kind: "prep_failed", target: "models", path: "/models#prep" },
   ])("leads $kind to its page", ({ kind, target, path }) => {
     expect(targetPath(fakeNotification({ kind, target }))).toBe(path);
   });
