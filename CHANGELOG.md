@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.9.0](https://github.com/bambash/spork/compare/v0.8.2...v0.9.0) (2026-12-24)
+
+
+### Features
+
+* **cli:** list, show, and delete the recipes of a model ([#718](https://github.com/bambash/spork/issues/718)) ([32116e4](https://github.com/bambash/spork/commit/32116e4ef9d6c2b2326fe96e6b56a3eb53a66a4b))
+* **cli:** load a model with a recipe ([#714](https://github.com/bambash/spork/issues/714)) ([13cb17d](https://github.com/bambash/spork/commit/13cb17d28575757ced46422feef204d58147fd2f))
+* **cli:** save a recipe from the terminal ([#719](https://github.com/bambash/spork/issues/719)) ([e4d5f61](https://github.com/bambash/spork/commit/e4d5f61fc57f9846a687d24284447fe0fb7e7390)), refs [#606](https://github.com/bambash/spork/issues/606)
+
+
+### Fixes
+
+* **api:** describe a field that can be left out as not null ([#717](https://github.com/bambash/spork/issues/717)) ([edc2576](https://github.com/bambash/spork/commit/edc2576c2dd6df63226646de635b8e74c9e25518)), refs [#655](https://github.com/bambash/spork/issues/655)
+* **api:** drop an error code that two settings routes never answer ([#713](https://github.com/bambash/spork/issues/713)) ([9498161](https://github.com/bambash/spork/commit/9498161d9f37be9f1b008e38f38dcd795dad1102))
+* **bench:** leave out a driver version from an earlier read ([#711](https://github.com/bambash/spork/issues/711)) ([662e772](https://github.com/bambash/spork/commit/662e772f8505ec88478f0bde2e3e4dfa0a2d13a9)), refs [#699](https://github.com/bambash/spork/issues/699)
+
 ## [0.8.2](https://github.com/bambash/spork/compare/v0.8.1...v0.8.2) (2026-12-24)
 
 
