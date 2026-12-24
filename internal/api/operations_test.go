@@ -14,37 +14,7 @@ import (
 
 // notDescribedYet lists the routes of routes.go that have no record yet. A
 // record removes its route from this list, so the list only shrinks.
-var notDescribedYet = []string{
-	"GET /api/v1/doctor",
-	"POST /api/v1/doctor/fixes/{id}/preview",
-	"POST /api/v1/doctor/fixes/{id}/apply",
-	"POST /api/v1/doctor/fixes/{id}/undo",
-	"GET /api/v1/bench",
-	"POST /api/v1/bench",
-	"GET /api/v1/bench/{id}",
-	"POST /api/v1/bench/{id}/cancel",
-	"POST /api/v1/bench/report",
-	"GET /api/v1/integrations",
-	"POST /api/v1/integrations/{id}/preview",
-	"POST /api/v1/integrations/{id}/apply",
-	"POST /api/v1/integrations/{id}/undo",
-	"POST /api/v1/integrations/{id}/test",
-	"POST /api/v1/library/{id}/delete/preview",
-	"POST /api/v1/library/{id}/delete",
-	"GET /api/v1/library/storage",
-	"GET /api/v1/library/notes",
-	"GET /api/v1/notifications",
-	"POST /api/v1/notifications/read",
-	"POST /api/v1/notifications/{id}/read",
-	"DELETE /api/v1/notifications",
-	"DELETE /api/v1/notifications/{id}",
-	"GET /api/v1/chats",
-	"POST /api/v1/chats",
-	"DELETE /api/v1/chats",
-	"GET /api/v1/chats/{id}",
-	"PUT /api/v1/chats/{id}",
-	"DELETE /api/v1/chats/{id}",
-}
+var notDescribedYet = []string{}
 
 // TestEveryRouteIsDescribedOrListed holds each route of routes.go to one of
 // two states: it has a record, or it is listed in notDescribedYet.
