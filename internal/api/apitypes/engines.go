@@ -98,7 +98,8 @@ type EngineInstallation struct {
 	// copy first.
 	Problems []EngineProblem `json:"problems"`
 	// Default is true for the default copy of its engine: a start of a model
-	// of the engine tries it first.
+	// of the engine tries it first. When no copy can run, it is the first
+	// copy, so a default copy can be one that cannot run.
 	Default bool `json:"default"`
 	// AddedAt is when Spork first recorded the copy, or null when not known.
 	AddedAt *time.Time `json:"added_at"`

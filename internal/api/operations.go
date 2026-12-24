@@ -104,6 +104,18 @@ func operationRecords() map[string]operation {
 	return out
 }
 
+// requireRecords panics when a route has no record. It is a mistake in the
+// source, and every test that builds a server finds it. A panic at start is
+// right here: a route that the description does not name is a bug, not a
+// condition to work around at run time.
+func requireRecords(routes map[string]access) {
+	for pattern := range routes {
+		if _, ok := records[pattern]; !ok {
+			panic("api: the route " + pattern + " has no record in operations_*.go")
+		}
+	}
+}
+
 // registeredRoutes returns the access of every route of routes.go, by
 // pattern.
 func registeredRoutes() map[string]access {
@@ -112,8 +124,8 @@ func registeredRoutes() map[string]access {
 	return s.access
 }
 
-// Operations returns every described route, sorted by path and then method.
-// A route without a record is left out. A test finds it.
+// Operations returns every route, sorted by path and then method. Each route
+// has a record: routes panics without one.
 func Operations() []Operation {
 	var out []Operation
 	for pattern, who := range registeredRoutes() {
