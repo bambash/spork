@@ -1319,9 +1319,12 @@ func TestRequestLogCutsALongPath(t *testing.T) {
 // The answer on the wire never changes.
 func TestRequestLogOfAClientThatLeft(t *testing.T) {
 	tests := []struct {
-		name      string
-		leave     bool
-		err       error
+		name  string
+		leave bool
+		err   error
+		// answer is the status that the handler writes. Zero means that the
+		// handler calls writeFailure, which answers 500.
+		answer    int
 		wantLevel string
 		wantLog   string
 	}{
@@ -1329,6 +1332,7 @@ func TestRequestLogOfAClientThatLeft(t *testing.T) {
 			"the client left and the error is a cancel",
 			true,
 			fmt.Errorf("read the models: %w", context.Canceled),
+			0,
 			"level=INFO",
 			"status=499 duration=0s code=client_closed",
 		},
@@ -1336,6 +1340,7 @@ func TestRequestLogOfAClientThatLeft(t *testing.T) {
 			"the client is still there and the error is a cancel",
 			false,
 			fmt.Errorf("read the models: %w", context.Canceled),
+			0,
 			"level=ERROR",
 			"status=500 duration=0s code=internal_error",
 		},
@@ -1343,6 +1348,7 @@ func TestRequestLogOfAClientThatLeft(t *testing.T) {
 			"the client left and the error is another fault",
 			true,
 			errors.New("the disk is gone"),
+			0,
 			"level=ERROR",
 			"status=500 duration=0s code=internal_error",
 		},
@@ -1350,8 +1356,17 @@ func TestRequestLogOfAClientThatLeft(t *testing.T) {
 			"the client left and the error is a deadline",
 			true,
 			fmt.Errorf("read the models: %w", context.DeadlineExceeded),
+			0,
 			"level=ERROR",
 			"status=500 duration=0s code=internal_error",
+		},
+		{
+			"the client left and the handler answered 409",
+			true,
+			fmt.Errorf("read the models: %w", context.Canceled),
+			http.StatusConflict,
+			"level=INFO",
+			"status=409 duration=0s code=busy",
 		},
 	}
 	for _, tt := range tests {
@@ -1363,14 +1378,23 @@ func TestRequestLogOfAClientThatLeft(t *testing.T) {
 				if tt.leave {
 					cancel()
 				}
-				writeFailure(w, tt.err, "Spork could not do it.")
+				if tt.answer == 0 {
+					writeFailure(w, tt.err, "Spork could not do it.")
+					return
+				}
+				noteError(w, tt.err)
+				WriteError(w, tt.answer, apitypes.CodeBusy, "Spork is busy.")
 			})
 			h.logs.Reset()
 
+			wantWire := tt.answer
+			if wantWire == 0 {
+				wantWire = http.StatusInternalServerError
+			}
 			req := request(http.MethodGet, "/api/v1/test/fail", withBearer(h.token)).WithContext(ctx)
 			rec := h.serve(req)
-			if rec.Code != http.StatusInternalServerError {
-				t.Errorf("the answer has status %d, want 500: the wire does not change", rec.Code)
+			if rec.Code != wantWire {
+				t.Errorf("the answer has status %d, want %d: the wire does not change", rec.Code, wantWire)
 			}
 			want := tt.wantLevel + " msg=request method=GET path=/api/v1/test/fail status="
 			if got := h.logs.String(); !strings.Contains(got, want) || !strings.Contains(got, tt.wantLog) {
