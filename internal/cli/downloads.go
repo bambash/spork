@@ -54,7 +54,7 @@ func defaultHubDeps() *hubDeps {
 }
 
 // downloadEntry is one download in the JSON. The names and the values are
-// those of the API. It leaves out the folder and the files.
+// those of the API. It leaves out the folder and the files (D1604).
 type downloadEntry struct {
 	ID             string                       `json:"id"`
 	Repo           string                       `json:"repo"`
@@ -91,7 +91,7 @@ func downloadEntryOf(job apitypes.HubDownload) downloadEntry {
 }
 
 // withoutFolder takes the folder of a download out of a text from the daemon,
-// so that no output holds a full path.
+// so that no output holds a full path (D1604).
 func withoutFolder(text, folder string) string {
 	if folder == "" {
 		return text
@@ -176,6 +176,12 @@ func hubError(err error) error {
 		switch ce.Code {
 		case apitypes.CodeHubNotFound, apitypes.CodeHubChoiceNotFound, apitypes.CodeHubDownloadNotFound:
 			return serveError{exit: exitNotFound, code: ce.Code, message: plain(ce.Message)}
+		case apitypes.CodeHubFolderRefused:
+			// The message of the daemon names the full folder, which no output
+			// holds (D1604). The words here say what to look at instead.
+			return serveError{exit: exitRefused, code: ce.Code,
+				message: "Spork could not make a new folder for this download in the main models folder. " +
+					"See spork models list and spork downloads --all."}
 		}
 	}
 	return apiError(err)
@@ -309,7 +315,7 @@ func downloadVerbs() []downloadVerb {
 		},
 		{
 			use: "cancel ID", short: "Cancel a download",
-			states:     []apitypes.HubDownloadState{apitypes.HubDownloadQueued, apitypes.HubDownloadRunning, apitypes.HubDownloadPaused, apitypes.HubDownloadFailed},
+			states:     []apitypes.HubDownloadState{apitypes.HubDownloadQueued, apitypes.HubDownloadRunning, apitypes.HubDownloadPaused, apitypes.HubDownloadFailed, apitypes.HubDownloadCancelled},
 			removeFlag: true,
 			run: func(ctx context.Context, api hubAPI, id string, removeFiles bool) (apitypes.HubDownload, error) {
 				return api.CancelHubDownload(ctx, id, removeFiles)

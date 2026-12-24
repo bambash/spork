@@ -460,7 +460,7 @@ func TestDownloadsCompletion(t *testing.T) {
 		{"pause", []string{dRunning, dQueued, dCheckpoint}},
 		{"resume", []string{dPaused}},
 		{"retry", []string{dFailed, dCancelled}},
-		{"cancel", []string{dRunning, dPaused, dFailed, dQueued, dCheckpoint}},
+		{"cancel", []string{dRunning, dPaused, dFailed, dCancelled, dQueued, dCheckpoint}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.verb, func(t *testing.T) {
@@ -535,5 +535,57 @@ func TestDownloadsAgainstDemoDaemon(t *testing.T) {
 	got.wantCode(t, ExitError)
 	if !strings.Contains(got.stderr, "["+apitypes.CodeNotAvailable+"]") {
 		t.Errorf("stderr lacks the code %s:\n%s", apitypes.CodeNotAvailable, got.stderr)
+	}
+}
+
+// TestDownloadsFolderRefusedPrintsNoPath checks that a refusal whose message
+// names the folder of a download prints no path, and says what to look at.
+func TestDownloadsFolderRefusedPrintsNoPath(t *testing.T) {
+	h := &fakeHub{lists: [][]apitypes.HubDownload{fixtureDownloads()}, actionErr: &client.Error{
+		Status: http.StatusConflict, Code: apitypes.CodeHubFolderRefused,
+		Message: "The folder /models/main/tern-9b-d1a2b3c4d exists already."}}
+	got := runDownloadsCmd(t, fakeHubDeps(h), "resume", dPaused)
+	got.wantCode(t, exitRefused)
+	for _, text := range []string{got.stdout, got.stderr} {
+		if strings.Contains(text, "/models/main") || strings.Contains(text, "tern-9b-d1a2b3c4d") {
+			t.Errorf("output holds a path:\n%s", text)
+		}
+	}
+	if !strings.Contains(got.stderr, "["+apitypes.CodeHubFolderRefused+"]") {
+		t.Errorf("stderr lacks the code:\n%s", got.stderr)
+	}
+	if !strings.Contains(got.stderr, "See spork models list and spork downloads --all.") {
+		t.Errorf("stderr lacks the next step:\n%s", got.stderr)
+	}
+}
+
+// TestDownloadsPrintEscapesAsPlainText checks that a control character in a
+// repo name, a label, or a failure message reaches the terminal as its plain
+// escape, and never as the character itself.
+func TestDownloadsPrintEscapesAsPlainText(t *testing.T) {
+	const folder = "/models/main/tern-9b-esc"
+	esc := apitypes.HubDownload{ID: "d-6f7a8b9c", Repo: "example/Tern\x1b[31m-9B", Choice: "gguf:tern-9b.Q4.gguf",
+		Kind: apitypes.HubChoiceGGUF, Label: "Tern\x07.basalt", Folder: folder, State: apitypes.HubDownloadFailed,
+		Failure:    &apitypes.HubDownloadFailure{Code: apitypes.HubFailureNoSpace, Message: "bad\x1b]0;title\x07 disk"},
+		TotalBytes: gib, CreatedAt: testNow}
+	h := &fakeHub{lists: [][]apitypes.HubDownload{{esc}}}
+
+	got := runDownloadsCmd(t, fakeHubDeps(h))
+	got.wantCode(t, ExitOK)
+	assertNoEscape(t, got.stdout)
+	assertNoEscape(t, got.stderr)
+	for _, want := range []string{`example/Tern\u001b[31m-9B`, `Tern\u0007.basalt`, `bad\u001b]0;title\u0007 disk`} {
+		if !strings.Contains(got.stdout, want) {
+			t.Errorf("list lacks the plain form %q:\n%s", want, got.stdout)
+		}
+	}
+
+	cmd := newDownloadsCmd(fakeHubDeps(h))
+	retry := subcommand(t, cmd, "retry")
+	entries, _ := retry.ValidArgsFunction(retry, nil, "")
+	for _, e := range entries {
+		if strings.ContainsRune(e, '\x1b') || strings.ContainsRune(e, '\x07') {
+			t.Errorf("completion entry holds a control character: %q", e)
+		}
 	}
 }
