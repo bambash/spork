@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "The official schema of OpenAPI 3.1, with each schema object held to the JSON Schema 2020-12 meta-schema.",
+  "$ref": "openapi-3.1-schema.json",
+  "$defs": {
+    "schema": {
+      "$dynamicAnchor": "meta",
+      "$ref": "https://json-schema.org/draft/2020-12/schema"
+    }
+  }
+}

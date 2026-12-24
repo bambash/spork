@@ -5,10 +5,12 @@ This folder holds the files that `bash tools/ci.sh api-schema` reads.
 | File | What it is |
 |---|---|
 | `openapi-3.1-schema.json` | The official JSON Schema of OpenAPI 3.1 |
+| `openapi-3.1-with-schema-objects.json` | The schema that the step uses: the official one, with each schema object held to JSON Schema 2020-12 |
 | `LICENSE-openapi` | The Apache License 2.0 that covers the schema, unchanged |
 | `small.json` | A correct document with one route and one query parameter |
 | `broken-parameter.json` | `small.json` with a parameter location that the schema refuses |
 | `broken-schema.json` | `small.json` with a parameter schema that is a number |
+| `broken-type.json` | `small.json` with a parameter schema of the unknown type `strin` |
 
 ## The official schema
 
@@ -20,6 +22,8 @@ This folder holds the files that `bash tools/ci.sh api-schema` reads.
 | Licence | Apache License 2.0. The full text is in `LICENSE-openapi`, copied unchanged from the `LICENSE` file of the [OpenAPI Specification repository](https://github.com/OAI/OpenAPI-Specification). |
 
 The file is test data. It is not part of a release.
+
+The JSON Schema 2020-12 meta-schema is not in this folder. The validator `jv` holds it.
 
 ## Changing these files
 
