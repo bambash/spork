@@ -20,7 +20,7 @@ func bigSharedPack(loadBytes int64) Input {
 // of the engine log (FN-86). Without it the file size counts, and the pack reads
 // tight.
 func TestLoadBytesRatesThePackThatLoadsWell(t *testing.T) {
-	const loadBytes = 72853382759
+	const loadBytes = 75967234048
 	with := evalChecked(t, bigSharedPack(loadBytes), testCoefficients())
 	if with.Label != LabelFits {
 		t.Fatalf("with the loaded size: label %q, want fits: reasons %v", with.Label, with.Reasons)
@@ -38,7 +38,7 @@ func TestLoadBytesRatesThePackThatLoadsWell(t *testing.T) {
 // verdict on a machine that the rule does not cover: a GPU with memory of its
 // own, Linux, and a machine whose kind of memory is not known.
 func TestLoadBytesHoldsOnlyOnAGPUThatShares(t *testing.T) {
-	const loadBytes = 72853382759
+	const loadBytes = 75967234048
 	cases := map[string]func(*Input){
 		"a GPU with memory of its own": func(in *Input) { in.Machine.SharedGPU, in.Machine.DedicatedGPU = false, true },
 		"Linux":                        func(in *Input) { in.Machine.System = SystemLinux },

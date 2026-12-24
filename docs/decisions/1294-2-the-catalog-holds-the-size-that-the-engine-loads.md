@@ -16,7 +16,8 @@ The number comes from the log of a load. Whoever moves the catalog to a newer Ba
 ## Why
 
 Qwen3.8 Flash-Next has a file of 122.6 GiB, and Basalt reports a model of 67.8 GiB (FN-86). With the
-size of the file, the fit says that a part streams from the disk on a 96 GiB share.
+size of the file, the fit says that a part streams from the disk on a 96 GiB share. Two loads on an RTX
+Spark placed 68.4 and 70.7 GiB, and the catalog holds the higher number.
 
 ## Rejected
 

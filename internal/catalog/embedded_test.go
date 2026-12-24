@@ -216,7 +216,7 @@ func TestEmbeddedCatalogHoldsTheMemoryFactsOfThePacks(t *testing.T) {
 		"qwen4-35b-a3b-nvfp4":            {ContextTokens: 1048576, Layers: 40, KVLayers: 10, KVHeads: 2, KeyDim: 256, ValueDim: 256},
 		"qwen4-35b-a3b-mxfp8":            {ContextTokens: 1048576, Layers: 40, KVLayers: 10, KVHeads: 2, KeyDim: 256, ValueDim: 256},
 		"muse-glimmer-1.5-nvfp4":         {ContextTokens: 1048576, Layers: 52, KVLayers: 52, KVHeads: 2, KeyDim: 128, ValueDim: 128, GPUOnlyBytes: 17541002328},
-		"qwen3.8-flash-next-nvfp4-dq6-k": {ContextTokens: 262144, Layers: 48, KVLayers: 12, KVHeads: 2, KeyDim: 256, ValueDim: 256, LoadBytes: 72853382759},
+		"qwen3.8-flash-next-nvfp4-dq6-k": {ContextTokens: 262144, Layers: 48, KVLayers: 12, KVHeads: 2, KeyDim: 256, ValueDim: 256, LoadBytes: 75967234048},
 		"mistral-5-nano-mxfp4":           {ContextTokens: 1048576, Layers: 72, KVLayers: 72, KVHeads: 1, KeyDim: 256, ValueDim: 192},
 	}
 	found := map[string]bool{}
