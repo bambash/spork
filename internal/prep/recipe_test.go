@@ -78,6 +78,15 @@ func TestForSource(t *testing.T) {
 		{"checkpoint muse_glimmer", Source{Kind: SourceCheckpoint, Architecture: "muse_glimmer"}, "0.10.0", []string{"checkpoint-museglimmer"}},
 		{"checkpoint muse_glimmer_text", Source{Kind: SourceCheckpoint, Architecture: "muse_glimmer_text"}, "0.10.0", nil},
 		{"gguf muse_glimmer", Source{Kind: SourceGGUF, Architecture: "muse_glimmer"}, "0.10.0", nil},
+		{"gguf deepseek41 at 0.11.0", Source{Kind: SourceGGUF, Architecture: "deepseek41"}, "0.11.0", []string{"gguf-deepseek41"}},
+		{"gguf glm5-next at 0.11.0", Source{Kind: SourceGGUF, Architecture: "glm5-next"}, "0.11.0", []string{"gguf-glm5next"}},
+		{"checkpoint deepseek_v41 at 0.11.0", Source{Kind: SourceCheckpoint, Architecture: "deepseek_v41"}, "0.11.0", []string{"checkpoint-deepseek41"}},
+		{"checkpoint qwen4_moe at 0.11.0", Source{Kind: SourceCheckpoint, Architecture: "qwen4_moe"}, "0.11.0", []string{"checkpoint-qwen4moe"}},
+		{"checkpoint qwen3_5 at 0.11.0", Source{Kind: SourceCheckpoint, Architecture: "qwen3_5"}, "0.11.0", []string{"checkpoint-qwen35"}},
+		{"gguf qwen35 at 0.11.0", Source{Kind: SourceGGUF, Architecture: "qwen35"}, "0.11.0", []string{"checkpoint-qwen35"}},
+		{"checkpoint muse_glimmer at 0.11.0", Source{Kind: SourceCheckpoint, Architecture: "muse_glimmer"}, "0.11.0", []string{"checkpoint-museglimmer"}},
+		{"gguf deepseek41 at 99.0.0", Source{Kind: SourceGGUF, Architecture: "deepseek41"}, "99.0.0", nil},
+		{"checkpoint qwen3_5 at 99.0.0", Source{Kind: SourceCheckpoint, Architecture: "qwen3_5"}, "99.0.0", nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -181,13 +190,22 @@ func TestRecipesReturnsACopy(t *testing.T) {
 // file that the rule was read from, as DefaultConverterPins holds it. A new version, or a
 // changed file, must be read again before the table and the rule change.
 func TestPinnedRulesFollowThePins(t *testing.T) {
-	reviewed := map[string]map[string]string{"0.10.0": {
-		"tools/convert/checkpoint_file.py":   "aa4366e5af4483ac25945a3a8895229cff508c32c4e485f0a89e442ae0898fa7",
-		"tools/convert/checkpoint_qwen35.py": "f3f0b7c14e714af9c8609b5728118c4a7aba02cdcfc2ff890b04d5810c424313",
-		"tools/convert/convert.py":           "cc5a16506a3157f37af871528be970f3c0bef326d2cfae78f872d1e73650b557",
-		"tools/convert/model_sections.py":    "a908cbfff970a5fa015fbdb26aaddf5d4d4daef145bdf167d1f6e08c2ebd9e02",
-		"tools/gguf_writer.py":               "de725e401836f37f56702c3e0583185532045081f5602f00d853c882ce0e55dc",
-	}}
+	reviewed := map[string]map[string]string{
+		"0.10.0": {
+			"tools/convert/checkpoint_file.py":   "aa4366e5af4483ac25945a3a8895229cff508c32c4e485f0a89e442ae0898fa7",
+			"tools/convert/checkpoint_qwen35.py": "f3f0b7c14e714af9c8609b5728118c4a7aba02cdcfc2ff890b04d5810c424313",
+			"tools/convert/convert.py":           "cc5a16506a3157f37af871528be970f3c0bef326d2cfae78f872d1e73650b557",
+			"tools/convert/model_sections.py":    "a908cbfff970a5fa015fbdb26aaddf5d4d4daef145bdf167d1f6e08c2ebd9e02",
+			"tools/gguf_writer.py":               "de725e401836f37f56702c3e0583185532045081f5602f00d853c882ce0e55dc",
+		},
+		"0.11.0": {
+			"tools/convert/checkpoint_file.py":   "aa4366e5af4483ac25945a3a8895229cff508c32c4e485f0a89e442ae0898fa7",
+			"tools/convert/checkpoint_qwen35.py": "f3f0b7c14e714af9c8609b5728118c4a7aba02cdcfc2ff890b04d5810c424313",
+			"tools/convert/convert.py":           "8ee870631f1a2050059a84b3e221dce153fe770d5f108ecba054a9adc435a2c6",
+			"tools/convert/model_sections.py":    "20c8ac733d5642cd23e20c935579b9df9a7e26a149e0b522697f289472ba5628",
+			"tools/gguf_writer.py":               "de725e401836f37f56702c3e0583185532045081f5602f00d853c882ce0e55dc",
+		},
+	}
 	const again = "Read Checkpoint, _check_complete, build, mmproj and the options of this converter again. Then update the pinned rule of the recipe and this table."
 	pins := DefaultConverterPins()
 	for _, r := range Recipes() {
@@ -238,6 +256,29 @@ func TestPinnedRulesFollowThePins(t *testing.T) {
 					t.Errorf("the converter file %s of %s has the pin %q (found %t), and the rule was read from %q. %s", path, v, got, ok, sum, again)
 				}
 			}
+		}
+	}
+}
+
+// TestEveryRecipeVersionHasAPin checks that the Basalt versions that the recipes list are
+// the versions that have converter pins, in both directions. A recipe without a pin has no
+// converter to check, and a pin without a recipe is never used.
+func TestEveryRecipeVersionHasAPin(t *testing.T) {
+	pins := DefaultConverterPins()
+	listed := map[string]bool{}
+	for _, r := range Recipes() {
+		for _, v := range r.EngineVersions {
+			listed[v] = true
+		}
+	}
+	for v := range listed {
+		if _, ok := pins[v]; !ok {
+			t.Errorf("a recipe lists the Basalt version %s, which has no converter pin", v)
+		}
+	}
+	for v := range pins {
+		if !listed[v] {
+			t.Errorf("the converter pin of %s belongs to no recipe", v)
 		}
 	}
 }
