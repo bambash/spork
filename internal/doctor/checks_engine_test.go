@@ -729,3 +729,47 @@ func TestEngineChecksUseThisSystem(t *testing.T) {
 		t.Errorf("explanation = %q, want %q on %s", got.Explanation, want.Explanation, enginemgr.Platform())
 	}
 }
+
+// TestEngineCheckShowsTheAgeOfKeptFacts checks that the check of an engine
+// shows the age of the kept GPU facts as one row after the driver row. The
+// status and the summary do not change. A profile with its own devices has the
+// rows of before, and a profile that cannot be read has no such row (D1560).
+func TestEngineCheckShowsTheAgeOfKeptFacts(t *testing.T) {
+	healthy := engRecord(t, engine.Basalt, "basalt", engine.HealthOK, "0.10.0")
+	src := engSource(map[engine.ID][]enginemgr.Record{engine.Basalt: {healthy}}, nil)
+	fresh := engRunProfile(t, src, fixedProfile(sparkProfile()), engine.Basalt)
+	kept := engRunProfile(t, src, fixedProfile(keptProfile()), engine.Basalt)
+
+	if kept.Status != fresh.Status || kept.Summary != fresh.Summary {
+		t.Errorf("kept = %s %q, want the status and summary of the fresh read, %s %q",
+			kept.Status, kept.Summary, fresh.Status, fresh.Summary)
+	}
+	labels := func(r Result) []string {
+		var out []string
+		for _, e := range r.Evidence {
+			out = append(out, e.Label)
+		}
+		return out
+	}
+	var want []string
+	for _, label := range labels(fresh) {
+		want = append(want, label)
+		if label == "driver" {
+			want = append(want, "GPU facts")
+		}
+	}
+	if got := labels(kept); !reflect.DeepEqual(got, want) {
+		t.Errorf("kept labels = %q, want %q", got, want)
+	}
+	if v, _ := evidenceOf(kept, "GPU facts"); v != "3 minutes old, because the NVIDIA tool did not answer in time" {
+		t.Errorf("GPU facts = %q", v)
+	}
+	if _, ok := evidenceOf(fresh, "GPU facts"); ok {
+		t.Errorf("a read with its own devices has a row about kept facts: %q", labels(fresh))
+	}
+
+	unread := engRunProfile(t, src, failingProfile(), engine.Basalt)
+	if _, ok := evidenceOf(unread, "GPU facts"); ok {
+		t.Errorf("a profile that cannot be read has a row about kept facts: %q", labels(unread))
+	}
+}
