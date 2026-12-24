@@ -11,7 +11,6 @@ import (
 	"os/signal"
 	"slices"
 	"strings"
-	"text/tabwriter"
 	"time"
 	"unicode/utf8"
 
@@ -1648,7 +1647,7 @@ func runPs(ctx context.Context, deps *serveDeps, all, asJSON bool, stdout io.Wri
 		return writeLeftRunning(stdout, fleet)
 	}
 	now := deps.now()
-	tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
+	tw := newTable(stdout)
 	fmt.Fprintln(tw, "MODEL\tSERVED AS\tENGINE\tSTATE\tUP\tPINNED\tINSTANCE")
 	for _, in := range rows {
 		pinned, known := pinnedOf(in.Model)
@@ -1793,19 +1792,7 @@ func bounded[T any](ctx context.Context, call func(context.Context) (T, error)) 
 // interruptible returns a context that ends at a Ctrl+C, and a function that
 // releases the interrupt. A Ctrl+C is a cancel of the context.
 func interruptible(ctx context.Context, deps *serveDeps) (context.Context, func()) {
-	interrupts, stop := deps.interrupts()
-	ictx, cancel := context.WithCancel(ctx)
-	go func() {
-		select {
-		case <-interrupts:
-			cancel()
-		case <-ictx.Done():
-		}
-	}()
-	return ictx, func() {
-		cancel()
-		stop()
-	}
+	return untilInterrupt(ctx, deps.interrupts)
 }
 
 // exitOnly ends the command with a code. The command has printed its lines,

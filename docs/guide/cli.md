@@ -229,11 +229,11 @@ To keep completion, add the same line to your profile: the file that `$PROFILE` 
 | 0 | Done. |
 | 1 | An error. The message ends with its code in brackets, such as `[port_in_use]`. A `load --pin` that fails ends with 1, and the load goes on. |
 | 2 | The command was called wrongly, such as with an unknown flag, or with an empty prompt to `run`. |
-| 3 | Spork is not running. From `status`, `stop`, `open`, `restart`, `report`, `load`, `unload`, `ps`, `logs`, and `run`. |
-| 4 | Spork did not answer in time. From `status`, `stop`, `open`, `restart`, `report`, `load`, `unload`, `ps`, `logs`, and `run`. |
-| 5 | No model fits the name, or more than one does. From `load`, `unload`, `logs`, and `run`. |
-| 6 | Spork refused the request, such as when another model is loaded. From `load`, `unload`, `logs`, and `run`. |
-| 7 | The load failed, the model was unloaded before the wait ended, the wait ran out of time, or a reply failed. From `load`, `unload`, and `run`. |
+| 3 | Spork is not running. From every command that needs a running Spork, except `launch` and `models rm`, which end with 1. |
+| 4 | Spork did not answer in time. From every command that needs a running Spork, except `launch` and `models rm`, which end with 1. |
+| 5 | The name, the ID of a download, or a choice fits nothing that Spork knows, or it fits more than one. |
+| 6 | Spork refused the request, such as when another model is loaded. |
+| 7 | The work failed or ended early: a load, an unload, a reply, a download, an install, or a check. |
 | 130 | `spork serve` ended at once at a second Ctrl+C. |
 | 130 | Ctrl+C during the wait of `load`, `unload`, or `run`. The load or unload goes on. The one exception is a `load --replace` that this command sent, while its load still waits for the replies: the queued load is canceled, and the loaded model stays. The command also ends with 130 when Spork had begun to unload the loaded model, and when the new model has started to load or is ready, because Spork then does not cancel the load. |
 | 7 | Ctrl+C during the wait of a `load --replace` that this command sent, when another request had stopped that load after Spork had begun to unload the loaded model. `spork ps` shows what is loaded. |
