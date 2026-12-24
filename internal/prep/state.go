@@ -30,8 +30,11 @@ type Record struct {
 	Sections        int         `json:"sections"`
 	State           string      `json:"state"`
 	Code            string      `json:"code,omitempty"`
-	StartedAt       time.Time   `json:"started_at"`
-	EndedAt         time.Time   `json:"ended_at"`
+	// Message is the reason of a failure for people. It holds no path of a folder.
+	// A record of an earlier version has none.
+	Message   string    `json:"message,omitempty"`
+	StartedAt time.Time `json:"started_at"`
+	EndedAt   time.Time `json:"ended_at"`
 	// Seconds is the time of the convert phase.
 	Seconds float64 `json:"seconds"`
 }

@@ -475,7 +475,11 @@ describe("PrepSection", () => {
     });
     await renderPrep(prep);
     expect(await screen.findByText("The prep of Tern 9B failed")).toBeInTheDocument();
-    expect(screen.getByText("The converter stopped with an error.")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "The converter stopped with an error. If the text below names a model file, replace that file or use another download of the model. Then start prep again.",
+      ),
+    ).toBeInTheDocument();
     expect(screen.getByText("tensor blk.3 has an unknown type <img src=x>")).toBeInTheDocument();
     expect(document.querySelector("img")).toBeNull();
   });

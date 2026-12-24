@@ -20,7 +20,7 @@ const (
 	LineDone
 	// LinePart is the line of a part that the converter wrote.
 	LinePart
-	// LineError is a fatal error of the converter.
+	// LineError is a fatal error of the converter, or the last line of a Python traceback.
 	LineError
 	// LineWarning is a warning of the converter.
 	LineWarning
@@ -46,8 +46,13 @@ var (
 	doneRow    = regexp.MustCompile(`^done: (\d+) sections, (\d+\.\d{3}) GiB, (\d+(?:\.\d+)?) s -> (.+)$`)
 	partRow    = regexp.MustCompile(`^part (.+?)  (\d+) bytes$`)
 	errorRow   = regexp.MustCompile(`^convert: (.+)$`)
-	warningRow = regexp.MustCompile(`^WARNING: (.+)$`)
-	stageRow   = regexp.MustCompile(`^(reading the source GGUFs|writing sections:|planning sections:)`)
+	// usageRow is an error of the argument parser of the converter.
+	usageRow = regexp.MustCompile(`^convert\.py: error: (.+)$`)
+	// exceptionRow is the last line of a Python traceback, such as "KeyError: 'x'".
+	// The converter ends with one when it did not expect a fault.
+	exceptionRow = regexp.MustCompile(`^(?:(?:[A-Za-z_]\w*\.)*[A-Za-z_]\w*(?:Error|Exception)|(?:[A-Za-z_]\w*\.)+error)(?:: .+)?$`)
+	warningRow   = regexp.MustCompile(`^WARNING: (.+)$`)
+	stageRow     = regexp.MustCompile(`^(reading the source GGUFs|writing sections:|planning sections:)`)
 )
 
 // gibibyte is the size of one GiB in bytes.
@@ -70,6 +75,12 @@ func ParseLine(s string) Line {
 	}
 	if m := errorRow.FindStringSubmatch(s); m != nil {
 		return Line{Kind: LineError, Text: m[1]}
+	}
+	if m := usageRow.FindStringSubmatch(s); m != nil {
+		return Line{Kind: LineError, Text: m[1]}
+	}
+	if exceptionRow.MatchString(s) {
+		return Line{Kind: LineError, Text: s}
 	}
 	if m := warningRow.FindStringSubmatch(s); m != nil {
 		return Line{Kind: LineWarning, Text: m[1]}

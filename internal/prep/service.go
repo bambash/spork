@@ -1322,6 +1322,7 @@ func jobFromRecord(rec Record) apitypes.PrepJob {
 		OutputName:    rec.OutputName,
 		State:         rec.State,
 		Code:          rec.Code,
+		Message:       rec.Message,
 		PackBytes:     rec.PackBytes,
 		StartedAt:     rec.StartedAt,
 		EndedAt:       &ended,

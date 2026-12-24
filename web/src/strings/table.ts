@@ -975,6 +975,7 @@ export const table = {
   "prep.job.cancelled": "The prep of {source} was cancelled",
   "prep.job.interrupted": "The prep of {source} stopped when Spork stopped",
   "prep.job.failure.converter_failed": "The converter stopped with an error.",
+  "prep.job.failure.converter_failed.reason": "The converter stopped with an error. If the text below names a model file, replace that file or use another download of the model. Then start prep again.",
   "prep.job.failure.verify_failed": "The pack failed its hash check, so Spork removed it.",
   "prep.job.failure.converter_download_failed": "Spork could not download the converter.",
   "prep.job.failure.converter_verify_failed": "A file of the converter did not match its hash.",
