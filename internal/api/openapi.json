@@ -4797,7 +4797,7 @@
         ]
       },
       "post": {
-        "description": "The answer is the only one that holds the value of the key. A session that uses plain HTTP from another machine cannot call this route. The admin token, a session of this machine, and a session over HTTPS can.",
+        "description": "The answer is the only one that holds the value of the key. A missing scope gives inference. A session that uses plain HTTP from another machine cannot call this route. The admin token, a session of this machine, and a session over HTTPS can.",
         "operationId": "gatewayKeyCreate",
         "requestBody": {
           "content": {
@@ -5496,6 +5496,7 @@
         ]
       },
       "put": {
+        "description": "A field that is left out is off or empty. It does not keep the saved value.",
         "operationId": "chatSettingsPut",
         "requestBody": {
           "content": {
@@ -6139,7 +6140,7 @@
         ]
       },
       "put": {
-        "description": "Spork looks for an engine in each new folder before it saves the list. The request holds the whole list. A session that uses plain HTTP from another machine cannot call this route. The admin token, a session of this machine, and a session over HTTPS can.",
+        "description": "Spork looks for an engine in each new folder before it saves the list. The request holds the whole list. A field that is left out is off or empty. It does not keep the saved value. A session that uses plain HTTP from another machine cannot call this route. The admin token, a session of this machine, and a session over HTTPS can.",
         "operationId": "engineFoldersPut",
         "requestBody": {
           "content": {
@@ -6883,7 +6884,7 @@
         ]
       },
       "put": {
-        "description": "The next list of the models scans the new folders. The request holds the whole list.",
+        "description": "The next list of the models scans the new folders. The request holds the whole list. A field that is left out is off or empty. It does not keep the saved value.",
         "operationId": "modelFoldersPut",
         "requestBody": {
           "content": {
@@ -7206,7 +7207,7 @@
         ]
       },
       "put": {
-        "description": "The next check reads the new value. A switch that turns on runs a check at once.",
+        "description": "The next check reads the new value. A switch that turns on runs a check at once. A field that is left out is off or empty. It does not keep the saved value.",
         "operationId": "updateSettingsPut",
         "requestBody": {
           "content": {
@@ -7467,7 +7468,7 @@
         "summary": "Read the choices that the person made in setup."
       },
       "put": {
-        "description": "The request replaces the whole state.",
+        "description": "The request replaces the whole state. A field that is left out is off or empty. It does not keep the saved value.",
         "operationId": "setupPut",
         "requestBody": {
           "content": {
@@ -7633,7 +7634,7 @@
     },
     "/api/v1/usage/clear": {
       "post": {
-        "description": "A 503 answer names the files that could not be deleted, in the detail.",
+        "description": "A usage_not_cleared answer names the files that could not be deleted, in the detail.",
         "operationId": "usageClear",
         "responses": {
           "204": {

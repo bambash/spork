@@ -50,7 +50,7 @@ var settingsOperations = map[string]operation{
 	},
 	"POST /api/v1/gateway/keys": {
 		id: "gatewayKeyCreate", summary: "Make an API key for the gateway.",
-		note:      "The answer is the only one that holds the value of the key.",
+		note:      "The answer is the only one that holds the value of the key. A missing scope gives inference.",
 		localOnly: true,
 		needs:     []string{gatewayKeysFeature},
 		body:      apitypes.GatewayKeyCreateRequest{},
@@ -77,7 +77,7 @@ var settingsOperations = map[string]operation{
 	},
 	"PUT /api/v1/settings/models": {
 		id: "modelFoldersPut", summary: "Save the model folders.",
-		note:    "The next list of the models scans the new folders. The request holds the whole list.",
+		note:    "The next list of the models scans the new folders. The request holds the whole list. A field that is left out is off or empty. It does not keep the saved value.",
 		needs:   []string{modelFoldersFeature},
 		body:    apitypes.ModelFoldersRequest{},
 		answers: map[int]any{http.StatusOK: apitypes.ModelFolders{}},
@@ -98,7 +98,7 @@ var settingsOperations = map[string]operation{
 	"PUT /api/v1/settings/engines": {
 		id: "engineFoldersPut", summary: "Save the engine folders.",
 		note: "Spork looks for an engine in each new folder before it saves the list. " +
-			"The request holds the whole list.",
+			"The request holds the whole list. A field that is left out is off or empty. It does not keep the saved value.",
 		localOnly: true,
 		needs:     []string{engineFoldersFeature},
 		body:      apitypes.EngineFoldersRequest{},
@@ -141,7 +141,7 @@ var settingsOperations = map[string]operation{
 	},
 	"PUT /api/v1/settings/updates": {
 		id: "updateSettingsPut", summary: "Turn the daily check of the engine releases on or off.",
-		note:    "The next check reads the new value. A switch that turns on runs a check at once.",
+		note:    "The next check reads the new value. A switch that turns on runs a check at once. A field that is left out is off or empty. It does not keep the saved value.",
 		needs:   []string{updateCheckFeature},
 		body:    apitypes.UpdateSettingsRequest{},
 		answers: map[int]any{http.StatusOK: apitypes.UpdateSettings{}},
@@ -158,6 +158,7 @@ var settingsOperations = map[string]operation{
 	},
 	"PUT /api/v1/settings/chat": {
 		id: "chatSettingsPut", summary: "Turn the keeping of conversations on or off.",
+		note:    "A field that is left out is off or empty. It does not keep the saved value.",
 		needs:   []string{chatsFeature},
 		body:    apitypes.ChatSettingsRequest{},
 		answers: map[int]any{http.StatusOK: apitypes.ChatSettings{}},

@@ -44,7 +44,7 @@ var machineOperations = map[string]operation{
 	},
 	"POST /api/v1/usage/clear": {
 		id: "usageClear", summary: "Clear the request log and the usage history.",
-		note:    "A 503 answer names the files that could not be deleted, in the detail.",
+		note:    "A usage_not_cleared answer names the files that could not be deleted, in the detail.",
 		needs:   []string{usageFeature},
 		answers: map[int]any{http.StatusNoContent: nil},
 		errors:  map[int][]string{http.StatusServiceUnavailable: {apitypes.CodeUsageNotCleared}},
@@ -55,7 +55,7 @@ var machineOperations = map[string]operation{
 	},
 	"PUT /api/v1/setup": {
 		id: "setupPut", summary: "Save the choices that the person made in setup.",
-		note:    "The request replaces the whole state.",
+		note:    "The request replaces the whole state. A field that is left out is off or empty. It does not keep the saved value.",
 		body:    apitypes.SetupRequest{},
 		answers: map[int]any{http.StatusOK: apitypes.SetupState{}},
 		errors:  map[int][]string{http.StatusBadRequest: {apitypes.CodeInvalidRequest}},
