@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -25,7 +24,13 @@ import (
 // launchAPI is what launch asks of the daemon. *client.Client has these
 // methods.
 type launchAPI interface {
-	Do(ctx context.Context, method, path string, in, out any) error
+	GatewaySettings(ctx context.Context) (apitypes.GatewaySettings, error)
+	GatewayKeys(ctx context.Context) ([]apitypes.GatewayKey, error)
+	CreateGatewayKey(ctx context.Context, req apitypes.GatewayKeyCreateRequest) (apitypes.GatewayKeyCreated, error)
+	RevokeGatewayKey(ctx context.Context, id string) error
+	Models(ctx context.Context) ([]apitypes.Model, error)
+	Fleet(ctx context.Context) ([]apitypes.Instance, error)
+	StartInstance(ctx context.Context, req apitypes.StartInstanceRequest) (apitypes.Instance, error)
 	Close()
 }
 
@@ -176,8 +181,8 @@ func runLaunch(ctx context.Context, deps *launchDeps, toolID, model string, extr
 	}
 	defer api.Close()
 
-	var gw apitypes.GatewaySettings
-	if err := api.Do(ctx, http.MethodGet, "/api/v1/settings/gateway", nil, &gw); err != nil {
+	gw, err := api.GatewaySettings(ctx)
+	if err != nil {
 		return fmt.Errorf("read the gateway settings: %w", err)
 	}
 	if len(gw.ClientURLs) == 0 {
@@ -218,12 +223,12 @@ func runLaunch(ctx context.Context, deps *launchDeps, toolID, model string, extr
 		return launchError("The model name " + served + " starts with a dash, so Spork cannot pass it to " + t.Title + " safely. Give the model another served name, then run this command again.")
 	}
 
-	var fleetKeys apitypes.GatewayKeyList
-	if err := api.Do(ctx, http.MethodGet, "/api/v1/gateway/keys", nil, &fleetKeys); err != nil {
+	keys, err := api.GatewayKeys(ctx)
+	if err != nil {
 		return fmt.Errorf("list the API keys: %w", err)
 	}
 	key := launchNoKey
-	if len(fleetKeys.Keys) > 0 || gw.LAN {
+	if len(keys) > 0 || gw.LAN {
 		created, err := createLaunchKey(ctx, api, t)
 		if err != nil {
 			return err
@@ -301,11 +306,11 @@ func findLaunchTool(tools []integrations.Tool, id string) (integrations.Tool, bo
 // name must name a model exactly. A start of a name would load another model
 // than the one the tool asks for.
 func ensureModel(ctx context.Context, deps *launchDeps, api launchAPI, model string, fromFile bool, stderr io.Writer) (apitypes.Instance, error) {
-	var fleet apitypes.FleetResponse
-	if err := api.Do(ctx, http.MethodGet, "/api/v1/fleet", nil, &fleet); err != nil {
+	instances, err := api.Fleet(ctx)
+	if err != nil {
 		return apitypes.Instance{}, fmt.Errorf("read the fleet: %w", err)
 	}
-	for _, in := range fleet.Instances {
+	for _, in := range instances {
 		if in.State == apitypes.InstanceReady && (model == "" || in.ServedName == model || in.Model == model) {
 			return in, nil
 		}
@@ -316,11 +321,11 @@ func ensureModel(ctx context.Context, deps *launchDeps, api launchAPI, model str
 
 	// The name is matched as spork load matches it. The start route takes
 	// only IDs, so the request holds the ID of the model that the name fits.
-	var list apitypes.ModelsResponse
-	if err := api.Do(ctx, http.MethodGet, "/api/v1/models", nil, &list); err != nil {
+	models, err := api.Models(ctx)
+	if err != nil {
 		return apitypes.Instance{}, fmt.Errorf("list the models: %w", err)
 	}
-	refs := modelRefs(list.Models, fleet.Instances)
+	refs := modelRefs(models, instances)
 	ref, err := matchModel(refs, model)
 	if err != nil {
 		// The exit code of this command is the one of the tool, or 1.
@@ -329,16 +334,16 @@ func ensureModel(ctx context.Context, deps *launchDeps, api launchAPI, model str
 	if fromFile && !namesExactly(ref, model) {
 		return apitypes.Instance{}, launchError(unknownModel(model, servable(refs)).Error())
 	}
-	for _, in := range fleet.Instances {
+	for _, in := range instances {
 		if in.State == apitypes.InstanceReady && in.Model == ref.ID {
 			return in, nil
 		}
 	}
 
 	fmt.Fprintf(stderr, "spork: loading %s...\n", model)
-	var started apitypes.Instance
 	req := apitypes.StartInstanceRequest{Model: ref.ID}
-	if err := api.Do(ctx, http.MethodPost, "/api/v1/fleet/instances", req, &started); err != nil {
+	started, err := api.StartInstance(ctx, req)
+	if err != nil {
 		return apitypes.Instance{}, fmt.Errorf("start the model %s: %w", model, err)
 	}
 	return waitForInstance(ctx, deps, api, started)
@@ -360,14 +365,14 @@ func waitForInstance(ctx context.Context, deps *launchDeps, api launchAPI, seed 
 	last := seed
 	missing := 0
 	for {
-		var fleet apitypes.FleetResponse
-		if err := api.Do(wctx, http.MethodGet, "/api/v1/fleet", nil, &fleet); err != nil {
+		instances, err := api.Fleet(wctx)
+		if err != nil {
 			if wctx.Err() != nil {
 				return apitypes.Instance{}, launchWaitEnd(ctx, api, last)
 			}
 			return apitypes.Instance{}, fmt.Errorf("read the fleet: %w", err)
 		}
-		inst, found := instanceByID(fleet.Instances, seed.ID)
+		inst, found := instanceByID(instances, seed.ID)
 		if found {
 			missing = 0
 			last = inst
@@ -395,21 +400,16 @@ func launchWaitEnd(ctx context.Context, api launchAPI, last apitypes.Instance) e
 	if ctx.Err() == nil {
 		return launchError(loadTimeout(last).Error())
 	}
-	read := func(c context.Context) ([]apitypes.Instance, error) {
-		var fleet apitypes.FleetResponse
-		err := api.Do(c, http.MethodGet, "/api/v1/fleet", nil, &fleet)
-		return fleet.Instances, err
-	}
-	_, err := interruptedRead(read, 0, last, false)
+	_, err := interruptedRead(api.Fleet, 0, last, false)
 	return launchError(err.Error())
 }
 
 // createLaunchKey makes the key of one start. Its value is returned once
 // and is never printed.
 func createLaunchKey(ctx context.Context, api launchAPI, t integrations.Tool) (apitypes.GatewayKeyCreated, error) {
-	var created apitypes.GatewayKeyCreated
 	req := apitypes.GatewayKeyCreateRequest{Name: t.Title + " launch", Scope: apitypes.GatewayScopeInferenceModels}
-	if err := api.Do(ctx, http.MethodPost, "/api/v1/gateway/keys", req, &created); err != nil {
+	created, err := api.CreateGatewayKey(ctx, req)
+	if err != nil {
 		return apitypes.GatewayKeyCreated{}, fmt.Errorf("create the API key of %s: %w", t.Title, err)
 	}
 	return created, nil
@@ -420,7 +420,7 @@ func createLaunchKey(ctx context.Context, api launchAPI, t integrations.Tool) (a
 func revokeLaunchKey(api launchAPI, id, name string, stderr io.Writer) {
 	ctx, cancel := context.WithTimeout(context.Background(), keyRevokeTimeout)
 	defer cancel()
-	if err := api.Do(ctx, http.MethodDelete, "/api/v1/gateway/keys/"+id, nil, nil); err != nil {
+	if err := api.RevokeGatewayKey(ctx, id); err != nil {
 		fmt.Fprintf(stderr, "spork: revoke the API key %s on the Settings page.\n", name)
 	}
 }

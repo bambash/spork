@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"errors"
-	"net/http"
 	"os"
 	"os/exec"
 	"reflect"
@@ -101,14 +100,9 @@ type dropFleet struct {
 	launchAPI
 }
 
-func (d dropFleet) Do(ctx context.Context, method, path string, in, out any) error {
-	if err := d.launchAPI.Do(ctx, method, path, in, out); err != nil {
-		return err
-	}
-	if method == http.MethodGet && path == "/api/v1/fleet" {
-		out.(*apitypes.FleetResponse).Instances = nil
-	}
-	return nil
+func (d dropFleet) Fleet(ctx context.Context) ([]apitypes.Instance, error) {
+	_, err := d.launchAPI.Fleet(ctx)
+	return nil, err
 }
 
 func TestLaunchGivesUpWhenTheLoadingInstanceIsMissing(t *testing.T) {
