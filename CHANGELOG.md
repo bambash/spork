@@ -1,5 +1,64 @@
 # Changelog
 
+## [0.8.0](https://github.com/bambash/spork/compare/v0.7.0...v0.8.0) (2026-12-24)
+
+
+### Features
+
+* **api:** describe the control API with OpenAPI ([#623](https://github.com/bambash/spork/issues/623)) ([4dbacc9](https://github.com/bambash/spork/commit/4dbacc9e38a87dbb76cf575744511ee9962dd6d6))
+* **api:** describe the engine, Hub and preparation routes ([#646](https://github.com/bambash/spork/issues/646)) ([d592bd7](https://github.com/bambash/spork/commit/d592bd7575b79480d202bb0cbf403573b4922e69))
+* **api:** describe the model and fleet routes ([#637](https://github.com/bambash/spork/issues/637)) ([720c84c](https://github.com/bambash/spork/commit/720c84caff9581d26d4b1405547121a566088c6d))
+* **api:** describe the remaining routes ([#650](https://github.com/bambash/spork/issues/650)) ([3038986](https://github.com/bambash/spork/commit/3038986afb2980ea52366eb9bf342648a20f8e08))
+* **api:** describe the settings and sign-in routes ([#630](https://github.com/bambash/spork/issues/630)) ([89794a1](https://github.com/bambash/spork/commit/89794a113d1e7a487fa15521aad0920cd0301a41))
+* **api:** refuse a route without a description ([#653](https://github.com/bambash/spork/issues/653)) ([610a988](https://github.com/bambash/spork/commit/610a988818a65146b8c671ae4ad4d4faa9ae8766)), refs [#602](https://github.com/bambash/spork/issues/602)
+* **cli:** add spork pull, spork downloads and spork models list ([#647](https://github.com/bambash/spork/issues/647)) ([17f0f37](https://github.com/bambash/spork/commit/17f0f371eb270c9ab1db1925adc6cfde7c9b7f51)), refs [#604](https://github.com/bambash/spork/issues/604)
+* **cli:** add the spork engines commands ([#663](https://github.com/bambash/spork/issues/663)) ([d5f2264](https://github.com/bambash/spork/commit/d5f2264857c1a0013e862bb40f77916e23968833)), refs [#605](https://github.com/bambash/spork/issues/605)
+* **cli:** download a model with spork pull ([#639](https://github.com/bambash/spork/issues/639)) ([bd44fd6](https://github.com/bambash/spork/commit/bd44fd6419e9d0e40b1fc7ac19806c0f4960e433))
+* **cli:** install an engine and cancel an install ([#649](https://github.com/bambash/spork/issues/649)) ([b0a3095](https://github.com/bambash/spork/commit/b0a30952f1e11b45ba77d412ed6005b65a3a3f54))
+* **cli:** list and steer the downloads ([#625](https://github.com/bambash/spork/issues/625)) ([038fba1](https://github.com/bambash/spork/commit/038fba1f758b4db9ab41710b65bb2aa385937cec))
+* **cli:** list the engines and their copies ([#627](https://github.com/bambash/spork/issues/627)) ([ae361ae](https://github.com/bambash/spork/commit/ae361ae91a7c38d94b7d94ac7ddd1a2f3adf1314))
+* **cli:** list the installed models ([#624](https://github.com/bambash/spork/issues/624)) ([8ab7967](https://github.com/bambash/spork/commit/8ab7967b8caa686e377134872718f9aabc68ed7d))
+* **cli:** say whether a model fits before a load ([#628](https://github.com/bambash/spork/issues/628)) ([ddf3c51](https://github.com/bambash/spork/commit/ddf3c51b5b8ef8ebd7834e746c40ade10053ec51)), refs [#607](https://github.com/bambash/spork/issues/607)
+* **cli:** set, check and remove an engine copy ([#638](https://github.com/bambash/spork/issues/638)) ([59f70ae](https://github.com/bambash/spork/commit/59f70ae99eaa18af357b5a988b38c632a99c55a7))
+* **cli:** update an engine and make it the default ([#654](https://github.com/bambash/spork/issues/654)) ([020b993](https://github.com/bambash/spork/commit/020b9935a7c1b12b4c700d14f393b5ee946adb6b))
+* **fleet:** state the served name and the short name in the model list ([#701](https://github.com/bambash/spork/issues/701)) ([2ad37d2](https://github.com/bambash/spork/commit/2ad37d2bb7b3eee89b2c1bd1ab5d4166cbe7e28e))
+* **models:** open Prep from the notification of a failed conversion ([#665](https://github.com/bambash/spork/issues/665)) ([161aa21](https://github.com/bambash/spork/commit/161aa216109749e0845d76286cddb309c0c758fd))
+* **notify:** raise a notification when a conversion ends ([#664](https://github.com/bambash/spork/issues/664)) ([9f3d85b](https://github.com/bambash/spork/commit/9f3d85b049846c1d5a3950a53d8df3f5e6966391))
+* **prep:** convert with Basalt 0.11.0 ([#687](https://github.com/bambash/spork/issues/687)) ([6766a3a](https://github.com/bambash/spork/commit/6766a3aee493296ab7352a77a430dac420cd2444)), refs [#677](https://github.com/bambash/spork/issues/677)
+* **prep:** notify when Spork stopped during a conversion ([#675](https://github.com/bambash/spork/issues/675)) ([69f4a74](https://github.com/bambash/spork/commit/69f4a749e13288f937ea406520069f6a0fc14de8)), refs [#645](https://github.com/bambash/spork/issues/645)
+* **prep:** refuse a checkpoint whose draft head the converter does not use ([#657](https://github.com/bambash/spork/issues/657)) ([7c36f83](https://github.com/bambash/spork/commit/7c36f831f7d7702d3c059e3f7c0caa8d2fd2acdc)), refs [#643](https://github.com/bambash/spork/issues/643)
+* **prep:** refuse a checkpoint whose vision settings the converter does not take ([#682](https://github.com/bambash/spork/issues/682)) ([d7f17f3](https://github.com/bambash/spork/commit/d7f17f390b8ebe025cb8f917aa5b45cb4d83a4d6))
+* **prep:** refuse a checkpoint whose vision tensors the converter cannot read ([#684](https://github.com/bambash/spork/issues/684)) ([ca2f13e](https://github.com/bambash/spork/commit/ca2f13ea067a338dbdfd76ecd10d7bb2ca86f8e7)), refs [#661](https://github.com/bambash/spork/issues/661)
+* **prep:** refuse a vision checkpoint without its preprocessor file ([#652](https://github.com/bambash/spork/issues/652)) ([6a28621](https://github.com/bambash/spork/commit/6a286210cf0d899c7c21892cb27202506761637e))
+* **prep:** say why no recipe is offered and what to do ([#686](https://github.com/bambash/spork/issues/686)) ([4671cfe](https://github.com/bambash/spork/commit/4671cfe18ca8b9a0bae7fe50103eb4c8434a24c9))
+* **usage:** show the code of a failed request in the request log ([#702](https://github.com/bambash/spork/issues/702)) ([e005f10](https://github.com/bambash/spork/commit/e005f101aa5ff08f4507b2b168d416f5dd59ec02)), refs [#585](https://github.com/bambash/spork/issues/585)
+
+
+### Fixes
+
+* **advisor:** name a Basalt load that ends because RAM ran out ([#690](https://github.com/bambash/spork/issues/690)) ([6e67b44](https://github.com/bambash/spork/commit/6e67b447f82699aa10c83895c599541932c30a2d))
+* **api:** answer 409 when an install blocks the removal of an engine copy ([#656](https://github.com/bambash/spork/issues/656)) ([9778060](https://github.com/bambash/spork/commit/977806078e7a17194a625a8c1d53f87d3b44ef6c)), refs [#633](https://github.com/bambash/spork/issues/633)
+* **api:** log a request that the client ended as ended, not as a failure ([#680](https://github.com/bambash/spork/issues/680)) ([48ecac4](https://github.com/bambash/spork/commit/48ecac48f30b72c1ba9dbd15ccdde7e3d025a3ab))
+* **cli:** end a fit of an unsupported model with 6, and complete the versions of an install ([#670](https://github.com/bambash/spork/issues/670)) ([11aa8e3](https://github.com/bambash/spork/commit/11aa8e3c14fd3b01e66ee548ff860cb9b360c4ca))
+* **cli:** give the two test helpers of the lists different names ([#641](https://github.com/bambash/spork/issues/641)) ([570c0d0](https://github.com/bambash/spork/commit/570c0d0c92fc43a33bd73dd30eb37e8e289174f1)), refs [#640](https://github.com/bambash/spork/issues/640)
+* **cli:** keep raw control characters and setup paths out of the output ([#671](https://github.com/bambash/spork/issues/671)) ([29e67bc](https://github.com/bambash/spork/commit/29e67bc7cf0cbc198890babe1fce1faf273f959c))
+* **cli:** use one text for a call that runs out of time ([#676](https://github.com/bambash/spork/issues/676)) ([8fa8454](https://github.com/bambash/spork/commit/8fa84546a413e1b4a4587b603bdd59590e40f992)), refs [#635](https://github.com/bambash/spork/issues/635)
+* **daemon:** finish the scan of the model folders when the client leaves ([#683](https://github.com/bambash/spork/issues/683)) ([6e1af0a](https://github.com/bambash/spork/commit/6e1af0a8511fecba46247dd1a8d0d75f057191c0))
+* **daemon:** finish the search for an engine copy when the client leaves ([#685](https://github.com/bambash/spork/issues/685)) ([fa5111f](https://github.com/bambash/spork/commit/fa5111f42c1644b5bcf7be5b7953ff0676a1425b))
+* **doctor:** show the age of kept GPU facts ([#694](https://github.com/bambash/spork/issues/694)) ([df70892](https://github.com/bambash/spork/commit/df70892c000f1f8a41bb62b5a114ea7c8a5077d1))
+* **doctor:** show the age of kept GPU facts on the engine checks ([#700](https://github.com/bambash/spork/issues/700)) ([65b0230](https://github.com/bambash/spork/commit/65b02305354a893f3075f9abc9eacea0763c4e87)), refs [#560](https://github.com/bambash/spork/issues/560)
+* **engines:** keep the options of a vLLM copy across a restart ([#688](https://github.com/bambash/spork/issues/688)) ([e423eca](https://github.com/bambash/spork/commit/e423eca859268f8a1bb563d2eaa417baf8ce6c11))
+* **engines:** mark the default in the check of a copy by the rule of the list ([#674](https://github.com/bambash/spork/issues/674)) ([80c814a](https://github.com/bambash/spork/commit/80c814a6f3f97423d88cba9320f20dbbe492af5c)), refs [#667](https://github.com/bambash/spork/issues/667)
+* **engines:** remove a default engine copy that cannot run ([#666](https://github.com/bambash/spork/issues/666)) ([ee99ab8](https://github.com/bambash/spork/commit/ee99ab8f94704b1dba46825d223a38435ef85d4b)), refs [#642](https://github.com/bambash/spork/issues/642)
+* **gateway:** record a stream that the engine failed in as failed ([#689](https://github.com/bambash/spork/issues/689)) ([1761a33](https://github.com/bambash/spork/commit/1761a33abdb5c35e13e372708630fc66d2866036))
+* **gateway:** record an engine failure on /v1/responses ([#692](https://github.com/bambash/spork/issues/692)) ([a6d2946](https://github.com/bambash/spork/commit/a6d29468dac335545b5789bef4621ffac0a88052))
+* **integrations:** never write a settings key a second time ([#669](https://github.com/bambash/spork/issues/669)) ([75a21e7](https://github.com/bambash/spork/commit/75a21e7807eedc33f084c1b5ded4f6fabab547cf)), refs [#662](https://github.com/bambash/spork/issues/662)
+* **integrations:** show no value of the settings file in a preview ([#659](https://github.com/bambash/spork/issues/659)) ([4a96e21](https://github.com/bambash/spork/commit/4a96e21b67244e9409c681fb87df5b75d29ffd75)), refs [#651](https://github.com/bambash/spork/issues/651)
+* **machine:** keep the GPU of the last answer when nvidia-smi is late ([#691](https://github.com/bambash/spork/issues/691)) ([d89b782](https://github.com/bambash/spork/commit/d89b7828edff88d412fa47df627e82421de9c6d1))
+* **models:** keep the focus and the notices of a recipe where the person acts ([#679](https://github.com/bambash/spork/issues/679)) ([7b2f708](https://github.com/bambash/spork/commit/7b2f70831e65b777260b4b2a35a668e613b34ad5)), refs [#636](https://github.com/bambash/spork/issues/636)
+* **prep:** keep the reason of a failed conversion ([#648](https://github.com/bambash/spork/issues/648)) ([e7d87e2](https://github.com/bambash/spork/commit/e7d87e2497ada588d11c72029e92a0c4e39a5554))
+* **telemetry:** keep the GPU memory size while nvidia-smi is silent ([#693](https://github.com/bambash/spork/issues/693)) ([a06e9ad](https://github.com/bambash/spork/commit/a06e9ad38daab00913895b0d1e3a63046a453473))
+
 ## [0.7.0](https://github.com/bambash/spork/compare/v0.6.0...v0.7.0) (2026-12-24)
 
 
