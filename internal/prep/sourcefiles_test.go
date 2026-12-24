@@ -410,14 +410,20 @@ func TestCheckSourceFollowsThePinnedVersion(t *testing.T) {
 	if err != nil || code != apitypes.CodePrepSourceFileMissing || !reflect.DeepEqual(detail, want) {
 		t.Errorf("0.10.0: checkSource = (%q, %v, %v), want the preprocessor refusal", code, detail, err)
 	}
-	if code, detail, err := checkSource(context.Background(), dir, r, vision, "0.11.0", false); code != "" || detail != nil || err != nil {
-		t.Errorf("0.11.0: checkSource = (%q, %v, %v), want a pass: its converter code was not read", code, detail, err)
+	if code, detail, err := checkSource(context.Background(), dir, r, vision, "0.11.0", false); err != nil || code != apitypes.CodePrepSourceFileMissing || !reflect.DeepEqual(detail, want) {
+		t.Errorf("0.11.0: checkSource = (%q, %v, %v), want the preprocessor refusal", code, detail, err)
+	}
+	if code, detail, err := checkSource(context.Background(), dir, r, vision, "99.0.0", false); code != "" || detail != nil || err != nil {
+		t.Errorf("99.0.0: checkSource = (%q, %v, %v), want a pass: its converter code was not read", code, detail, err)
 	}
 	if code, detail, err := checkSource(context.Background(), dir, r, checkpointConfig{}, "0.10.0", false); code != apitypes.CodePrepSourceVisionMissing || detail != nil || err != nil {
 		t.Errorf("no vision part: checkSource = (%q, %v, %v), want the vision refusal", code, detail, err)
 	}
-	if code, detail, err := checkSource(context.Background(), dir, r, checkpointConfig{}, "0.11.0", false); code != "" || detail != nil || err != nil {
-		t.Errorf("no vision part at 0.11.0: checkSource = (%q, %v, %v), want a pass", code, detail, err)
+	if code, detail, err := checkSource(context.Background(), dir, r, checkpointConfig{}, "0.11.0", false); code != apitypes.CodePrepSourceVisionMissing || detail != nil || err != nil {
+		t.Errorf("no vision part at 0.11.0: checkSource = (%q, %v, %v), want the vision refusal", code, detail, err)
+	}
+	if code, detail, err := checkSource(context.Background(), dir, r, checkpointConfig{}, "99.0.0", false); code != "" || detail != nil || err != nil {
+		t.Errorf("no vision part at 99.0.0: checkSource = (%q, %v, %v), want a pass", code, detail, err)
 	}
 	if code, _, err := checkSource(context.Background(), filepath.Join(dir, "absent"), r, vision, "0.10.0", false); err == nil || code != "" {
 		t.Errorf("a missing folder: checkSource = (%q, %v), want an error and no refusal", code, err)
@@ -615,8 +621,11 @@ func TestDraftHeadRulePassesAtTheVersionOfItsCode(t *testing.T) {
 	if code, detail, err := checkSource(context.Background(), dir, r, visionCheckpoint(t), "0.10.0", false); code != apitypes.CodePrepSourceDraftHeadUnused || err != nil {
 		t.Errorf("0.10.0: checkSource = (%q, %v, %v), want the draft-head refusal", code, detail, err)
 	}
-	if code, detail, err := checkSource(context.Background(), dir, r, visionCheckpoint(t), "0.11.0", false); code != "" || detail != nil || err != nil {
-		t.Errorf("0.11.0: checkSource = (%q, %v, %v), want a pass: its converter code was not read", code, detail, err)
+	if code, detail, err := checkSource(context.Background(), dir, r, visionCheckpoint(t), "0.11.0", false); code != apitypes.CodePrepSourceDraftHeadUnused || err != nil {
+		t.Errorf("0.11.0: checkSource = (%q, %v, %v), want the draft-head refusal", code, detail, err)
+	}
+	if code, detail, err := checkSource(context.Background(), dir, r, visionCheckpoint(t), "99.0.0", false); code != "" || detail != nil || err != nil {
+		t.Errorf("99.0.0: checkSource = (%q, %v, %v), want a pass: its converter code was not read", code, detail, err)
 	}
 }
 
