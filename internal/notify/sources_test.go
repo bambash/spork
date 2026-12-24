@@ -430,6 +430,35 @@ func TestAnInterruptedPrepKeepsOneEntry(t *testing.T) {
 	}
 }
 
+// TestAnInterruptedPrepHoldsNoPath: the source of an interrupted job is its name,
+// never a title that holds a folder.
+func TestAnInterruptedPrepHoldsNoPath(t *testing.T) {
+	const pack = "Example-27B-NVFP4"
+	tests := []struct {
+		name  string
+		title string
+	}{
+		{name: "a title with a slash", title: "/data/x/" + pack},
+		{name: "a title with a backslash", title: `D:\x\` + pack},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(t)
+			c := f.open()
+			job := endedPrep("p-0123456789ab", apitypes.PrepJobInterrupted)
+			job.SourceTitle = tt.title
+			c.NotePrepFinished(t.Context(), job)
+			list := c.List(t.Context()).Notifications
+			if len(list) != 1 {
+				t.Fatalf("list has %d entries, want 1", len(list))
+			}
+			if got := list[0].Params[apitypes.NotifyParamSource]; got != pack {
+				t.Errorf("source = %q, want %q", got, pack)
+			}
+		})
+	}
+}
+
 func TestAPrepRaisesOneNotification(t *testing.T) {
 	f := newFixture(t)
 	c := f.open()

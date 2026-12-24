@@ -116,123 +116,92 @@ func TestAFailedConversionRaisesANotification(t *testing.T) {
 }
 
 // TestAnInterruptedConversionRaisesOneNotification: a conversion that was running
-// when Spork stopped without a stop raises one prep_interrupted at the next start.
+// when Spork stopped without a stop raises one prep_interrupted at the next start,
+// through the real start of the daemon. The source is named without its folder.
 // A later start that finds the same job raises nothing new.
 func TestAnInterruptedConversionRaisesOneNotification(t *testing.T) {
-	home := t.TempDir()
+	opts := testOptions(t)
+	home := opts.Layout.Home
 	models := t.TempDir()
 	const jobID = "p-0123456789ab"
-	layout := config.Layout{Home: home}
-	if err := os.MkdirAll(layout.StateDir(), 0o700); err != nil {
+	if err := os.MkdirAll(opts.Layout.StateDir(), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	// The state of a job that was running: no converter process was saved, so
-	// the start settles it without a signal.
-	running := map[string]any{
-		"running": map[string]any{
-			"job_id":   jobID,
-			"work_dir": filepath.Join(models, ".spork-prep", jobID),
-			"record": map[string]any{
-				"job_id":       jobID,
-				"model_id":     "gguf-invented",
-				"source_title": "Invented",
-				"output_name":  "Example-27B-NVFP4",
-				"state":        apitypes.PrepJobRunning,
-			},
-		},
-	}
+	// the start settles it without a signal. The title holds a folder.
 	saveRunningState := func() {
-		raw, err := json.Marshal(running)
-		if err != nil {
-			t.Fatal(err)
-		}
-		writeFile(t, filepath.Join(layout.StateDir(), "prep.json"), raw)
-	}
-	// oneStart runs the start of the daemon on the same home: the notifications,
-	// then the prep service and its recovery, in the order of buildServices.
-	oneStart := func(t *testing.T) (*wiring, *notify.Center) {
-		t.Helper()
-		w := &wiring{
-			layout: layout,
-			log:    testLogger(&syncBuffer{}),
-			clock:  realClock{},
-			hub:    events.NewHub(),
-		}
-		t.Cleanup(func() {
-			ctx, cancel := context.WithTimeout(context.Background(), waitLimit)
-			defer cancel()
-			if err := w.shutdownServices(ctx); err != nil {
-				t.Errorf("shut the followers down: %v", err)
-			}
+		raw, err := json.Marshal(map[string]any{
+			"running": map[string]any{
+				"job_id":   jobID,
+				"work_dir": filepath.Join(models, ".spork-prep", jobID),
+				"record": map[string]any{
+					"job_id":       jobID,
+					"model_id":     "gguf-invented",
+					"source_title": filepath.Join(home, "Example-27B-NVFP4"),
+					"output_name":  "Example-27B-NVFP4",
+					"state":        apitypes.PrepJobRunning,
+				},
+			},
 		})
-		center := startNotifications(t.Context(), w)
-		opts, err := prepOptions(w, prepDeps{installs: fakeBasaltInstalls{}, fetch: fetch.New(fetch.Options{}), fleet: &fakePrepFleet{}})
-		if err != nil {
-			t.Fatalf("prepOptions: %v", err)
-		}
-		opts.ModelsDir = func() string { return models }
-		opts.Sources = oneSource{src: prep.Source{
-			ModelID: "gguf-invented", Title: "Invented", Kind: prep.SourceGGUF, Path: filepath.Join(home, "invented.gguf"),
-			Bytes: 1, Architecture: "deepseek41", Stamp: "1:1:0",
-		}}
-		opts.Engines = prepEngines{installs: fakeBasaltInstalls{in: engine.Installation{Version: "v0.10.0", Root: home, Health: engine.HealthOK}}}
-		opts.Converters = readyConverter{script: filepath.Join(home, "convert.py")}
-		opts.Procs = &startRecorder{}
-		opts.Fleet = idleFleet{}
-		opts.Memory = idleMemory{}
-		opts.System = idleSystem
-		opts.FreeSpace = func(string) (uint64, error) { return 1 << 40, nil }
-		svc, err := prep.New(opts)
-		if err != nil {
-			t.Fatalf("prep.New: %v", err)
-		}
-		w.onShutdown("prep", svc.Close)
-		if err := svc.Recover(t.Context()); err != nil {
-			t.Fatalf("Recover: %v", err)
-		}
-		return w, center
-	}
-
-	saveRunningState()
-	w, center := oneStart(t)
-	deadline := time.Now().Add(10 * time.Second)
-	for len(center.List(t.Context()).Notifications) == 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("the interrupted conversion raised no notification")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if err := w.shutdownServices(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	raw, err := os.ReadFile(filepath.Join(layout.StateDir(), notify.FileName))
-	if err != nil {
-		t.Fatalf("read the notifications: %v", err)
-	}
-	if !strings.Contains(string(raw), "prep_interrupted") {
-		t.Fatalf("the file has no prep_interrupted: %s", raw)
-	}
-	for _, folder := range []string{home, models} {
-		escaped, err := json.Marshal(folder)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, form := range []string{folder, string(escaped[1 : len(escaped)-1])} {
-			if strings.Contains(string(raw), form) {
-				t.Errorf("the file of the notifications holds the folder %q", form)
+		writeFile(t, filepath.Join(opts.Layout.StateDir(), "prep.json"), raw)
+	}
+	// interrupted reads the notifications file and counts the prep_interrupted
+	// entries in it, and checks the parameter and the folders.
+	interrupted := func(t *testing.T, wantEntries int) {
+		t.Helper()
+		raw, err := os.ReadFile(filepath.Join(opts.Layout.StateDir(), notify.FileName))
+		if err != nil && !os.IsNotExist(err) {
+			t.Fatalf("read the notifications: %v", err)
+		}
+		var file struct {
+			Notifications []struct {
+				Kind   string            `json:"kind"`
+				Params map[string]string `json:"params"`
+			} `json:"notifications"`
+		}
+		if len(raw) > 0 {
+			if err := json.Unmarshal(raw, &file); err != nil {
+				t.Fatalf("decode the notifications: %v", err)
+			}
+		}
+		n := 0
+		for _, e := range file.Notifications {
+			if e.Kind != apitypes.NotifyKindPrepInterrupted {
+				continue
+			}
+			n++
+			if got := e.Params[apitypes.NotifyParamSource]; got != "Example-27B-NVFP4" {
+				t.Errorf("source = %q, want the name of the pack", got)
+			}
+		}
+		if n != wantEntries {
+			t.Errorf("prep_interrupted entries = %d, want %d", n, wantEntries)
+		}
+		for _, folder := range []string{home, models} {
+			escaped, err := json.Marshal(folder)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, form := range []string{folder, string(escaped[1 : len(escaped)-1])} {
+				if strings.Contains(string(raw), form) {
+					t.Errorf("the file of the notifications holds the folder %q", form)
+				}
 			}
 		}
 	}
 
-	// The same job found again at a later start: the key of the job keeps one
-	// notification.
 	saveRunningState()
-	w, center = oneStart(t)
-	if err := w.shutdownServices(t.Context()); err != nil {
-		t.Fatal(err)
+	if err := start(t, opts).stop(t); err != nil {
+		t.Fatalf("the first stop: %v", err)
 	}
-	list := center.List(t.Context()).Notifications
-	if len(list) != 1 || list[0].Kind != apitypes.NotifyKindPrepInterrupted {
-		t.Errorf("after a second start, notifications = %+v, want one prep_interrupted", list)
+	interrupted(t, 1)
+
+	saveRunningState()
+	if err := start(t, opts).stop(t); err != nil {
+		t.Fatalf("the second stop: %v", err)
 	}
+	interrupted(t, 1)
 }
