@@ -9,6 +9,14 @@ request, calls it with made values, and compares the request and the answer
 with the record of the route. The paths of the client stay text in the code.
 `Do` is left out, because its caller gives the path.
 
+The test compares each request with the record of the route that was sent, not
+of the route that was meant. A method that calls another route of the same
+shape passes, and the tests of each method are still needed. The test also
+does not check the escaping of a text, because every made text is the same
+short word. It does find a method that drops a set argument from its request,
+and a method that sends the token where the route is open or leaves it out
+where the route needs it.
+
 ## Why
 
 The test checks the method, the path, the query, the body and the type of the
