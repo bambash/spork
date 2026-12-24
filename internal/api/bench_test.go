@@ -101,22 +101,26 @@ func TestBenchGetAndCancelPassTheID(t *testing.T) {
 }
 
 func TestBenchErrorsKeepTheirCodes(t *testing.T) {
+	// Each case goes through a route that the service answers with its code.
+	const run = "/api/v1/bench/b-20260101-000000-0a0b0c0d"
 	tests := []struct {
 		name   string
+		method string
+		path   string
 		err    error
 		status int
 		code   string
 	}{
-		{name: "busy", err: &bench.Error{Code: apitypes.CodeBenchBusy, Message: "example"}, status: http.StatusConflict, code: apitypes.CodeBenchBusy},
-		{name: "no model", err: &bench.Error{Code: apitypes.CodeNoModelLoaded, Message: "example"}, status: http.StatusConflict, code: apitypes.CodeNoModelLoaded},
-		{name: "not running", err: &bench.Error{Code: apitypes.CodeBenchNotRunning, Message: "example"}, status: http.StatusConflict, code: apitypes.CodeBenchNotRunning},
-		{name: "not found", err: &bench.Error{Code: apitypes.CodeBenchNotFound, Message: "example"}, status: http.StatusNotFound, code: apitypes.CodeBenchNotFound},
-		{name: "a daemon failure", err: errors.New("disk"), status: http.StatusInternalServerError, code: "internal_error"},
+		{name: "busy", method: http.MethodPost, path: "/api/v1/bench", err: &bench.Error{Code: apitypes.CodeBenchBusy, Message: "example"}, status: http.StatusConflict, code: apitypes.CodeBenchBusy},
+		{name: "no model", method: http.MethodPost, path: "/api/v1/bench", err: &bench.Error{Code: apitypes.CodeNoModelLoaded, Message: "example"}, status: http.StatusConflict, code: apitypes.CodeNoModelLoaded},
+		{name: "not running", method: http.MethodPost, path: run + "/cancel", err: &bench.Error{Code: apitypes.CodeBenchNotRunning, Message: "example"}, status: http.StatusConflict, code: apitypes.CodeBenchNotRunning},
+		{name: "not found", method: http.MethodGet, path: run, err: &bench.Error{Code: apitypes.CodeBenchNotFound, Message: "example"}, status: http.StatusNotFound, code: apitypes.CodeBenchNotFound},
+		{name: "a daemon failure", method: http.MethodGet, path: "/api/v1/bench", err: errors.New("disk"), status: http.StatusInternalServerError, code: "internal_error"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			h := benchHarness(t, &fakeBench{err: tt.err})
-			rec := h.serve(request(http.MethodGet, "/api/v1/bench", withBearer(h.token), withHost(h.host)))
+			rec := h.serve(request(tt.method, tt.path, withBearer(h.token), withHost(h.host)))
 			wantError(t, rec, tt.status, tt.code)
 		})
 	}
