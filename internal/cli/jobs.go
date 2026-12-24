@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync"
 	"text/tabwriter"
 	"time"
 )
@@ -34,7 +35,9 @@ func confirmNeeded(message string) error {
 }
 
 // untilInterrupt returns a context that ends at a Ctrl+C, and a function that
-// releases the interrupt.
+// releases the interrupt. The function may be called more than once: only the
+// first call releases the interrupt, because the stop of the source may close
+// a channel that a second call would close again.
 func untilInterrupt(ctx context.Context, interrupts func() (<-chan struct{}, func())) (context.Context, func()) {
 	ch, stop := interrupts()
 	ictx, cancel := context.WithCancel(ctx)
@@ -45,10 +48,10 @@ func untilInterrupt(ctx context.Context, interrupts func() (<-chan struct{}, fun
 		case <-ictx.Done():
 		}
 	}()
-	return ictx, func() {
+	return ictx, sync.OnceFunc(func() {
 		cancel()
 		stop()
-	}
+	})
 }
 
 // errWaitInterrupted says that a Ctrl+C ended a wait. The job goes on.

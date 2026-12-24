@@ -76,6 +76,88 @@ func TestConfirmNeeded(t *testing.T) {
 	}
 }
 
+// TestUntilInterruptReleasesOnce calls the release function twice. The stop of
+// the source fails the test when it runs a second time, as the stop of a real
+// interrupt source would close a channel twice.
+func TestUntilInterruptReleasesOnce(t *testing.T) {
+	stops := 0
+	interrupts := func() (<-chan struct{}, func()) {
+		return make(chan struct{}), func() {
+			stops++
+			if stops > 1 {
+				t.Error("the stop of the interrupt source ran a second time")
+			}
+		}
+	}
+	ctx, release := untilInterrupt(context.Background(), interrupts)
+	release()
+	release()
+	if stops != 1 {
+		t.Errorf("stop ran %d times, want 1", stops)
+	}
+	if ctx.Err() == nil {
+		t.Error("the context is not ended by the release")
+	}
+}
+
+func TestPollJobGoesOnAfterATimeLimit(t *testing.T) {
+	answers := []struct {
+		v   int
+		err error
+	}{{0, context.DeadlineExceeded}, {3, nil}}
+	reads, busy := 0, 0
+	p := jobPoll[int]{
+		interrupts: neverInterrupted,
+		every:      time.Millisecond,
+		read: func(context.Context) (int, error) {
+			a := answers[reads]
+			reads++
+			return a.v, a.err
+		},
+		show: func(v int) bool { return v == 3 },
+		busy: func() { busy++ },
+	}
+	got, err := pollJob(context.Background(), p, 0)
+	if err != nil {
+		t.Fatalf("pollJob: %v", err)
+	}
+	if got != 3 {
+		t.Errorf("last look = %d, want 3", got)
+	}
+	if busy != 1 {
+		t.Errorf("busy ran %d times, want 1", busy)
+	}
+}
+
+// TestPollJobEndsAtAnInterruptBetweenLooks fires the interrupt while the wait
+// is between two looks. The timer is an hour, so only the interrupt can end it.
+func TestPollJobEndsAtAnInterruptBetweenLooks(t *testing.T) {
+	intr := make(chan struct{})
+	reads := 0
+	p := jobPoll[int]{
+		interrupts: func() (<-chan struct{}, func()) { return intr, func() {} },
+		every:      time.Hour,
+		read: func(context.Context) (int, error) {
+			reads++
+			return 5, nil
+		},
+		show: func(int) bool {
+			close(intr)
+			return false
+		},
+	}
+	got, err := pollJob(context.Background(), p, 7)
+	if !errors.Is(err, errWaitInterrupted) {
+		t.Fatalf("err = %v, want errWaitInterrupted", err)
+	}
+	if got != 5 {
+		t.Errorf("last look = %d, want 5", got)
+	}
+	if reads != 1 {
+		t.Errorf("reads = %d, want 1: the wait must not look again", reads)
+	}
+}
+
 func TestPollJobEndsWithTheJob(t *testing.T) {
 	looks := []int{1, 2, 3}
 	reads := 0
