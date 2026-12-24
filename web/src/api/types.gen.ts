@@ -6065,7 +6065,10 @@ export interface IntegrationPreview {
    */
   integration: Integration;
   /**
-   * Diff is the change as a unified diff. The API key shows masked.
+   * Diff is the change as a unified diff. It holds only the settings that
+   * Spork writes, so its line numbers are not those of the file. The new API
+   * key shows masked, and a value that the apply replaces shows as ********.
+   * It holds no other text of the file.
    */
   diff: string;
   /**

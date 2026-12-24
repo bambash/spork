@@ -24,10 +24,10 @@ var integrationOperations = map[string]operation{
 	},
 	"POST /api/v1/integrations/{id}/preview": {
 		id: "integrationPreview", summary: "Preview the change to the settings file of a coding tool.",
-		note: "The preview changes no file. Only the API key that the apply will write is masked in the diff. " +
-			"The other lines of the diff come from the file as it is, so they can hold a key or another secret " +
-			"that the file already holds. The answer holds a token for the apply. The token works once, until " +
-			"expires_at. " + localSessionRule,
+		note: "The preview changes no file. The diff holds only the settings that the apply writes, so its line " +
+			"numbers are not those of the file. The new API key is masked. A value of the file that the apply " +
+			"replaces shows as ********, and no other text of the file is in the answer. The answer holds a token " +
+			"for the apply. The token works once, until expires_at. " + localSessionRule,
 		needs:     []string{integrationsFeature},
 		localOnly: true,
 		answers:   map[int]any{http.StatusOK: apitypes.IntegrationPreview{}},

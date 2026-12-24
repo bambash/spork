@@ -387,9 +387,9 @@ func (s *Service) List(ctx context.Context) (apitypes.IntegrationList, error) {
 	return out, nil
 }
 
-// Preview returns the change that Apply would make, as a diff with the key
-// masked, and a token for Apply. A new preview replaces the token of the
-// one before. Preview changes nothing.
+// Preview returns the settings that Apply would write, as a diff that shows
+// no other text of the file, and a token for Apply. A new preview replaces
+// the token of the one before. Preview changes nothing.
 func (s *Service) Preview(ctx context.Context, id string) (apitypes.IntegrationPreview, error) {
 	t, err := s.tool(id)
 	if err != nil {
@@ -419,6 +419,10 @@ func (s *Service) Preview(ctx context.Context, id string) (apitypes.IntegrationP
 		return apitypes.IntegrationPreview{}, &Error{Code: apitypes.CodeIntegrationCannotApply,
 			Message: fmt.Sprintf("Spork cannot change this file: %v. Copy the settings below by hand.", err)}
 	}
+	diff, err := previewDiff(v.path, t.Format, v.content, v.exists, t.Edits(set))
+	if err != nil {
+		return apitypes.IntegrationPreview{}, fmt.Errorf("make the preview of %s: %w", t.Title, err)
+	}
 	raw := make([]byte, tokenBytes)
 	if _, err := io.ReadFull(s.random, raw); err != nil {
 		return apitypes.IntegrationPreview{}, fmt.Errorf("make the token of a preview: %w", err)
@@ -433,7 +437,7 @@ func (s *Service) Preview(ctx context.Context, id string) (apitypes.IntegrationP
 	s.previews[id] = preview{token: token, expires: expires, before: before, masked: masked}
 	s.mu.Unlock()
 	return apitypes.IntegrationPreview{
-		Integration: s.wire(v, set), Diff: unifiedDiff(v.path, v.content, masked, !v.exists),
+		Integration: s.wire(v, set), Diff: diff,
 		Notes: s.notes(ctx, v), Token: token, ExpiresAt: expires.UTC(),
 	}, nil
 }
@@ -446,6 +450,7 @@ func (s *Service) notes(ctx context.Context, v view) []string {
 		out = append(out, t.Note)
 	}
 	if v.exists {
+		out = append(out, "The preview shows only the settings that Spork writes. The rest of the file stays as it is. A value that Spork replaces shows as ********.")
 		out = append(out, "Spork keeps a copy of the file beside it before the change. Undo puts the copy back while the file still holds what Spork wrote.")
 	} else {
 		out = append(out, "The file does not exist yet. Spork creates it, and Undo removes it.")
