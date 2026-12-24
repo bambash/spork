@@ -50,3 +50,13 @@ func (c *Client) CancelBench(ctx context.Context, id string) (apitypes.BenchRun,
 	err := c.Do(ctx, http.MethodPost, "/api/v1/bench/"+url.PathEscape(id)+"/cancel", nil, &out)
 	return out, err
 }
+
+// BenchReport returns a device report of the saved runs that the request
+// names. An empty list of runs gives a report of the machine alone. The daemon
+// can probe an engine folder and run Doctor for it, so the answer can take some
+// seconds.
+func (c *Client) BenchReport(ctx context.Context, req apitypes.BenchReportRequest) (apitypes.BenchReport, error) {
+	var out apitypes.BenchReport
+	err := c.Do(ctx, http.MethodPost, "/api/v1/bench/report", req, &out)
+	return out, err
+}
