@@ -116,6 +116,7 @@ func newPullCmd(deps *hubDeps) *cobra.Command {
 	cmd.Flags().BoolVar(&o.yes, "yes", false, "download without a question, for scripts; the size and the free space are still printed")
 	cmd.Flags().BoolVar(&o.noWait, "no-wait", false, "start the download and return at once")
 	cmd.Flags().BoolVar(&o.asJSON, "json", false, "print the download as JSON")
+	cmd.ValidArgsFunction = completePull(deps)
 	return cmd
 }
 

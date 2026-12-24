@@ -134,6 +134,11 @@ func pickNumber(in *bufio.Reader, out io.Writer, n int) (int, bool) {
 // person picks. It asks the catalog of the daemon, and the fit labels of the
 // catalog. A failed fit read leaves the labels out and does not stop the list.
 func (r *pullRun) pickRecommended(ctx context.Context) (pullTarget, error) {
+	// A daemon that cannot download (demo mode) refuses here, before the list.
+	// The same read happens again for the plan, after the pick.
+	if _, err := bounded(ctx, r.api.LibraryStorage); err != nil {
+		return pullTarget{}, hubError(err)
+	}
 	catalog, err := bounded(ctx, r.api.Catalog)
 	if err != nil {
 		return pullTarget{}, hubError(err)

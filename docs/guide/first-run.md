@@ -89,7 +89,7 @@ Open **Settings**, then select **Run setup**.
 
 ## Download a model from the terminal
 
-From version 0.8.0, you can get a model without the workbench.
+From version 0.8.0, you can list and download models without the workbench.
 
 1. Set the main models folder, then restart Spork:
 

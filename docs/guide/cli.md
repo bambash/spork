@@ -266,17 +266,19 @@ Run `spork downloads` to see the downloads that run, wait, are paused, or failed
 ID          MODEL                                STATE              DONE  SIZE    SPEED
 d-1a2b3c4d  example/Tern-9B-Basalt, Tern.basalt  running            42%   100 GB  89 MB/s
 d-5e6f7a8b  example/Plover-3B, Plover.basalt     failed (no_space)  50%   2 GB    -
-d-5e6f7a8b: The disk ran out of space in the download folder. Go on with spork downloads retry d-5e6f7a8b.
+d-5e6f7a8b: The models folder ran out of free space during the download. The files that arrived stay. Make room, then retry. Go on with spork downloads retry d-5e6f7a8b.
 ```
 
 - `FIT` shows the label of the **Models** page. `-` means that Spork has no label, such as before it has checked the engine. [Check the fit from the terminal](#check-the-fit-from-the-terminal) explains the labels.
 - `STATE` is `not loaded`, or the state that `spork ps` shows.
 - With `--json`, `fit` holds `label`, or `unavailable` with the reason. No entry holds the path of a model.
 - Without `MODEL`, `spork pull` lists at most four models. Enter stops the list, and nothing downloads.
+- Without a terminal, `spork pull MODEL` needs `--yes`. Without it, the command ends with `[confirm_needed]` and downloads nothing.
+- With `--yes`, a repository with several choices ends with `[choice_needed]`. Pass `--choice` to name one.
 - A second `spork pull` of the same model waits for the download that runs.
 - Spork refuses a download that leaves less than 2 GB free, with `[hub_no_space]`.
 - Ctrl+C ends the wait of `spork pull`. The download goes on. See it with `spork downloads`.
-- From version 0.8.0, `spork pull` downloads a model without the workbench.
+- From version 0.8.0, you can use `spork models list`, `spork downloads`, and `spork pull`.
 - The command takes no Hugging Face token. Spork reads it as [Search Hugging Face](models.md#search-hugging-face) says.
 - Demo mode has no downloads.
 
@@ -354,7 +356,7 @@ To keep completion, add the same line to your profile: the file that `$PROFILE` 
 | 4 | Spork did not answer in time. From `status`, `stop`, `open`, `restart`, `report`, `load`, `unload`, `ps`, `logs`, `run`, `fit`, `models list`, `downloads`, and `pull`. |
 | 5 | No model or download fits the name, or more than one does. From `load`, `unload`, `logs`, `run`, `fit`, `downloads`, and `pull`. |
 | 6 | Spork refused the request, such as when another model is loaded, or a download is refused. From `load`, `unload`, `logs`, `run`, `fit`, `downloads`, and `pull`. |
-| 7 | The load failed, the model was unloaded before the wait ended, the wait ran out of time, or a reply failed. A download that failed, was paused, or was canceled before the wait of `pull` ended also ends with 7. From `load`, `unload`, `run`, and `pull`. |
+| 7 | The load failed, the model was unloaded before the wait ended, the wait ran out of time, or a reply failed. A download that failed, was paused, or was canceled before the wait of `pull` ended also ends with 7. So does a download that Spork no longer lists (`[download_missing]`), and a finished download whose model the model list does not show (`[model_not_listed]`). From `load`, `unload`, `run`, and `pull`. |
 | 8 | The model will not fit. From `fit` with a `MODEL`. |
 | 130 | `spork serve` ended at once at a second Ctrl+C. |
 | 130 | Ctrl+C during the wait of `load`, `unload`, or `run`. The load or unload goes on. The one exception is a `load --replace` that this command sent, while its load still waits for the replies: the queued load is canceled, and the loaded model stays. The command also ends with 130 when Spork had begun to unload the loaded model, and when the new model has started to load or is ready, because Spork then does not cancel the load. |

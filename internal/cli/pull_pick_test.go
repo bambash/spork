@@ -2,11 +2,15 @@ package cli
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"strings"
 	"testing"
 
+	"github.com/spf13/cobra"
+
 	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/api/client"
 )
 
 // pickFamily returns a family of invented models with the variants.
@@ -85,12 +89,82 @@ func TestRecommendedPicks(t *testing.T) {
 // pickHub is the fake daemon with its fit read replaced.
 type pickHub struct {
 	*fakeHub
-	fit    apitypes.FitListResponse
-	fitErr error
+	fit        apitypes.FitListResponse
+	fitErr     error
+	storageErr error
 }
 
 func (p pickHub) CatalogFit(context.Context) (apitypes.FitListResponse, error) {
 	return p.fit, p.fitErr
+}
+
+func (p pickHub) LibraryStorage(ctx context.Context) (apitypes.LibraryStorage, error) {
+	if p.storageErr != nil {
+		return apitypes.LibraryStorage{}, p.storageErr
+	}
+	return p.fakeHub.LibraryStorage(ctx)
+}
+
+// runCompletion asks the command for its completions, as the shell does, and
+// returns what the command writes.
+func runCompletion(t *testing.T, cmd *cobra.Command, args ...string) string {
+	t.Helper()
+	root := &cobra.Command{Use: "spork"}
+	root.AddCommand(cmd)
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetErr(&out)
+	root.SetArgs(append([]string{cobra.ShellCompRequestCmd}, args...))
+	if err := root.Execute(); err != nil {
+		t.Fatalf("completion: %v", err)
+	}
+	return out.String()
+}
+
+// TestPullCompletionThroughTheCommand checks that the command itself offers the
+// catalog IDs that have a download source. It fails when the command does not
+// set its completion.
+func TestPullCompletionThroughTheCommand(t *testing.T) {
+	out := runCompletion(t, newPullCmd(pullDeps(pullFake(), false)), "pull", "")
+	for _, id := range []string{"basalt-tern-9b-q4", "basalt-plover-3b-q8"} {
+		if !strings.Contains(out, id) {
+			t.Errorf("completion lacks %s:\n%s", id, out)
+		}
+	}
+	if strings.Contains(out, "basalt-tern-9b-q8") {
+		t.Errorf("completion offers a variant without a source:\n%s", out)
+	}
+}
+
+// TestDownloadsCompletionThroughTheCommand checks that pause offers the
+// downloads that it fits, through the command.
+func TestDownloadsCompletionThroughTheCommand(t *testing.T) {
+	h := &fakeHub{lists: [][]apitypes.HubDownload{fixtureDownloads()}}
+	out := runCompletion(t, newDownloadsCmd(fakeHubDeps(h)), "downloads", "pause", "")
+	if !strings.Contains(out, dRunning) {
+		t.Errorf("completion lacks the running download %s:\n%s", dRunning, out)
+	}
+	if strings.Contains(out, dPaused) {
+		t.Errorf("completion offers a paused download to pause:\n%s", out)
+	}
+}
+
+// TestPullPickRefusesBeforeTheList checks that a daemon that cannot download
+// refuses before the list is printed, with its code and exit 1.
+func TestPullPickRefusesBeforeTheList(t *testing.T) {
+	h := pickHub{fakeHub: pullFake(), storageErr: &client.Error{Status: 503, Code: apitypes.CodeNotAvailable,
+		Message: "not available"}}
+	got := runPullWithInput(t, h, "1\n")
+	got.wantCode(t, ExitError)
+	if strings.Contains(got.stdout, "Recommended models") {
+		t.Errorf("the list was printed before the refusal:\n%s", got.stdout)
+	}
+	if !strings.Contains(got.stderr, "["+apitypes.CodeNotAvailable+"]") {
+		t.Errorf("stderr lacks the code %s:\n%s", apitypes.CodeNotAvailable, got.stderr)
+	}
+	if len(h.adds) != 0 {
+		t.Errorf("adds = %+v, want none", h.adds)
+	}
 }
 
 // runPullWithInput runs spork pull on the fake, with the input as the answers.
@@ -250,14 +324,33 @@ func TestPullWithoutANameNeedsATerminal(t *testing.T) {
 // TestPullPickEscapes checks that a family name with an escape character
 // prints no control character in the list.
 func TestPullPickEscapes(t *testing.T) {
-	h := pullFake()
-	h.catalog.Families[0].Name = "Tern\x1b[31m 9B"
-	got := runPullWithInput(t, h, "\n")
-	got.wantCode(t, ExitOK)
-	assertNoEscape(t, got.stdout)
-	if !strings.Contains(got.stdout, "Tern") {
-		t.Errorf("the name is missing:\n%s", got.stdout)
-	}
+	const esc = "\x1b[31m"
+	t.Run("the family name", func(t *testing.T) {
+		h := pullFake()
+		h.catalog.Families[0].Name = "Tern" + esc + " 9B"
+		got := runPullWithInput(t, h, "\n")
+		got.wantCode(t, ExitOK)
+		assertNoEscape(t, got.stdout)
+		if !strings.Contains(got.stdout, "Tern") {
+			t.Errorf("the name is missing:\n%s", got.stdout)
+		}
+	})
+	t.Run("the quantization", func(t *testing.T) {
+		h := pullFake()
+		h.catalog.Families[0].Variants[0].Quant = "Q4" + esc
+		got := runPullWithInput(t, h, "\n")
+		got.wantCode(t, ExitOK)
+		assertNoEscape(t, got.stdout)
+	})
+	t.Run("a choice label", func(t *testing.T) {
+		h := pullFake()
+		choice := pullChoicePack
+		choice.Label = "Tern" + esc + ".basalt"
+		h.repo = pullRepoFixture(pullChoiceQ4, pullChoiceQ8, choice)
+		got := runPullWithInput(t, h, "\n", pullRepo)
+		got.wantCode(t, ExitOK)
+		assertNoEscape(t, got.stdout)
+	})
 }
 
 // TestPullPickWithNoRecommendedModel checks that a catalog with no model on the
