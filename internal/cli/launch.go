@@ -207,7 +207,7 @@ func runLaunch(ctx context.Context, deps *launchDeps, toolID, model string, extr
 		model = target.Model
 	}
 
-	in, err := ensureModel(ctx, deps, api, model, stderr)
+	in, err := ensureModel(ctx, deps, api, model, t.LaunchNeedsFile, stderr)
 	if err != nil {
 		return err
 	}
@@ -296,7 +296,11 @@ func findLaunchTool(tools []integrations.Tool, id string) (integrations.Tool, bo
 // ensureModel returns a ready instance that serves model, or the first
 // ready instance when model is "". It starts the model through the daemon
 // when no ready instance serves it, and waits for the load.
-func ensureModel(ctx context.Context, deps *launchDeps, api launchAPI, model string, stderr io.Writer) (apitypes.Instance, error) {
+//
+// When fromFile is set, model is the name in the tool's settings file. Such a
+// name must name a model exactly. A start of a name would load another model
+// than the one the tool asks for.
+func ensureModel(ctx context.Context, deps *launchDeps, api launchAPI, model string, fromFile bool, stderr io.Writer) (apitypes.Instance, error) {
 	var fleet apitypes.FleetResponse
 	if err := api.Do(ctx, http.MethodGet, "/api/v1/fleet", nil, &fleet); err != nil {
 		return apitypes.Instance{}, fmt.Errorf("read the fleet: %w", err)
@@ -316,10 +320,14 @@ func ensureModel(ctx context.Context, deps *launchDeps, api launchAPI, model str
 	if err := api.Do(ctx, http.MethodGet, "/api/v1/models", nil, &list); err != nil {
 		return apitypes.Instance{}, fmt.Errorf("list the models: %w", err)
 	}
-	ref, err := matchModel(modelRefs(list.Models, fleet.Instances), model)
+	refs := modelRefs(list.Models, fleet.Instances)
+	ref, err := matchModel(refs, model)
 	if err != nil {
 		// The exit code of this command is the one of the tool, or 1.
 		return apitypes.Instance{}, launchError(err.Error())
+	}
+	if fromFile && !namesExactly(ref, model) {
+		return apitypes.Instance{}, launchError(unknownModel(model, servable(refs)).Error())
 	}
 	for _, in := range fleet.Instances {
 		if in.State == apitypes.InstanceReady && in.Model == ref.ID {
@@ -334,6 +342,12 @@ func ensureModel(ctx context.Context, deps *launchDeps, api launchAPI, model str
 		return apitypes.Instance{}, fmt.Errorf("start the model %s: %w", model, err)
 	}
 	return waitForInstance(ctx, deps, api, started)
+}
+
+// namesExactly reports whether text is one of the names of ref: its ID, its
+// served name, its short name, or its display name without regard to case.
+func namesExactly(ref modelRef, text string) bool {
+	return text == ref.ID || text == ref.ServedName || text == ref.Alias || strings.EqualFold(text, ref.Name)
 }
 
 // waitForInstance looks at the fleet until the started instance is ready. It

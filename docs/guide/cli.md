@@ -364,7 +364,7 @@ To keep completion, add the same line to your profile: the file that `$PROFILE` 
 - Completion also offers the served names and the short names. For `unload` and `logs`, it offers no short name. It offers no name that two models share.
 - Each entry shows the name of its model when the name holds only letters, digits, spaces, and `.`, `_`, `-`, or `+`, in up to 80 characters.
 - Completion needs a running Spork. When Spork is not running, completion shows nothing, and it starts nothing.
-- Completion leaves out an ID that holds a character other than a letter, a digit, `.`, `_`, or `-`.
+- Completion leaves out an ID or a name that holds a character other than a letter, a digit, `.`, `_`, or `-`.
 - `pull` completes the IDs of the catalog that have a download source.
 - The downloads commands complete the IDs of the downloads that the action fits.
 - `engines default`, `engines check`, and `engines rm` complete the engine IDs, then the versions of the copies. `engines install` completes the engine IDs, then the versions that Spork can install. `engines update` and `engines cancel` complete the engine IDs only.

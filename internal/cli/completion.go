@@ -42,7 +42,14 @@ func instanceRefs(endedToo bool) refLister {
 			if !endedToo && isEnded(in) {
 				continue
 			}
-			refs = append(refs, modelRef{ID: in.Model, Name: displayName(in), ServedName: in.ServedName})
+			ref := modelRef{ID: in.Model, Name: displayName(in)}
+			// The served name counts only for an instance that unload can name.
+			// A load and a log match a name against the library, where a
+			// name that an ended instance has may belong to two models.
+			if unloadable(in) {
+				ref.ServedName = in.ServedName
+			}
+			refs = append(refs, ref)
 		}
 		return refs, nil
 	}
@@ -89,12 +96,20 @@ func completeEntries(ctx context.Context, deps *serveDeps, list refLister) []str
 
 	// A completion offers only what a load can take, and each ID once.
 	var unique []modelRef
-	seenID := map[string]bool{}
+	index := map[string]int{}
 	for _, r := range refs {
-		if r.Draft || seenID[r.ID] {
+		if r.Draft {
 			continue
 		}
-		seenID[r.ID] = true
+		if i, ok := index[r.ID]; ok {
+			// A later instance of the model can state the served name that an
+			// earlier, ended instance does not.
+			if unique[i].ServedName == "" {
+				unique[i].ServedName = r.ServedName
+			}
+			continue
+		}
+		index[r.ID] = len(unique)
 		unique = append(unique, r)
 	}
 

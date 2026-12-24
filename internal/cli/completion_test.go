@@ -100,7 +100,9 @@ func TestCompletionLogsListsEveryInstanceModelOnce(t *testing.T) {
 	}}}}
 	got := completeCmd(t, newLogsCmd(fakeServeDeps(f)), "logs", "")
 	got.wantCode(t, ExitOK)
-	want := "demo-mirepoix-9b\tMirepoix 9B\ndemo-brioche-27b\tBrioche 27B\nmirepoix-9b\tMirepoix 9B\nbrioche-27b\tBrioche 27B"
+	// brioche-27b is not offered: its only instance failed, so the name is not
+	// one that a log can take from the instances alone.
+	want := "demo-mirepoix-9b\tMirepoix 9B\ndemo-brioche-27b\tBrioche 27B\nmirepoix-9b\tMirepoix 9B"
 	if lines := completedLines(got); strings.Join(lines, "\n") != want {
 		t.Errorf("logs entries = %q, want %q", lines, want)
 	}
@@ -469,4 +471,34 @@ func TestCompletionSkipsAnUnsafeServedName(t *testing.T) {
 	if lines := completedLines(got); strings.Join(lines, "\n") != "demo-mirepoix-9b\tMirepoix 9B" {
 		t.Errorf("entries = %q, want only the ID", lines)
 	}
+}
+
+// TestCompletionLogsOffersNoNameOfAnEndedInstance checks that the served name of
+// an ended instance is not offered. The log command matches a name against the
+// library, where the same name may belong to another model. The second case has
+// two ended instances that share the name, which the list already refuses.
+func TestCompletionLogsOffersNoNameOfAnEndedInstance(t *testing.T) {
+	t.Run("one ended instance", func(t *testing.T) {
+		brioche := failedInst("i-1", "demo-brioche-27b", nil)
+		brioche.ServedName = "ended-name"
+		f := &fakeFleet{steps: []fleetStep{{insts: []apitypes.Instance{brioche}}}}
+		got := completeCmd(t, newLogsCmd(fakeServeDeps(f)), "logs", "")
+		got.wantCode(t, ExitOK)
+		if lines := completedLines(got); strings.Join(lines, "\n") != "demo-brioche-27b\tBrioche 27B" {
+			t.Errorf("logs entries = %q, want only the ID", lines)
+		}
+	})
+	t.Run("two ended instances with one name", func(t *testing.T) {
+		brioche := failedInst("i-1", "demo-brioche-27b", nil)
+		brioche.ServedName = "shared-name"
+		mirepoix := failedInst("i-2", "demo-mirepoix-9b", nil)
+		mirepoix.ServedName = "shared-name"
+		f := &fakeFleet{steps: []fleetStep{{insts: []apitypes.Instance{brioche, mirepoix}}}}
+		got := completeCmd(t, newLogsCmd(fakeServeDeps(f)), "logs", "")
+		got.wantCode(t, ExitOK)
+		want := "demo-brioche-27b\tBrioche 27B\ndemo-mirepoix-9b\tMirepoix 9B"
+		if lines := completedLines(got); strings.Join(lines, "\n") != want {
+			t.Errorf("logs entries = %q, want %q", lines, want)
+		}
+	})
 }

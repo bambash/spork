@@ -459,3 +459,36 @@ func TestModelsRmRefusesATextThatFitsTwoModelsByDifferentNames(t *testing.T) {
 		t.Errorf("deletes = %+v, want none", r.fake.deletes)
 	}
 }
+
+// TestModelsRmRefusesASharedServedNameWhenOneModelIsLoaded: a served name that
+// two models share refuses, also when one of them is loaded. The command reads
+// the library only, so it makes no preview and no delete.
+func TestModelsRmRefusesASharedServedNameWhenOneModelIsLoaded(t *testing.T) {
+	r := newModelsRig(t, true)
+	r.fake.models[0].ServedName = "tern-shared"
+	r.fake.models[1].ServedName = "tern-shared"
+	err := r.rm("tern-shared", true, "")
+	wantModelsCode(t, err, codeModelAmbiguous)
+	if want := []string{"GET /api/v1/models"}; !slices.Equal(r.fake.calls, want) {
+		t.Errorf("calls = %q, want %q: no preview and no delete", r.fake.calls, want)
+	}
+	if len(r.fake.deletes) != 0 {
+		t.Errorf("deletes = %+v, want none", r.fake.deletes)
+	}
+}
+
+// TestModelsRmRefusesAShortNameThatIsTheDisplayNameOfAnother: the short name of
+// one model is the display name of another. The command refuses, and makes no
+// preview and no delete.
+func TestModelsRmRefusesAShortNameThatIsTheDisplayNameOfAnother(t *testing.T) {
+	r := newModelsRig(t, true)
+	r.fake.models[0].Alias = "Plover 3B"
+	err := r.rm("Plover 3B", true, "")
+	wantModelsCode(t, err, codeModelAmbiguous)
+	if want := []string{"GET /api/v1/models"}; !slices.Equal(r.fake.calls, want) {
+		t.Errorf("calls = %q, want %q: no preview and no delete", r.fake.calls, want)
+	}
+	if len(r.fake.deletes) != 0 {
+		t.Errorf("deletes = %+v, want none", r.fake.deletes)
+	}
+}
