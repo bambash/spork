@@ -146,7 +146,7 @@ export function useUsageRequests(): UseQueryResult<UsageRequestsResponse> {
   const visible = usePageVisible();
   return useQuery({
     queryKey: queryKeys.usageRequests,
-    queryFn: ({ signal }) => client.request<UsageRequestsResponse>("GET", "/usage/requests", { signal }),
+    queryFn: ({ signal }) => client.call("usageRequests", { signal }),
     enabled: state.kind === "signedIn" && visible,
     refetchInterval: visible ? REQUESTS_EVERY_MS : false,
   });
@@ -161,7 +161,7 @@ export function useUsageHistory(span: Span): UseQueryResult<UsageHistoryResponse
     queryKey: [...queryKeys.usageHistory, span],
     queryFn: ({ signal }) => {
       const now = new Date();
-      return client.request<UsageHistoryResponse>("GET", "/usage/history", {
+      return client.call("usageHistory", {
         signal,
         query: {
           [UsageFromParameter]: spanStart(span, now).toISOString(),
@@ -182,7 +182,7 @@ export function useClearUsage(): UseMutationResult<void, unknown, void> {
   const client = useApiClient();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: () => client.request<void>("POST", "/usage/clear"),
+    mutationFn: () => client.call("usageClear"),
     onSettled: () => {
       queryClient.setQueryData(usageClearedKey, Date.now());
       void queryClient.invalidateQueries({ queryKey: queryKeys.usageRequests });

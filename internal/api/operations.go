@@ -9,7 +9,7 @@ import (
 	"github.com/bambash/spork/internal/api/apitypes"
 )
 
-//go:generate go run ./openapigen -types apitypes -out openapi.json
+//go:generate go run ./openapigen -types apitypes -out openapi.json -routes ../../web/src/api/routes.gen.ts
 
 // operation is what the description says about a route beyond routes.go.
 type operation struct {

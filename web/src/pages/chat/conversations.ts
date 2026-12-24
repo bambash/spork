@@ -10,7 +10,6 @@ import { queryKeys } from "../../api/queries";
 import { useApiClient, useMeta, useSessionState } from "../../api/provider";
 import {
   CodeChatNotFound,
-  type Conversation,
   type ConversationList,
   type ConversationSaveRequest,
   type ConversationSummary,
@@ -52,7 +51,7 @@ export function useChatHistory(): ChatHistory {
   const enabled = meta.data?.features.includes(CHATS_FEATURE) === true;
   const list = useQuery({
     queryKey: queryKeys.chats,
-    queryFn: ({ signal }) => client.request<ConversationList>("GET", "/chats", { signal }),
+    queryFn: ({ signal }) => client.call("chats", { signal }),
     enabled: state.kind === "signedIn" && enabled,
   });
 
@@ -82,7 +81,7 @@ export function useDeleteConversation(): UseMutationResult<void, unknown, string
   return useMutation({
     mutationFn: async (id: string) => {
       try {
-        await client.request<void>("DELETE", `/chats/${encodeURIComponent(id)}`);
+        await client.call("chatDelete", { params: { id } });
       } catch (error) {
         if (!(error instanceof ApiError && error.code === CodeChatNotFound)) {
           throw error;
@@ -122,16 +121,15 @@ export function useRenameConversation(): (id: string, title: string) => Promise<
   const queryClient = useQueryClient();
   return useCallback(
     async (id: string, title: string): Promise<void> => {
-      const path = `/chats/${encodeURIComponent(id)}`;
       try {
-        const current = await client.request<Conversation>("GET", path, { timeoutMs: WAIT_MS });
+        const current = await client.call("chat", { params: { id }, timeoutMs: WAIT_MS });
         const request = {
           revision: current.revision,
           title,
           model: current.model,
           messages: current.messages,
         } satisfies ConversationSaveRequest;
-        await client.request<ConversationSummary>("PUT", path, { body: request, timeoutMs: WAIT_MS });
+        await client.call("chatSave", { params: { id }, body: request, timeoutMs: WAIT_MS });
       } finally {
         void queryClient.invalidateQueries({ queryKey: queryKeys.chats });
       }

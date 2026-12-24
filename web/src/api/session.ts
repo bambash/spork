@@ -371,14 +371,14 @@ export class Session implements Gate {
   async signOut(): Promise<void> {
     if (this.#credential !== null && this.#state.kind === "signedIn") {
       try {
-        await this.client.request("POST", "/auth/logout");
+        await this.client.call("logout");
       } catch (error) {
         // The daemon restarted, and the page has not noticed yet: the logout
         // of the old run gets 401. The client waits for the proof of the new
         // run before it sends the logout again, once.
         if (error instanceof ApiError && error.status === 401) {
           try {
-            await this.client.request("POST", "/auth/logout");
+            await this.client.call("logout");
           } catch {
             // The daemon ends a session that nothing uses after 30 days.
           }
@@ -397,7 +397,7 @@ export class Session implements Gate {
     const body: PasswordRequest = { password };
     let answer: unknown;
     try {
-      answer = await this.client.request("POST", "/auth/password", {
+      answer = await this.client.call("passwordSignIn", {
         auth: false,
         body,
         timeoutMs: PASSWORD_WAIT_MS,
@@ -524,7 +524,7 @@ export class Session implements Gate {
     const body: SessionRequest = { code };
     let answer: unknown;
     try {
-      answer = await this.client.request("POST", "/auth/session", {
+      answer = await this.client.call("session", {
         auth: false,
         body,
         timeoutMs: OPEN_ROUTE_TIMEOUT_MS,
@@ -645,7 +645,7 @@ export class Session implements Gate {
     const challenge = newChallenge(fill);
     let answer: unknown;
     try {
-      answer = await this.client.request("GET", "/ping", {
+      answer = await this.client.call("ping", {
         auth: false,
         query: { [PingChallengeParameter]: challenge, [PingSessionParameter]: keys.id },
         timeoutMs: OPEN_ROUTE_TIMEOUT_MS,

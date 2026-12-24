@@ -206,7 +206,7 @@ export async function streamChat(options: StreamChatOptions): Promise<ChatOutcom
   const { client, request, signal, onText, onThinking, onProgress, now } = options;
   let response: Response;
   try {
-    response = await client.postStream("/chat/completions", request, signal);
+    response = await client.stream("chatCompletions", { body: request, signal });
   } catch (error) {
     return signal.aborted || isAbort(error) ? { kind: "stopped" } : { kind: "failed", error };
   }

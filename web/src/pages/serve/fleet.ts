@@ -179,7 +179,7 @@ export function useModels(enabled = true): UseQueryResult<ModelsResponse> {
   const state = useSessionState();
   return useQuery({
     queryKey: queryKeys.models,
-    queryFn: ({ signal }) => client.request<ModelsResponse>("GET", "/models", { signal }),
+    queryFn: ({ signal }) => client.call("models", { signal }),
     enabled: state.kind === "signedIn" && enabled,
   });
 }
@@ -191,7 +191,7 @@ export function useModelSettings(id: string | null): UseQueryResult<ModelSetting
   return useQuery({
     queryKey: [...queryKeys.modelSettings, id ?? ""],
     queryFn: ({ signal }) =>
-      client.request<ModelSettingsResponse>("GET", `/models/${encodeURIComponent(id ?? "")}/settings`, { signal }),
+      client.call("modelSettings", { params: { id: id ?? "" }, signal }),
     enabled: state.kind === "signedIn" && id !== null,
   });
 }
@@ -202,7 +202,7 @@ export function useFleet(): UseQueryResult<FleetResponse> {
   const state = useSessionState();
   return useQuery({
     queryKey: queryKeys.fleet,
-    queryFn: ({ signal }) => client.request<FleetResponse>("GET", "/fleet", { signal }),
+    queryFn: ({ signal }) => client.call("fleet", { signal }),
     enabled: state.kind === "signedIn",
   });
 }
@@ -214,9 +214,10 @@ export function useInstanceLog(id: string | null): UseQueryResult<InstanceLogRes
   return useQuery({
     queryKey: [...queryKeys.fleetLog, id ?? ""],
     queryFn: ({ signal }) =>
-      client.request<InstanceLogResponse>("GET", `/fleet/instances/${encodeURIComponent(id ?? "")}/log`, {
+      client.call("instanceLog", {
+        params: { id: id ?? "" },
         signal,
-        query: { [InstanceLogLinesParameter]: String(LOG_LINES) },
+        query: { [InstanceLogLinesParameter]: LOG_LINES },
       }),
     enabled: state.kind === "signedIn" && id !== null,
   });
@@ -234,7 +235,7 @@ export function useLoadModel(): UseMutationResult<Instance, unknown, LoadRequest
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ model, options }: LoadRequest) =>
-      client.request<Instance>("POST", "/fleet/instances", {
+      client.call("instanceStart", {
         body: (options === undefined ? { model } : { model, options }) satisfies Partial<StartInstanceRequest>,
       }),
     onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.fleet }),
@@ -253,7 +254,8 @@ export function useSaveModelSettings(): UseMutationResult<ModelSettingsResponse,
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ model, options }: SaveSettingsRequest) =>
-      client.request<ModelSettingsResponse>("PUT", `/models/${encodeURIComponent(model)}/settings`, {
+      client.call("modelSettingsPut", {
+        params: { id: model },
         body: { options } satisfies ModelSettingsRequest,
       }),
     onSuccess: (answer) => {
@@ -271,7 +273,7 @@ export function useClearModelSettings(): UseMutationResult<ModelSettingsResponse
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (model: string) =>
-      client.request<ModelSettingsResponse>("DELETE", `/models/${encodeURIComponent(model)}/settings`),
+      client.call("modelSettingsDelete", { params: { id: model } }),
     onSuccess: (answer) => {
       queryClient.setQueryData([...queryKeys.modelSettings, answer.model], answer);
       // A saved context changes the context that the model list states.
@@ -301,10 +303,9 @@ export function useSaveRecipe(): UseMutationResult<ModelSettingsResponse, unknow
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ model, name, options }: SaveRecipeRequest) =>
-      client.request<ModelSettingsResponse>(
-        "PUT",
-        `/models/${encodeURIComponent(model)}/recipes/${encodeURIComponent(name)}`,
-        { body: { options } satisfies RecipeRequest },
+      client.call(
+        "modelRecipePut",
+        { params: { id: model, name }, body: { options } satisfies RecipeRequest },
       ),
     onSuccess: (answer) => queryClient.setQueryData([...queryKeys.modelSettings, answer.model], answer),
   });
@@ -324,10 +325,7 @@ export function useDeleteRecipe(): UseMutationResult<ModelSettingsResponse, unkn
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ model, name }: RecipeChange) =>
-      client.request<ModelSettingsResponse>(
-        "DELETE",
-        `/models/${encodeURIComponent(model)}/recipes/${encodeURIComponent(name)}`,
-      ),
+      client.call("modelRecipeDelete", { params: { id: model, name } }),
     onSuccess: (answer) => queryClient.setQueryData([...queryKeys.modelSettings, answer.model], answer),
     onError: (error, { model, name }) => {
       if (!isRecipeGone(error)) {
@@ -356,7 +354,8 @@ export function useIgnoreProposal(): UseMutationResult<ModelSettingsResponse, un
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ model, ignored }: ProposalChoice) =>
-      client.request<ModelSettingsResponse>("PUT", `/models/${encodeURIComponent(model)}/settings/proposal`, {
+      client.call("modelProposalPut", {
+        params: { id: model },
         body: { ignored } satisfies ProposalRequest,
       }),
     onSuccess: (answer) => {
@@ -373,7 +372,7 @@ export function useModelFacts(id: string | null): UseQueryResult<ModelFacts> {
   return useQuery({
     queryKey: [...queryKeys.modelFacts, id ?? ""],
     queryFn: ({ signal }) =>
-      client.request<ModelFacts>("GET", `/models/${encodeURIComponent(id ?? "")}/facts`, { signal }),
+      client.call("modelFacts", { params: { id: id ?? "" }, signal }),
     enabled: state.kind === "signedIn" && id !== null,
   });
 }
@@ -390,7 +389,8 @@ export function useSaveModelFacts(): UseMutationResult<ModelFacts, unknown, Save
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ model, facts }: SaveFactsRequest) =>
-      client.request<ModelFacts>("PUT", `/models/${encodeURIComponent(model)}/facts`, {
+      client.call("modelFactsPut", {
+        params: { id: model },
         body: facts satisfies ModelFactsRequest,
       }),
     onSuccess: (answer) => queryClient.setQueryData([...queryKeys.modelFacts, answer.model], answer),
@@ -402,7 +402,7 @@ export function useClearModelFacts(): UseMutationResult<ModelFacts, unknown, str
   const client = useApiClient();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (model: string) => client.request<ModelFacts>("DELETE", `/models/${encodeURIComponent(model)}/facts`),
+    mutationFn: (model: string) => client.call("modelFactsDelete", { params: { id: model } }),
     onSuccess: (answer) => queryClient.setQueryData([...queryKeys.modelFacts, answer.model], answer),
   });
 }
@@ -412,7 +412,7 @@ export function useUnloadInstance(): UseMutationResult<Instance, unknown, string
   const client = useApiClient();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => client.request<Instance>("DELETE", `/fleet/instances/${encodeURIComponent(id)}`),
+    mutationFn: (id: string) => client.call("instanceStop", { params: { id } }),
     onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.fleet }),
   });
 }
@@ -423,7 +423,7 @@ export function useFleetPolicy(): UseQueryResult<FleetPolicy> {
   const state = useSessionState();
   return useQuery({
     queryKey: queryKeys.fleetPolicy,
-    queryFn: ({ signal }) => client.request<FleetPolicy>("GET", "/fleet/policy", { signal }),
+    queryFn: ({ signal }) => client.call("fleetPolicy", { signal }),
     enabled: state.kind === "signedIn",
   });
 }
@@ -433,7 +433,7 @@ export function useSetFleetPolicy(): UseMutationResult<FleetPolicy, unknown, Fle
   const client = useApiClient();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (policy: FleetPolicy) => client.request<FleetPolicy>("PUT", "/fleet/policy", { body: policy }),
+    mutationFn: (policy: FleetPolicy) => client.call("fleetPolicyPut", { body: policy }),
     onSuccess: (policy) => queryClient.setQueryData(queryKeys.fleetPolicy, policy),
     onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.fleetPolicy }),
   });

@@ -159,7 +159,7 @@ export function useUsageToday(): UseQueryResult<TodayUsage> {
     queryFn: async ({ signal }): Promise<TodayUsage> => {
       const now = new Date();
       const from = dayStarts(now, 1)[0] ?? floorToHour(now.getTime());
-      const answer = await client.request<UsageHistoryResponse>("GET", "/usage/history", {
+      const answer = await client.call("usageHistory", {
         signal,
         query: {
           [UsageFromParameter]: new Date(from).toISOString(),
@@ -204,7 +204,7 @@ export function useUsagePast(range: UsageRange, todayStart: number | null): UseQ
       }
       const noon = new Date((todayStart ?? 0) + 12 * HOUR_MS);
       const from = dayStarts(noon, days)[0] ?? 0;
-      return client.request<UsageHistoryResponse>("GET", "/usage/history", {
+      return client.call("usageHistory", {
         signal,
         query: {
           [UsageFromParameter]: new Date(from).toISOString(),
