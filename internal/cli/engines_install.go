@@ -145,52 +145,90 @@ func runEngineInstall(ctx context.Context, deps *enginesDeps, engineArg, version
 		return err
 	}
 	defer api.Close()
+	return newInstallRun(deps, api, o, in, stdout, stderr).run(ctx, engineArg, version, in)
+}
+
+// newInstallRun returns the run of one install command. With --json the words
+// go to standard error, and standard output gets one JSON document.
+func newInstallRun(deps *enginesDeps, api enginesAPI, o installOptions, in io.Reader, stdout, stderr io.Writer) *installRun {
 	r := &installRun{deps: deps, api: api, o: o, reader: bufio.NewReader(in), result: stdout, stdout: stdout, stderr: stderr}
 	if o.json {
 		r.result = stderr
 	}
-	return r.run(ctx, engineArg, version, in)
+	return r
 }
 
 // run finds the engine, attaches to an install that runs, and otherwise checks
 // the release, shows its facts, asks, and starts the install.
 func (r *installRun) run(ctx context.Context, engineArg, version string, in io.Reader) error {
-	list, err := engineCall(ctx, r.api.Engines)
+	job, err := r.start(ctx, engineArg, version)
 	if err != nil {
-		return engineError(err)
+		return err
 	}
-	e, ok := findEngine(list, engineArg)
-	if !ok {
-		return engineUnknown(list, engineArg)
-	}
-	r.e = e
-	installs, err := engineCall(ctx, func(c context.Context) ([]apitypes.EngineInstall, error) {
-		return r.api.EngineInstalls(c, e.ID)
-	})
-	if err != nil {
-		return engineError(err)
-	}
-	if job, ok := runningInstall(installs); ok {
-		if !attachable(job, version, r.o.makeDefault) {
-			return serveError{exit: exitRefused, code: apitypes.CodeEngineInstallRunning,
-				message: fmt.Sprintf("An install of %s %s runs already. Wait for it, or cancel it with spork engines cancel %s.",
-					plain(engineName(e)), plain(job.Version), plain(e.ID))}
-		}
-		fmt.Fprintf(r.result, "An install of %s %s runs already.\n", plain(engineName(e)), plain(job.Version))
-		return r.begin(ctx, job)
+	if job != nil {
+		return r.attach(ctx, *job)
 	}
 	all, rel, err := r.release(ctx, version)
 	if err != nil {
 		return err
 	}
 	if rel.Installed {
-		name, ver := plain(engineName(e)), plain(rel.Version)
-		if all.DefaultVersion == rel.Version {
-			return releaseRefused(apitypes.CodeEngineVersionInstalled, fmt.Sprintf("%s %s is installed, and it is the default.", name, ver))
-		}
-		return releaseRefused(apitypes.CodeEngineVersionInstalled, fmt.Sprintf("%s %s is installed already. Make it the default with spork engines default %s %s.",
-			name, ver, plain(e.ID), ver))
+		return r.installedRefusal(all, rel)
 	}
+	return r.install(ctx, all, rel, in)
+}
+
+// start finds the engine and reads its installs. It returns the install that
+// runs when the command attaches to it. A running install that the command
+// cannot attach to is a refusal.
+func (r *installRun) start(ctx context.Context, engineArg, version string) (*apitypes.EngineInstall, error) {
+	list, err := engineCall(ctx, r.api.Engines)
+	if err != nil {
+		return nil, engineError(err)
+	}
+	e, ok := findEngine(list, engineArg)
+	if !ok {
+		return nil, engineUnknown(list, engineArg)
+	}
+	r.e = e
+	installs, err := engineCall(ctx, func(c context.Context) ([]apitypes.EngineInstall, error) {
+		return r.api.EngineInstalls(c, e.ID)
+	})
+	if err != nil {
+		return nil, engineError(err)
+	}
+	job, ok := runningInstall(installs)
+	if !ok {
+		return nil, nil
+	}
+	if !attachable(job, version, r.o.makeDefault) {
+		return nil, serveError{exit: exitRefused, code: apitypes.CodeEngineInstallRunning,
+			message: fmt.Sprintf("An install of %s %s runs already. Wait for it, or cancel it with spork engines cancel %s.",
+				plain(engineName(e)), plain(job.Version), plain(e.ID))}
+	}
+	return &job, nil
+}
+
+// attach says that an install runs already, and waits for it.
+func (r *installRun) attach(ctx context.Context, job apitypes.EngineInstall) error {
+	fmt.Fprintf(r.result, "An install of %s %s runs already.\n", plain(engineName(r.e)), plain(job.Version))
+	return r.begin(ctx, job)
+}
+
+// installedRefusal is the refusal of a release that is installed already.
+func (r *installRun) installedRefusal(all apitypes.EngineReleases, rel apitypes.EngineRelease) error {
+	name, ver := plain(engineName(r.e)), plain(rel.Version)
+	if all.DefaultVersion == rel.Version {
+		return releaseRefused(apitypes.CodeEngineVersionInstalled, fmt.Sprintf("%s %s is installed, and it is the default.", name, ver))
+	}
+	return releaseRefused(apitypes.CodeEngineVersionInstalled, fmt.Sprintf("%s %s is installed already. Make it the default with spork engines default %s %s.",
+		name, ver, plain(r.e.ID), ver))
+}
+
+// install checks that Spork can install the release, shows its facts, asks when
+// the workbench asks, and starts the install with the request of the notice.
+func (r *installRun) install(ctx context.Context, all apitypes.EngineReleases, rel apitypes.EngineRelease, in io.Reader) error {
+	e := r.e
 	if err := releaseRefusal(e, all, rel); err != nil {
 		return err
 	}
@@ -246,15 +284,32 @@ func runningInstall(installs []apitypes.EngineInstall) (apitypes.EngineInstall, 
 // that is the newest one. A check that failed still leaves the older list, and
 // its error goes to standard error.
 func (r *installRun) release(ctx context.Context, version string) (apitypes.EngineReleases, apitypes.EngineRelease, error) {
+	all, err := r.fetchReleases(ctx)
+	if err != nil {
+		return apitypes.EngineReleases{}, apitypes.EngineRelease{}, err
+	}
+	rel, err := pickRelease(r.e, all, version)
+	return all, rel, err
+}
+
+// fetchReleases reads the releases with a fresh check. A check that failed
+// still leaves the older list, and its error goes to standard error.
+func (r *installRun) fetchReleases(ctx context.Context) (apitypes.EngineReleases, error) {
 	all, err := engineCall(ctx, func(c context.Context) (apitypes.EngineReleases, error) {
 		return r.api.EngineReleases(c, r.e.ID, true)
 	})
 	if err != nil {
-		return apitypes.EngineReleases{}, apitypes.EngineRelease{}, engineError(err)
+		return apitypes.EngineReleases{}, engineError(err)
 	}
 	if all.CheckError != "" {
 		fmt.Fprintln(r.stderr, plain(all.CheckError))
 	}
+	return all, nil
+}
+
+// pickRelease returns the release that the version names, or the newest one
+// when the version is empty. A release that the list does not hold is an error.
+func pickRelease(e apitypes.Engine, all apitypes.EngineReleases, version string) (apitypes.EngineRelease, error) {
 	// Only a missing VERSION means the newest release. A VERSION that is empty
 	// after its v is removed names no release.
 	want := all.Latest
@@ -263,13 +318,13 @@ func (r *installRun) release(ctx context.Context, version string) (apitypes.Engi
 	}
 	rel := releaseOf(all, want)
 	if rel == nil {
-		message := fmt.Sprintf("Spork found no release of %s that it can install.", plain(engineName(r.e)))
+		message := fmt.Sprintf("Spork found no release of %s that it can install.", plain(engineName(e)))
 		if version != "" {
-			message = fmt.Sprintf("Spork found no release %s of %s that it can install.", plain(version), plain(engineName(r.e)))
+			message = fmt.Sprintf("Spork found no release %s of %s that it can install.", plain(version), plain(engineName(e)))
 		}
-		return all, apitypes.EngineRelease{}, serveError{exit: exitNotFound, code: apitypes.CodeEngineReleaseNotFound, message: message}
+		return apitypes.EngineRelease{}, serveError{exit: exitNotFound, code: apitypes.CodeEngineReleaseNotFound, message: message}
 	}
-	return all, *rel, nil
+	return *rel, nil
 }
 
 // releaseRefusal returns the refusal of a release that cannot be installed, or
