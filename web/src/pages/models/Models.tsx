@@ -135,6 +135,35 @@ function scrollToFolders(): void {
   section.scrollIntoView({ block: "start", behavior: reduce ? "auto" : "smooth" });
 }
 
+/**
+ * True when the person has started something else: a field has the focus, or a dialog is open. The move
+ * to Prep then does not take the focus or scroll the page. The page title and the header are not
+ * counted: a notification that is closed by its link returns the focus to the bell.
+ */
+function personHasFocus(): boolean {
+  const focused = document.activeElement;
+  if (!(focused instanceof HTMLElement)) {
+    return false;
+  }
+  if (focused.isContentEditable || focused.matches("input, textarea, select")) {
+    return true;
+  }
+  return focused.closest('[role="dialog"], [role="alertdialog"]') !== null;
+}
+
+/** Scrolls Prep into view and moves the focus to its button. jsdom has no scrollIntoView. */
+function goToPrep(): void {
+  const section = document.getElementById("prep");
+  if (section === null) {
+    return;
+  }
+  if (typeof section.scrollIntoView === "function") {
+    const reduce = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    section.scrollIntoView({ block: "start", behavior: reduce ? "auto" : "smooth" });
+  }
+  section.querySelector("button")?.focus({ preventScroll: true });
+}
+
 /** The panel of a model, when it is on the page. */
 function panelElement(id: string): HTMLElement | null {
   const panels = Array.from(document.querySelectorAll<HTMLElement>("[data-model-panel]"));
@@ -198,7 +227,10 @@ export function Models() {
   const [foldersOpen, setFoldersOpen] = useState(() => window.location.hash === "#folders");
   const [pendingFocus, setPendingFocus] = useState(() => window.location.hash === "#folders");
   const mainRef = useRef<HTMLInputElement>(null);
-  const [prepOpen, setPrepOpen] = useState(false);
+  // A link to #prep opens Prep. Each request has a number, so the same link works a second time.
+  const [prepOpen, setPrepOpen] = useState(() => window.location.hash === "#prep");
+  const [prepAsked, setPrepAsked] = useState(() => (window.location.hash === "#prep" ? 1 : 0));
+  const prepShown = useRef(0);
   const prep = usePrep();
   // The Prep overview follows the job events on this page too, so a job that
   // starts while Prep is closed opens it. PrepSection calls the same subscription
@@ -362,6 +394,43 @@ export function Models() {
       window.removeEventListener("popstate", onHash);
     };
   }, []);
+
+  // A link of a notification can come while the page is mounted. The router then sends pushState on the window.
+  useEffect(() => {
+    const onAddress = (): void => {
+      if (window.location.hash === "#prep") {
+        setPrepOpen(true);
+        setPrepAsked((count) => count + 1);
+      }
+    };
+    const events = ["hashchange", "popstate", "pushState"] as const;
+    for (const name of events) {
+      window.addEventListener(name, onAddress);
+    }
+    return () => {
+      for (const name of events) {
+        window.removeEventListener(name, onAddress);
+      }
+    };
+  }, []);
+
+  // The list above Prep and the content of Prep change the height of the page, so the move waits for both reads.
+  const prepReady = models.isFetched && prep.isFetched;
+  useEffect(() => {
+    if (!prepReady || !prepOpen || prepShown.current === prepAsked) {
+      return;
+    }
+    // The focus hook of the shell runs after this effect, in the same commit: it scrolls to the top and
+    // focuses the title. The timer runs after that hook, so the move to Prep comes last.
+    const timer = window.setTimeout(() => {
+      prepShown.current = prepAsked;
+      if (personHasFocus()) {
+        return;
+      }
+      goToPrep();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [prepReady, prepOpen, prepAsked]);
 
   // The hand-off to the folders: they are open, so the Main folder field takes the focus.
   useEffect(() => {
@@ -1152,17 +1221,19 @@ export function Models() {
           />
         </Disclosure>
       ) : null}
-      <Disclosure
-        variant="section"
-        label={t("prep.title")}
-        description={t("prep.caption")}
-        problems={prepFailed ? 1 : 0}
-        open={prepOpen}
-        onOpenChange={setPrepOpen}
-        lazy
-      >
-        <PrepSection />
-      </Disclosure>
+      <div id="prep">
+        <Disclosure
+          variant="section"
+          label={t("prep.title")}
+          description={t("prep.caption")}
+          problems={prepFailed ? 1 : 0}
+          open={prepOpen}
+          onOpenChange={setPrepOpen}
+          lazy
+        >
+          <PrepSection />
+        </Disclosure>
+      </div>
       <div id="folders">
         <Disclosure
           variant="section"
