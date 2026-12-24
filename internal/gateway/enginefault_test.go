@@ -244,3 +244,51 @@ func TestAResponsesFailureIsRecordedAndPassesUnchanged(t *testing.T) {
 		})
 	}
 }
+
+// An error of /v1/responses with no code gets the code engine_error, as on
+// every other route. The record of a failed stream holds the status 500. An
+// error that has a code keeps every byte (the other rows of the table above).
+func TestAResponsesErrorWithNoCodeGetsTheEngineCode(t *testing.T) {
+	const boom = `{"error":{"message":"boom","type":"server_error"}}`
+	const coded = `{"error":{"code":"engine_error","message":"boom","type":"server_error"}}`
+	tests := []struct {
+		name, contentType, sent, want string
+		status, wire, record          int
+		stream                        bool
+	}{
+		{"a whole reply", responsesJSON, boom, coded, http.StatusInternalServerError, http.StatusInternalServerError, http.StatusInternalServerError, false},
+		{"a failed stream", responsesStream, "data: " + boom + "\n\n", "data: " + coded + "\n\n", http.StatusOK, http.StatusOK, http.StatusInternalServerError, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", tt.contentType)
+				w.WriteHeader(tt.status)
+				_, _ = io.WriteString(w, tt.sent)
+			}))
+			t.Cleanup(e.Close)
+			targets := &staticTargets{list: []gateway.Target{rawTarget(e.URL)}}
+			gw, obs := observedGateway(t, targets)
+
+			rec := serveInternal(gw, http.MethodPost, "/v1/responses", promptRequest("input")(tt.stream))
+			if rec.Code != tt.wire {
+				t.Fatalf("status = %d, want %d: %s", rec.Code, tt.wire, rec.Body)
+			}
+			if rec.Body.String() != tt.want {
+				t.Errorf("body:\n got: %q\nwant: %q", rec.Body.String(), tt.want)
+			}
+			if !tt.stream {
+				if got := rec.Header().Get("Content-Length"); got != strconv.Itoa(len(tt.want)) {
+					t.Errorf("Content-Length = %q, want %d", got, len(tt.want))
+				}
+			}
+			records := obs.all()
+			if len(records) != 1 {
+				t.Fatalf("records = %d, want 1", len(records))
+			}
+			if records[0].Status != tt.record || records[0].Code != "engine_error" {
+				t.Errorf("record = status %d, code %q; want %d and engine_error", records[0].Status, records[0].Code, tt.record)
+			}
+		})
+	}
+}

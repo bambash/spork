@@ -90,8 +90,9 @@ func engineMessage(raw json.RawMessage) string {
 	return engineErrorMessage
 }
 
-// responsesRoute is the route of the Responses API. Its errors have a code
-// of their own, so the gateway changes none of them (D1585-2).
+// responsesRoute is the route of the Responses API. An error of this route
+// that has a code keeps it. The gateway reads a failure for the record only
+// (D1585-2).
 const responsesRoute = "/v1/responses"
 
 // codeServerError is the code that the Responses API has for a failure of the
@@ -158,9 +159,9 @@ func failedResponse(events []byte) bool {
 // pauses, not a failure, so it gets no code. A reply that gets no code passes
 // unchanged, with its headers. A body that is too large, or that a read fails
 // on, is given back as it was read, so the proxy copies the same bytes that
-// the engine sent. On the Responses API the body is never changed: the reply
-// only reports whether it is a failure of the engine. It reports whether the
-// reply got the code, or is such a failure.
+// the engine sent. On the Responses API an error that has a code keeps it, and
+// the reply also reports whether it is a failure of the engine (D1585-2). It
+// reports whether the reply got the code, or is such a failure.
 func codeEngineReply(res *http.Response, route string) (failed bool) {
 	if res.StatusCode < http.StatusInternalServerError ||
 		(res.StatusCode == http.StatusServiceUnavailable && res.Header.Get("Retry-After") != "") ||
@@ -174,10 +175,7 @@ func codeEngineReply(res *http.Response, route string) (failed bool) {
 		return false
 	}
 	_ = res.Body.Close()
-	coded := data
-	if route != responsesRoute {
-		coded = withEngineCode(data)
-	}
+	coded := withEngineCode(data)
 	res.Body = io.NopCloser(bytes.NewReader(coded))
 	if bytes.Equal(coded, data) {
 		// On this route a 503 is also the answer of a busy GPU or a starting

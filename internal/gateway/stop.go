@@ -188,7 +188,7 @@ type eventWriter struct {
 	// failed says that an event of the stream is a failure of the engine.
 	failed bool
 	// responses says that the stream is one of the Responses API. Its events
-	// are read for a failure and never changed.
+	// are also read for a failure of the engine (D1585-2).
 	responses bool
 }
 
@@ -229,13 +229,9 @@ func (e *eventWriter) Write(b []byte) (int, error) {
 	// An error event of a status from 400 to 499 is a wrong request, not a
 	// failure of the engine, so it gets no code.
 	if e.status < http.StatusBadRequest || e.status >= http.StatusInternalServerError {
-		if e.responses {
-			e.failed = e.failed || failedResponse(whole)
-		} else {
-			coded, failed := codeEngineEvents(whole)
-			whole = coded
-			e.failed = e.failed || failed
-		}
+		coded, failed := codeEngineEvents(whole)
+		whole = coded
+		e.failed = e.failed || failed || (e.responses && failedResponse(whole))
 	}
 	_, err := e.ResponseWriter.Write(whole)
 	e.held = append(e.held[:0], e.held[end:]...)
