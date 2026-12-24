@@ -30,6 +30,7 @@ import {
   CodePrepSourceShapeUnsupported,
   CodePrepSourceUnreadable,
   CodePrepSourceVisionMissing,
+  CodePrepSourceVisionTensor,
   CodePrepSourceVisionUnsupported,
   PrepFailureConverter,
   PrepFailureConverterDownload,
@@ -60,6 +61,9 @@ import {
   PrepPhasePreflight,
   PrepPhasePublish,
   PrepPhaseVerify,
+  PrepTensorMissing,
+  PrepTensorShape,
+  PrepTensorType,
   PrepWarningSlowerPack,
   TopicPrepJob,
   TopicPrepJobFinished,
@@ -309,6 +313,21 @@ export function blockerText(
       return detail["key"] === ""
         ? t("prep.blocker.prep_source_preprocessor_invalid.json", { file })
         : t("prep.blocker.prep_source_preprocessor_invalid.key", { file, key: detailText(t, detail["key"]) });
+    }
+    case CodePrepSourceVisionTensor: {
+      // The problem picks the sentence. A problem that this workbench does not know gets the general text.
+      const tensor = detailText(t, detail["tensor"]);
+      const file = detailText(t, detail["file"]);
+      switch (detail["problem"]) {
+        case PrepTensorMissing:
+          return t("prep.blocker.prep_source_vision_tensor.missing", { tensor });
+        case PrepTensorType:
+          return t("prep.blocker.prep_source_vision_tensor.type", { tensor, file });
+        case PrepTensorShape:
+          return t("prep.blocker.prep_source_vision_tensor.shape", { tensor, file });
+        default:
+          return t("prep.blocker.prep_source_vision_tensor", { tensor });
+      }
     }
     case CodePrepSourceUnreadable:
       return t("prep.blocker.prep_source_unreadable", { file: detailText(t, detail["file"]) });

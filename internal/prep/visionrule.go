@@ -2,7 +2,10 @@ package prep
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"math"
 	"os"
@@ -30,6 +33,18 @@ type VisionRule struct {
 	Preprocessor string
 	// NumberLists lists the keys of Preprocessor that must hold a list of numbers.
 	NumberLists []string
+	// Depth is the key of vision_config that holds the number of blocks.
+	Depth string
+	// Prefix starts the name of every vision tensor.
+	Prefix string
+	// BlockTensors lists the names in each block, after Prefix and "blocks.N.".
+	BlockTensors []string
+	// Tensors lists the other names, after Prefix.
+	Tensors []string
+	// PatchTensor is the name after Prefix of the tensor with 5 dimensions and 2 in the third.
+	PatchTensor string
+	// Types lists the types that the converter reads.
+	Types []string
 }
 
 // isZero reports whether the rule checks nothing.
@@ -40,6 +55,9 @@ func (v VisionRule) clone() VisionRule {
 	v.ModelTypes = slices.Clone(v.ModelTypes)
 	v.Counts = slices.Clone(v.Counts)
 	v.NumberLists = slices.Clone(v.NumberLists)
+	v.BlockTensors = slices.Clone(v.BlockTensors)
+	v.Tensors = slices.Clone(v.Tensors)
+	v.Types = slices.Clone(v.Types)
 	return v
 }
 
@@ -56,6 +74,21 @@ func qwen35Vision() VisionRule {
 		TemporalPatch: 2,
 		Preprocessor:  "preprocessor_config.json",
 		NumberLists:   []string{"image_mean", "image_std"},
+		Depth:         "depth",
+		Prefix:        "model.visual.",
+		BlockTensors: []string{
+			"attn.qkv.weight", "attn.qkv.bias", "attn.proj.weight", "attn.proj.bias",
+			"mlp.linear_fc1.weight", "mlp.linear_fc1.bias", "mlp.linear_fc2.weight", "mlp.linear_fc2.bias",
+			"norm1.weight", "norm1.bias", "norm2.weight", "norm2.bias",
+		},
+		Tensors: []string{
+			"merger.norm.weight", "merger.norm.bias",
+			"merger.linear_fc1.weight", "merger.linear_fc1.bias",
+			"merger.linear_fc2.weight", "merger.linear_fc2.bias",
+			"patch_embed.proj.bias", "pos_embed.weight",
+		},
+		PatchTensor: "patch_embed.proj.weight",
+		Types:       []string{"BF16", "F32", "I64"},
 	}
 }
 
@@ -229,4 +262,66 @@ func readSmallFile(path string) ([]byte, bool) {
 		return nil, false
 	}
 	return data, true
+}
+
+// checkVisionTensors returns the refusal of the first vision tensor that the converter cannot
+// use, in the order that the converter reads them (checkpoint_qwen35.py, lines 607 to 621).
+// It passes when a header cannot be judged, and it returns an error when ctx is canceled.
+func checkVisionTensors(ctx context.Context, f *sourceFolder, rule VisionRule, vision map[string]json.RawMessage) (string, map[string]any, error) {
+	if rule.isZero() {
+		return "", nil, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return "", nil, fmt.Errorf("check vision tensors: %w", err)
+	}
+	depth, state := pythonInt(vision[rule.Depth])
+	if state != numberOK {
+		return "", nil, nil
+	}
+	tensors, err := f.tensorsWithPrefix(ctx, rule.Prefix)
+	if errors.Is(err, errHeaderNotJudged) {
+		return "", nil, nil
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	refuse := func(name, problem, file string) (string, map[string]any) {
+		return apitypes.CodePrepSourceVisionTensor, map[string]any{
+			"tensor": name, "problem": problem, "file": safeDetailName(file),
+		}
+	}
+	// problemOf returns "" for a tensor that the converter reads.
+	problemOf := func(name string) string {
+		t, ok := tensors[name]
+		switch {
+		case !ok:
+			return apitypes.PrepTensorMissing
+		case !slices.Contains(rule.Types, t.DType):
+			return apitypes.PrepTensorType
+		}
+		return ""
+	}
+	// A large depth ends at the first block that the files do not hold.
+	for block := int64(0); block < int64(depth); block++ {
+		for _, part := range rule.BlockTensors {
+			name := fmt.Sprintf("%sblocks.%d.%s", rule.Prefix, block, part)
+			if problem := problemOf(name); problem != "" {
+				code, detail := refuse(name, problem, tensors[name].File)
+				return code, detail, nil
+			}
+		}
+	}
+	for _, part := range append(slices.Clone(rule.Tensors), rule.PatchTensor) {
+		name := rule.Prefix + part
+		if problem := problemOf(name); problem != "" {
+			code, detail := refuse(name, problem, tensors[name].File)
+			return code, detail, nil
+		}
+	}
+	patch := rule.Prefix + rule.PatchTensor
+	if s := tensors[patch].Shape; len(s) != 5 || s[2] != 2 {
+		code, detail := refuse(patch, apitypes.PrepTensorShape, tensors[patch].File)
+		return code, detail, nil
+	}
+	return "", nil, nil
 }

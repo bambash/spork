@@ -8188,6 +8188,22 @@ export const CodePrepSourceVisionUnsupported = "prep_source_vision_unsupported";
  */
 export const CodePrepSourcePreprocessorInvalid = "prep_source_preprocessor_invalid";
 /**
+ * CodePrepSourceVisionTensor means that the converter cannot use a vision tensor of the checkpoint. It is a 409 with the details "tensor", "problem" and "file". The values of "problem" are PrepTensorMissing, PrepTensorType and PrepTensorShape. The value of "file" is the weights file relative to the checkpoint folder, or "" for a missing tensor.
+ */
+export const CodePrepSourceVisionTensor = "prep_source_vision_tensor";
+/**
+ * PrepTensorMissing means that no weights file holds the tensor.
+ */
+export const PrepTensorMissing = "missing";
+/**
+ * PrepTensorType means that the converter does not read the type of the tensor.
+ */
+export const PrepTensorType = "type";
+/**
+ * PrepTensorShape means that the converter does not take the shape of the tensor.
+ */
+export const PrepTensorShape = "shape";
+/**
  * PrepFileShardPattern is the "file" detail of a missing numbered shard. It names the pattern of the shards
  * that the converter reads, with N for each digit.
  */

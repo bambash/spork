@@ -24,6 +24,7 @@ import {
   CodePrepSourceShapeUnsupported,
   CodePrepSourceUnreadable,
   CodePrepSourceVisionMissing,
+  CodePrepSourceVisionTensor,
   CodePrepSourceVisionUnsupported,
   PrepFailureConverter,
   PrepFailureConverterDownload,
@@ -51,6 +52,9 @@ import {
   PrepNoticeUnmeasuredRecipe,
   PrepPhaseConvert,
   PrepPhaseVerify,
+  PrepTensorMissing,
+  PrepTensorShape,
+  PrepTensorType,
   PrepWarningSlowerPack,
   type PrepJob,
   type PrepOverview,
@@ -333,6 +337,55 @@ describe("blockerText", () => {
     expect(blockerText(t, { code: CodePrepSourcePreprocessorInvalid, detail: { file: "preprocessor_config.json", key: "" } })).toBe(
       "preprocessor_config.json is not a JSON object, so get the file from the base model, put it in the folder, then select Check again.",
     );
+  });
+
+  test("says that a vision tensor is missing from the weight files", () => {
+    expect(
+      blockerText(t, {
+        code: CodePrepSourceVisionTensor,
+        detail: { tensor: "model.visual.merger.norm.weight", problem: PrepTensorMissing, file: "" },
+      }),
+    ).toBe(
+      "The weight files do not hold the vision tensor model.visual.merger.norm.weight, so use a checkpoint that keeps the whole vision part.",
+    );
+  });
+
+  test("says that the converter does not read the type of a vision tensor, and names its file", () => {
+    expect(
+      blockerText(t, {
+        code: CodePrepSourceVisionTensor,
+        detail: { tensor: "model.visual.patch_embed.proj.weight", problem: PrepTensorType, file: "model-00001-of-00001.safetensors" },
+      }),
+    ).toBe(
+      "The converter does not read the type of the vision tensor model.visual.patch_embed.proj.weight in model-00001-of-00001.safetensors, so use a checkpoint that keeps the vision part in BF16 or F32.",
+    );
+  });
+
+  test("says that the converter does not take the shape of a vision tensor, and names its file", () => {
+    expect(
+      blockerText(t, {
+        code: CodePrepSourceVisionTensor,
+        detail: { tensor: "model.visual.patch_embed.proj.weight", problem: PrepTensorShape, file: "model-00001-of-00001.safetensors" },
+      }),
+    ).toBe(
+      "The converter does not take the shape of the vision tensor model.visual.patch_embed.proj.weight in model-00001-of-00001.safetensors, so use a checkpoint that keeps the vision part of the base model.",
+    );
+  });
+
+  test("gives the general vision tensor text for a problem that this workbench does not know", () => {
+    expect(
+      blockerText(t, {
+        code: CodePrepSourceVisionTensor,
+        detail: { tensor: "model.visual.pos_embed.weight", problem: "dtype_other", file: "model-00001-of-00001.safetensors" },
+      }),
+    ).toBe(
+      "The converter cannot use the vision tensor model.visual.pos_embed.weight, so use a checkpoint that keeps the vision part of the base model.",
+    );
+  });
+
+  test("never prints undefined when a vision tensor detail is missing", () => {
+    expect(blockerText(t, { code: CodePrepSourceVisionTensor, detail: { problem: PrepTensorType } })).not.toContain("undefined");
+    expect(blockerText(t, { code: CodePrepSourceVisionTensor, detail: {} })).not.toContain("undefined");
   });
 });
 

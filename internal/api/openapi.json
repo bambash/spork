@@ -22515,6 +22515,7 @@
                                 "prep_source_shape_unsupported",
                                 "prep_source_unreadable",
                                 "prep_source_vision_missing",
+                                "prep_source_vision_tensor",
                                 "prep_source_vision_unsupported"
                               ]
                             }

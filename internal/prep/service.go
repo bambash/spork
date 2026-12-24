@@ -1277,6 +1277,8 @@ func blockerMessage(code string) string {
 		return "The converter does not take the vision_config of config.json."
 	case apitypes.CodePrepSourcePreprocessorInvalid:
 		return "The converter cannot use preprocessor_config.json of the checkpoint."
+	case apitypes.CodePrepSourceVisionTensor:
+		return "The converter cannot use a vision tensor of the checkpoint."
 	case apitypes.CodePrepModelLoaded:
 		return "Unload the models before you convert a model."
 	case apitypes.CodePrepRAMLow:
