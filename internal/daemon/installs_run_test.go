@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/fleet"
 )
 
 // gatedEngine is a probeEngine whose Capabilities waits until open is closed
@@ -308,4 +309,37 @@ func TestTheModelListDoesNotWaitForASearch(t *testing.T) {
 
 	release()
 	awaitAnswer(t, search, "the vLLM search")
+}
+
+// TestAnEndedSearchIsNeverJoined: an ended search that holds an answer from
+// the old folders is not joined. A call gets the copy of the current folder,
+// read once by a new search.
+func TestAnEndedSearchIsNeverJoined(t *testing.T) {
+	d1, d2 := t.TempDir(), t.TempDir()
+	p := newGatedEngine(&probeEngine{id: engine.VLLM, copies: map[string]engine.Installation{
+		d1: runnableCopy(engine.VLLM, d1),
+		d2: runnableCopy(engine.VLLM, d2),
+	}})
+	close(p.open)
+	f := newFoundInstalls([]engine.Engine{p}, []string{d2}, noEnv, testLogger(&syncBuffer{}))
+	t.Cleanup(func() { _ = f.close(context.Background()) })
+
+	// The entry of a search that ended with the answer of d1, as a search leaves
+	// the map only after it gave mu back.
+	ended := make(chan struct{})
+	close(ended)
+	f.searchMu.Lock()
+	f.searches[engine.VLLM] = &engineSearch{
+		done: ended,
+		in:   fleet.Install{Installation: runnableCopy(engine.VLLM, d1)},
+	}
+	f.searchMu.Unlock()
+
+	a := awaitAnswer(t, installInBackground(context.Background(), f, engine.VLLM), "the call after the ended search")
+	if a.err != nil || a.in.Root != d2 {
+		t.Fatalf("the call got %+v, %v; want the copy in %s", a.in, a.err, d2)
+	}
+	if n := p.runs.Load(); n != 1 {
+		t.Errorf("Capabilities ran %d times, want 1", n)
+	}
 }
