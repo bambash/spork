@@ -118,24 +118,25 @@ func TestEnginesRmAsksFirst(t *testing.T) {
 	const preview = "Spork installed this copy, version 0.7.0, so it also deletes its folder /engines/basalt/0.7.0 from the disk."
 	f := newCopyFake(inventedEngines())
 
-	var out, errOut bytes.Buffer
+	// Both streams go to one buffer, so the order of the preview, the question
+	// and the answer is the order of the text.
+	var both bytes.Buffer
 	err := runEnginesRm(context.Background(), copyDeps(f), "basalt", "0.7.0",
-		rmOptions{terminal: true}, strings.NewReader("n\n"), &out, &errOut)
+		rmOptions{terminal: true}, strings.NewReader("n\n"), &both, &both)
 	if err != nil {
 		t.Fatalf("a no: error = %v", err)
 	}
 	if len(f.removes) != 0 {
 		t.Errorf("a no sent DELETE for %v", f.removes)
 	}
-	if !strings.Contains(out.String(), preview) || !strings.Contains(out.String(), "Nothing was removed.") {
-		t.Errorf("a no: stdout = %q, want the preview and the words of a no", out.String())
-	}
-	if !strings.Contains(errOut.String(), "Remove this copy of Basalt from Spork? [y/N]") {
-		t.Errorf("the question is not on standard error: %q", errOut.String())
+	at := strings.Index(both.String(), preview)
+	asked := strings.Index(both.String(), "Remove this copy of Basalt from Spork? [y/N]")
+	answered := strings.Index(both.String(), "Nothing was removed.")
+	if at < 0 || asked < 0 || answered < 0 || !(at < asked && asked < answered) {
+		t.Errorf("a no: output = %q, want the preview, then the question, then the answer", both.String())
 	}
 
-	out.Reset()
-	errOut.Reset()
+	var out, errOut bytes.Buffer
 	err = runEnginesRm(context.Background(), copyDeps(f), "basalt", "0.7.0",
 		rmOptions{yes: true}, strings.NewReader(""), &out, &errOut)
 	if err != nil {
@@ -371,5 +372,81 @@ func TestEnginesCheck(t *testing.T) {
 				t.Errorf("stdout = %q, want %q", text.stdout, tc.wantOut)
 			}
 		})
+	}
+}
+
+func TestEnginesRmRemovesABrokenDefaultThatIsTheOnlyCopy(t *testing.T) {
+	// Spork installed the only copy and it cannot run. A start takes it as the
+	// default, but no other copy can take its place, so the removal must go on.
+	engines := []apitypes.Engine{{
+		ID: "basalt", Name: "Basalt", State: apitypes.EngineStateFailed,
+		Installations: []apitypes.EngineInstallation{{
+			ID: "c-b1r0k3", Folder: "/engines/basalt/0.10.0", Version: "0.10.0",
+			Health: apitypes.EngineHealthBroken, Default: true,
+		}},
+	}}
+	f := newCopyFake(engines)
+	var out bytes.Buffer
+	err := runEnginesRm(context.Background(), copyDeps(f), "basalt", "0.10.0",
+		rmOptions{yes: true}, strings.NewReader(""), &out, new(bytes.Buffer))
+	if err != nil {
+		t.Fatalf("a broken default: error = %v", err)
+	}
+	if len(f.removes) != 1 || f.removes[0] != "c-b1r0k3" {
+		t.Errorf("DELETE for %v, want exactly one for c-b1r0k3", f.removes)
+	}
+}
+
+func TestEnginesDefaultSendsToABrokenDefault(t *testing.T) {
+	// The list marks a broken copy as the default when no copy can run. The
+	// command must not answer "already the default" for it: the daemon decides.
+	engines := []apitypes.Engine{{
+		ID: "basalt", Name: "Basalt", State: apitypes.EngineStateFailed,
+		Installations: []apitypes.EngineInstallation{{
+			ID: "c-b1r0k3", Folder: "/engines/basalt/0.10.0", Version: "0.10.0",
+			Health: apitypes.EngineHealthBroken, Default: true,
+		}},
+	}}
+	f := newCopyFake(engines)
+	f.defaultErr = &client.Error{Status: 409, Code: apitypes.CodeEngineCopyBroken, Message: "The copy cannot run."}
+	var out bytes.Buffer
+	err := runEnginesDefault(context.Background(), f, "basalt", "0.10.0", &out)
+	wantServeError(t, err, exitRefused, apitypes.CodeEngineCopyBroken)
+	if len(f.defaults) != 1 || f.defaults[0] != "c-b1r0k3" {
+		t.Errorf("default requests = %v, want one for c-b1r0k3", f.defaults)
+	}
+	if strings.Contains(out.String(), "already") {
+		t.Errorf("stdout = %q, want no answer that the copy is the default already", out.String())
+	}
+}
+
+func TestEnginesCopyCommandsExitWhenSparkIsNotRunningOrDoesNotAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		answer   error
+		wantExit int
+		wantCode string
+	}{
+		{"not running", client.ErrNotRunning, exitNotRunning, codeNotRunning},
+		{"no answer", client.ErrNoAnswer, exitNoAnswer, codeNoAnswer},
+	} {
+		for _, args := range [][]string{
+			{"default", "basalt", "0.7.0"},
+			{"check", "basalt", "0.7.0"},
+			{"rm", "basalt", "0.7.0", "--yes"},
+		} {
+			t.Run(tc.name+" "+args[0], func(t *testing.T) {
+				f := newCopyFake(inventedEngines())
+				f.enginesErr = tc.answer
+				got := runCmd(t, newEnginesCmd(copyDeps(f)), args...)
+				got.wantCode(t, tc.wantExit)
+				if !strings.Contains(got.stderr, "["+tc.wantCode+"]") {
+					t.Errorf("stderr = %q, want the code %s", got.stderr, tc.wantCode)
+				}
+				if len(f.defaults)+len(f.checks)+len(f.removes) != 0 {
+					t.Errorf("a request changed or checked a copy with no daemon: %v %v %v", f.defaults, f.checks, f.removes)
+				}
+			})
+		}
 	}
 }

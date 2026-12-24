@@ -256,7 +256,7 @@ func runEnginesDefault(ctx context.Context, api enginesAPI, engineArg, version s
 		return err
 	}
 	name, ver := plain(engineName(e)), versionText(c.Version)
-	if c.Default {
+	if c.Default && canRun(c) {
 		_, err := fmt.Fprintf(stdout, "%s %s is the default already.\n", name, ver)
 		return err
 	}
@@ -362,7 +362,7 @@ func runEnginesRm(ctx context.Context, deps *enginesDeps, engineArg, version str
 		return err
 	}
 	name, ver := plain(engineName(e)), versionText(c.Version)
-	if !c.Adopted && c.Default {
+	if !c.Adopted && c.Default && canRun(c) {
 		return serveError{exit: exitRefused, code: apitypes.CodeEngineCopyDefault,
 			message: fmt.Sprintf("Spork installed this copy and it is the default. Make another copy the default first, with spork engines default %s VERSION.", plain(e.ID))}
 	}
@@ -396,4 +396,10 @@ func writeRemovePreview(w io.Writer, ver string, c apitypes.EngineInstallation) 
 	}
 	_, err := io.WriteString(w, text)
 	return err
+}
+
+// canRun reports whether a copy can run. The health of a copy that the check
+// could not tell is not ok, so such a copy counts as one that cannot run.
+func canRun(c apitypes.EngineInstallation) bool {
+	return c.Health == apitypes.EngineHealthOK || c.Health == apitypes.EngineHealthDegraded
 }
