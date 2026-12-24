@@ -12,41 +12,128 @@ import (
 	"testing"
 )
 
-// notDescribedYet lists the routes of routes.go that have no record yet. A
-// record removes its route from this list, so the list only shrinks.
-var notDescribedYet = []string{}
-
-// TestEveryRouteIsDescribedOrListed holds each route of routes.go to one of
-// two states: it has a record, or it is listed in notDescribedYet.
-func TestEveryRouteIsDescribedOrListed(t *testing.T) {
+// TestEveryRecordNamesARoute holds each record to a route of routes.go. It does
+// not look for a route without a record: registeredRoutes calls routes, and
+// routes panics at the first such route. That panic is the check. It is proved
+// by TestARouteWithoutARecordPanics and pinned by TestRoutesEndByRequiringRecords.
+func TestEveryRecordNamesARoute(t *testing.T) {
 	registered := registeredRoutes()
-	listed := map[string]bool{}
-	for _, pattern := range notDescribedYet {
-		if listed[pattern] {
-			t.Errorf("notDescribedYet lists %s twice", pattern)
-		}
-		listed[pattern] = true
-	}
-	for pattern := range registered {
-		_, described := records[pattern]
-		switch {
-		case described && listed[pattern]:
-			t.Errorf("the route %s has a record and is also in notDescribedYet: remove it from the list", pattern)
-		case !described && !listed[pattern]:
-			t.Errorf("the route %s has no record: add one to an operations_*.go file, "+
-				"then run go generate ./internal/api/... and commit openapi.json", pattern)
-		}
-	}
 	for pattern := range records {
 		if _, ok := registered[pattern]; !ok {
 			t.Errorf("the record of %s names no route of routes.go", pattern)
 		}
 	}
-	for pattern := range listed {
-		if _, ok := registered[pattern]; !ok {
-			t.Errorf("notDescribedYet lists %s, which is no route of routes.go", pattern)
+}
+
+// TestARouteWithoutARecordPanics proves the check at start: requireRecords
+// panics with the pattern of a route that has no record.
+func TestARouteWithoutARecordPanics(t *testing.T) {
+	const pattern = "GET /api/v1/test/without-a-record"
+	var got any
+	func() {
+		defer func() { got = recover() }()
+		requireRecords(map[string]access{pattern: open})
+	}()
+	msg, _ := got.(string)
+	if !strings.Contains(msg, pattern) {
+		t.Fatalf("requireRecords panicked with %v, want a panic that names %s", got, pattern)
+	}
+}
+
+// TestRoutesEndByRequiringRecords pins the check at start: the last statement
+// of routes() is the call of requireRecords. Without that call, a route with no
+// record would start the server.
+func TestRoutesEndByRequiringRecords(t *testing.T) {
+	_, files := productFiles(t)
+	for _, f := range files {
+		for _, decl := range f.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Recv == nil || fn.Name.Name != "routes" {
+				continue
+			}
+			stmts := fn.Body.List
+			if len(stmts) == 0 {
+				t.Fatal("routes() is empty")
+			}
+			last, ok := stmts[len(stmts)-1].(*ast.ExprStmt)
+			if !ok {
+				t.Fatal("the last statement of routes() is not a call")
+			}
+			call, ok := last.X.(*ast.CallExpr)
+			if !ok {
+				t.Fatal("the last statement of routes() is not a call")
+			}
+			if id, ok := call.Fun.(*ast.Ident); !ok || id.Name != "requireRecords" {
+				t.Fatal("the last statement of routes() must call requireRecords, so that a route without a record stops the server at start")
+			}
+			return
 		}
 	}
+	t.Fatal("routes() was not found in the package, so the check proves nothing")
+}
+
+// TestOnlyRouteRegistersOnTheMux allows a call of Handle or HandleFunc on the
+// mux only inside route(). A route that reaches the mux any other way has no
+// record and no test. The workbench files are served by serveStatic, outside
+// the mux, so no call here is needed for them.
+func TestOnlyRouteRegistersOnTheMux(t *testing.T) {
+	fset, files := productFiles(t)
+	calls := 0
+	for _, f := range files {
+		for _, decl := range f.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok {
+				continue
+			}
+			ast.Inspect(fn, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				sel, ok := call.Fun.(*ast.SelectorExpr)
+				if !ok || (sel.Sel.Name != "Handle" && sel.Sel.Name != "HandleFunc") {
+					return true
+				}
+				recv, ok := sel.X.(*ast.SelectorExpr)
+				if !ok || recv.Sel.Name != "mux" {
+					return true
+				}
+				calls++
+				if fn.Name.Name != "route" {
+					t.Errorf("%s: %s registers a route on the mux outside route(); "+
+						"register it with route() so that it needs a record",
+						fset.Position(call.Pos()), fn.Name.Name)
+				}
+				return true
+			})
+		}
+	}
+	if calls == 0 {
+		t.Fatal("no call on the mux was found, so the check proves nothing")
+	}
+}
+
+// productFiles parses the non-test Go files of the package.
+func productFiles(t *testing.T) (*token.FileSet, []*ast.File) {
+	t.Helper()
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatalf("read the package: %v", err)
+	}
+	fset := token.NewFileSet()
+	var files []*ast.File
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(fset, name, nil, 0)
+		if err != nil {
+			t.Fatalf("parse %s: %v", name, err)
+		}
+		files = append(files, file)
+	}
+	return fset, files
 }
 
 // TestTheDocumentHoldsTheDescribedRoutes holds openapi.json to the routes with
