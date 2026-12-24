@@ -5476,6 +5476,14 @@
             ],
             "description": "DeviceAbsent says why Device is missing."
           },
+          "devices_read_at": {
+            "description": "DevicesReadAt is set when the NVIDIA tool did not answer this read in time, and the GPU, the other GPUs, the NPU and the other devices come from an earlier read (D1560). It is the time at which that read began. It is left out when the devices come from this read, and when they are missing.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "disks": {
             "description": "Disks holds the disks that matter to Spork: each disk that holds the home directory of Spork or a models folder of the settings.",
             "items": {

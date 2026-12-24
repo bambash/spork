@@ -484,7 +484,7 @@ func TestReadFailsWhenItsContextEndsWhileADiskIsRead(t *testing.T) {
 	}
 }
 
-// Read keeps no copy: the second read asks everything again.
+// A read that the tool answers asks everything again.
 func TestReadDoesNotCache(t *testing.T) {
 	facts := sparkFacts()
 	tool := &fakeTool{output: referenceListing}

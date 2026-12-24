@@ -98,6 +98,12 @@ type MachineProfile struct {
 	// Verdict says whether the machine is an RTX Spark.
 	Verdict MachineVerdict `json:"verdict"`
 
+	// DevicesReadAt is set when the NVIDIA tool did not answer this read in
+	// time, and the GPU, the other GPUs, the NPU and the other devices come from
+	// an earlier read (D1560). It is the time at which that read began. It is
+	// left out when the devices come from this read, and when they are missing.
+	DevicesReadAt *time.Time `json:"devices_read_at,omitempty"`
+
 	// ReadAt is the time at which the read of the profile began.
 	ReadAt time.Time `json:"read_at"`
 }

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A part that is missing is left out, and its reason stands in its place. A
@@ -34,6 +35,28 @@ func TestMachineProfileWireForm(t *testing.T) {
 		if strings.Contains(string(got), part) {
 			t.Errorf("JSON holds %s, which is missing", part)
 		}
+	}
+	if strings.Contains(string(got), "devices_read_at") {
+		t.Errorf("JSON holds devices_read_at, which is not set: %s", got)
+	}
+}
+
+// A profile whose devices come from an earlier read has the time of that read.
+func TestMachineProfileWireFormHasTheTimeOfKeptDevices(t *testing.T) {
+	readAt := time.Date(2031, time.March, 4, 5, 6, 7, 0, time.UTC)
+	devicesAt := readAt.Add(-3 * time.Minute)
+	profile := MachineProfile{
+		OS:            MachineOSWindows,
+		MemoryKind:    MachineMemoryUnknown,
+		DevicesReadAt: &devicesAt,
+		ReadAt:        readAt,
+	}
+	got, err := json.Marshal(profile)
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	if want := `"devices_read_at":"2031-03-04T05:03:07Z"`; !strings.Contains(string(got), want) {
+		t.Errorf("JSON = %s, want it to hold %s", got, want)
 	}
 }
 

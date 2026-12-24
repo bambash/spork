@@ -15,7 +15,8 @@ type Machine interface {
 }
 
 // handleMachine answers with the profile of the machine. Each call reads it
-// again: the service keeps no copy, and the free space of the disks changes
+// again: the service keeps only the list of devices, for a read that the
+// NVIDIA tool does not answer in time, and the free space of the disks changes
 // all the time.
 //
 // The answer is 200 also when parts of the profile are missing. Each missing

@@ -74,14 +74,17 @@ func SystemDeps(folders func() Folders) Deps {
 	}
 }
 
-// Reader reads the profile of the machine. It keeps nothing between two
-// reads, and it is safe for use by several goroutines.
+// Reader reads the profile of the machine. It keeps the last list of devices
+// of the NVIDIA tool (D1560) and nothing else between two reads, and it is
+// safe for use by several goroutines.
 type Reader struct {
 	deps Deps
 	// toolTimeout and diskTimeout are ToolTimeout and DiskTimeout. A test
 	// makes them short.
 	toolTimeout time.Duration
 	diskTimeout time.Duration
+	// devices keeps the list of devices of the last answer of the tool.
+	devices deviceKeeper
 }
 
 // New returns a Reader that reads from deps.
@@ -120,10 +123,11 @@ func New(deps Deps) *Reader {
 // only its own fact, and the profile never shows a name that a file does not
 // give. The kind of memory is set on every system.
 //
-// Read keeps no copy. Every call reads every part again, and takes about a
-// fifth of a second on the reference machine: the time of the NVIDIA tool.
-// A caller that shows the profile often keeps a copy itself. These parts
-// can change while Spork runs:
+// Every call reads every part again, and takes about a fifth of a second on
+// the reference machine: the time of the NVIDIA tool. When the NVIDIA tool
+// does not answer in time, the devices are those of the last answer, and
+// DevicesReadAt gives their time (D1560). A caller that shows the profile
+// often keeps a copy itself. These parts can change while Spork runs:
 //
 //   - the free space of the disks, at any time;
 //   - the disks and their folders, when the settings of Spork change, or
@@ -161,6 +165,9 @@ func (r *Reader) Read(ctx context.Context) (Profile, error) {
 	if err := ctx.Err(); err != nil {
 		return Profile{}, fmt.Errorf("read the machine profile: %w", err)
 	}
+	// This must come after the check above: a read whose context ended would
+	// otherwise drop the kept list.
+	list, noList, profile.DevicesReadAt = r.devices.settle(profile.ReadAt, list, noList)
 	fillDevices(&profile, list, noList)
 	profile.MemoryKind = memoryKindOf(profile)
 
