@@ -1069,6 +1069,10 @@ classified reason and the log tail.
   while the gateway address is such an address.
 - The request log keeps numbers only (time, model, tokens, timings, cache hits, status).
   It keeps no prompt or reply text.
+- The first token of a stream is the first event that holds a text, a reasoning text or a
+  tool call. An opening event with no text, a report of the prompt and an error do not count.
+  The reply speed starts at that event. A stream with no such event has no first-token time
+  and no speed (D1544).
 
 ## 7. Security and privacy
 

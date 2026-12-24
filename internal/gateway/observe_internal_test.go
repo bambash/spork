@@ -98,10 +98,11 @@ func TestTapSkipsKeepAliveComments(t *testing.T) {
 	}
 
 	tp.Header().Set("Content-Type", "text/event-stream")
-	if _, err := tp.Write([]byte("data: x\n\n")); err != nil {
+	const text = `data: {"choices":[{"delta":{"content":"hi"}}]}` + "\n\n"
+	if _, err := tp.Write([]byte(text)); err != nil {
 		t.Fatal(err)
 	}
-	if tp.first.IsZero() || !tp.stream || string(tp.head) != "data: x\n\n" {
+	if tp.first.IsZero() || !tp.stream || string(tp.head) != text {
 		t.Errorf("reply: first %v, stream %v, head %q", tp.first, tp.stream, tp.head)
 	}
 }
@@ -192,10 +193,10 @@ func TestTapDoesNotCountAPromptReport(t *testing.T) {
 			t.Errorf("first = %v, want none for a stream that ended after its error", tp.first)
 		}
 	})
-	t.Run("an error with no report is still the first byte", func(t *testing.T) {
+	t.Run("an error is not a first token", func(t *testing.T) {
 		tp, _ := write(t, broke)
-		if tp.first.IsZero() {
-			t.Error("an error without a report is not counted, as before")
+		if !tp.first.IsZero() {
+			t.Errorf("first = %v, want none for a stream that holds only an error", tp.first)
 		}
 	})
 	t.Run("a report in a whole reply is not a stream", func(t *testing.T) {
@@ -208,4 +209,88 @@ func TestTapDoesNotCountAPromptReport(t *testing.T) {
 			t.Error("a whole reply with the word counts no first byte")
 		}
 	})
+}
+
+// TestHoldsContent checks which writes of a stream hold a token of the reply.
+// The events are the ones of the four API shapes that the tap sees.
+func TestHoldsContent(t *testing.T) {
+	tests := []struct {
+		name  string
+		write string
+		want  bool
+	}{
+		{"a chat role chunk with an empty text", `data: {"choices":[{"delta":{"role":"assistant","content":""}}]}` + "\n\n", false},
+		{"a chat role chunk with a null text", `data: {"choices":[{"delta":{"role":"assistant","content":null}}]}` + "\n\n", false},
+		{"a chat text", `data: {"choices":[{"delta":{"content":"hi"}}]}` + "\n\n", true},
+		{"a chat reasoning_content", `data: {"choices":[{"delta":{"reasoning_content":"hm"}}]}` + "\n\n", true},
+		{"a chat reasoning", `data: {"choices":[{"delta":{"reasoning":"hm"}}]}` + "\n\n", true},
+		{"a chat tool call with a name and empty arguments", `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"save","arguments":""}}]}}]}` + "\n\n", true},
+		{"a chat with an empty tool_calls list", `data: {"choices":[{"delta":{"tool_calls":[]}}]}` + "\n\n", false},
+		{"a chat finish chunk", `data: {"choices":[{"delta":{},"finish_reason":"stop"}]}` + "\n\n", false},
+		{"a chat usage chunk", `data: {"choices":[],"usage":{"prompt_tokens":9,"completion_tokens":3}}` + "\n\n", false},
+		{"the end marker", "data: [DONE]\n\n", false},
+		{"a Messages message_start", `event: message_start` + "\n" + `data: {"type":"message_start","message":{"content":[],"usage":{"input_tokens":7}}}` + "\n\n", false},
+		{"a Messages ping", `event: ping` + "\n" + `data: {"type":"ping"}` + "\n\n", false},
+		{"a Messages text block that opens", `data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}` + "\n\n", false},
+		{"a Messages thinking block that opens", `data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}` + "\n\n", false},
+		{"a Messages tool_use block that opens", `data: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"t1","name":"save","input":{}}}` + "\n\n", true},
+		{"a Messages text_delta", `data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hi"}}` + "\n\n", true},
+		{"a Messages thinking_delta", `data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"hm"}}` + "\n\n", true},
+		{"a Messages input_json_delta with an empty part", `data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":""}}` + "\n\n", false},
+		{"a Messages input_json_delta with a part", `data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"a"}}` + "\n\n", true},
+		{"a Messages signature_delta", `data: {"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"abc"}}` + "\n\n", false},
+		{"a Responses response.created", `data: {"type":"response.created","sequence_number":0,"response":{"id":"r","output":[]}}` + "\n\n", false},
+		{"a Responses response.in_progress", `data: {"type":"response.in_progress","sequence_number":1,"response":{"id":"r"}}` + "\n\n", false},
+		{"a Responses message item that opens", `data: {"type":"response.output_item.added","sequence_number":2,"item":{"type":"message","content":[]}}` + "\n\n", false},
+		{"a Responses reasoning item that opens", `data: {"type":"response.output_item.added","sequence_number":2,"item":{"type":"reasoning","summary":[]}}` + "\n\n", false},
+		{"a Responses function call item that opens", `data: {"type":"response.output_item.added","sequence_number":2,"item":{"type":"function_call","name":"save","arguments":""}}` + "\n\n", true},
+		{"a Responses output text delta", `data: {"type":"response.output_text.delta","sequence_number":3,"delta":"hi"}` + "\n\n", true},
+		{"a Responses reasoning text delta", `data: {"type":"response.reasoning_text.delta","sequence_number":3,"delta":"hm"}` + "\n\n", true},
+		{"a Responses reasoning summary delta", `data: {"type":"response.reasoning_summary_text.delta","sequence_number":3,"delta":"s"}` + "\n\n", true},
+		{"a Responses function arguments delta", `data: {"type":"response.function_call_arguments.delta","sequence_number":4,"delta":"{"}` + "\n\n", true},
+		{"a Responses output text delta with an empty text", `data: {"type":"response.output_text.delta","sequence_number":3,"delta":""}` + "\n\n", false},
+		{"a Responses response.completed", `data: {"type":"response.completed","sequence_number":9,"response":{"output":[]}}` + "\n\n", false},
+		{"a Responses response.failed", `data: {"type":"response.failed","sequence_number":9,"response":{"error":null}}` + "\n\n", false},
+		{"an opening event and a text in one write", `data: {"choices":[{"delta":{"role":"assistant","content":""}}]}` + "\n\n" +
+			`data: {"choices":[{"delta":{"content":"hi"}}]}` + "\n\n", true},
+		{"a stream with CRLF line ends", "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\r\n\r\n", true},
+		{"half an event", `data: {"choices":[{"delta":{"content":"hi"`, false},
+		{"a text that quotes tool_calls", `data: {"choices":[{"delta":{"role":"assistant","content":"say \"tool_calls\" here"}}]}` + "\n\n", true},
+		{"an event that quotes tool_calls in another field", `data: {"type":"response.created","response":{"instructions":"\"tool_calls\""}}` + "\n\n", false},
+		{"a content that is a list with one part", `data: {"choices":[{"delta":{"content":[{"type":"text","text":"hi"}]}}]}` + "\n\n", true},
+		{"a content that is an empty list", `data: {"choices":[{"delta":{"content":[]}}]}` + "\n\n", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := holdsContent([]byte(tt.write)); got != tt.want {
+				t.Errorf("holdsContent = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestTheTapReadsTheClockOnce checks that a stream costs one clock read until
+// its first token, and none after it.
+func TestTheTapReadsTheClockOnce(t *testing.T) {
+	rec := httptest.NewRecorder()
+	rec.Header().Set("Content-Type", "text/event-stream")
+	clock := &countingClock{base: time.Unix(1000, 0)}
+	tp := &tap{ResponseWriter: rec, clock: clock}
+	writes := []string{
+		`data: {"choices":[{"delta":{"role":"assistant","content":""}}]}` + "\n\n",
+		`data: {"choices":[{"delta":{"content":"a"}}]}` + "\n\n",
+		`data: {"choices":[{"delta":{"content":"b"}}]}` + "\n\n",
+		`data: {"choices":[{"delta":{"content":"c"}}]}` + "\n\n",
+	}
+	for _, w := range writes {
+		if _, err := tp.Write([]byte(w)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if clock.reads != 1 {
+		t.Errorf("the clock was read %d times, want 1", clock.reads)
+	}
+	if want := clock.base.Add(time.Second); !tp.first.Equal(want) {
+		t.Errorf("first = %v, want the time of the first text %v", tp.first, want)
+	}
 }

@@ -46,10 +46,10 @@ type Finished struct {
 	Code string
 	// Stream says whether the reply was an event stream.
 	Stream bool
-	// FirstByte is the time from Start to the first byte of the reply of
-	// the engine. A keep-alive comment of a load does not count, and a chunk
-	// that only reports the prompt does not count. It is 0 when no byte
-	// came.
+	// FirstByte is the time from Start to the first token of the reply. For
+	// an event stream it is the first event that holds a text, a reasoning
+	// text or a tool call (D1544). For any other reply it is the first byte.
+	// It is 0 when no such event or byte came.
 	FirstByte time.Duration
 	// Total is the time from Start to the end of the reply.
 	Total time.Duration
@@ -79,18 +79,16 @@ type TokenCounts struct {
 }
 
 // tap watches the bytes of a reply as they pass. It passes every byte on
-// unchanged and keeps only the time of the first byte, the first and the
+// unchanged and keeps only the time of the first token, the first and the
 // last bytes, and the times of a load on demand.
 type tap struct {
 	http.ResponseWriter
 	clock Clock
-	// first is when the first byte of the engine's reply passed. A chunk
-	// that only reports the prompt does not count.
+	// first is when the first token of the engine's reply passed: the first
+	// event with content of a stream, or the first byte of another reply.
 	first time.Time
 	// stream says whether the reply is an event stream.
 	stream bool
-	// reported says that the stream has sent a report of the prompt.
-	reported bool
 	// head and tail are the first and the last bytes of the reply.
 	head, tail []byte
 	// loadFrom and loadDone are when the wait for a load began and ended.
@@ -125,12 +123,12 @@ func (t *tap) Write(b []byte) (int, error) {
 	return n, err
 }
 
-// see keeps the time of the first byte, the head and the tail.
+// see keeps the time of the first token, the head and the tail.
 func (t *tap) see(b []byte) {
 	if len(t.head) == 0 {
 		t.stream = strings.HasPrefix(t.Header().Get("Content-Type"), "text/event-stream")
 	}
-	if t.first.IsZero() && !t.reportOnly(b) {
+	if t.first.IsZero() && (!t.stream || holdsContent(b)) {
 		t.first = t.clock.Now()
 	}
 	if room := tapHead - len(t.head); room > 0 {
@@ -146,19 +144,90 @@ func (t *tap) see(b []byte) {
 	t.tail = append(t.tail, b...)
 }
 
-// reportOnly says whether a write holds only the report of the prompt, or an
-// error that follows a report. Neither is a token, so neither is the first
-// byte of the reply.
-func (t *tap) reportOnly(b []byte) bool {
-	if !t.stream {
-		return false
+// replyEvent is what the tap reads of one event of a stream, in any of the
+// API shapes. A field that a shape does not have stays empty.
+type replyEvent struct {
+	// Type is the type of an event of the Messages API or the Responses API.
+	Type string `json:"type"`
+	// Choices are those of a chat chunk or of a text completion chunk.
+	Choices []struct {
+		Text  json.RawMessage `json:"text"`
+		Delta struct {
+			Content          json.RawMessage `json:"content"`
+			ReasoningContent json.RawMessage `json:"reasoning_content"`
+			Reasoning        json.RawMessage `json:"reasoning"`
+			ToolCalls        json.RawMessage `json:"tool_calls"`
+		} `json:"delta"`
+	} `json:"choices"`
+	// Delta is an object in the Messages API and a text in the Responses API.
+	Delta json.RawMessage `json:"delta"`
+	// ContentBlock is the block that a content_block_start event opens.
+	ContentBlock struct {
+		Type string `json:"type"`
+	} `json:"content_block"`
+	// Item is the item that a response.output_item.added event opens.
+	Item struct {
+		Type string `json:"type"`
+	} `json:"item"`
+}
+
+// holdsContent reports whether a write of a stream holds a token of the reply:
+// a text, a reasoning text or a tool call. An opening event, a report of the
+// prompt, an error and an end marker hold none (D1544). The tap calls it only
+// until the first content, so the rest of a stream costs no decode.
+func holdsContent(events []byte) bool {
+	for line := range bytes.Lines(events) {
+		data, ok := bytes.CutPrefix(line, []byte("data:"))
+		if !ok {
+			continue
+		}
+		var e replyEvent
+		// Data that is no JSON leaves the event empty. A field of another type
+		// is skipped, and the other fields still count.
+		_ = json.Unmarshal(data, &e)
+		if e.holdsContent() {
+			return true
+		}
 	}
-	last := lastEventOf(b)
-	if bytes.Contains(last, promptProgressKey) {
-		t.reported = true
-		return true
+	return false
+}
+
+// holdsContent reports whether one event holds content.
+func (e replyEvent) holdsContent() bool {
+	for _, c := range e.Choices {
+		if anyFilled(c.Text, c.Delta.Content, c.Delta.ReasoningContent, c.Delta.Reasoning, c.Delta.ToolCalls) {
+			return true
+		}
 	}
-	return t.reported && (bytes.Contains(last, errorKey) || bytes.Contains(last, doneMark))
+	switch e.Type {
+	case "content_block_start":
+		// The name of the tool is generated. A text block opens empty.
+		return e.ContentBlock.Type == "tool_use"
+	case "content_block_delta":
+		var d struct {
+			Text        json.RawMessage `json:"text"`
+			Thinking    json.RawMessage `json:"thinking"`
+			PartialJSON json.RawMessage `json:"partial_json"`
+		}
+		_ = json.Unmarshal(e.Delta, &d)
+		return anyFilled(d.Text, d.Thinking, d.PartialJSON)
+	case "response.output_item.added":
+		return e.Item.Type == "function_call" || e.Item.Type == "custom_tool_call"
+	}
+	return strings.HasPrefix(e.Type, "response.") && strings.HasSuffix(e.Type, ".delta") && anyFilled(e.Delta)
+}
+
+// anyFilled reports whether one of the JSON values holds something. A value
+// that is missing, null or empty holds nothing.
+func anyFilled(values ...json.RawMessage) bool {
+	for _, v := range values {
+		switch string(v) {
+		case "", "null", `""`, "[]", "{}":
+		default:
+			return true
+		}
+	}
+	return false
 }
 
 // Unwrap gives the real writer to http.ResponseController, which flushes a
@@ -316,18 +385,6 @@ func (b *usageBlock) fill(other usageBlock) {
 // JSON text a quote is escaped, so a text of a reply that holds the word
 // with quotes reads \"usage\" and does not match.
 var usageKey = []byte(`"usage"`)
-
-// promptProgressKey is the key of a report of the prompt. A text of a reply
-// cannot match it, for the same reason as usageKey.
-var promptProgressKey = []byte(`"prompt_progress"`)
-
-// errorKey is the key of an error object in a stream. doneMark is the end
-// marker of a stream. Both count as no first token only after a report of
-// the prompt, so that a stream that fails while it reads is not counted.
-var (
-	errorKey = []byte(`"error"`)
-	doneMark = []byte("[DONE]")
-)
 
 // findUsage returns the first usage object in data that decodes and holds a
 // count, searched from the end when last is true. An object that is cut off

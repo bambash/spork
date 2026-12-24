@@ -127,6 +127,11 @@ type Config struct {
 	// read, in a stream that asks for it. Without it the engine sends no
 	// report, as before the field existed.
 	PromptProgress bool
+	// OpenFirst makes a stream open before the engine reads the prompt: a
+	// chat stream sends its chunk with the role, and a stream of the Messages
+	// API sends message_start. Without it, both come after the prompt, unless
+	// the stream reports the prompt.
+	OpenFirst bool
 	// Key is the key that a request must carry, on every route but /health.
 	// The engine does not run with no key and with a masked key.
 	Key engine.Secret

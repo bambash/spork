@@ -97,6 +97,7 @@ func TestSpeedFollowsTheFieldNoteFormula(t *testing.T) {
 		{"tokens unknown", func(r *usage.Record) { r.TokensKnown = false }, 0, false},
 		{"one output token", func(r *usage.Record) { r.OutputTokens = 1 }, 0, false},
 		{"no time after the first byte", func(r *usage.Record) { r.Total = r.FirstByte }, 0, false},
+		{"a stream with no content", func(r *usage.Record) { r.FirstByte = 0 }, 0, false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
