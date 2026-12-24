@@ -261,3 +261,129 @@ func TestCheckSourceFilesFollowsTheConverter(t *testing.T) {
 		})
 	}
 }
+
+// checkSourceFiles checks the file rule alone against the top folder of the checkpoint at
+// dir. The product check is checkSource; this one serves the tests of the file rule.
+func checkSourceFiles(dir string, rule FileRule, fold bool) (string, map[string]any, error) {
+	f, err := openSourceFolder(dir, fold)
+	if err != nil {
+		return "", nil, err
+	}
+	return checkFiles(f, rule)
+}
+
+// withVision adds a top-level vision_config object to an invented config.
+func withVision(cfg string) string {
+	return strings.TrimSuffix(cfg, "}") + `,"vision_config":{}}`
+}
+
+// fileBlockerOf returns the detail of the file blocker of the plan, and false when the plan
+// has none.
+func fileBlockerOf(plan apitypes.PrepPlan) (map[string]any, bool) {
+	for _, b := range plan.Blockers {
+		if b.Code == apitypes.CodePrepSourceFileMissing {
+			return b.Detail, true
+		}
+	}
+	return nil, false
+}
+
+// TestPlanRefusesAVisionCheckpointWithoutItsPreprocessor checks that a checkpoint whose
+// config has a vision part is refused when its top folder lacks preprocessor_config.json.
+func TestPlanRefusesAVisionCheckpointWithoutItsPreprocessor(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	req := folderHarness(t, h, "qwen3_5", "checkpoint-qwen35", withVision(qwen35Config(48, "qwen3_5_text", "", quantModelOptMixed)),
+		"model-00001-of-00001.safetensors", "tokenizer.json", "tokenizer_config.json")
+	plan, err := h.svc.Plan(context.Background(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	detail := onlyBlocker(t, plan, apitypes.CodePrepSourceFileMissing)
+	want := map[string]any{"file": "preprocessor_config.json", "need": apitypes.PrepNeedFile}
+	if !reflect.DeepEqual(detail, want) {
+		t.Errorf("detail = %v, want %v", detail, want)
+	}
+}
+
+// TestStartRefusesAVisionCheckpointWithoutItsPreprocessor checks that the refusal stops the
+// start before any converter process runs.
+func TestStartRefusesAVisionCheckpointWithoutItsPreprocessor(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	req := folderHarness(t, h, "qwen3_5", "checkpoint-qwen35", withVision(qwen35Config(48, "qwen3_5_text", "", quantModelOptMixed)),
+		"model-00001-of-00001.safetensors", "tokenizer.json", "tokenizer_config.json")
+	_, err := h.svc.Start(context.Background(), req)
+	if got := errorCode(err); got != apitypes.CodePrepSourceFileMissing {
+		t.Fatalf("Start code = %q, want %s (err %v)", got, apitypes.CodePrepSourceFileMissing, err)
+	}
+	if n := len(h.procs.startedSpecs()); n != 0 {
+		t.Errorf("%d converter processes started, want none", n)
+	}
+	if h.svc.cur != nil {
+		t.Errorf("a job exists after the refusal")
+	}
+}
+
+// TestPlanChecksThePreprocessorOnlyWhenTheConfigHasAVisionPart checks that a checkpoint
+// without a vision object, or with a null one, is not refused for the file, and that a
+// directory with the name is refused, because it is not a file.
+func TestPlanChecksThePreprocessorOnlyWhenTheConfigHasAVisionPart(t *testing.T) {
+	shards := []string{"model-00001-of-00001.safetensors", "tokenizer.json", "tokenizer_config.json"}
+	plain := qwen35Config(48, "qwen3_5_text", "", quantModelOptMixed)
+	tests := []struct {
+		name   string
+		config string
+		names  []string
+		refuse bool
+	}{
+		{name: "a vision part with the file", config: withVision(plain), names: append([]string{"preprocessor_config.json"}, shards...)},
+		{name: "no vision part", config: plain, names: shards},
+		{name: "a null vision part", config: strings.TrimSuffix(plain, "}") + `,"vision_config":null}`, names: shards},
+		{name: "a vision part and a directory with the name", config: withVision(plain), names: append([]string{"preprocessor_config.json/"}, shards...), refuse: true},
+		{name: "a vision part and the file in a folder", config: withVision(plain), names: append([]string{"vision/preprocessor_config.json"}, shards...), refuse: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHarness(t, nil, nil)
+			req := folderHarness(t, h, "qwen3_5", "checkpoint-qwen35", tt.config, tt.names...)
+			plan, err := h.svc.Plan(context.Background(), req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			detail, refused := fileBlockerOf(plan)
+			if !tt.refuse {
+				if refused {
+					t.Errorf("blockers = %+v, want no file refusal (detail %v)", plan.Blockers, detail)
+				}
+				return
+			}
+			want := map[string]any{"file": "preprocessor_config.json", "need": apitypes.PrepNeedFile}
+			if !refused || !reflect.DeepEqual(detail, want) {
+				t.Errorf("blockers = %+v, want a file refusal with %v", plan.Blockers, want)
+			}
+		})
+	}
+}
+
+// TestCheckSourceFollowsThePinnedVersion checks that the pinned rule applies to the Basalt
+// version whose converter code was read, and to no other. It also checks that a folder that
+// cannot be listed is an error, so the caller does not refuse it.
+func TestCheckSourceFollowsThePinnedVersion(t *testing.T) {
+	r := mustRecipe(t, "checkpoint-qwen35")
+	dir := writeSourceFolder(t, "model-00001-of-00001.safetensors", "tokenizer.json", "tokenizer_config.json")
+	vision := checkpointConfig{Vision: true}
+	want := map[string]any{"file": "preprocessor_config.json", "need": apitypes.PrepNeedFile}
+
+	code, detail, err := checkSource(dir, r, vision, "0.10.0", false)
+	if err != nil || code != apitypes.CodePrepSourceFileMissing || !reflect.DeepEqual(detail, want) {
+		t.Errorf("0.10.0: checkSource = (%q, %v, %v), want the preprocessor refusal", code, detail, err)
+	}
+	if code, detail, err := checkSource(dir, r, vision, "0.11.0", false); code != "" || detail != nil || err != nil {
+		t.Errorf("0.11.0: checkSource = (%q, %v, %v), want a pass: its converter code was not read", code, detail, err)
+	}
+	if code, _, err := checkSource(dir, r, checkpointConfig{}, "0.10.0", false); code != "" || err != nil {
+		t.Errorf("no vision part: checkSource = (%q, %v), want a pass", code, err)
+	}
+	if code, _, err := checkSource(filepath.Join(dir, "absent"), r, vision, "0.10.0", false); err == nil || code != "" {
+		t.Errorf("a missing folder: checkSource = (%q, %v), want an error and no refusal", code, err)
+	}
+}

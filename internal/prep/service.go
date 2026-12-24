@@ -1012,9 +1012,11 @@ func (s *Service) preflight(ctx context.Context, req apitypes.PrepRequest, v sta
 	// no Basalt. A checkpoint's config.json is read only when its files are readable.
 	fits := r.Source == src.Kind && slices.Contains(r.Architectures, src.Architecture)
 	configBlocked := false
+	var cfg checkpointConfig
 	switch {
 	case fits && !r.Config.isZero() && !fileBad:
-		if cfg, err := readCheckpointConfig(src.Path); err != nil {
+		var err error
+		if cfg, err = readCheckpointConfig(src.Path); err != nil {
 			s.opts.Logger.Debug("config.json of a checkpoint cannot be read", "step", configStep(err), "model_id", req.ModelID)
 			block(p, apitypes.CodePrepSourceUnreadable, map[string]any{"file": "config.json"})
 			configBlocked = true
@@ -1031,7 +1033,7 @@ func (s *Service) preflight(ctx context.Context, req apitypes.PrepRequest, v sta
 	// The files of a checkpoint come after its config, and only when the config passed.
 	// A folder that cannot be listed is not judged here: the converter reports it.
 	if fits && !fileBad && !configBlocked && !r.Files.isZero() {
-		code, detail, err := checkSourceFiles(src.Path, r.Files, s.foldNames)
+		code, detail, err := checkSource(src.Path, r, cfg, eng.Version, s.foldNames)
 		if err != nil {
 			s.opts.Logger.Debug("the folder of a checkpoint cannot be judged", "model_id", req.ModelID)
 		} else if code != "" {

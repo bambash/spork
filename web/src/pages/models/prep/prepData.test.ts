@@ -288,7 +288,23 @@ describe("blockerText", () => {
   test("gives the named-file refusal for a need that is not the shards", () => {
     expect(
       blockerText(t, { code: CodePrepSourceFileMissing, detail: { file: "model.safetensors.index.json", need: "future" } }),
-    ).toBe("The checkpoint folder has no model.safetensors.index.json.");
+    ).toBe(
+      "The checkpoint folder has no model.safetensors.index.json, and the converter needs it. Get the file from the repository of the model or of its base model, put it in the folder, then select Check again.",
+    );
+  });
+
+  test("says the converter needs preprocessor_config.json", () => {
+    expect(
+      blockerText(t, { code: CodePrepSourceFileMissing, detail: { file: "preprocessor_config.json", need: PrepNeedFile } }),
+    ).toBe(
+      "The checkpoint folder has no preprocessor_config.json, and the converter needs it. Get the file from the repository of the model or of its base model, put it in the folder, then select Check again.",
+    );
+  });
+
+  test("keeps the short sentence for a tokenizer file, because one of its layouts is enough", () => {
+    expect(
+      blockerText(t, { code: CodePrepSourceFileMissing, detail: { file: "tokenizer-compat/tokenizer.json", need: PrepNeedFile } }),
+    ).toBe("The checkpoint folder has no tokenizer-compat/tokenizer.json.");
   });
 });
 

@@ -946,6 +946,7 @@ export const table = {
   "prep.blocker.prep_source_shape_unsupported.qwen35": "The converter takes only the 27B size of the Qwen3.5 family. Another size does not convert, in any format.",
   "prep.blocker.prep_source_file_missing.shards": "The checkpoint folder has no weight files named model-00001-of-0000N.safetensors. The converter does not read a single model.safetensors file.",
   "prep.blocker.prep_source_file_missing.file": "The checkpoint folder has no {file}.",
+  "prep.blocker.prep_source_file_missing.required": "The checkpoint folder has no {file}, and the converter needs it. Get the file from the repository of the model or of its base model, put it in the folder, then select Check again.",
   "prep.blocker.unknown": "Spork cannot start prep now. The daemon log has the cause.",
   "prep.start": "Start prep",
   "prep.confirm.title": "Start prep?",

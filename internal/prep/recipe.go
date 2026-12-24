@@ -140,6 +140,20 @@ func cloneLayouts(layouts [][]string) [][]string {
 	return out
 }
 
+// PinnedRule is what the converter code of the listed Basalt versions needs from a
+// checkpoint beyond its FileRule. Each part was read in the code of these versions. A
+// later converter can need less, so no part is checked for another version (D1643-2).
+type PinnedRule struct {
+	// Versions lists the Basalt versions whose converter code was read for the rule.
+	Versions []string
+	// WithVision lists the files that the top folder must hold when config.json has a
+	// vision_config. The converter reads them after it wrote the largest section.
+	WithVision []string
+}
+
+// appliesTo reports whether the rule was read for the Basalt version.
+func (p PinnedRule) appliesTo(version string) bool { return slices.Contains(p.Versions, version) }
+
 // ConfigRule is what config.json of a checkpoint must state for the recipe. Prep
 // reads it before a job starts. The zero value checks nothing.
 type ConfigRule struct {
@@ -197,6 +211,9 @@ type Recipe struct {
 	// nothing. A rule is set only where the converter's own code path reads the
 	// file, and the source of the rule is named beside the recipe.
 	Files FileRule
+	// Pinned is the rule of the converter code that the listed Basalt versions were read
+	// for. The zero value checks nothing.
+	Pinned PinnedRule
 	// GGUFArchitectures lists the general.architecture values of GGUF files of
 	// the family. Such a file is offered the recipe and is always refused with
 	// prep_source_not_nvfp4, because the converter takes the family only as a
@@ -296,7 +313,13 @@ var recipeTable = []Recipe{
 		},
 		// The shards come from Checkpoint (checkpoint_file.py, lines 41 and 42). The
 		// tokenizer comes from tokenizer_kv (checkpoint.py, lines 70 to 86).
-		Files:             FileRule{Shards: ShardsNumbered, Tokenizer: tokenizerLayouts()},
+		Files: FileRule{Shards: ShardsNumbered, Tokenizer: tokenizerLayouts()},
+		// mmproj reads preprocessor_config.json after the gguf section
+		// (checkpoint_qwen35.py, line 587).
+		Pinned: PinnedRule{
+			Versions:   []string{"0.10.0"},
+			WithVision: []string{"preprocessor_config.json"},
+		},
 		GGUFArchitectures: []string{"qwen35"},
 	},
 	{
@@ -334,6 +357,8 @@ func (r Recipe) clone() Recipe {
 	r.Config.TextInts = maps.Clone(r.Config.TextInts)
 	r.Files.Required = slices.Clone(r.Files.Required)
 	r.Files.Tokenizer = cloneLayouts(r.Files.Tokenizer)
+	r.Pinned.Versions = slices.Clone(r.Pinned.Versions)
+	r.Pinned.WithVision = slices.Clone(r.Pinned.WithVision)
 	return r
 }
 

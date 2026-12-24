@@ -224,13 +224,36 @@ func (f *sourceFolder) tokenizerGap(layouts [][]string) (string, bool, error) {
 	return best, false, nil
 }
 
-// checkSourceFiles lists the top folder of the checkpoint at dir and checks the rule
-// against it. The fold argument says whether the names compare with their case folded.
-// An error means that the folder cannot be judged, and the caller does not refuse it.
-func checkSourceFiles(dir string, rule FileRule, fold bool) (string, map[string]any, error) {
+// checkSource lists the top folder of the checkpoint at dir and checks the rules of the
+// recipe against it: the files, then the pinned rule of the Basalt version. The fold
+// argument says whether the names compare with their case folded. An error means that
+// the folder cannot be judged, and the caller does not refuse it.
+func checkSource(dir string, r Recipe, cfg checkpointConfig, version string, fold bool) (string, map[string]any, error) {
 	f, err := openSourceFolder(dir, fold)
 	if err != nil {
 		return "", nil, err
 	}
-	return checkFiles(f, rule)
+	code, detail, err := checkFiles(f, r.Files)
+	if err != nil || code != "" || !r.Pinned.appliesTo(version) {
+		return code, detail, err
+	}
+	return checkPinned(f, r.Pinned, cfg)
+}
+
+// checkPinned returns the code of the first part of the pinned rule that the folder
+// fails. A part that depends on config.json is checked only when config.json has it.
+func checkPinned(f *sourceFolder, rule PinnedRule, cfg checkpointConfig) (string, map[string]any, error) {
+	if !cfg.Vision {
+		return "", nil, nil
+	}
+	for _, name := range rule.WithVision {
+		ok, err := f.isFile(name)
+		if err != nil {
+			return "", nil, err
+		}
+		if !ok {
+			return apitypes.CodePrepSourceFileMissing, map[string]any{"file": name, "need": apitypes.PrepNeedFile}, nil
+		}
+	}
+	return "", nil, nil
 }
