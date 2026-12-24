@@ -16,7 +16,7 @@ with the one-step setup, or with `spork launch`.
    model.
 2. Open the **Integrations** page. Each agent shows its state: **Found, not set up**, **Set up**,
    **Changed after setup**, **Not found**, or **Set up by hand**.
-3. Select **Preview** on the agent. The page shows the change as a diff. An API key shows masked.
+3. Select **Preview** on the agent. The page shows the settings that Spork writes as a diff, with the new API key masked. A value that Spork replaces shows as `********`, and the rest of the file does not show.
 4. Read the change, then select **Apply**.
 5. Select **Test**. Spork sends one short request through the gateway in the form that the agent
    uses, and shows the answer.

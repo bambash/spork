@@ -68,8 +68,9 @@ type EngineCopies interface {
 	// Remove takes the copy out of Spork: its folder leaves engines.dirs,
 	// with the record of every copy in it. It deletes nothing of an adopted
 	// copy. It deletes the folder of a copy that Spork installed, and
-	// refuses such a copy while it is the default. A copy that an instance
-	// uses is refused.
+	// refuses such a copy while it is the default and can run. A copy that an
+	// instance uses is refused, and so is a copy into whose folder an install
+	// still runs.
 	Remove(ctx context.Context, engineID, id string) error
 }
 
@@ -79,7 +80,8 @@ func engineCopyStatus(code string) (int, bool) {
 	switch code {
 	case apitypes.CodeEngineCopyNotFound:
 		return http.StatusNotFound, true
-	case apitypes.CodeEngineCopyBroken, apitypes.CodeEngineCopyInUse, apitypes.CodeEngineCopyDefault:
+	case apitypes.CodeEngineCopyBroken, apitypes.CodeEngineCopyInUse, apitypes.CodeEngineCopyDefault,
+		apitypes.CodeEngineInstallRunning:
 		return http.StatusConflict, true
 	}
 	return 0, false

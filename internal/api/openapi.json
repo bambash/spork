@@ -2436,7 +2436,7 @@
             ]
           },
           "default": {
-            "description": "Default is true for the default copy of its engine: a start of a model of the engine tries it first.",
+            "description": "Default is true for the default copy of its engine: a start of a model of the engine tries it first. When no copy can run, it is the first copy, so a default copy can be one that cannot run.",
             "type": "boolean"
           },
           "folder": {
@@ -4804,7 +4804,7 @@
         "description": "IntegrationPreview is the answer of a preview. Nothing has changed yet.",
         "properties": {
           "diff": {
-            "description": "Diff is the change as a unified diff. The API key shows masked.",
+            "description": "Diff is the change as a unified diff. It holds only the settings that Spork writes, so its line numbers are not those of the file. The new API key shows masked, and a value that the apply replaces shows as ********. It holds no other text of the file.",
             "type": "string"
           },
           "expires_at": {
@@ -6606,7 +6606,7 @@
             "type": "string"
           },
           "detail": {
-            "description": "Detail holds the last lines of the converter output of a failure.",
+            "description": "Detail holds the last lines of the converter output of a failure, without the lines that hold the path of a folder. It is empty for a job from the history.",
             "type": "string"
           },
           "done_bytes": {
@@ -6631,14 +6631,14 @@
             "type": "string"
           },
           "log_tail": {
-            "description": "LogTail holds the last lines of the converter output.",
+            "description": "LogTail holds the last lines of the converter output, without the lines that hold the path of a folder.",
             "items": {
               "type": "string"
             },
             "type": "array"
           },
           "message": {
-            "description": "Message is the reason for people. A failure of Spork has a fixed text. A failure of the converter carries the last error line of the converter, which can name a file of the model. The workbench shows it as plain text.",
+            "description": "Message is the reason for people. A failure of Spork has a fixed text. A failure of the converter carries its last error line, at most 300 characters. The line can name a file of the model and never the path of a folder. The workbench shows it as plain text.",
             "type": "string"
           },
           "model_id": {
@@ -12773,7 +12773,7 @@
     },
     "/api/v1/engines/{engine}/installations/{id}": {
       "delete": {
-        "description": "The folder of the copy leaves the engine folders of Spork, with the record of each copy in it. Spork deletes the folder only for a copy that Spork installed. An instance that runs the copy refuses the removal with 409 engine_copy_in_use. So does a folder that cannot be deleted. The default copy that Spork installed gets 409 engine_copy_default. A copy that an install writes into gets 500 internal_error today, not 409: the install is refused, and the copy stays. A session that uses plain HTTP from another machine cannot call this route. The admin token, a session of this machine, and a session over HTTPS can.",
+        "description": "The folder of the copy leaves the engine folders of Spork, with the record of each copy in it. Spork deletes the folder only for a copy that Spork installed. An instance that runs the copy refuses the removal with 409 engine_copy_in_use. So does a folder that cannot be deleted. The default copy that Spork installed gets 409 engine_copy_default while it can run. A copy that cannot run can be removed, also when it is the only one. A copy that an install still writes into gets 409 engine_install_running. An install into another folder does not block the removal. A session that uses plain HTTP from another machine cannot call this route. The admin token, a session of this machine, and a session over HTTPS can.",
         "operationId": "engineCopyRemove",
         "parameters": [
           {
@@ -12905,7 +12905,8 @@
                             "code": {
                               "enum": [
                                 "engine_copy_default",
-                                "engine_copy_in_use"
+                                "engine_copy_in_use",
+                                "engine_install_running"
                               ]
                             }
                           },
@@ -18156,7 +18157,7 @@
     },
     "/api/v1/integrations/{id}/preview": {
       "post": {
-        "description": "The preview changes no file. Only the API key that the apply will write is masked in the diff. The other lines of the diff come from the file as it is, so they can hold a key or another secret that the file already holds. The answer holds a token for the apply. The token works once, until expires_at. A session that uses plain HTTP from another machine cannot call this route. The admin token, a session of this machine, and a session over HTTPS can. A session that uses plain HTTP from another machine cannot call this route. The admin token, a session of this machine, and a session over HTTPS can.",
+        "description": "The preview changes no file. The diff holds only the settings that the apply writes, so its line numbers are not those of the file. The new API key is masked. A value of the file that the apply replaces shows as ********, and no other text of the file is in the answer. The answer holds a token for the apply. The token works once, until expires_at. A session that uses plain HTTP from another machine cannot call this route. The admin token, a session of this machine, and a session over HTTPS can. A session that uses plain HTTP from another machine cannot call this route. The admin token, a session of this machine, and a session over HTTPS can.",
         "operationId": "integrationPreview",
         "parameters": [
           {
@@ -22507,6 +22508,7 @@
                                 "prep_output_exists",
                                 "prep_ram_low",
                                 "prep_recipe_not_for_source",
+                                "prep_source_draft_head_unused",
                                 "prep_source_file_missing",
                                 "prep_source_not_nvfp4",
                                 "prep_source_shape_unsupported",

@@ -22,6 +22,7 @@ import {
   CodePrepRAMLow,
   CodePrepRecipeNotFound,
   CodePrepRecipeNotForSource,
+  CodePrepSourceDraftHeadUnused,
   CodePrepSourceFileMissing,
   CodePrepSourceNotFound,
   CodePrepSourceNotNVFP4,
@@ -293,6 +294,8 @@ export function blockerText(
         ? t("prep.blocker.prep_source_file_missing.required", { file })
         : t("prep.blocker.prep_source_file_missing.file", { file });
     }
+    case CodePrepSourceDraftHeadUnused:
+      return t("prep.blocker.prep_source_draft_head_unused", { file: detailText(t, detail["file"]) });
     case CodePrepSourceUnreadable:
       return t("prep.blocker.prep_source_unreadable", { file: detailText(t, detail["file"]) });
     case CodePrepNameReserved:

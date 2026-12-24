@@ -1189,3 +1189,195 @@ func TestHermesRefusedFormsChangeNothingThroughTheService(t *testing.T) {
 		})
 	}
 }
+
+// Settings files with invented secrets. Each secret is the word canary and
+// a number, so no scanner takes it for a key.
+const claudeCodeSecrets = `{
+  "env": {
+    "ANTHROPIC_AUTH_TOKEN": "canary-1",
+    "ANTHROPIC_API_KEY": "canary-2",
+    "ANTHROPIC_BASE_URL": "https://user:canary-3@example.invalid/v1",
+    "EXAMPLE_NOTE": "canary-4 \u001b"
+  }
+}
+`
+
+const claudeCodeOneLine = `{"env": {"ANTHROPIC_AUTH_TOKEN": "canary-5", "EXAMPLE_TOKEN": "canary-6"}, "theme": "dark"}
+`
+
+const codexSecrets = "# my settings \x1b\n" + `model = "canary-model" # canary-comment
+approval_policy = "on-request"
+model_provider = "other"
+
+[model_providers.other]
+name = "Other"
+http_headers = { Authorization = "canary-header" }
+
+[model_providers.spork]
+name = "Old"
+base_url = "https://old.example.invalid/v1?token=canary-7"
+experimental = "canary-8"
+`
+
+const openCodeSecrets = `{
+  // canary-comment
+  "$schema": "https://opencode.ai/config.json",
+  "providers": {
+    "spork": {
+      "settings": {"apiKey": "canary-9", "baseURL": "https://old.example.invalid/v1"},
+      "headers": {"Authorization": "canary-10"}
+    }
+  }
+}
+`
+
+const piSecrets = `{
+  "providers": {
+    "spork": {
+      "baseUrl": "https://old.example.invalid/v1",
+      "apiKey": "canary-11",
+      "models": [{"id": "example-old", "headers": {"Authorization": "canary-12"}}]
+    },
+    "other": {"apiKey": "canary-13", "headers": {"X-Key": "canary-14"}}
+  }
+}
+`
+
+const openClawSecrets = `{
+  // canary-comment
+  "models": {
+    "providers": {
+      "spork": {
+        "baseUrl": "https://old.example.invalid/v1",
+        "apiKey": "canary-15",
+        "models": [{"id": "example-old"}]
+      }
+    }
+  }
+}
+`
+
+const hermesSecrets = `# my settings
+model:
+  default: "example/remote-model"  # canary-comment
+  provider: "canary-16"
+  api_key: "canary-17"
+  base_url: "https://user:canary-18@example.invalid/v1"
+other:
+  token: "canary-19"  # canary-20
+`
+
+// TestPreviewShowsNoTextOfTheFile checks that a preview of a settings file
+// with invented secrets shows none of them, in the answer or in the log.
+// A replaced value shows as a fixed mask.
+func TestPreviewShowsNoTextOfTheFile(t *testing.T) {
+	cases := []struct {
+		name string
+		id   string
+		file string
+	}{
+		{name: "claude code", id: "claude-code", file: claudeCodeSecrets},
+		{name: "claude code on one line", id: "claude-code", file: claudeCodeOneLine},
+		{name: "codex", id: "codex", file: codexSecrets},
+		{name: "opencode", id: "opencode", file: openCodeSecrets},
+		{name: "pi", id: "pi", file: piSecrets},
+		{name: "openclaw", id: "openclaw", file: openClawSecrets},
+		{name: "hermes", id: "hermes", file: hermesSecrets},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tool := toolByID(t, tc.id)
+			e := newTestEnv(t, func(d *Deps) {
+				d.LookPath = func(string) (string, error) { return "/example/bin/" + tool.Program, nil }
+			})
+			path := filepath.Join(append([]string{e.home}, tool.File...)...)
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, path, tc.file)
+
+			p, err := e.svc.Preview(context.Background(), tc.id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The new key also holds the mask, so the check looks at a removed
+			// line: the old value of a setting that Spork writes, hidden.
+			hidden := false
+			for _, line := range strings.Split(p.Diff, "\n") {
+				if strings.HasPrefix(line, "-") && strings.Contains(line, `"********"`) {
+					hidden = true
+				}
+			}
+			if !hidden {
+				t.Errorf("no removed line shows a hidden old value:\n%s", p.Diff)
+			}
+			b, err := json.Marshal(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			blob := string(b) + e.logs.String()
+			for _, bad := range []string{"canary", "\x1b", `\u001b`} {
+				if strings.Contains(blob, bad) {
+					t.Errorf("the answer or the log holds %q:\n%s", bad, p.Diff)
+				}
+			}
+		})
+	}
+}
+
+// TestPreviewAfterAnApplyShowsNoKey previews again after an apply, when the
+// file holds the key of the first apply. The old key shows nowhere, and the
+// second apply still works.
+func TestPreviewAfterAnApplyShowsNoKey(t *testing.T) {
+	e := newTestEnv(t)
+	e.install(t)
+	writeFile(t, e.settingsPath(), sampleSettings)
+	e.previewAndApply(t)
+	writeFile(t, e.settingsPath(), sampleApplied+"\n")
+
+	p, err := e.svc.Preview(context.Background(), "claude-code")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := e.keys.values[0]
+	if strings.Contains(string(b)+e.logs.String(), old) {
+		t.Errorf("the answer or the log holds the key of the first apply")
+	}
+	for _, want := range []string{
+		`-    "ANTHROPIC_AUTH_TOKEN": "********",`,
+		`+    "ANTHROPIC_AUTH_TOKEN": "spork_********",`,
+	} {
+		if !strings.Contains(p.Diff, want) {
+			t.Errorf("the diff lacks %q:\n%s", want, p.Diff)
+		}
+	}
+	if _, err := e.svc.Apply(context.Background(), "claude-code", p.Token); err != nil {
+		t.Errorf("apply with the token of the second preview: %v", err)
+	}
+}
+
+// TestPreviewOfAFileWithAControlCharacter checks that a settings file with a
+// raw escape character is refused, and that the refusal holds no such byte.
+func TestPreviewOfAFileWithAControlCharacter(t *testing.T) {
+	tool := toolByID(t, "hermes")
+	e := newTestEnv(t, func(d *Deps) {
+		d.LookPath = func(string) (string, error) { return "/example/bin/" + tool.Program, nil }
+	})
+	path := filepath.Join(append([]string{e.home}, tool.File...)...)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, path, "# my settings \x1b\nmodel:\n  default: \"canary-21\"\n")
+
+	_, err := e.svc.Preview(context.Background(), "hermes")
+	if codeOf(err) != apitypes.CodeIntegrationCannotApply {
+		t.Fatalf("preview error = %v, want the cannot-apply code", err)
+	}
+	if strings.Contains(err.Error()+e.logs.String(), "\x1b") {
+		t.Errorf("the error or the log holds the escape character: %v", err)
+	}
+}

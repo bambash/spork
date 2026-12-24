@@ -2473,8 +2473,10 @@ export const CodeEngineVersionInvalid = "engine_version_invalid";
  */
 export const CodeEngineVersionInstalled = "engine_version_installed";
 /**
- * CodeEngineInstallRunning: an install of the engine runs. The detail
- * holds "job", the ID of that job. The status is 409.
+ * CodeEngineInstallRunning: an install of the engine runs. The refusal of
+ * a second install holds "job" in the detail, the ID of the job that runs.
+ * The removal of a copy into whose folder an install runs gets this code
+ * with no detail. The status is 409.
  */
 export const CodeEngineInstallRunning = "engine_install_running";
 /**
@@ -2493,9 +2495,9 @@ export const CodeEngineInstallEnded = "engine_install_ended";
  */
 export const CodeEngineFeedFailed = "engine_feed_failed";
 /**
- * CodeEngineCopyDefault: the copy is a copy that Spork installed and the
- * default copy, so its removal, which deletes its folder, is refused.
- * The status is 409.
+ * CodeEngineCopyDefault: the copy is a copy that Spork installed, and it is
+ * the default copy and can run, so its removal, which deletes its folder,
+ * is refused. The status is 409.
  */
 export const CodeEngineCopyDefault = "engine_copy_default";
 /**
@@ -2663,7 +2665,8 @@ export interface EngineInstallation {
   problems: EngineProblem[];
   /**
    * Default is true for the default copy of its engine: a start of a model
-   * of the engine tries it first.
+   * of the engine tries it first. When no copy can run, it is the first
+   * copy, so a default copy can be one that cannot run.
    */
   default: boolean;
   /**
@@ -6065,7 +6068,10 @@ export interface IntegrationPreview {
    */
   integration: Integration;
   /**
-   * Diff is the change as a unified diff. The API key shows masked.
+   * Diff is the change as a unified diff. It holds only the settings that
+   * Spork writes, so its line numbers are not those of the file. The new API
+   * key shows masked, and a value that the apply replaces shows as ********.
+   * It holds no other text of the file.
    */
   diff: string;
   /**
@@ -8018,7 +8024,7 @@ export interface PrepJob {
    */
   section: string;
   /**
-   * LogTail holds the last lines of the converter output.
+   * LogTail holds the last lines of the converter output, without the lines that hold the path of a folder.
    */
   log_tail: string[];
   /**
@@ -8031,12 +8037,14 @@ export interface PrepJob {
   code: string;
   /**
    * Message is the reason for people. A failure of Spork has a fixed text. A
-   * failure of the converter carries the last error line of the converter,
-   * which can name a file of the model. The workbench shows it as plain text.
+   * failure of the converter carries its last error line, at most 300 characters.
+   * The line can name a file of the model and never the path of a folder. The
+   * workbench shows it as plain text.
    */
   message: string;
   /**
-   * Detail holds the last lines of the converter output of a failure.
+   * Detail holds the last lines of the converter output of a failure, without the
+   * lines that hold the path of a folder. It is empty for a job from the history.
    */
   detail: string;
   /**
@@ -8137,6 +8145,10 @@ export const CodePrepSourceShapeUnsupported = "prep_source_shape_unsupported";
  * CodePrepSourceFileMissing means that the checkpoint folder lacks a file that the converter needs. It is a 409 with the details "file" and "need". The value of "file" is the name of the file, or PrepFileShardPattern for the numbered shards. The values of "need" are PrepNeedNumberedShards and PrepNeedFile.
  */
 export const CodePrepSourceFileMissing = "prep_source_file_missing";
+/**
+ * CodePrepSourceDraftHeadUnused means that the draft head of the checkpoint is in a weights file that the converter does not use. It is a 409 with the detail "file", the name of that file relative to the checkpoint folder.
+ */
+export const CodePrepSourceDraftHeadUnused = "prep_source_draft_head_unused";
 /**
  * PrepFileShardPattern is the "file" detail of a missing numbered shard. It names the pattern of the shards
  * that the converter reads, with N for each digit.

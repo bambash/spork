@@ -50,7 +50,7 @@ var prepOperations = map[string]operation{
 				apitypes.CodePrepOutputExists, apitypes.CodePrepNoEngine, apitypes.CodePrepConverterMissing,
 				apitypes.CodePrepSourceUnreadable, apitypes.CodePrepNameReserved, apitypes.CodePrepNoHardLink,
 				apitypes.CodePrepSourceNotNVFP4, apitypes.CodePrepSourceShapeUnsupported,
-				apitypes.CodePrepSourceFileMissing,
+				apitypes.CodePrepSourceFileMissing, apitypes.CodePrepSourceDraftHeadUnused,
 			},
 		},
 	},

@@ -146,3 +146,56 @@ func textLines(b []byte) []string {
 	}
 	return strings.Split(strings.TrimSuffix(s, "\n"), "\n")
 }
+
+// hiddenValue stands in a preview for a value of the file that the apply
+// replaces. It is one fixed text, so it shows no part and no length.
+const hiddenValue = "********"
+
+// rawValue returns the text that doc holds where e writes its value.
+func rawValue(f Format, doc []byte, e Edit) (string, bool) {
+	switch f {
+	case FormatJSON, FormatJSONC:
+		return rawJSON(doc, e.Path)
+	case FormatTOML:
+		return rawTOML(doc, e.Table, e.Path[0])
+	case FormatYAML:
+		return rawYAML(doc, e.Path)
+	}
+	return "", false
+}
+
+// previewDiff returns the change that edits make to doc, as a unified diff.
+// It never diffs doc itself: any line of it can hold a secret, also a line
+// that an edit adds to. Both sides hold only the settings of edits, and a
+// value of doc that differs from the new one is hiddenValue (D1651).
+func previewDiff(name string, f Format, doc []byte, exists bool, edits []Edit) (string, error) {
+	var base []byte
+	if f == FormatJSON || f == FormatJSONC {
+		// Both sides then share the outer braces.
+		base = []byte("{\n}\n")
+	}
+	var old []Edit
+	for _, e := range edits {
+		raw, ok := rawValue(f, doc, e)
+		if !ok {
+			continue
+		}
+		if raw != e.Value {
+			// A JSON string is also a TOML string and a YAML string here.
+			e.Value = JSONString(hiddenValue)
+		}
+		old = append(old, e)
+	}
+	after, err := applyEdits(f, base, edits)
+	if err != nil {
+		return "", err
+	}
+	if !exists {
+		return unifiedDiff(name, nil, after, true), nil
+	}
+	before, err := applyEdits(f, base, old)
+	if err != nil {
+		return "", err
+	}
+	return unifiedDiff(name, before, after, false), nil
+}

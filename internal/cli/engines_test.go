@@ -220,7 +220,7 @@ func TestEnginesListNamesANewerRelease(t *testing.T) {
 		{
 			name: "a newer release", engines: inventedEngines(),
 			rel:  map[string]apitypes.EngineReleases{"basalt": fixedReleases()},
-			want: "Basalt 0.11.0 is available. The default copy is 0.10.0.",
+			want: "Basalt 0.11.0 is available. The default copy is 0.10.0. Install it with spork engines update basalt.",
 		},
 		{
 			name: "the newest release is not newer", engines: inventedEngines(),
@@ -229,7 +229,7 @@ func TestEnginesListNamesANewerRelease(t *testing.T) {
 				r.Releases[0].Newer = false
 				return map[string]apitypes.EngineReleases{"basalt": r}
 			}(),
-			notWant: "Basalt 0.11.0 is available. The default copy is 0.10.0.",
+			notWant: "Basalt 0.11.0 is available. The default copy is 0.10.0. Install it with spork engines update basalt.",
 		},
 		{
 			name: "no default copy and no release installed", engines: []apitypes.Engine{{ID: "llamacpp", Name: "llama.cpp", State: apitypes.EngineStateNotFound}},

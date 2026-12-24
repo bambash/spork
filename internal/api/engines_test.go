@@ -153,13 +153,17 @@ func TestEngineCopyRefusalsKeepTheirCodes(t *testing.T) {
 		{"broken", 0, &enginemgr.Error{Code: apitypes.CodeEngineCopyBroken, Message: "Example refusal."}, http.StatusConflict, apitypes.CodeEngineCopyBroken},
 		{"in use", 2, &enginemgr.Error{Code: apitypes.CodeEngineCopyInUse, Message: "Example refusal."}, http.StatusConflict, apitypes.CodeEngineCopyInUse},
 		{"default", 2, &enginemgr.Error{Code: apitypes.CodeEngineCopyDefault, Message: "Example refusal."}, http.StatusConflict, apitypes.CodeEngineCopyDefault},
+		{"install running", 2, &enginemgr.Error{Code: apitypes.CodeEngineInstallRunning, Message: "Example refusal."}, http.StatusConflict, apitypes.CodeEngineInstallRunning},
 		{"failure", 2, errors.New("example failure"), http.StatusInternalServerError, "internal_error"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			h := newHarness(t, func(o *Options) { o.Services.EngineCopies = &stubEngineCopies{err: tt.err} })
 			rec := h.serve(copyRequests(h)[tt.route])
-			wantError(t, rec, tt.status, tt.code)
+			info := wantError(t, rec, tt.status, tt.code)
+			if tt.status != http.StatusInternalServerError && info.Message != "Example refusal." {
+				t.Errorf("message = %q, want the message of the service", info.Message)
+			}
 		})
 	}
 }
