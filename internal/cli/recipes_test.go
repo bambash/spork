@@ -167,7 +167,7 @@ func TestRecipesListJSON(t *testing.T) {
 func TestRecipesListPrintsNoValue(t *testing.T) {
 	var logs bytes.Buffer
 	prev := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	t.Cleanup(func() { slog.SetDefault(prev) })
 
 	listed := runRecipes(t, recipesDepsFor(sourdoughRecipes(), false), "", "list", "sourdough-7b")

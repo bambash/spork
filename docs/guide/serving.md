@@ -205,6 +205,14 @@ To save a recipe in the workbench:
 1. Select **Save as a recipe**.
 1. In the row of the recipe, select **Copy** to copy the name for requests, such as `example-model-7b:long`.
 
+About the settings of a recipe:
+
+- A recipe that you save in the workbench holds the settings that **Settings for this load** lists, without the full context of the model.
+  When the list shows the full context, a load with the recipe adds it.
+- To keep the proposed value in a changed form, select **Use the proposed settings** first.
+- To load the model with a recipe, select **Load** in the row of the recipe.
+- To load the model with a recipe in the terminal, run `spork load MODEL --recipe NAME`.
+
 To save a recipe in the terminal, run this command:
 
 ```
@@ -212,15 +220,8 @@ spork recipes set MODEL long --from-current max-context=32768
 ```
 
 - `--from-current` keeps the settings that a load uses now, such as the RAM cap.
+- With `--from-current`, the recipe also holds the full context of the model.
 - [Manage recipes from the terminal](cli.md#manage-recipes-from-the-terminal) lists the other commands.
-
-About the settings of a recipe:
-
-- The recipe holds the settings that **Settings for this load** lists, without the full context of the model.
-  When the list shows the full context, a load with the recipe adds it.
-- To keep the proposed value in a changed form, select **Use the proposed settings** first.
-- To load the model with a recipe, select **Load** in the row of the recipe.
-- To load the model with a recipe in the terminal, run `spork load MODEL --recipe NAME`.
 
 | Request `model` | Result |
 |---|---|

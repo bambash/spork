@@ -99,6 +99,8 @@ func TestRecipesSetUsage(t *testing.T) {
 	tests := []struct {
 		name string
 		args []string
+		// text, when set, is a message that the wrong use must print.
+		text string
 	}{
 		{name: "fewer than two arguments", args: []string{"set", "sourdough-7b"}},
 		{name: "empty MODEL", args: []string{"set", " ", "long", "max-context=1"}},
@@ -109,6 +111,10 @@ func TestRecipesSetUsage(t *testing.T) {
 		{name: "an empty value", args: []string{"set", "sourdough-7b", "long", "max-context="}},
 		{name: "a key twice", args: []string{"set", "sourdough-7b", "long", "max-context=" + sentinelValue, "max-context=2"}},
 		{name: "the second of two pairs without =", args: []string{"set", "sourdough-7b", "long", "max-context=1", sentinelValue}},
+		{name: "a value without its key, ending in =", args: []string{"set", "sourdough-7b", "long", sentinelValue + "="}},
+		{name: "a dash after a valid pair", args: []string{"set", "sourdough-7b", "long", "max-context=1", "-max-context=" + sentinelValue}, text: setFlagText},
+		{name: "a pair with one dash", args: []string{"set", "sourdough-7b", "long", "-max-context=" + sentinelValue}, text: setFlagText},
+		{name: "a flag that does not exist", args: []string{"set", "sourdough-7b", "long", "--nope=" + sentinelValue}, text: setFlagText},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -121,17 +127,51 @@ func TestRecipesSetUsage(t *testing.T) {
 			if strings.Contains(r.stdout+r.stderr, sentinelValue) {
 				t.Errorf("output holds a value: %q %q", r.stdout, r.stderr)
 			}
+			if tt.text != "" && !strings.Contains(r.stderr, tt.text) {
+				t.Errorf("stderr = %q, want %q", r.stderr, tt.text)
+			}
 		})
 	}
 }
 
-// TestRecipesSetNumbersThePairs: the number in the message counts the pairs.
+// TestRecipesSetNumbersThePairs: a wrong use names a pair by its place, and
+// counts the pairs from 1.
 func TestRecipesSetNumbersThePairs(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{name: "no =", args: []string{"max-context=1", "bad"}, want: "setting 2 does not have the form KEY=VALUE"},
+		{name: "no value", args: []string{"max-context=1", "api-note=" + sentinelValue + "x", "label="}, want: "setting 3 has no value"},
+		{name: "a key twice", args: []string{"max-context=1", "label=a", "max-context=2"}, want: "settings 1 and 3 name the same setting"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := setFake()
+			args := append([]string{"set", "sourdough-7b", "long"}, tt.args...)
+			r := runRecipes(t, recipesDepsFor(f, false), "", args...)
+			r.wantCode(t, ExitUsage)
+			if !strings.Contains(r.stderr, tt.want) {
+				t.Errorf("stderr = %q, want %q", r.stderr, tt.want)
+			}
+		})
+	}
+}
+
+// TestRecipesSetFlagsStillWork: the help and the flags of the command still work
+// with the flag error text.
+func TestRecipesSetFlagsStillWork(t *testing.T) {
 	f := setFake()
-	r := runRecipes(t, recipesDepsFor(f, false), "", "set", "sourdough-7b", "long", "max-context=1", "bad")
-	r.wantCode(t, ExitUsage)
-	if !strings.Contains(r.stderr, "setting 2 does not have the form KEY=VALUE") {
-		t.Errorf("stderr = %q, want the pair number 2", r.stderr)
+	help := runRecipes(t, recipesDepsFor(f, false), "", "set", "--help")
+	help.wantCode(t, ExitOK)
+	if !strings.Contains(help.stdout, "--from-current") {
+		t.Errorf("help lacks --from-current:\n%s", help.stdout)
+	}
+	r := runRecipes(t, recipesDepsFor(f, false), "", "set", "sourdough-7b", "long", "--from-current", "--json", "max-context=4096")
+	r.wantCode(t, ExitOK)
+	if len(f.saves) != 1 {
+		t.Errorf("saves = %d, want 1", len(f.saves))
 	}
 }
 
@@ -348,7 +388,7 @@ func TestRecipesSetLate(t *testing.T) {
 func TestRecipesSetLogsNoValue(t *testing.T) {
 	var logs bytes.Buffer
 	prev := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	t.Cleanup(func() { slog.SetDefault(prev) })
 
 	f := setFake()

@@ -42,8 +42,24 @@ func newRecipesSetCmd(deps *recipesDeps) *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&fromCurrent, "from-current", false, "start from the settings that a load without a recipe uses now")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the saved recipe as JSON")
+	// The flag library repeats the argument in its error, and a setting can
+	// hold a private value. This text names no argument.
+	cmd.SetFlagErrorFunc(func(*cobra.Command, error) error {
+		return usageError{setFlagError{}}
+	})
 	return cmd
 }
+
+// setFlagText is the wrong use of a pair that starts with a dash, or of a flag
+// that the command does not have. It repeats neither.
+const setFlagText = "spork recipes set does not know a flag that was given. A setting has the form KEY=VALUE, with no dash before it."
+
+// setFlagError is the error of setFlagText. It is a type of its own, so that
+// the text can end in a full stop.
+type setFlagError struct{}
+
+// Error returns setFlagText.
+func (setFlagError) Error() string { return setFlagText }
 
 // recipeSetArgs checks that MODEL and NAME are present. A wrong use never
 // prints the text of an argument, because a value can be private.
@@ -68,23 +84,24 @@ type recipePair struct {
 }
 
 // parseRecipePairs reads the KEY=VALUE arguments. It cuts each one at its first
-// "=", so a value can hold more of them. The numbers in the messages count the
-// pairs from 1.
+// "=", so a value can hold more of them. The messages name a pair by its place,
+// counted from 1, and never by its text: a key can hold a private value.
 func parseRecipePairs(words []string) ([]recipePair, error) {
-	seen := make(map[string]bool, len(words))
+	first := make(map[string]int, len(words))
 	pairs := make([]recipePair, 0, len(words))
 	for i, w := range words {
+		n := i + 1
 		key, value, ok := strings.Cut(w, "=")
 		if !ok || key == "" {
-			return nil, usageError{fmt.Errorf("setting %d does not have the form KEY=VALUE", i+1)}
+			return nil, usageError{fmt.Errorf("setting %d does not have the form KEY=VALUE", n)}
 		}
 		if value == "" {
-			return nil, usageError{fmt.Errorf("the setting %s has no value", plain(key))}
+			return nil, usageError{fmt.Errorf("setting %d has no value", n)}
 		}
-		if seen[key] {
-			return nil, usageError{fmt.Errorf("the setting %s is named twice", plain(key))}
+		if at, dup := first[key]; dup {
+			return nil, usageError{fmt.Errorf("settings %d and %d name the same setting", at, n)}
 		}
-		seen[key] = true
+		first[key] = n
 		pairs = append(pairs, recipePair{key: key, value: value})
 	}
 	return pairs, nil
