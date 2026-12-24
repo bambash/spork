@@ -43,15 +43,19 @@ var engineOperations = map[string]operation{
 		note: "The folder of the copy leaves the engine folders of Spork, with the record of each copy in it. " +
 			"Spork deletes the folder only for a copy that Spork installed. " +
 			"An instance that runs the copy refuses the removal with 409 engine_copy_in_use. " +
-			"So does a folder that cannot be deleted. The default copy that Spork installed " +
-			"gets 409 engine_copy_default. A copy that an install writes into gets 500 internal_error " +
-			"today, not 409: the install is refused, and the copy stays.",
+			"So does a folder that cannot be deleted. " +
+			"The default copy that Spork installed gets 409 engine_copy_default while it can run. " +
+			"A copy that cannot run can be removed, also when it is the only one. " +
+			"A copy that an install still writes into gets 409 engine_install_running. " +
+			"An install into another folder does not block the removal.",
 		needs:     []string{engineCopiesFeature},
 		localOnly: true,
 		answers:   map[int]any{http.StatusNoContent: nil},
 		errors: map[int][]string{
 			http.StatusNotFound: {apitypes.CodeEngineCopyNotFound},
-			http.StatusConflict: {apitypes.CodeEngineCopyInUse, apitypes.CodeEngineCopyDefault},
+			http.StatusConflict: {
+				apitypes.CodeEngineCopyInUse, apitypes.CodeEngineCopyDefault, apitypes.CodeEngineInstallRunning,
+			},
 		},
 	},
 	"GET /api/v1/engines/{engine}/releases": {
