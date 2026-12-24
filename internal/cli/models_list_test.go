@@ -306,7 +306,7 @@ func TestModelsListIsEmpty(t *testing.T) {
 	empty := &fakeList{}
 	got := runList(t, empty)
 	got.wantCode(t, ExitOK)
-	if got.stdout != "No model is installed.\n" {
+	if got.stdout != "No model is installed. Download one with spork pull.\n" {
 		t.Errorf("stdout = %q, want the sentence", got.stdout)
 	}
 	js := runList(t, &fakeList{}, "--json")
