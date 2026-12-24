@@ -315,6 +315,7 @@ func TestARunRecordsTheSystem(t *testing.T) {
 		return &apitypes.MachineLinux{Distribution: "Example Distro", Version: "9.1", Kernel: kernel, WSL2: wsl2}
 	}
 	gpuPart := apitypes.BenchMachine{GPU: "Example GPU 16", DriverVersion: "600.01", GPUMemoryShareBytes: 16 << 30}
+	earlier := time.Date(2025, 12, 31, 23, 0, 0, 0, time.UTC)
 	with := func(m apitypes.BenchMachine, change func(*apitypes.BenchMachine)) apitypes.BenchMachine {
 		change(&m)
 		return m
@@ -348,6 +349,17 @@ func TestARunRecordsTheSystem(t *testing.T) {
 			profile: apitypes.MachineProfile{OS: apitypes.MachineOSWindows, Architecture: "arm64",
 				MemoryKind: apitypes.MachineMemoryUnified, GPU: gpu, Memory: &apitypes.MachineMemory{VisibleBytes: 32 << 30}},
 			want: with(gpuPart, func(m *apitypes.BenchMachine) {
+				m.OS, m.Arch, m.WSL2, m.RAMBytes, m.MemoryKind = "windows", "arm64", boolPtr(false), 32<<30, apitypes.MachineMemoryUnified
+			}),
+		},
+		{
+			// The driver can be updated between the two reads, so the run holds no version.
+			name: "GPU facts of an earlier read",
+			profile: apitypes.MachineProfile{OS: apitypes.MachineOSWindows, Architecture: "arm64",
+				MemoryKind: apitypes.MachineMemoryUnified, GPU: gpu, DevicesReadAt: &earlier,
+				Memory: &apitypes.MachineMemory{VisibleBytes: 32 << 30}},
+			want: with(gpuPart, func(m *apitypes.BenchMachine) {
+				m.DriverVersion = ""
 				m.OS, m.Arch, m.WSL2, m.RAMBytes, m.MemoryKind = "windows", "arm64", boolPtr(false), 32<<30, apitypes.MachineMemoryUnified
 			}),
 		},

@@ -51,7 +51,8 @@ func machineOf(p apitypes.MachineProfile) apitypes.BenchMachine {
 		m.Maker, m.Product = p.Device.Maker, p.Device.Model
 	}
 	if p.GPU != nil {
-		m.GPU, m.DriverVersion, m.GPUMemoryShareBytes = p.GPU.Name, p.GPU.DriverVersion, p.GPU.MemoryShareBytes
+		m.GPU, m.GPUMemoryShareBytes = p.GPU.Name, p.GPU.MemoryShareBytes
+		m.DriverVersion = driverVersionOf(p)
 	}
 	m.OS, m.Arch, m.MemoryKind = p.OS, p.Architecture, p.MemoryKind
 	m.WSL2 = wsl2Of(p)
@@ -61,6 +62,17 @@ func machineOf(p apitypes.MachineProfile) apitypes.BenchMachine {
 		m.RAMBytes = p.Memory.VisibleBytes
 	}
 	return m
+}
+
+// driverVersionOf returns the driver version that this read of the profile
+// gave. It is empty when the devices come from an earlier read, because the
+// driver can be updated between the two reads (D1699). The name and the memory
+// share of the GPU do not change with the driver, so they stay.
+func driverVersionOf(p apitypes.MachineProfile) string {
+	if p.GPU == nil || p.DevicesReadAt != nil {
+		return ""
+	}
+	return p.GPU.DriverVersion
 }
 
 // compareMachines compares two machines by the rule of the Bench page. A
