@@ -18,6 +18,7 @@ import {
   FitReasonWeightsExceedMemory,
   FitUnavailableMachineSettling,
   MachineMemoryDiscrete,
+  TopicEngineInstallFinished,
   TopicFleetInstance,
   type Catalog,
   type CatalogFamily,
@@ -1399,6 +1400,22 @@ describe("the setup page: the fit of a pick", () => {
     const model = stepOf("3. Download a model");
     expect(model).not.toHaveTextContent(/Fits|Tight|Will not fit|Streams from disk|Checking whether/);
     expect(within(model).getByRole("button", { name: primary })).toBeEnabled();
+  });
+
+  test("reads the labels again after an update of an engine that works", async () => {
+    const daemon = readyToDownload(catalogFitOf({ model: "heron-7b-q4-k-m", label: FitLabelWillNotFit, unavailable: null }));
+    await renderSetup(daemon);
+    expect(
+      await within(stepOf("3. Download a model")).findByText("Spork expects this model to fail to load. You can still download it."),
+    ).toBeInTheDocument();
+
+    daemon.engines = [{ ...basalt, version: "0.9.3" }];
+    daemon.catalogFit = catalogFitOf({ model: "heron-7b-q4-k-m", label: FitLabelFits, unavailable: null });
+    act(() => daemon.publish(TopicEngineInstallFinished, {}));
+    expect(
+      await within(stepOf("3. Download a model")).findByText("Fits. Spork expects this model to load on this machine."),
+    ).toBeInTheDocument();
+    expect(daemon.catalogFitReads).toBe(2);
   });
 
   test("reads the labels again when an engine works again", async () => {
