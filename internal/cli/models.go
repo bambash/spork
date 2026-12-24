@@ -183,8 +183,10 @@ func runModelsRm(ctx context.Context, deps *modelsDeps, arg string, yes bool, in
 			return err
 		}
 	}
-	// The daemon goes on with the delete when this request ends, so the time
-	// limit is long. A delete that runs out of it may still finish.
+	// A cut does not stop the delete in the daemon. The daemon goes on with it,
+	// but a file that is held is then not retried, and the download may stay in
+	// the list. The limit is long, so that a delete which is still retrying is
+	// not cut. A delete that runs out of it may still finish.
 	dctx, cancel := context.WithTimeout(ctx, modelDeleteTimeout)
 	defer cancel()
 	var res apitypes.ModelDeleteResult
@@ -199,15 +201,21 @@ func runModelsRm(ctx context.Context, deps *modelsDeps, arg string, yes bool, in
 	return err
 }
 
-// modelDeleteTimeout bounds the delete of a model. It is long on purpose: the
-// daemon no longer waits for a file that a request holds, and a deleted
-// download can stay in the download list.
+// modelDeleteTimeout bounds the delete of a model. It is long on purpose: when
+// the request ends, the daemon stops waiting between retries of a held file,
+// and a deleted download can stay in the download list.
 const modelDeleteTimeout = 2 * time.Minute
 
-// rmError turns an error of a call of spork models rm into its error. A
-// refusal of the daemon keeps its code, and every other error is worded as in
-// the other commands.
+// rmError turns an error of a read or a preview of spork models rm into its
+// error. Neither one deletes, so a call that runs out of its time says that
+// nothing was deleted. A refusal of the daemon keeps its code, and every other
+// error is worded as in the other commands. The delete has its own time limit
+// and its own words, so it does not come here for a deadline.
 func rmError(err error) error {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return serveError{exit: exitNoAnswer, code: codeNoAnswer,
+			message: "Spork did not answer in time. Nothing was deleted."}
+	}
 	var ce *client.Error
 	if errors.As(err, &ce) && ce.Code != "" {
 		return daemonRefusal(err)

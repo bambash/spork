@@ -5,8 +5,11 @@ Date: 2026-12-23
 ## Decision
 
 Adds to D1604, which keeps the full path out of `spork models list`, `spork downloads` and
-`spork pull`. An error about the run file, the admin token file or the config file names the kind of
-file, and not its path. An error of the config file also names `spork config path`.
+`spork pull`. When a command that talks to the daemon cannot read the run file or the admin token
+file, its error names the kind of file, and not its path. When a command cannot read the config
+file, its error names the kind of file, and not its path. A command other than `spork config` also
+names `spork config path` in that error. The errors of `spork serve` are not covered by this
+decision.
 
 `spork config show`, `spork config get` and `spork config set` still print the path of a config file
 that they cannot read.
@@ -14,7 +17,7 @@ that they cannot read.
 ## Why
 
 An error goes into scripts, logs and issue reports, and the path often holds the name of the user. A
-person repairs only the config file by hand, and `spork config path` prints where it is.
+person repairs the config file by hand, and `spork config path` prints where it is.
 
 ## Rejected
 

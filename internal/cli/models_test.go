@@ -48,6 +48,7 @@ func rmPreview() apitypes.ModelDeletePreview {
 type fakeModels struct {
 	models     []apitypes.Model
 	preview    apitypes.ModelDeletePreview
+	listErr    error
 	previewErr error
 	deleteErr  error
 	calls      []string
@@ -60,6 +61,9 @@ func (f *fakeModels) Do(_ context.Context, method, path string, in, out any) err
 	f.calls = append(f.calls, method+" "+path)
 	switch {
 	case method == http.MethodGet && path == "/api/v1/models":
+		if f.listErr != nil {
+			return f.listErr
+		}
 		*out.(*apitypes.ModelsResponse) = apitypes.ModelsResponse{Models: f.models}
 	case method == http.MethodPost && strings.HasSuffix(path, "/delete/preview"):
 		if f.previewErr != nil {
@@ -364,5 +368,35 @@ func TestModelsRmPreviewWithoutAnAnswer(t *testing.T) {
 	err := r.rm(rmTern.ID, true, "")
 	if exit, code := serveExit(err); exit != exitNoAnswer || code != codeNoAnswer {
 		t.Fatalf("error = %v, want exit %d and [%s]", err, exitNoAnswer, codeNoAnswer)
+	}
+}
+
+// A list or a preview that runs out of its time deletes nothing, and ends with
+// exit 4 and the same words as the other commands.
+func TestModelsRmWhenTheCallRunsOutOfTime(t *testing.T) {
+	t.Run("the list", func(t *testing.T) {
+		r := newModelsRig(t, true)
+		r.fake.listErr = context.DeadlineExceeded
+		err := r.rm(rmTern.ID, true, "")
+		assertNoAnswerNothingDeleted(t, err, r.fake)
+	})
+	t.Run("the preview", func(t *testing.T) {
+		r := newModelsRig(t, true)
+		r.fake.previewErr = context.DeadlineExceeded
+		err := r.rm(rmTern.ID, true, "")
+		assertNoAnswerNothingDeleted(t, err, r.fake)
+	})
+}
+
+func assertNoAnswerNothingDeleted(t *testing.T, err error, f *fakeModels) {
+	t.Helper()
+	if exit, code := serveExit(err); exit != exitNoAnswer || code != codeNoAnswer {
+		t.Fatalf("error = %v, want exit %d and [%s]", err, exitNoAnswer, codeNoAnswer)
+	}
+	if !strings.Contains(err.Error(), "Nothing was deleted.") || strings.Contains(err.Error(), "deadline") {
+		t.Errorf("error = %q, want the words that nothing was deleted and no Go text", err)
+	}
+	if len(f.deletes) != 0 {
+		t.Errorf("deletes = %+v, want none", f.deletes)
 	}
 }
