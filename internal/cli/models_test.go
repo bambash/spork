@@ -57,31 +57,25 @@ type fakeModels struct {
 
 func (f *fakeModels) Close() {}
 
-func (f *fakeModels) Do(_ context.Context, method, path string, in, out any) error {
-	f.calls = append(f.calls, method+" "+path)
-	switch {
-	case method == http.MethodGet && path == "/api/v1/models":
-		if f.listErr != nil {
-			return f.listErr
-		}
-		*out.(*apitypes.ModelsResponse) = apitypes.ModelsResponse{Models: f.models}
-	case method == http.MethodPost && strings.HasSuffix(path, "/delete/preview"):
-		if f.previewErr != nil {
-			return f.previewErr
-		}
-		*out.(*apitypes.ModelDeletePreview) = f.preview
-	case method == http.MethodPost && strings.HasSuffix(path, "/delete"):
-		f.deletes = append(f.deletes, in.(apitypes.ModelDeleteRequest))
-		if f.deleteErr != nil {
-			return f.deleteErr
-		}
-		*out.(*apitypes.ModelDeleteResult) = apitypes.ModelDeleteResult{
-			Model: f.preview.Model, Deleted: []string{"/models/main/tern/tern-9b.gguf", "/models/main/tern"}, FreedBytes: f.preview.TotalBytes,
-		}
-	default:
-		return errors.New("the fake daemon has no route for " + method + " " + path)
+func (f *fakeModels) Models(context.Context) ([]apitypes.Model, error) {
+	f.calls = append(f.calls, "GET /api/v1/models")
+	return f.models, f.listErr
+}
+
+func (f *fakeModels) ModelDeletePreview(_ context.Context, id string) (apitypes.ModelDeletePreview, error) {
+	f.calls = append(f.calls, "POST /api/v1/library/"+id+"/delete/preview")
+	return f.preview, f.previewErr
+}
+
+func (f *fakeModels) DeleteModel(_ context.Context, id string, req apitypes.ModelDeleteRequest) (apitypes.ModelDeleteResult, error) {
+	f.calls = append(f.calls, "POST /api/v1/library/"+id+"/delete")
+	f.deletes = append(f.deletes, req)
+	if f.deleteErr != nil {
+		return apitypes.ModelDeleteResult{}, f.deleteErr
 	}
-	return nil
+	return apitypes.ModelDeleteResult{
+		Model: f.preview.Model, Deleted: []string{"/models/main/tern/tern-9b.gguf", "/models/main/tern"}, FreedBytes: f.preview.TotalBytes,
+	}, nil
 }
 
 // modelsRig is spork models rm with a fake daemon and a temporary home.

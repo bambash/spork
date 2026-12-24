@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"net/http"
 	"net/netip"
 	"net/url"
 	"os"
@@ -95,8 +94,8 @@ type daemonClient interface {
 	Nonce(ctx context.Context) (apitypes.NonceResponse, error)
 	StopDaemon(ctx context.Context, wait time.Duration, engines bool) (apitypes.DaemonStopAnswer, error)
 	Notifications(ctx context.Context) (apitypes.NotificationList, error)
-	// Do sends one request to the admin API, as client.Client.Do does.
-	Do(ctx context.Context, method, path string, in, out any) error
+	// Fleet returns the instances of the daemon, as client.Client.Fleet does.
+	Fleet(ctx context.Context) ([]apitypes.Instance, error)
 	Close()
 }
 
@@ -777,12 +776,12 @@ func writeStopped(out io.Writer, layout config.Layout, pid int) {
 func inFlightNow(ctx context.Context, c daemonClient) (int, bool) {
 	callCtx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	var fleet apitypes.FleetResponse
-	if err := c.Do(callCtx, http.MethodGet, "/api/v1/fleet", nil, &fleet); err != nil {
+	instances, err := c.Fleet(callCtx)
+	if err != nil {
 		return 0, false
 	}
 	n := 0
-	for _, in := range fleet.Instances {
+	for _, in := range instances {
 		n += in.InFlight
 	}
 	return n, true

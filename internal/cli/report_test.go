@@ -49,22 +49,15 @@ type fakeReportAPI struct {
 
 func (f *fakeReportAPI) Close() {}
 
-func (f *fakeReportAPI) Do(_ context.Context, method, path string, in, out any) error {
-	f.calls = append(f.calls, method+" "+path)
-	switch method + " " + path {
-	case "GET /api/v1/bench":
-		if f.listErr != nil {
-			return f.listErr
-		}
-		*out.(*apitypes.BenchListResponse) = f.list
-	case "POST /api/v1/bench/report":
-		f.bodies = append(f.bodies, in.(apitypes.BenchReportRequest))
-		if f.postErr != nil {
-			return f.postErr
-		}
-		*out.(*apitypes.BenchReport) = f.report
-	}
-	return nil
+func (f *fakeReportAPI) BenchList(context.Context) (apitypes.BenchListResponse, error) {
+	f.calls = append(f.calls, "GET /api/v1/bench")
+	return f.list, f.listErr
+}
+
+func (f *fakeReportAPI) BenchReport(_ context.Context, req apitypes.BenchReportRequest) (apitypes.BenchReport, error) {
+	f.calls = append(f.calls, "POST /api/v1/bench/report")
+	f.bodies = append(f.bodies, req)
+	return f.report, f.postErr
 }
 
 // reportResult is what a run of the command leaves behind.
