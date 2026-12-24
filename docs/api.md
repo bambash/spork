@@ -256,7 +256,7 @@ Anthropic paths:
 | `headers_too_many` | 431 | The request has more than 100 header lines. |
 | `keys_unreadable` | 500 | Spork could not read its key file. The daemon log has the details. |
 | `upstream_unreachable` | 502 | Spork could not reach the engine. |
-| `engine_error` | 500 or more, or an error event of a stream | The engine failed during the request, and the request was not refused. Send the request again once, after a short wait. If the engine stopped, the request waits for the model to load again. A 503 with `Retry-After` gets no code, because the engine is starting or paused. An error of `/v1/responses` has this code only when the engine sent none. See **Errors**. |
+| `engine_error` | 500 or more, or an error event of a stream | The engine failed during the request, and the request was not refused. Send the request again once, after a short wait. If the engine stopped, the request waits for the model to load again. A 503 with `Retry-After` gets no code, because the engine is starting or paused. An error of `/v1/responses` has this code in the reply only when the engine sent none. See **Errors**. |
 | `no_model_running` | 503 | No model is loaded. |
 | `model_loading` | 503 | The model is still loading. |
 | `model_busy` | 503 | A swap of the model is about to happen, another load has the place, or the loaded model still answers another request. |
@@ -477,7 +477,7 @@ when the list is empty.
 | Field | Meaning |
 |---|---|
 | `status` | The status of the reply. A reply that broke off has `502`. A stream in which the engine failed has `500`, although the client got the status `200`. |
-| `code` | The code of the gateway for a request that failed, such as `engine_error`. The field is empty for a request with no such code. The code `reply_aborted` means that the reply broke off. |
+| `code` | The code of the gateway for a request that failed, such as `engine_error`. The field is empty for a request with no such code. The code `reply_aborted` means that the reply broke off. A failed request of `/v1/responses` has `engine_error` here, although the reply keeps the code of the engine. |
 
 ### Fields of the usage history
 
