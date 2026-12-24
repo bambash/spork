@@ -16,7 +16,6 @@ import {
   ReplaceUnloadDone,
   ReplaceUnloadStarted,
   type ConversationSummary,
-  type FleetResponse,
   type Instance,
   type Model,
 } from "../../api/types.gen";
@@ -514,7 +513,7 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
       .fetchQuery({
         queryKey: queryKeys.fleet,
         staleTime: 0,
-        queryFn: ({ signal }) => client.request<FleetResponse>("GET", "/fleet", { signal }),
+        queryFn: ({ signal }) => client.call("fleet", { signal }),
       })
       .then(
         (list) => {

@@ -16,11 +16,9 @@ import {
   InstanceLoading,
   InstanceStopping,
   PrepJobRunning,
-  type EnginesResponse,
   type HubDownload,
   type Instance,
   type Model,
-  type PrepOverview,
 } from "../../api/types.gen";
 import { useT, type Translate } from "../../strings";
 import { Button } from "../../ui/Button";
@@ -137,7 +135,7 @@ export function useDefaultReads(models: readonly Model[] | undefined, enabled: b
   useEngineChecks(enabled ? models : undefined, fit.data);
   const engines = useQuery({
     queryKey: queryKeys.engines,
-    queryFn: ({ signal }) => client.request<EnginesResponse>("GET", "/engines", { signal }),
+    queryFn: ({ signal }) => client.call("engines", { signal }),
     enabled: state.kind === "signedIn" && enabled,
   });
   const meta = useMeta();
@@ -145,7 +143,7 @@ export function useDefaultReads(models: readonly Model[] | undefined, enabled: b
   const hub = useHubDownloads(enabled && downloadsOn);
   const prep = useQuery({
     queryKey: PREP_KEY,
-    queryFn: ({ signal }) => client.request<PrepOverview>("GET", "/prep", { signal }),
+    queryFn: ({ signal }) => client.call("prep", { signal }),
     enabled: state.kind === "signedIn" && enabled,
   });
   const jobs = useMemo(() => activeDownloads(hub.data?.downloads ?? []), [hub.data]);

@@ -13,7 +13,6 @@ import {
   type FitListResponse,
   type FitRequest,
   type Model,
-  type ModelSettingsResponse,
 } from "../../api/types.gen";
 import { type StringKey, type Translate } from "../../strings";
 import { formatAmount } from "../../ui/format";
@@ -316,7 +315,7 @@ export function useFitList(models: readonly string[] | undefined, busy: boolean)
   const ids = models?.join("\n") ?? "";
   return useQuery({
     queryKey: [FIT_LIST_KEY, busy, ids],
-    queryFn: ({ signal }) => client.request<FitListResponse>("GET", "/models/fit", { signal }),
+    queryFn: ({ signal }) => client.call("modelsFit", { signal }),
     enabled: state.kind === "signedIn" && models !== undefined && models.length > 0,
     ...FIT_READS,
     // A kept list of an earlier state would show again when the key returns.
@@ -346,7 +345,8 @@ export function useModelFit(
   return useQuery({
     queryKey: [FIT_MODEL_KEY, id ?? "", optionsKey ?? "", settingsRead],
     queryFn: ({ signal }) =>
-      client.request<FitAnswer>("POST", `/models/${encodeURIComponent(id ?? "")}/fit`, {
+      client.call("modelFit", {
+        params: { id: id ?? "" },
         body: { options: JSON.parse(optionsKey ?? "{}") as FitRequest["options"] } satisfies Partial<FitRequest>,
         signal,
       }),
@@ -383,7 +383,7 @@ export function useEngineChecks(models: readonly Model[] | undefined, list: FitL
         .fetchQuery({
           queryKey: [...queryKeys.modelSettings, modelId],
           queryFn: ({ signal }) =>
-            client.request<ModelSettingsResponse>("GET", `/models/${encodeURIComponent(modelId)}/settings`, { signal }),
+            client.call("modelSettings", { params: { id: modelId }, signal }),
         })
         .catch(() => undefined)
         .finally(() => void queryClient.invalidateQueries({ queryKey: [FIT_LIST_KEY] }));

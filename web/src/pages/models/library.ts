@@ -128,7 +128,7 @@ export function useModelFolders(): UseQueryResult<ModelFolders> {
   const state = useSessionState();
   return useQuery({
     queryKey: queryKeys.modelFolders,
-    queryFn: ({ signal }) => client.request<ModelFolders>("GET", "/settings/models", { signal }),
+    queryFn: ({ signal }) => client.call("modelFolders", { signal }),
     enabled: state.kind === "signedIn",
   });
 }
@@ -141,7 +141,7 @@ export function useSaveModelFolders(): UseMutationResult<ModelFolders, unknown, 
   const client = useApiClient();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (body: ModelFoldersRequest) => client.request<ModelFolders>("PUT", "/settings/models", { body }),
+    mutationFn: (body: ModelFoldersRequest) => client.call("modelFoldersPut", { body }),
     onSuccess: (data) => {
       queryClient.setQueryData(queryKeys.modelFolders, data);
       void queryClient.invalidateQueries({ queryKey: queryKeys.models });
@@ -232,7 +232,7 @@ export function useDeletePreview(): UseMutationResult<ModelDeletePreview, unknow
   const client = useApiClient();
   return useMutation({
     mutationFn: (id: string) =>
-      client.request<ModelDeletePreview>("POST", `/library/${encodeURIComponent(id)}/delete/preview`),
+      client.call("modelDeletePreview", { params: { id } }),
   });
 }
 
@@ -252,7 +252,7 @@ export function useDeleteModel(): UseMutationResult<ModelDeleteResult, unknown, 
   return useMutation({
     mutationFn: ({ id, token }: DeleteRequest) => {
       const body: ModelDeleteRequest = { token };
-      return client.request<ModelDeleteResult>("POST", `/library/${encodeURIComponent(id)}/delete`, { body });
+      return client.call("modelDelete", { params: { id }, body });
     },
     onSettled: () =>
       Promise.all([
@@ -268,7 +268,7 @@ export function useLibraryStorage(): UseQueryResult<LibraryStorage> {
   const state = useSessionState();
   return useQuery({
     queryKey: queryKeys.libraryStorage,
-    queryFn: ({ signal }) => client.request<LibraryStorage>("GET", "/library/storage", { signal }),
+    queryFn: ({ signal }) => client.call("libraryStorage", { signal }),
     enabled: state.kind === "signedIn",
     // The page shows the last use of each model, which changes without an
     // event that this query follows. Each visit of the page reads it again;
@@ -315,7 +315,7 @@ export function useLibraryNotes(): UseQueryResult<LibraryNotes> {
     queryKey: queryKeys.libraryNotes,
     queryFn: async ({ signal }) => {
       const before = queryClient.getQueryData<LibraryNotes>(queryKeys.libraryNotes);
-      const next = await client.request<LibraryNotes>("GET", "/library/notes", { signal });
+      const next = await client.call("libraryNotes", { signal });
       if (hasChanging(before) && !hasChanging(next)) {
         void queryClient.invalidateQueries({ queryKey: queryKeys.models, exact: true });
       }
