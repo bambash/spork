@@ -87,21 +87,28 @@ func newPullCmd(deps *hubDeps) *cobra.Command {
 	}
 	var o pullOptions
 	cmd := &cobra.Command{
-		Use:   "pull MODEL",
+		Use:   "pull [MODEL]",
 		Short: "Download a model into the main models folder",
 		Long: "Download a model into the main models folder. MODEL is a name of the catalog,\n" +
 			"or a repository of the Hugging Face Hub as owner/name.\n\n" +
+			"Without MODEL, in a terminal, the command lists the recommended models and asks\n" +
+			"for a number. A repository with several choices asks for one too.\n\n" +
 			"The command prints the size of the download and the free space, and asks for a\n" +
 			"yes. Without a terminal it needs --yes. The running Spork downloads the files.\n\n" +
 			"Ctrl+C ends the wait only, and the download goes on. See it with spork downloads.",
 		Args: func(_ *cobra.Command, args []string) error {
-			if len(args) != 1 || strings.TrimSpace(args[0]) == "" {
+			if len(args) > 1 {
+				return usageError{errors.New("spork pull takes one MODEL: a name of the catalog, or owner/name")}
+			}
+			if len(args) == 1 && strings.TrimSpace(args[0]) == "" {
 				return usageError{errors.New("spork pull takes one MODEL: a name of the catalog, or owner/name")}
 			}
 			return nil
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			o.arg = args[0]
+			if len(args) == 1 {
+				o.arg = args[0]
+			}
 			return runPull(commandContext(cmd), deps, o, cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr())
 		},
 	}
@@ -123,15 +130,39 @@ type pullRun struct {
 	stdout io.Writer
 	stderr io.Writer
 	reader *bufio.Reader
+	// interactive says that the command may ask for a number: a terminal, and
+	// no --yes.
+	interactive bool
+}
+
+// checkPullArgs refuses a call that cannot work with its input, before any
+// request. Without a MODEL, the command can only ask, so it needs a terminal
+// and no --yes. A MODEL without a terminal needs --yes.
+func checkPullArgs(o pullOptions, terminal bool) error {
+	if o.arg != "" {
+		if !o.yes && !terminal {
+			return confirmNeeded("The input is not a terminal, so spork pull cannot ask. " +
+				"Pass --yes to download without a question. Nothing was downloaded.")
+		}
+		return nil
+	}
+	switch {
+	case o.choice != "":
+		return usageError{errors.New("--choice needs a MODEL: a repository as owner/name")}
+	case o.yes:
+		return usageError{errors.New("--yes needs a MODEL")}
+	case !terminal:
+		return usageError{errors.New("spork pull needs a MODEL when the input is not a terminal")}
+	}
+	return nil
 }
 
 // runPull downloads a model. It asks before the download unless --yes is
-// given, and it refuses without a terminal and without --yes before any
-// request.
+// given. It refuses a call that cannot ask, before any request.
 func runPull(ctx context.Context, deps *hubDeps, o pullOptions, in io.Reader, stdout, stderr io.Writer) error {
-	if !o.yes && !deps.isTerminal(in) {
-		return confirmNeeded("The input is not a terminal, so spork pull cannot ask. " +
-			"Pass --yes to download without a question. Nothing was downloaded.")
+	terminal := deps.isTerminal(in)
+	if err := checkPullArgs(o, terminal); err != nil {
+		return err
 	}
 	layout, err := deps.layout()
 	if err != nil {
@@ -143,21 +174,47 @@ func runPull(ctx context.Context, deps *hubDeps, o pullOptions, in io.Reader, st
 	}
 	defer api.Close()
 
-	r := &pullRun{deps: deps, api: api, opts: o, result: stdout, stdout: stdout, stderr: stderr, reader: bufio.NewReader(in)}
+	r := &pullRun{deps: deps, api: api, opts: o, result: stdout, stdout: stdout, stderr: stderr,
+		reader: bufio.NewReader(in), interactive: !o.yes && terminal}
 	if o.asJSON {
 		r.result = stderr
 	}
-	return r.run(ctx)
+	err = r.run(ctx)
+	if errors.Is(err, errNothingPicked) {
+		fmt.Fprintln(r.result, "Nothing was downloaded.")
+		return nil
+	}
+	return err
 }
 
-// run finds the download of the target. A download that is in progress is
-// joined. A download that is done, and whose model is listed, ends the command.
-// Any other download is added.
+// run finds the target and downloads it. A stop of a numbered list ends the
+// command with nothing downloaded, and that is not an error here.
 func (r *pullRun) run(ctx context.Context) error {
-	target, err := findPullTarget(ctx, r.api, r.opts.arg, r.opts.choice)
+	target, err := r.findTarget(ctx)
 	if err != nil {
 		return err
 	}
+	return r.download(ctx, target)
+}
+
+// findTarget returns the download that the person names. Without a MODEL, it
+// lists the recommended models and returns the one that is picked. A
+// repository with several choices lists them too, in a terminal.
+func (r *pullRun) findTarget(ctx context.Context) (pullTarget, error) {
+	if r.opts.arg == "" {
+		return r.pickRecommended(ctx)
+	}
+	var pick choicePicker
+	if r.interactive {
+		pick = r.chooseChoice
+	}
+	return findPullTarget(ctx, r.api, r.opts.arg, r.opts.choice, pick)
+}
+
+// download finds the download of the target. A download that is in progress is
+// joined. A download that is done, and whose model is listed, ends the command.
+// Any other download is added.
+func (r *pullRun) download(ctx context.Context, target pullTarget) error {
 	list, err := bounded(ctx, r.api.HubDownloads)
 	if err != nil {
 		return hubError(err)
@@ -390,11 +447,15 @@ func (r *pullRun) findModel(ctx context.Context, job apitypes.HubDownload) (apit
 	}
 }
 
+// choicePicker asks the person for one of the choices of a repository. It is
+// nil when the command cannot ask.
+type choicePicker func(apitypes.HubRepo) (apitypes.HubChoice, error)
+
 // findPullTarget returns the download that the argument names. A name with a
 // slash is a repository of the Hub. Any other name is a name of the catalog.
-func findPullTarget(ctx context.Context, api hubAPI, arg, choice string) (pullTarget, error) {
+func findPullTarget(ctx context.Context, api hubAPI, arg, choice string, pick choicePicker) (pullTarget, error) {
 	if strings.Contains(arg, "/") {
-		return repoTarget(ctx, api, arg, choice)
+		return repoTarget(ctx, api, arg, choice, pick)
 	}
 	if choice != "" {
 		return pullTarget{}, usageError{errors.New("--choice needs a repository as owner/name")}
@@ -402,8 +463,9 @@ func findPullTarget(ctx context.Context, api hubAPI, arg, choice string) (pullTa
 	return catalogTarget(ctx, api, arg)
 }
 
-// repoTarget reads the repository and picks its choice.
-func repoTarget(ctx context.Context, api hubAPI, repoID, choice string) (pullTarget, error) {
+// repoTarget reads the repository and picks its choice. Without --choice and
+// with a picker, the picker asks; otherwise several choices are a refusal.
+func repoTarget(ctx context.Context, api hubAPI, repoID, choice string, pick choicePicker) (pullTarget, error) {
 	cctx, cancel := context.WithTimeout(ctx, hubCallTimeout)
 	defer cancel()
 	repo, err := api.HubRepo(cctx, repoID, "")
@@ -417,7 +479,7 @@ func repoTarget(ctx context.Context, api hubAPI, repoID, choice string) (pullTar
 		return pullTarget{}, serveError{exit: exitNotFound, code: apitypes.CodeHubChoiceNotFound,
 			message: fmt.Sprintf("The repository %s holds no model that Spork can download.", plain(repo.ID))}
 	}
-	c, err := pickChoice(repo, choice)
+	c, err := pickChoice(repo, choice, pick)
 	if err != nil {
 		return pullTarget{}, err
 	}
@@ -432,12 +494,17 @@ func repoTarget(ctx context.Context, api hubAPI, repoID, choice string) (pullTar
 }
 
 // pickChoice returns the choice that --choice names, or the only choice of the
-// repository. The first step with exactly one match wins: the ID, then the
-// label, then the quantization, without regard to case for the last two.
-func pickChoice(repo apitypes.HubRepo, choice string) (apitypes.HubChoice, error) {
+// repository. Without --choice and with several choices, pick asks for one when
+// it is set. Otherwise the choices are a refusal. The first step with exactly
+// one match wins: the ID, then the label, then the quantization, without regard
+// to case for the last two.
+func pickChoice(repo apitypes.HubRepo, choice string, pick choicePicker) (apitypes.HubChoice, error) {
 	if choice == "" {
 		if len(repo.Choices) == 1 {
 			return repo.Choices[0], nil
+		}
+		if pick != nil {
+			return pick(repo)
 		}
 		return apitypes.HubChoice{}, choiceNeeded(repo)
 	}

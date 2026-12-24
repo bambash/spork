@@ -59,6 +59,33 @@ func TestNoArgumentsPrintsHelp(t *testing.T) {
 	}
 }
 
+// TestHelpListsTheDownloadCommands checks that the commands of the downloads and
+// of the list of models are registered: the top help and the help of models
+// name them.
+func TestHelpListsTheDownloadCommands(t *testing.T) {
+	tests := []struct {
+		name  string
+		args  []string
+		words []string
+	}{
+		{name: "the top help", args: []string{"--help"}, words: []string{"\n  pull ", "\n  downloads "}},
+		{name: "the help of models", args: []string{"models", "--help"}, words: []string{"\n  list "}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			code, out, _ := run(t, tc.args...)
+			if code != ExitOK {
+				t.Fatalf("exit code = %d, want %d", code, ExitOK)
+			}
+			for _, w := range tc.words {
+				if !strings.Contains(out, w) {
+					t.Errorf("help lacks %q:\n%s", w, out)
+				}
+			}
+		})
+	}
+}
+
 func TestUnknownFlagIsAUsageError(t *testing.T) {
 	configHome(t)
 	code, _, errOut := run(t, "version", "--nope")

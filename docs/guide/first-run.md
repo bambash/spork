@@ -87,6 +87,23 @@ working engine, or no model that a working engine serves.
 
 Open **Settings**, then select **Run setup**.
 
+## Download a model from the terminal
+
+From version 0.8.0, you can get a model without the workbench.
+
+1. Set the main models folder, then restart Spork:
+
+   ```
+   spork config set models.dir <folder>
+   spork restart
+   ```
+
+2. Choose a model and download it: `spork pull`
+3. See the installed models: `spork models list`
+4. Load one: `spork load <model>`
+
+A load needs an engine. See [Engines](engines.md).
+
 ## Follow the get started steps
 
 The **Home** page shows **Get started** until an engine works and a model is on the machine. Each

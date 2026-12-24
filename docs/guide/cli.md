@@ -20,6 +20,9 @@ The commands, in the order that `spork --help` lists them:
 | `spork config set <key> <value>...` | Change one setting and write the config file. See the rules under the table. |
 | `spork config show [--json]` | Print every setting and its value, and the problems of the file. |
 | `spork doctor` | Run the checks and print the findings and the grade. Works while Spork is stopped. |
+| `spork downloads [--all] [--json]` | List the downloads that run, wait, are paused, or failed. `--all` adds the finished and the cancelled ones. Spork must be running. |
+| `spork downloads pause ID`, `resume ID`, `retry ID` | Pause, resume, or retry one download. Spork must be running. |
+| `spork downloads cancel ID [--remove-files]` | Cancel one download. The files that arrived stay, unless you pass `--remove-files`. Spork must be running. |
 | `spork fit MODEL [--recipe NAME] [--details] [--json]` | Say whether a model fits this machine before a load, and which model a load unloads. The command loads nothing. See **Check the fit from the terminal**. |
 | `spork fit --all [--json]` | Show the fit label of every installed model. |
 | `spork help [command]` | Print the help of a command. |
@@ -30,11 +33,13 @@ The commands, in the order that `spork --help` lists them:
 | `spork launch TOOL [--model MODEL] [-- ARGS...]` | Start a coding agent with the model that Spork serves. `TOOL` is `claude-code`, `codex`, `opencode`, `pi`, `openclaw`, or `hermes`. |
 | `spork load MODEL [--pin] [--no-wait] [--json] [--replace] [--replace-pinned]` | Load a model and wait until Spork serves it. `--pin` keeps the model loaded. `--no-wait` returns at once. `--replace` unloads the loaded model first, after its replies end. `--replace-pinned` does the same for a pinned model. |
 | `spork logs MODEL [-n LINES] [-f] [--json]` | Print the last lines of the engine log of the newest instance of a model. `-f` keeps printing the new lines until the instance ends. |
+| `spork models list [--json]` | List the installed models: the ID, the name, the size, the engine, the memory fit, and the state. Spork must be running. |
 | `spork models rm MODEL [--yes]` | Delete a model of the main models folder, after a preview. Spork must be running. |
 | `spork open` | Open the workbench in the default browser, signed in. Starts Spork first when it is not running. |
 | `spork password clear` | Clear the workbench password. Sign-in from other devices is then off. |
 | `spork password set [--stdin]` | Set the workbench password for sign-in from other devices. It asks twice and shows nothing. |
 | `spork ps [--all] [--json]` | List the models that Spork runs: the state, the time since ready, and whether the model is pinned. `--all` adds the instances that ended. An instance whose unload Spork cannot confirm is listed without `--all`. |
+| `spork pull [MODEL] [--choice CHOICE] [--yes] [--no-wait] [--json]` | Download a model into the main models folder, and wait until it is installed. `MODEL` is a name of the catalog, or a Hugging Face repository as `owner/name`. Without `MODEL`, in a terminal, the command lists the recommended models and asks for a number. Spork must be running. |
 | `spork report [--run ID]... [--json]` | Print a device report of this machine and its benchmark results, in Markdown. A result from another machine is marked. Spork must be running. Spork sends the report nowhere. |
 | `spork restart [--wait DURATION \| --now]` | Stop Spork and start it again in the background. Loaded models keep running. |
 | `spork run MODEL [PROMPT...]` | Chat with a model from the terminal. The command loads the model first when it is not loaded. Without a prompt, in a terminal, it starts a session. |
@@ -212,6 +217,77 @@ max-context  32768  full context of the model
 - A model that will not fit ends the command with 8. **Tight** ends it with 0. With `--all`, read the labels.
 - When Spork has no verdict, the command ends with 1, and the message ends with the code of the reason.
 
+### List and download models
+
+Run `spork models list` to see the installed models:
+
+```
+MODEL                      NAME       SIZE    ENGINE  FIT    STATE
+basalt-tern-9b-1a2b3c4d    Tern 9B    1.9 GB  basalt  Fits   ready
+basalt-plover-3b-5e6f7a8b  Plover 3B  954 MB  basalt  Tight  loading
+```
+
+Run `spork pull` in a terminal to choose a model. The command lists the recommended models, which are the ones that **Setup** offers. Type a number, and then `y` to download it:
+
+```
+Recommended models:
+
+  1  Tern 9B Q4_K_M  18 GB  Fits
+  2  Plover 3B Q8_0  2 GB   Tight
+
+Type a number, or press Enter to stop:
+```
+
+After the number, the command prints the plan and asks once more:
+
+```
+Model:       Plover 3B Q8_0
+Repository:  example/Plover-3B-Basalt
+Download:    2 GB
+Free space:  212 GB
+Download it? [y/N]
+```
+
+Run `spork pull example/Tern-9B-Basalt` to download a repository. When the repository has more than one choice, the command lists them. Pass `--choice` with the ID, the label, or the quantization to skip the list:
+
+```
+Choices of example/Tern-9B-Basalt:
+
+  1  Tern 9B Q4   gguf:tern-9b.Q4.gguf  5 GB
+  2  Tern 9B Q8   gguf:tern-9b.Q8.gguf  9 GB
+  3  Tern.basalt  pack:tern-9b.basalt   18 GB
+
+Type a number, or press Enter to stop:
+```
+
+Run `spork downloads` to see the downloads that run, wait, are paused, or failed:
+
+```
+ID          MODEL                                STATE              DONE  SIZE    SPEED
+d-1a2b3c4d  example/Tern-9B-Basalt, Tern.basalt  running            42%   100 GB  89 MB/s
+d-5e6f7a8b  example/Plover-3B, Plover.basalt     failed (no_space)  50%   2 GB    -
+d-5e6f7a8b: The disk ran out of space in the download folder. Go on with spork downloads retry d-5e6f7a8b.
+```
+
+- `FIT` shows the label of the **Models** page. `-` means that Spork has no label, such as before it has checked the engine. [Check the fit from the terminal](#check-the-fit-from-the-terminal) explains the labels.
+- `STATE` is `not loaded`, or the state that `spork ps` shows.
+- With `--json`, `fit` holds `label`, or `unavailable` with the reason. No entry holds the path of a model.
+- Without `MODEL`, `spork pull` lists at most four models. Enter stops the list, and nothing downloads.
+- A second `spork pull` of the same model waits for the download that runs.
+- Spork refuses a download that leaves less than 2 GB free, with `[hub_no_space]`.
+- Ctrl+C ends the wait of `spork pull`. The download goes on. See it with `spork downloads`.
+- From version 0.8.0, `spork pull` downloads a model without the workbench.
+- The command takes no Hugging Face token. Spork reads it as [Search Hugging Face](models.md#search-hugging-face) says.
+- Demo mode has no downloads.
+
+A download that needs a next step:
+
+| State | Next step |
+|---|---|
+| `paused` | `spork downloads resume ID` |
+| `failed` | `spork downloads retry ID` |
+| `cancelled` | `spork downloads retry ID`, or `spork downloads cancel ID --remove-files` to remove its files |
+
 ### Shell completion
 
 Turn on completion for the current PowerShell session with this line.
@@ -232,13 +308,16 @@ To keep completion, add the same line to your profile: the file that `$PROFILE` 
 - Each entry shows the name of its model when the name holds only letters, digits, spaces, and `.`, `_`, `-`, or `+`, in up to 80 characters.
 - Completion needs a running Spork. When Spork is not running, completion shows nothing, and it starts nothing.
 - Completion leaves out an ID that holds a character other than a letter, a digit, `.`, `_`, or `-`.
+- `pull` completes the IDs of the catalog that have a download source.
+- The downloads commands complete the IDs of the downloads that the action fits.
 
 ## Flags
 
 | Flag | Commands | What it does |
 |---|---|---|
-| `--all` | `unload`, `ps`, `fit` | `unload`: unload every loaded model. `ps`: also list the instances that ended. `fit`: check every installed model. |
+| `--all` | `unload`, `ps`, `fit`, `downloads` | `unload`: unload every loaded model. `ps`: also list the instances that ended. `fit`: check every installed model. `downloads`: also list the finished and the cancelled downloads. |
 | `--check ID` | `doctor` | Run only the check with this ID. |
+| `--choice CHOICE` | `pull` | The choice of a repository with more than one: its ID, its label, or its quantization. |
 | `--control-port PORT` | `serve` | The port of the workbench and the control API, in place of `control.port`. `0` lets the system choose. With `--demo`, the system chooses unless you name a port. |
 | `--details` | `fit` | Also print the parts of each limit and the source of each number. |
 | `--demo` | `serve` | Run with a pretend engine and pretend models, in a temporary home folder that Spork removes when it stops. A later demo removes the folder of a demo that ended without this cleanup. |
@@ -247,19 +326,20 @@ To keep completion, add the same line to your profile: the file that `$PROFILE` 
 | `-f, --follow` | `logs` | Keep printing the new lines until the instance ends. Takes no `--json`. |
 | `--force` | `cert export` | Replace the file if it exists. |
 | `--gateway-port PORT` | `serve` | The port of the gateway, in place of `gateway.port`. `0` lets the system choose. With `--demo`, the system chooses unless you name a port. |
-| `--json` | `cert show`, `config show`, `doctor`, `fit`, `load`, `logs`, `ps`, `report`, `status`, `unload`, `version` | Print JSON for a script. The keys of `status --json` are the same in every state. |
+| `--json` | `cert show`, `config show`, `doctor`, `downloads`, `fit`, `load`, `logs`, `models list`, `ps`, `pull`, `report`, `status`, `unload`, `version` | Print JSON for a script. The keys of `status --json` are the same in every state. |
 | `-n, --lines LINES` | `logs` | The number of lines to print, from 1 to 2000. The default is 200. |
 | `--model MODEL` | `launch` | The model ID or the served name. For every tool except Claude Code, it must be the model of the tool's settings file. |
-| `--no-wait` | `load`, `unload` | Return at once, without waiting for the model to load or stop. |
+| `--no-wait` | `load`, `pull`, `unload` | Return at once, without waiting for the model to load, stop, or download. |
 | `--now` | `stop`, `restart` | Stop at once and cut the replies in flight. |
 | `--pin` | `load` | Pin the model, so that Spork does not unload it by itself. |
 | `--recipe NAME` | `fit` | Check the fit with this recipe of the model. |
+| `--remove-files` | `downloads cancel` | Also remove the files that arrived. The flag is the consent: the command asks nothing. |
 | `--run ID` | `report` | Put the saved benchmark with this ID in the report. Repeat it for more, up to 10. Without it, the report holds the newest finished benchmark. |
 | `--scope SCOPE` | `keys create` | `inference`, the default, or `inference+models` to also list the models and load one on demand. |
 | `--stdin` | `password set` | Read the password from one line of standard input, for a script. |
 | `--undo ID` | `doctor` | Undo the fix with this ID: put back the value from before the fix. |
 | `--wait DURATION` | `stop`, `restart` | How long the replies in flight may run before Spork cuts them, such as `30s` or `5m`. The default is `2m`, the most is `1h`, and `0s` cuts them at once. |
-| `--yes` | `models rm` | Delete without a question, for a script. The preview is still printed. |
+| `--yes` | `models rm`, `pull` | Act without a question, for a script. `models rm` still prints the preview, and `pull` still prints the size and the free space. |
 
 `--check`, `--fix`, and `--undo` exclude each other. `--wait` and `--now` exclude each other.
 
@@ -270,11 +350,11 @@ To keep completion, add the same line to your profile: the file that `$PROFILE` 
 | 0 | Done. |
 | 1 | An error. The message ends with its code in brackets, such as `[port_in_use]`. A `load --pin` that fails ends with 1, and the load goes on. |
 | 2 | The command was called wrongly, such as with an unknown flag, or with an empty prompt to `run`. |
-| 3 | Spork is not running. From `status`, `stop`, `open`, `restart`, `report`, `load`, `unload`, `ps`, `logs`, `run`, and `fit`. |
-| 4 | Spork did not answer in time. From `status`, `stop`, `open`, `restart`, `report`, `load`, `unload`, `ps`, `logs`, `run`, and `fit`. |
-| 5 | No model fits the name, or more than one does. From `load`, `unload`, `logs`, `run`, and `fit`. |
-| 6 | Spork refused the request, such as when another model is loaded. From `load`, `unload`, `logs`, `run`, and `fit`. |
-| 7 | The load failed, the model was unloaded before the wait ended, the wait ran out of time, or a reply failed. From `load`, `unload`, and `run`. |
+| 3 | Spork is not running. From `status`, `stop`, `open`, `restart`, `report`, `load`, `unload`, `ps`, `logs`, `run`, `fit`, `models list`, `downloads`, and `pull`. |
+| 4 | Spork did not answer in time. From `status`, `stop`, `open`, `restart`, `report`, `load`, `unload`, `ps`, `logs`, `run`, `fit`, `models list`, `downloads`, and `pull`. |
+| 5 | No model or download fits the name, or more than one does. From `load`, `unload`, `logs`, `run`, `fit`, `downloads`, and `pull`. |
+| 6 | Spork refused the request, such as when another model is loaded, or a download is refused. From `load`, `unload`, `logs`, `run`, `fit`, `downloads`, and `pull`. |
+| 7 | The load failed, the model was unloaded before the wait ended, the wait ran out of time, or a reply failed. A download that failed, was paused, or was canceled before the wait of `pull` ended also ends with 7. From `load`, `unload`, `run`, and `pull`. |
 | 8 | The model will not fit. From `fit` with a `MODEL`. |
 | 130 | `spork serve` ended at once at a second Ctrl+C. |
 | 130 | Ctrl+C during the wait of `load`, `unload`, or `run`. The load or unload goes on. The one exception is a `load --replace` that this command sent, while its load still waits for the replies: the queued load is canceled, and the loaded model stays. The command also ends with 130 when Spork had begun to unload the loaded model, and when the new model has started to load or is ready, because Spork then does not cancel the load. |
@@ -284,6 +364,7 @@ To keep completion, add the same line to your profile: the file that `$PROFILE` 
 | 3 or 4 | Ctrl+C during the wait of a `load --replace` that this command sent, when the cancel does not reach Spork: 3 when Spork is stopped, and 4 when it gives no answer. The command makes no claim about the models. Check them with `spork ps`. |
 | 130 | Ctrl+C during a one-reply `run`. The reply stops. |
 | 130 | Ctrl+C during `logs -f`. The model keeps running. |
+| 130 | Ctrl+C during the wait of `pull`. The download goes on. |
 
 `spork launch` ends with the exit code of the agent. It ends with 1 when the model does not load. For a load that it started and that does not end ready, it prints the same text as `spork load`.
 
