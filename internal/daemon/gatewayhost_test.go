@@ -39,20 +39,66 @@ type scriptedListen struct {
 	mu    sync.Mutex
 	calls []string
 	fail  map[int]error
+	// named makes each listener report the address that the call asked for,
+	// so a test can compare addresses. No released port is bound again: the
+	// system can give it to another program in between. An address that has an
+	// open listener is in use.
+	named bool
+	open  map[string]bool
 }
 
 func (s *scriptedListen) listen(host string, port int, _ bool) ([]net.Listener, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.calls = append(s.calls, net.JoinHostPort(host, strconv.Itoa(port)))
+	asked := net.JoinHostPort(host, strconv.Itoa(port))
+	s.calls = append(s.calls, asked)
 	if err := s.fail[len(s.calls)]; err != nil {
 		return nil, err
+	}
+	if s.named && s.open[asked] {
+		return nil, inUseErr()
 	}
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
 	}
-	return []net.Listener{l}, nil
+	if !s.named {
+		return []net.Listener{l}, nil
+	}
+	addr, err := netip.ParseAddrPort(asked)
+	if err != nil {
+		_ = l.Close()
+		return nil, err
+	}
+	if s.open == nil {
+		s.open = map[string]bool{}
+	}
+	s.open[asked] = true
+	return []net.Listener{&namedListener{Listener: l, addr: net.TCPAddrFromAddrPort(addr), closed: func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		delete(s.open, asked)
+	}}}, nil
+}
+
+// namedListener reports the address that it was asked for, not the address of
+// its socket.
+type namedListener struct {
+	net.Listener
+	addr   net.Addr
+	once   sync.Once
+	closed func()
+}
+
+// Addr returns the address that the call asked for.
+func (l *namedListener) Addr() net.Addr { return l.addr }
+
+// Close closes the socket and frees the address. Only the first call frees it,
+// because a later listener can have the address by then.
+func (l *namedListener) Close() error {
+	err := l.Listener.Close()
+	l.once.Do(l.closed)
+	return err
 }
 
 func (s *scriptedListen) called() []string {
@@ -707,16 +753,6 @@ func TestApplyGatewayKeepsTheOtherSettings(t *testing.T) {
 	}
 }
 
-// portListen binds the address that it is given. Unlike scriptedListen, a
-// rebind back to an old port gets that port, so a test can compare addresses.
-func portListen(host string, port int, _ bool) ([]net.Listener, error) {
-	l, err := net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(port)))
-	if err != nil {
-		return nil, err
-	}
-	return []net.Listener{l}, nil
-}
-
 func TestApplyGatewayWritesAfterAContextEndsDuringTheRebind(t *testing.T) {
 	s := &scriptedListen{}
 	h := newTestHost(t, s)
@@ -737,10 +773,10 @@ func TestApplyGatewayWritesAfterAContextEndsDuringTheRebind(t *testing.T) {
 }
 
 func TestApplyGatewayHeldLockPutsTheListenerBack(t *testing.T) {
-	h := newTestHost(t, &scriptedListen{})
-	h.listen = portListen
+	s := &scriptedListen{named: true}
+	h := newTestHost(t, s)
 	before := h.cur.Load().addr
-	port := freePort(t)
+	const port = 7750
 	release := holdConfigLock(t, h.layout.ConfigFile(), func(c *config.Config) { c.Updates.Check = false })
 
 	// The write waits for the held lock past its bound, then fails.
@@ -753,6 +789,10 @@ func TestApplyGatewayHeldLockPutsTheListenerBack(t *testing.T) {
 	if got := h.cur.Load().addr; got != before {
 		t.Errorf("the listener is on %s, want the old address %s", got, before)
 	}
+	// The gateway moved, and then came back.
+	if got, want := s.called(), []string{"127.0.0.1:7775", "127.0.0.1:7750", "127.0.0.1:7775"}; !slices.Equal(got, want) {
+		t.Errorf("binds = %v, want %v", got, want)
+	}
 	cfg, err := config.Load(h.layout.ConfigFile())
 	if err != nil || cfg.Gateway.Port == port {
 		t.Errorf("saved gateway.port = %d, %v; want the old port", cfg.Gateway.Port, err)
@@ -760,10 +800,10 @@ func TestApplyGatewayHeldLockPutsTheListenerBack(t *testing.T) {
 }
 
 func TestApplyGatewayRefusesAControlPortThatChanged(t *testing.T) {
-	h := newTestHost(t, &scriptedListen{})
-	h.listen = portListen
+	s := &scriptedListen{named: true}
+	h := newTestHost(t, s)
 	before := h.cur.Load().addr
-	port := freePort(t)
+	const port = 7750
 	// ready closes once ApplyGateway has checked the file. The other change
 	// then makes the control port the wanted gateway port.
 	ready := make(chan struct{})
@@ -784,6 +824,10 @@ func TestApplyGatewayRefusesAControlPortThatChanged(t *testing.T) {
 	}
 	if got := h.cur.Load().addr; got != before {
 		t.Errorf("the listener is on %s, want the old address %s", got, before)
+	}
+	// The gateway moved, and then came back.
+	if got, want := s.called(), []string{"127.0.0.1:7775", "127.0.0.1:7750", "127.0.0.1:7775"}; !slices.Equal(got, want) {
+		t.Errorf("binds = %v, want %v", got, want)
 	}
 	cfg, err := config.Load(h.layout.ConfigFile())
 	if err != nil || cfg.Gateway.Port == port {
