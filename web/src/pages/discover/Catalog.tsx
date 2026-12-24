@@ -1,7 +1,7 @@
 import { useId, type ReactNode } from "react";
 
 import { useMeta } from "../../api/provider";
-import type { CatalogFamily, CatalogMeasurement, CatalogVariant, HubDownloadList } from "../../api/types.gen";
+import type { CatalogFamily, CatalogMeasurement, CatalogVariant, Engine, HubDownloadList } from "../../api/types.gen";
 import { useT } from "../../strings";
 import { Button } from "../../ui/Button";
 import { Disclosure } from "../../ui/Disclosure";
@@ -14,7 +14,7 @@ import { Table, TBody, TD, TH, THead, TR } from "../../ui/Table";
 import { isNotAvailable, useFleet } from "../serve/fleet";
 import { messageOf } from "../serve/Serve";
 import { CardFit, type CatalogFitState } from "./CardFit";
-import { FIT_FEATURE, isFitMissing, loadedKey, useCatalogFit } from "./catalogFit";
+import { FIT_FEATURE, fitKey, isFitMissing, useCatalogFit } from "./catalogFit";
 import {
   CATALOG_FEATURE,
   catalogRequest,
@@ -56,11 +56,14 @@ export function CatalogView({
   noMainFolder = false,
   folderPending = false,
   engineWorking,
+  engines = [],
 }: {
   readonly noMainFolder?: boolean | undefined;
   readonly folderPending?: boolean | undefined;
   /** True when an engine is working, false when none is, and undefined while the engines are read. */
   readonly engineWorking?: boolean | undefined;
+  /** The engines with their copies. A change reads the labels again. */
+  readonly engines?: readonly Engine[] | undefined;
 }) {
   const t = useT();
   const meta = useMeta();
@@ -70,13 +73,13 @@ export function CatalogView({
   const catalog = useCatalog(enabled);
   const list = useHubDownloads(downloads);
   const fleet = useFleet();
-  const loaded = loadedKey(fleet.data?.instances ?? []);
+  const key = fitKey(fleet.data?.instances ?? [], engines);
   const fitFeature = enabled && features.includes(FIT_FEATURE);
   // Until the engines and the fleet are read, each card with a download shows its section as checking.
   // The labels are read only once both are known, so the open does not read twice.
   const waiting = fitFeature && (engineWorking === undefined || fleet.isPending);
   const working = engineWorking === true;
-  const fit = useCatalogFit(fitFeature && working && !fleet.isPending, loaded);
+  const fit = useCatalogFit(fitFeature && working && !fleet.isPending, key);
 
   if (!enabled || (catalog.isError && isNotAvailable(catalog.error))) {
     return null;
@@ -103,7 +106,7 @@ export function CatalogView({
     // Another failed read keeps the section, which then reads as not known.
     let fitState: CatalogFitState | null = null;
     if (waiting) {
-      fitState = { list: undefined, checking: true, reading: true, failed: false, readAt: 0, loaded };
+      fitState = { list: undefined, checking: true, reading: true, failed: false, readAt: 0, key };
     } else if (fitFeature && working && !(fit.isError && isFitMissing(fit.error))) {
       fitState = {
         list: fit.data,
@@ -111,7 +114,7 @@ export function CatalogView({
         reading: fit.isFetching,
         failed: fit.isError,
         readAt: fit.dataUpdatedAt,
-        loaded,
+        key,
       };
     }
     const context: CardContext = { downloads, list: list.data, noMainFolder, folderPending, fit: fitState };
