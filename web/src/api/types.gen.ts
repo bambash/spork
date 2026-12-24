@@ -1283,8 +1283,8 @@ export interface ConversationCreateRequest {
    */
   model: string;
   /**
-   * Settings are the settings of the new conversation. Null or missing
-   * sets none.
+   * Settings are the settings of the new conversation. A request without
+   * the field sets none.
    */
   settings?: ConversationSettings;
   /**
@@ -1311,8 +1311,8 @@ export interface ConversationSaveRequest {
    */
   model: string;
   /**
-   * Settings replace the settings of the conversation. Null or missing
-   * keeps the stored ones.
+   * Settings replace the settings of the conversation. A request without
+   * the field keeps the stored ones.
    */
   settings?: ConversationSettings;
   /**
@@ -3619,8 +3619,9 @@ export interface FitListEntry {
  */
 export interface FitRequest {
   /**
-   * Options are the launch settings to check. Null or an empty object
-   * means the settings that a start with no settings sends.
+   * Options are the launch settings to check. A request without the
+   * field, or with an empty object, means the settings that a start with
+   * no settings sends.
    */
   options: { [key: string]: unknown};
 }
@@ -4371,7 +4372,7 @@ export interface FleetPolicy {
    * Pinned holds the IDs of the models that Spork keeps loaded: it never
    * unloads them for idleness, and never to load another model on demand.
    * A person can still unload them. The answer holds the list sorted, each
-   * ID once. A body may send null for an empty list.
+   * ID once. A body without the field, or with an empty list, pins none.
    */
   pinned: string[];
 }
@@ -8652,8 +8653,8 @@ export interface SetupRequest {
    */
   replied: boolean;
   /**
-   * Skipped is the new list of skipped steps. A null or empty list skips
-   * no step.
+   * Skipped is the new list of skipped steps. A body without the field,
+   * or with an empty list, skips no step.
    */
   skipped: SetupStep[];
 }

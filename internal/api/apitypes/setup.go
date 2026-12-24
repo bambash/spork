@@ -51,7 +51,7 @@ type SetupRequest struct {
 	Finished bool `json:"finished" openapi:"optional"`
 	// Replied is the new value of SetupState.Replied.
 	Replied bool `json:"replied" openapi:"optional"`
-	// Skipped is the new list of skipped steps. A null or empty list skips
-	// no step.
+	// Skipped is the new list of skipped steps. A body without the field,
+	// or with an empty list, skips no step.
 	Skipped []SetupStep `json:"skipped" openapi:"optional"`
 }
