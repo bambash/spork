@@ -16,7 +16,7 @@
   gap: var(--space-2);
   min-width: 0;
   padding: var(--space-3);
-  border: 1px solid var(--line);
+  border: var(--line) solid var(--rule);
   border-radius: var(--radius-card);
 }
 
@@ -78,11 +78,16 @@
   gap: var(--space-2);
   min-width: 0;
   padding: var(--space-3);
-  border: 1px solid var(--line);
+  border: var(--line) solid var(--rule);
   border-radius: var(--radius-card);
 }
 
 .holdsTitle {
   margin: 0;
   font: var(--type-subheading);
+}
+
+/* The answer of a delete, between the help and the list. Empty, it takes no room. */
+.deleteSays:not(:empty) {
+  margin-block: var(--space-2);
 }

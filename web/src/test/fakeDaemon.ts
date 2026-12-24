@@ -9,6 +9,8 @@ import { accessKey, base64url, fromBase64url, sessionDigest, sessionId, sessionK
 import {
   EngineInstallRunning,
   InstanceQueued,
+  ModelKindDraft,
+  RecipesMax,
   InstanceStopWhileParameter,
   ContextSourceModel,
   FactSourceDefault,
@@ -223,6 +225,9 @@ function parseBody(body: BodyInit | null | undefined): Record<string, unknown> {
     return {};
   }
 }
+
+// The name of a recipe, by the rule of internal/modelname.
+const RECIPE_NAME = /^[a-z0-9](?:[a-z0-9.-]{0,30}[a-z0-9])?$/;
 
 function randomText(): string {
   return base64url(globalThis.crypto.getRandomValues(new Uint8Array(32)));
@@ -716,6 +721,8 @@ export class FakeDaemon {
   readonly recipeDeletes: { model: string; name: string }[] = [];
   /** Set to refuse the saves of a recipe with this error. */
   refuseRecipeSave: { status: number; code: string; message: string; detail?: Record<string, unknown> } | null = null;
+  /** Set to refuse the deletes of a recipe with this error. */
+  refuseRecipeDelete: { status: number; code: string; message: string; detail?: Record<string, unknown> } | null = null;
   /** Set to refuse the saves of the launch settings with this error. */
   refuseSettingsSave: { status: number; code: string; message: string; detail?: Record<string, unknown> } | null =
     null;
@@ -2305,12 +2312,15 @@ export class FakeDaemon {
   }
 
   // Saves (PUT) or deletes (DELETE) a recipe of a model, and answers the
-  // settings of the model after that, as the daemon does.
+  // settings of the model after that. The refusals have the statuses, the codes
+  // and the messages of the daemon.
   #recipe(method: string, id: string, name: string, body: BodyInit | null | undefined): Response {
-    if (!this.models.some((model) => model.id === id)) {
+    const model = this.models.find((entry) => entry.id === id);
+    if (model === undefined) {
       return error(404, "model_not_found", "There is no such model.");
     }
-    const others = (this.modelSettings.recipes ?? []).filter((recipe) => recipe.name !== name);
+    const recipes = this.modelSettings.recipes ?? [];
+    const others = recipes.filter((recipe) => recipe.name !== name);
     if (method === "PUT") {
       const parsed = parseBody(body);
       const options =
@@ -2322,9 +2332,42 @@ export class FakeDaemon {
         const { status, code, message, detail = {} } = this.refuseRecipeSave;
         return error(status, code, message, detail);
       }
-      this.modelSettings = { ...this.modelSettings, recipes: [...others, { name, options }].sort((a, b) => a.name.localeCompare(b.name)) };
+      if (!RECIPE_NAME.test(name)) {
+        return error(
+          400,
+          "recipe_invalid",
+          "The name of a recipe must have 1 to 32 lower case letters, digits, dots or dashes, and must start and end with a letter or a digit.",
+          { field: "name" },
+        );
+      }
+      if (model.kind === ModelKindDraft) {
+        return error(
+          409,
+          "model_is_draft",
+          "This model is a draft model for speculative decoding. It runs only beside another model, so Spork does not load it alone.",
+          { model: id },
+        );
+      }
+      if (Object.keys(options).length === 0) {
+        return error(400, "recipe_invalid", "A recipe needs at least one launch setting.", { field: "options" });
+      }
+      // others is as long as recipes only when the name is new.
+      if (others.length === recipes.length && recipes.length >= RecipesMax) {
+        return error(400, "recipe_invalid", `A model has ${String(RecipesMax)} recipes at most. Delete one first.`, { field: "name" });
+      }
+      this.modelSettings = {
+        ...this.modelSettings,
+        recipes: [...others, { name, options }].sort((a, b) => a.name.localeCompare(b.name)),
+      };
     } else {
       this.recipeDeletes.push({ model: id, name });
+      if (this.refuseRecipeDelete) {
+        const { status, code, message, detail = {} } = this.refuseRecipeDelete;
+        return error(status, code, message, detail);
+      }
+      if (others.length === recipes.length) {
+        return error(404, "recipe_not_found", "The model has no recipe with this name.", { model: id, recipe: name });
+      }
       this.modelSettings = { ...this.modelSettings, recipes: others };
     }
     return json(200, { ...this.modelSettings, model: id });

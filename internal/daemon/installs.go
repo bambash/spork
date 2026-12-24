@@ -303,7 +303,9 @@ func (f *foundInstalls) search(ctx context.Context, adapter engine.Engine) (flee
 		if defaultDir != "" && sameFolder(dir, defaultDir) {
 			log = f.log.With("default", true)
 		}
+		probeStart := time.Now()
 		inst, err := adapter.Probe(ctx, dir)
+		probe := time.Since(probeStart)
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return fleet.Install{}, false, ctxErr
 		}
@@ -319,8 +321,14 @@ func (f *foundInstalls) search(ctx context.Context, adapter engine.Engine) (flee
 				"engine", id, "folder", inst.Root, "version", inst.Version, "health", inst.Health, "problems", problemCodes(inst.Problems))
 			continue
 		}
+		capsStart := time.Now()
 		caps, err := adapter.Capabilities(ctx, inst)
+		capabilities := time.Since(capsStart)
 		if ctxErr := ctx.Err(); ctxErr != nil {
+			// The read of the options of a copy can take half a minute, so
+			// the time of a read that the client ended is kept.
+			f.log.InfoContext(ctx, "the read of what a copy of the engine can do was ended",
+				"engine", id, "capabilities", capabilities)
 			return fleet.Install{}, false, ctxErr
 		}
 		if err != nil {
@@ -330,7 +338,8 @@ func (f *foundInstalls) search(ctx context.Context, adapter engine.Engine) (flee
 		}
 		f.log.InfoContext(ctx, "found a copy of the engine",
 			"engine", id, "folder", inst.Root, "version", inst.Version, "health", inst.Health,
-			"problems", problemCodes(inst.Problems), "options", len(caps.Options))
+			"problems", problemCodes(inst.Problems), "options", len(caps.Options),
+			"probe", probe, "capabilities", capabilities)
 		return fleet.Install{Installation: inst, Capabilities: caps}, true, nil
 	}
 	f.log.InfoContext(ctx, "no folder holds a copy of the engine that can run", "engine", id, "folders", len(dirs))

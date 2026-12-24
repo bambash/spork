@@ -16,6 +16,7 @@ import { useApiClient, useSessionState } from "../../api/provider";
 import { queryKeys } from "../../api/queries";
 import {
   CodeNotAvailable,
+  CodeRecipeNotFound,
   FailureLeftRunning,
   InstanceFailed,
   InstanceLoading,
@@ -309,7 +310,15 @@ export function useSaveRecipe(): UseMutationResult<ModelSettingsResponse, unknow
   });
 }
 
-/** DELETE /api/v1/models/{id}/recipes/{name}. The answer replaces the settings of the model in the cache. */
+/** Reports whether a delete failed because the model has no recipe with the name: another tab or program deleted it. */
+export function isRecipeGone(error: unknown): boolean {
+  return error instanceof ApiError && error.code === CodeRecipeNotFound;
+}
+
+/**
+ * DELETE /api/v1/models/{id}/recipes/{name}. The answer replaces the settings of the model in the cache.
+ * A recipe that is gone already leaves the cache too, and the settings are read again.
+ */
 export function useDeleteRecipe(): UseMutationResult<ModelSettingsResponse, unknown, RecipeChange> {
   const client = useApiClient();
   const queryClient = useQueryClient();
@@ -320,6 +329,18 @@ export function useDeleteRecipe(): UseMutationResult<ModelSettingsResponse, unkn
         `/models/${encodeURIComponent(model)}/recipes/${encodeURIComponent(name)}`,
       ),
     onSuccess: (answer) => queryClient.setQueryData([...queryKeys.modelSettings, answer.model], answer),
+    onError: (error, { model, name }) => {
+      if (!isRecipeGone(error)) {
+        return;
+      }
+      // The daemon has no such recipe, so the row goes now, also when the read below fails.
+      const key = [...queryKeys.modelSettings, model];
+      queryClient.setQueryData<ModelSettingsResponse>(key, (old) =>
+        old === undefined ? old : { ...old, recipes: (old.recipes ?? []).filter((recipe) => recipe.name !== name) },
+      );
+      // The other tab may have changed more than this recipe.
+      void queryClient.invalidateQueries({ queryKey: key });
+    },
   });
 }
 
