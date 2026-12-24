@@ -325,6 +325,14 @@ describe("failureKey", () => {
   test("gives the general text for a code that this workbench does not know", () => {
     expect(failureKey("disk_on_fire")).toBe("prep.job.failure.unknown");
   });
+
+  test("points at the line below for a converter failure with a line", () => {
+    expect(failureKey(PrepFailureConverter, "bad input")).toBe("prep.job.failure.converter_failed.reason");
+  });
+
+  test("keeps the converter text for a converter failure with no line", () => {
+    expect(failureKey(PrepFailureConverter, "")).toBe("prep.job.failure.converter_failed");
+  });
 });
 
 describe("recipeKey", () => {

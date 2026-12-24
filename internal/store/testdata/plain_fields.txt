@@ -353,6 +353,7 @@ internal/prep.Record.ConverterCommit string
 internal/prep.Record.EndedAt time.Time
 internal/prep.Record.EngineVersion string
 internal/prep.Record.JobID string
+internal/prep.Record.Message string
 internal/prep.Record.ModelID string
 internal/prep.Record.OutputFiles []string
 internal/prep.Record.OutputName string

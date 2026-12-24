@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"time"
 
@@ -33,6 +34,12 @@ type enginesAPI interface {
 type enginesDeps struct {
 	layout func() (config.Layout, error)
 	api    func(config.Layout) (enginesAPI, error)
+	// poll is the time between two looks at an install.
+	poll time.Duration
+	// interrupts delivers one value for each Ctrl+C until stop is called.
+	interrupts func() (ch <-chan struct{}, stop func())
+	// isTerminal reports whether a reader or a writer is a terminal.
+	isTerminal func(f any) bool
 }
 
 // engineCallTimeout is the longest wait for one engine call. A list can probe
@@ -53,6 +60,12 @@ func defaultEnginesDeps() *enginesDeps {
 			}
 			return c, nil
 		},
+		poll:       pollInterval,
+		interrupts: notifyInterrupts,
+		isTerminal: func(f any) bool {
+			file, ok := f.(*os.File)
+			return ok && isTerminal(file)
+		},
 	}
 }
 
@@ -71,6 +84,8 @@ func newEnginesCmd(deps *enginesDeps) *cobra.Command {
 	cmd.AddCommand(newEnginesDefaultCmd(deps))
 	cmd.AddCommand(newEnginesCheckCmd(deps))
 	cmd.AddCommand(newEnginesRmCmd(deps))
+	cmd.AddCommand(newEnginesInstallCmd(deps))
+	cmd.AddCommand(newEnginesCancelCmd(deps))
 	return cmd
 }
 

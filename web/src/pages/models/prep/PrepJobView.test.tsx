@@ -1,7 +1,14 @@
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-import { CodePrepModelLoaded, PrepJobDone, PrepJobFailed, PrepJobRunning, type PrepJob } from "../../../api/types.gen";
+import {
+  CodePrepModelLoaded,
+  PrepFailureConverter,
+  PrepJobDone,
+  PrepJobFailed,
+  PrepJobRunning,
+  type PrepJob,
+} from "../../../api/types.gen";
 import { PrefsProvider } from "../../../app/prefs";
 import { FinishedJob, RunningJob } from "./PrepJobView";
 
@@ -59,6 +66,29 @@ describe("FinishedJob", () => {
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText("Spork could not finish prep. The daemon log has the cause.")).not.toBeInTheDocument();
+  });
+
+  test("shows the sentence that points at the line, and the line below it, but not the tail", () => {
+    render(
+      <PrefsProvider>
+        <FinishedJob
+          live={false}
+          job={job({
+            state: PrepJobFailed,
+            code: PrepFailureConverter,
+            message: "tensor blk.3 has an unknown type",
+            detail: "a line of the tail",
+          })}
+        />
+      </PrefsProvider>,
+    );
+    expect(
+      screen.getByText(
+        "The converter stopped with an error. If the text below names a model file, replace that file or use another download of the model. Then start prep again.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText("tensor blk.3 has an unknown type")).toBeInTheDocument();
+    expect(screen.queryByText("a line of the tail")).not.toBeInTheDocument();
   });
 });
 

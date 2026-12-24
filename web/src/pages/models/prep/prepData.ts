@@ -326,11 +326,15 @@ export function noticeKey(code: string): StringKey | null {
   }
 }
 
-/** The key of the text of a failed job, by its code. A code that this workbench does not know gets the general text. */
-export function failureKey(code: string): StringKey {
+/**
+ * The key of the text of a failed job, by its code. A converter failure with a
+ * line gets the text that points at the line. A code that this workbench does
+ * not know gets the general text.
+ */
+export function failureKey(code: string, message = ""): StringKey {
   switch (code) {
     case PrepFailureConverter:
-      return "prep.job.failure.converter_failed";
+      return message !== "" ? "prep.job.failure.converter_failed.reason" : "prep.job.failure.converter_failed";
     case PrepFailureVerify:
       return "prep.job.failure.verify_failed";
     case PrepFailureConverterDownload:
