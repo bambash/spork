@@ -68,14 +68,14 @@ type ModelFactsRequest struct {
 	// MaxOutputTokens is the longest reply in tokens: a whole number from 1
 	// to the context that the model list states, or to MaxOutputMost when
 	// that context is not known.
-	MaxOutputTokens *int `json:"max_output_tokens" tstype:"number | null,required"`
+	MaxOutputTokens *int `json:"max_output_tokens" tstype:"number | null,required" openapi:"optional"`
 	// Vision says whether the model takes images.
-	Vision *bool `json:"vision" tstype:"boolean | null,required"`
+	Vision *bool `json:"vision" tstype:"boolean | null,required" openapi:"optional"`
 	// Reasoning says whether the model reasons.
-	Reasoning *bool `json:"reasoning" tstype:"boolean | null,required"`
+	Reasoning *bool `json:"reasoning" tstype:"boolean | null,required" openapi:"optional"`
 	// ReasoningLevels are the reasoning levels that the model takes: at most
 	// ReasoningLevelsMax of the ReasoningLevel constants, each once.
-	ReasoningLevels []string `json:"reasoning_levels"`
+	ReasoningLevels []string `json:"reasoning_levels" openapi:"optional"`
 }
 
 // The values of ModelFacts.ContextSource.

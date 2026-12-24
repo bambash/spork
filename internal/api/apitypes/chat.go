@@ -30,7 +30,7 @@ type ChatRequest struct {
 	// Messages is the conversation, oldest first. It is never empty.
 	Messages []ChatMessage `json:"messages"`
 	// Stream asks for the answer as server-sent events of ChatChunk.
-	Stream bool `json:"stream"`
+	Stream bool `json:"stream" openapi:"optional"`
 	// StreamOptions can be left out.
 	StreamOptions *ChatStreamOptions `json:"stream_options,omitempty"`
 	// Temperature is left out when the model chooses it.

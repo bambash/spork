@@ -35,6 +35,13 @@ type operation struct {
 	// codes are derived.
 	errors map[int][]string
 	stream *Stream
+	// otherErrors is a zero value of the body of the errors that the route
+	// answers in its own shape, which no code of the description names. The
+	// description gives them the status "default".
+	otherErrors any
+	// bodyByGateway says that the gateway reads the body, not the control
+	// API. The control API then gives no code of its own for a bad body.
+	bodyByGateway bool
 }
 
 // Parameter is one query parameter.
@@ -68,6 +75,9 @@ type Operation struct {
 	Stream       *Stream
 	// Errors holds every code that the route can answer, by status, sorted.
 	Errors map[int][]string
+	// OtherErrors is a zero value of the body of the errors that carry no
+	// code of the description, or nil.
+	OtherErrors any
 }
 
 // records holds the record of each route, by pattern. Each operations_*.go
@@ -80,6 +90,7 @@ func operationRecords() map[string]operation {
 	out := map[string]operation{}
 	for _, part := range []map[string]operation{
 		daemonOperations, authOperations, machineOperations, settingsOperations,
+		modelOperations, fleetOperations,
 	} {
 		for pattern, rec := range part {
 			if _, dup := out[pattern]; dup {
@@ -163,10 +174,14 @@ func join(pattern string, who access, rec operation) Operation {
 		add(status, codes...)
 	}
 	if rec.body != nil {
-		add(http.StatusBadRequest, apitypes.CodeInvalidJSON)
-		add(http.StatusRequestTimeout, apitypes.CodeRequestTimeout)
-		add(http.StatusRequestEntityTooLarge, apitypes.CodeBodyTooLarge)
+		// The content type is checked for every body. The gateway reads the
+		// body of a chat route, so the codes of reading it are its own.
 		add(http.StatusUnsupportedMediaType, apitypes.CodeUnsupportedMediaType)
+		if !rec.bodyByGateway {
+			add(http.StatusBadRequest, apitypes.CodeInvalidJSON)
+			add(http.StatusRequestTimeout, apitypes.CodeRequestTimeout)
+			add(http.StatusRequestEntityTooLarge, apitypes.CodeBodyTooLarge)
+		}
 	}
 	if len(rec.needs) > 0 {
 		add(http.StatusServiceUnavailable, apitypes.CodeNotAvailable)
@@ -199,6 +214,7 @@ func join(pattern string, who access, rec operation) Operation {
 		Answers:      rec.answers,
 		Stream:       rec.stream,
 		Errors:       errs,
+		OtherErrors:  rec.otherErrors,
 	}
 }
 

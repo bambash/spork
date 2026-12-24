@@ -126,6 +126,23 @@ func TestALogoutBodyDoesNotRequireAll(t *testing.T) {
 	}
 }
 
+// TestTheChatRouteAnswersItsGatewayErrorsByDefault holds the chat route to the
+// shape of the errors of the gateway, which no code of the description names.
+func TestTheChatRouteAnswersItsGatewayErrorsByDefault(t *testing.T) {
+	doc := decodeDocument(t, mustBuild(t))
+	paths := asObject(t, doc["paths"])
+	post := asObject(t, asObject(t, paths["/api/v1/chat/completions"])["post"])
+	responses := asObject(t, post["responses"])
+	fault := asObject(t, asObject(t, asObject(t, asObject(t, responses["default"])["content"])["application/json"])["schema"])
+	if fault["$ref"] != "#/components/schemas/ChatFaultBody" {
+		t.Errorf("the default answer of chat is %v, want ChatFaultBody", fault)
+	}
+	stream := asObject(t, asObject(t, asObject(t, responses["200"])["content"])["text/event-stream"])
+	if event := asObject(t, stream["x-spork-event-schema"]); event["$ref"] != "#/components/schemas/ChatChunk" {
+		t.Errorf("the stream of chat has the events %v, want ChatChunk", event)
+	}
+}
+
 func TestPathParametersAreDeclared(t *testing.T) {
 	doc := decodeDocument(t, mustBuild(t))
 	for path, item := range asObject(t, doc["paths"]) {

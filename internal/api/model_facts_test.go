@@ -74,15 +74,25 @@ func TestModelFactsPutRefusesAnUnknownField(t *testing.T) {
 	}
 }
 
+// TestModelFactsPutPassesFactInvalid holds fact_invalid to the PUT route, the
+// only route of the facts that the service answers it on.
+func TestModelFactsPutPassesFactInvalid(t *testing.T) {
+	h, stub := newModelFactsHarness(t)
+	stub.factsErr = &fleet.Error{Code: apitypes.CodeFactInvalid, Message: "no", Detail: map[string]any{"field": apitypes.FactFieldMaxOutputTokens}}
+	req := request(http.MethodPut, factsPath, withBearer(h.token), withJSON(`{"max_output_tokens":0,"vision":null,"reasoning":null,"reasoning_levels":[]}`))
+	info := wantError(t, h.serve(req), http.StatusBadRequest, apitypes.CodeFactInvalid)
+	if info.Detail["field"] != apitypes.FactFieldMaxOutputTokens {
+		t.Errorf("detail = %v, want the field", info.Detail)
+	}
+}
+
 func TestModelFactsPassTheErrorOfTheFleet(t *testing.T) {
-	invalid := &fleet.Error{Code: apitypes.CodeFactInvalid, Message: "no", Detail: map[string]any{"field": apitypes.FactFieldMaxOutputTokens}}
 	tests := []struct {
 		name   string
 		err    error
 		status int
 		code   string
 	}{
-		{"a fact that breaks a rule", invalid, http.StatusBadRequest, apitypes.CodeFactInvalid},
 		{"no model", &fleet.Error{Code: apitypes.CodeModelNotFound, Message: "no model"}, http.StatusNotFound, apitypes.CodeModelNotFound},
 		{"a failure", errors.New("disk"), http.StatusInternalServerError, apitypes.CodeInternalError},
 	}

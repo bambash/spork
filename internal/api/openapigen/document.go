@@ -147,6 +147,16 @@ func (b *builder) operation(op api.Operation) (map[string]any, error) {
 		}
 		responses[key] = errorResponse(status, codes)
 	}
+	if op.OtherErrors != nil {
+		schema, err := b.typeOf(reflect.TypeOf(op.OtherErrors))
+		if err != nil {
+			return nil, err
+		}
+		responses["default"] = map[string]any{
+			"description": "An error of the gateway or of an engine, in the shape of the OpenAI API.",
+			"content":     jsonContent(schema),
+		}
+	}
 	out["responses"] = responses
 	out["security"] = securityOf(op.Access)
 	if op.LocalOnly {

@@ -419,7 +419,7 @@ func TestChatRouteRewritesPathAndDropsCredentials(t *testing.T) {
 			mu.Lock()
 			got = r
 			mu.Unlock()
-			w.WriteHeader(http.StatusNoContent)
+			w.WriteHeader(http.StatusOK)
 		})
 	})
 	h.serve(request(http.MethodPost, "/api/v1/chat/completions", withBearer(h.token), withJSON("{}"), withHeader("Cookie", "a=b")))
@@ -444,7 +444,7 @@ func TestChatRouteKeepsReturnProgress(t *testing.T) {
 			mu.Lock()
 			got = string(data)
 			mu.Unlock()
-			w.WriteHeader(http.StatusNoContent)
+			w.WriteHeader(http.StatusOK)
 		})
 	})
 	h.serve(request(http.MethodPost, "/api/v1/chat/completions", withBearer(h.token), withJSON(body)))

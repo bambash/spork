@@ -382,12 +382,12 @@ type FleetPolicy struct {
 	// request before Spork unloads it, in minutes, from 0 to
 	// IdleUnloadMinutesMax. 0 turns idle unload off, and is the value until
 	// the user sets one. A request in flight counts as a use.
-	IdleUnloadMinutes int `json:"idle_unload_minutes"`
+	IdleUnloadMinutes int `json:"idle_unload_minutes" openapi:"optional"`
 	// Pinned holds the IDs of the models that Spork keeps loaded: it never
 	// unloads them for idleness, and never to load another model on demand.
 	// A person can still unload them. The answer holds the list sorted, each
 	// ID once. A body may send null for an empty list.
-	Pinned []string `json:"pinned"`
+	Pinned []string `json:"pinned" openapi:"optional"`
 }
 
 // The limits of FleetPolicy. A body over a limit gets the code
@@ -505,7 +505,7 @@ type StartInstanceRequest struct {
 	// alone. In both cases, on an engine whose cache grows with the
 	// conversation, a start whose settings hold no context length gets the
 	// full context length of the model.
-	Options map[string]any `json:"options"`
+	Options map[string]any `json:"options" openapi:"optional"`
 	// IgnoreUnsupported starts the model even when the engine copy does not
 	// know its architecture. The check is skipped, so the load may fail
 	// after the running model has stopped. The field can be left out.
@@ -823,7 +823,7 @@ type ProposedSetting struct {
 type ProposalRequest struct {
 	// Ignored true ignores the proposal: a start that names no settings
 	// sends no proposed value. False takes the choice back.
-	Ignored bool `json:"ignored"`
+	Ignored bool `json:"ignored" openapi:"optional"`
 }
 
 // The values of LaunchProposal.Status.
@@ -896,7 +896,7 @@ type RecipeRequest struct {
 type ModelSettingsRequest struct {
 	// Options are the launch settings by option name. A value is a string,
 	// a number or a boolean.
-	Options map[string]any `json:"options" tstype:"{ [key: string]: string | number | boolean },required"`
+	Options map[string]any `json:"options" tstype:"{ [key: string]: string | number | boolean },required" openapi:"optional"`
 }
 
 // The codes of the fleet routes.

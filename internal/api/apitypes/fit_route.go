@@ -36,7 +36,7 @@ type FitListEntry struct {
 type FitRequest struct {
 	// Options are the launch settings to check. Null or an empty object
 	// means the settings that a start with no settings sends.
-	Options map[string]any `json:"options"`
+	Options map[string]any `json:"options" openapi:"optional"`
 }
 
 // FitAnswer is the answer of POST /api/v1/models/{id}/fit: the verdict of one

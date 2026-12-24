@@ -32,14 +32,20 @@ var outsideDescription = map[string]bool{
 func describedProblem(pattern string, op Operation, status int, body []byte) string {
 	if status >= http.StatusBadRequest {
 		var errBody apitypes.ErrorBody
-		if err := json.Unmarshal(body, &errBody); err != nil {
+		err := json.Unmarshal(body, &errBody)
+		code := errBody.Error.Code
+		if err == nil && (slices.Contains(op.Errors[status], code) || outsideDescription[code]) {
+			return ""
+		}
+		// A route whose gateway answers in another shape, such as chat, names
+		// that shape in its record. Any other body is still a problem.
+		if op.OtherErrors != nil && decodesAs(body, op.OtherErrors) {
+			return ""
+		}
+		if err != nil {
 			return fmt.Sprintf("%s: the error body does not decode: %v", pattern, err)
 		}
-		code := errBody.Error.Code
-		if !slices.Contains(op.Errors[status], code) && !outsideDescription[code] {
-			return fmt.Sprintf("%s answered %d %s, which its record does not name", pattern, status, code)
-		}
-		return ""
+		return fmt.Sprintf("%s answered %d %s, which its record does not name", pattern, status, code)
 	}
 	want, ok := op.Answers[status]
 	switch {
@@ -61,6 +67,14 @@ func describedProblem(pattern string, op Operation, status int, body []byte) str
 	return ""
 }
 
+// decodesAs reports whether the body is the JSON of the type of want, with no
+// unknown field.
+func decodesAs(body []byte, want any) bool {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.DisallowUnknownFields()
+	return dec.Decode(reflect.New(reflect.TypeOf(want)).Interface()) == nil
+}
+
 // wantDescribed fails the test when an answer does not fit the record of its
 // route. A route without a record is skipped. The harness calls it for each
 // answer that a test gets, so the existing tests check the records too.
@@ -75,6 +89,36 @@ func wantDescribed(t *testing.T, s *Server, req *http.Request, rec *httptest.Res
 	op := join(pattern, s.access[pattern], record)
 	if problem := describedProblem(pattern, op, rec.Code, rec.Body.Bytes()); problem != "" {
 		t.Error(problem)
+	}
+}
+
+// TestOtherErrorsAcceptOnlyTheirShape proves that the check takes an error in
+// the shape of a record's OtherErrors only on the route that declares it.
+func TestOtherErrorsAcceptOnlyTheirShape(t *testing.T) {
+	const pattern = "POST /api/v1/chat/completions"
+	op := join(pattern, session, records[pattern])
+	tests := []struct {
+		name        string
+		status      int
+		body        string
+		wantProblem bool
+	}{
+		{"an error of the gateway", http.StatusBadGateway,
+			`{"error":{"message":"x","type":"server_error","code":null}}`, false},
+		{"a control error that the route names", http.StatusServiceUnavailable,
+			`{"error":{"code":"not_available","message":"x","detail":{}}}`, false},
+		{"a control error that the route does not name", http.StatusBadRequest,
+			`{"error":{"code":"busy","message":"x","detail":{}}}`, true},
+		{"an error body with an unknown field", http.StatusBadGateway,
+			`{"error":{"message":"x","type":"server_error","code":null,"extra":1}}`, true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := describedProblem(pattern, op, tc.status, []byte(tc.body))
+			if (got != "") != tc.wantProblem {
+				t.Errorf("describedProblem = %q, want a problem: %t", got, tc.wantProblem)
+			}
+		})
 	}
 }
 

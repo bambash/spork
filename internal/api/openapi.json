@@ -121,6 +121,639 @@
       }
     },
     "schemas": {
+      "Catalog": {
+        "description": "Catalog is the answer of GET /api/v1/catalog: the models that Spork knows to run, how fast they ran and where, and the source of every claim. It is also the form of the catalog file that ships inside Spork.",
+        "properties": {
+          "families": {
+            "description": "Families are the model families, at most 64.",
+            "items": {
+              "$ref": "#/components/schemas/CatalogFamily"
+            },
+            "type": "array"
+          },
+          "schema_version": {
+            "description": "SchemaVersion is the version of this form. Spork reads only the version that it was built with.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "version": {
+            "description": "Version is the version of the content, 1 or more. A newer catalog has a higher version.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "schema_version",
+          "version",
+          "families"
+        ],
+        "type": "object"
+      },
+      "CatalogDownload": {
+        "description": "CatalogDownload is the source of a variant: one choice of one repo of the Hub at one commit.",
+        "properties": {
+          "choice": {
+            "description": "Choice is the ID of the choice in the repo, as in HubChoice.ID.",
+            "type": "string"
+          },
+          "provenance": {
+            "$ref": "#/components/schemas/CatalogProvenance",
+            "description": "Provenance is the source of the claim that this choice is the variant."
+          },
+          "repo": {
+            "description": "Repo is the repo ID: owner/name.",
+            "type": "string"
+          },
+          "revision": {
+            "description": "Revision is the commit, as 40 lower-case hexadecimal digits. A branch or a tag can move, so the catalog pins a commit.",
+            "type": "string"
+          },
+          "size_bytes": {
+            "description": "SizeBytes is the sum of the sizes of the files of the choice.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "repo",
+          "revision",
+          "choice",
+          "size_bytes",
+          "provenance"
+        ],
+        "type": "object"
+      },
+      "CatalogFailure": {
+        "description": "CatalogFailure is the code of a fault of a variant. The page writes the words.",
+        "enum": [
+          "long_prompt"
+        ],
+        "type": "string"
+      },
+      "CatalogFamily": {
+        "description": "CatalogFamily is one model with all its variants.",
+        "properties": {
+          "good_at": {
+            "description": "GoodAt says what the model is good at. It is empty when the catalog makes no such claim.",
+            "type": "string"
+          },
+          "good_at_provenance": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CatalogProvenance"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "GoodAtProvenance is the source of GoodAt. It is null when GoodAt is empty."
+          },
+          "id": {
+            "description": "ID names the family, such as \"heron-7b\": lower-case letters, digits, \"-\" and \".\". It is unique in the catalog.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Name is the name that people read.",
+            "type": "string"
+          },
+          "variants": {
+            "description": "Variants are the variants of the family, 1 to 16.",
+            "items": {
+              "$ref": "#/components/schemas/CatalogVariant"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "good_at",
+          "good_at_provenance",
+          "variants"
+        ],
+        "type": "object"
+      },
+      "CatalogKnownFailure": {
+        "description": "CatalogKnownFailure is one fault of a variant that was measured with one version of the engine on one kind of GPU memory. The entry is removed when a later version is measured without the fault (D1517-2).",
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/CatalogFailure",
+            "description": "Code says what fails."
+          },
+          "engine_version": {
+            "description": "EngineVersion is the version of the engine that had the fault.",
+            "type": "string"
+          },
+          "memory_kind": {
+            "$ref": "#/components/schemas/MachineMemoryKind",
+            "description": "MemoryKind is the kind of memory that the fault was measured on: MachineMemoryUnified or MachineMemoryDiscrete."
+          },
+          "provenance": {
+            "$ref": "#/components/schemas/CatalogProvenance",
+            "description": "Provenance is the source of the fault."
+          }
+        },
+        "required": [
+          "code",
+          "engine_version",
+          "memory_kind",
+          "provenance"
+        ],
+        "type": "object"
+      },
+      "CatalogMeasurement": {
+        "description": "CatalogMeasurement is one set of speeds of a variant, measured on one machine with one engine.",
+        "properties": {
+          "device": {
+            "description": "Device names the machine that the speeds were measured on, in words that a reader understands, such as its product name or its setup.",
+            "type": "string"
+          },
+          "engine": {
+            "description": "Engine is the ID of the engine that served the variant. It serves the format of the variant.",
+            "type": "string"
+          },
+          "engine_version": {
+            "description": "EngineVersion is the version of the engine, or empty when it was not recorded.",
+            "type": "string"
+          },
+          "memory_kind": {
+            "$ref": "#/components/schemas/MachineMemoryKind",
+            "description": "MemoryKind says whether the GPU of the machine shares its memory with the CPU: MachineMemoryUnified or MachineMemoryDiscrete. Setup shows a speed of the kind that the machine of the reader has."
+          },
+          "provenance": {
+            "$ref": "#/components/schemas/CatalogProvenance",
+            "description": "Provenance is the source of the speeds."
+          },
+          "speeds": {
+            "description": "Speeds are the speeds, 1 to 8, at most one for each workload.",
+            "items": {
+              "$ref": "#/components/schemas/CatalogSpeed"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "device",
+          "engine",
+          "engine_version",
+          "memory_kind",
+          "provenance",
+          "speeds"
+        ],
+        "type": "object"
+      },
+      "CatalogMemory": {
+        "description": "CatalogMemory holds the context length and the cache shape of a variant, as the library reads them from its files. A label before a download then agrees with the label after it.",
+        "properties": {
+          "context_tokens": {
+            "description": "ContextTokens is the context length that the model states.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "gpu_only_bytes": {
+            "description": "GPUOnlyBytes is the least size of the weights that the engine always keeps in the GPU memory, with its default settings. It is 0 when it is not known. The fit check then assumes that a part can stay in RAM.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "key_dim": {
+            "description": "KeyDim is the size of one key head.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "kv_heads": {
+            "description": "KVHeads is the number of key and value heads.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "kv_layers": {
+            "description": "KVLayers is the number of layers that keep a cache.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "latent_dim": {
+            "description": "LatentDim is the size of the latent vector of a model with multi-head latent attention, or 0.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "layers": {
+            "description": "Layers is the number of transformer layers.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "provenance": {
+            "$ref": "#/components/schemas/CatalogProvenance",
+            "description": "Provenance is the source of the facts."
+          },
+          "value_dim": {
+            "description": "ValueDim is the size of one value head.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "context_tokens",
+          "layers",
+          "kv_layers",
+          "kv_heads",
+          "key_dim",
+          "value_dim",
+          "latent_dim",
+          "gpu_only_bytes",
+          "provenance"
+        ],
+        "type": "object"
+      },
+      "CatalogProvenance": {
+        "description": "CatalogProvenance is the source of a claim. Exactly one field is set.",
+        "properties": {
+          "field_note": {
+            "description": "FieldNote is the ID of a note in the field notes of Spork, such as \"FN-39\", or empty.",
+            "type": "string"
+          },
+          "source": {
+            "description": "Source is the name of another source, or empty.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "field_note",
+          "source"
+        ],
+        "type": "object"
+      },
+      "CatalogSpeed": {
+        "description": "CatalogSpeed is one measured speed.",
+        "properties": {
+          "tokens_per_second": {
+            "description": "TokensPerSecond is the speed, or the low end of a range.",
+            "type": "number"
+          },
+          "tokens_per_second_high": {
+            "description": "TokensPerSecondHigh is the high end of a range, or 0 for one value.",
+            "type": "number"
+          },
+          "workload": {
+            "$ref": "#/components/schemas/CatalogWorkload",
+            "description": "Workload is the kind of work."
+          }
+        },
+        "required": [
+          "workload",
+          "tokens_per_second",
+          "tokens_per_second_high"
+        ],
+        "type": "object"
+      },
+      "CatalogVariant": {
+        "description": "CatalogVariant is a family in one format and one quantisation, verified with one engine.",
+        "properties": {
+          "download": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CatalogDownload"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Download is where the files come from, in the terms of HubDownloadRequest. It is null when the catalog records no source: the workbench then offers no download."
+          },
+          "engine": {
+            "description": "Engine is the ID of the engine that the variant was verified with, as in Model.Engine.",
+            "type": "string"
+          },
+          "engine_provenance": {
+            "$ref": "#/components/schemas/CatalogProvenance",
+            "description": "EngineProvenance is the source of the claim that the variant runs on Engine."
+          },
+          "format": {
+            "description": "Format is the format of the files, as in Model.Format: \"basalt_pack\", \"gguf\" or \"safetensors\". It is the format that Engine serves.",
+            "type": "string"
+          },
+          "id": {
+            "description": "ID names the variant. It is unique in the catalog, among the families too.",
+            "type": "string"
+          },
+          "known_failures": {
+            "description": "KnownFailures are the faults that were measured on one kind of GPU memory, at most 4. The field is left out when the catalog knows none.",
+            "items": {
+              "$ref": "#/components/schemas/CatalogKnownFailure"
+            },
+            "type": "array"
+          },
+          "measurements": {
+            "description": "Measurements are the speeds that were measured, each on one machine with one engine. At most 8.",
+            "items": {
+              "$ref": "#/components/schemas/CatalogMeasurement"
+            },
+            "type": "array"
+          },
+          "memory": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CatalogMemory"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Memory holds the facts that the fit check needs before the files are on the disk. It is null when the catalog does not know them: the variant then gets no fit label before a download."
+          },
+          "note": {
+            "description": "Note is a caveat that a reader of the speeds needs, such as a model that is larger than the memory of the machine. It is empty when the catalog has none.",
+            "type": "string"
+          },
+          "note_provenance": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CatalogProvenance"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "NoteProvenance is the source of Note. It is null when Note is empty."
+          },
+          "quant": {
+            "description": "Quant is the quantisation, such as \"Q4_K_M\", or empty.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "format",
+          "quant",
+          "engine",
+          "engine_provenance",
+          "download",
+          "memory",
+          "measurements",
+          "note",
+          "note_provenance"
+        ],
+        "type": "object"
+      },
+      "CatalogWorkload": {
+        "description": "CatalogWorkload is the kind of work that a speed was measured on.",
+        "enum": [
+          "conversation",
+          "structured",
+          "prose",
+          "prompt"
+        ],
+        "type": "string"
+      },
+      "ChatChunk": {
+        "description": "ChatChunk is one event of a streamed chat answer. The stream ends with an event whose data is \"[DONE]\" (ChatStreamDone).",
+        "properties": {
+          "choices": {
+            "description": "Choices holds one entry, or none in the usage chunk.",
+            "items": {
+              "$ref": "#/components/schemas/ChatChunkChoice"
+            },
+            "type": "array"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatFault"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Error is set by an engine that fails in the middle of a stream."
+          },
+          "id": {
+            "description": "ID names the reply.",
+            "type": "string"
+          },
+          "model": {
+            "description": "Model is the served name that answered.",
+            "type": "string"
+          },
+          "prompt_progress": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatPromptProgress"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "PromptProgress is set in the chunks before the first token, when ChatRequest.ReturnProgress asked for it."
+          },
+          "usage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatUsage"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Usage is set in the last chunk when ChatStreamOptions.IncludeUsage was asked for. It is null or missing otherwise."
+          }
+        },
+        "required": [
+          "id",
+          "model",
+          "choices"
+        ],
+        "type": "object"
+      },
+      "ChatChunkChoice": {
+        "description": "ChatChunkChoice is one entry of ChatChunk.Choices.",
+        "properties": {
+          "delta": {
+            "$ref": "#/components/schemas/ChatDelta",
+            "description": "Delta is the new part of the reply."
+          },
+          "finish_reason": {
+            "description": "FinishReason is null until the last chunk of the choice: then \"stop\", or \"length\" when the reply reached its token limit.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "index": {
+            "description": "Index is the number of the choice. The workbench asks for one.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "index",
+          "delta",
+          "finish_reason"
+        ],
+        "type": "object"
+      },
+      "ChatDelta": {
+        "description": "ChatDelta is the new part of the reply in one ChatChunk.",
+        "properties": {
+          "content": {
+            "description": "Content is the new text. It is missing or null in a chunk without text.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "role": {
+            "description": "Role is set in the first chunk only.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "ChatFault": {
+        "description": "ChatFault is the error of an answer in the shape of the OpenAI API, of the gateway or of an engine. (Not \"ChatError\": the error codes of this package are Code constants, and the name stays clear of them.)",
+        "properties": {
+          "code": {
+            "description": "Code is stable and for programs. An engine may send null.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "description": "Message is for people.",
+            "type": "string"
+          },
+          "type": {
+            "description": "Type is the class of the error, such as \"invalid_request_error\".",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message",
+          "type",
+          "code"
+        ],
+        "type": "object"
+      },
+      "ChatFaultBody": {
+        "description": "ChatFaultBody is the body of an error answer of the chat route in the shape of the OpenAI API. An engine may also send it as one event in the middle of a stream.",
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ChatFault",
+            "description": "Error is the error."
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "type": "object"
+      },
+      "ChatMessage": {
+        "description": "ChatMessage is one message of a conversation, in the shape of the OpenAI chat API.",
+        "properties": {
+          "content": {
+            "description": "Content is the text of the message.",
+            "type": "string"
+          },
+          "role": {
+            "description": "Role is \"system\", \"user\" or \"assistant\".",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "content"
+        ],
+        "type": "object"
+      },
+      "ChatPromptProgress": {
+        "description": "ChatPromptProgress is how much of the prompt the engine has read.",
+        "properties": {
+          "cache": {
+            "description": "Cache is the number of tokens that came from the cache of the engine.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "processed": {
+            "description": "Processed is the number of tokens read so far, Cache included.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "time_ms": {
+            "description": "TimeMS is the time that the engine has spent on the prompt, in milliseconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "description": "Total is the number of tokens of the prompt.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "cache",
+          "processed",
+          "time_ms"
+        ],
+        "type": "object"
+      },
+      "ChatRequest": {
+        "description": "ChatRequest is the body that the workbench sends to POST /api/v1/chat/completions. The route passes every field to the engine unchanged; these are the fields that the workbench sets.",
+        "properties": {
+          "max_tokens": {
+            "description": "MaxTokens is the longest reply in tokens. It is left out when the model chooses it.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "messages": {
+            "description": "Messages is the conversation, oldest first. It is never empty.",
+            "items": {
+              "$ref": "#/components/schemas/ChatMessage"
+            },
+            "type": "array"
+          },
+          "model": {
+            "description": "Model is the served name of the instance: Instance.ServedName.",
+            "type": "string"
+          },
+          "reasoning_effort": {
+            "description": "ReasoningEffort is ReasoningLevelNone to turn thinking off. It is left out when the model decides, and for an instance without ThinkingSwitch.",
+            "type": "string"
+          },
+          "return_progress": {
+            "description": "ReturnProgress asks for ChatChunk.PromptProgress while the engine reads the prompt. The workbench sets it only for an instance whose ReportsPromptProgress is true, and leaves it out otherwise.",
+            "type": "boolean"
+          },
+          "stream": {
+            "description": "Stream asks for the answer as server-sent events of ChatChunk.",
+            "type": "boolean"
+          },
+          "stream_options": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatStreamOptions"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "StreamOptions can be left out."
+          },
+          "temperature": {
+            "description": "Temperature is left out when the model chooses it.",
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "model",
+          "messages"
+        ],
+        "type": "object"
+      },
       "ChatSettings": {
         "description": "ChatSettings is the answer of the setting of the conversations.",
         "properties": {
@@ -148,6 +781,45 @@
             "type": "boolean"
           }
         },
+        "type": "object"
+      },
+      "ChatStreamOptions": {
+        "description": "ChatStreamOptions are the stream options of a ChatRequest.",
+        "properties": {
+          "include_usage": {
+            "description": "IncludeUsage asks for one last chunk with the token counts.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "include_usage"
+        ],
+        "type": "object"
+      },
+      "ChatUsage": {
+        "description": "ChatUsage holds the token counts of a reply.",
+        "properties": {
+          "completion_tokens": {
+            "description": "CompletionTokens is the number of tokens of the reply.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "prompt_tokens": {
+            "description": "PromptTokens is the number of tokens of the prompt.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "total_tokens": {
+            "description": "TotalTokens is the sum of both.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "prompt_tokens",
+          "completion_tokens",
+          "total_tokens"
+        ],
         "type": "object"
       },
       "ControlSettings": {
@@ -300,6 +972,33 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "EffectiveSetting": {
+        "description": "EffectiveSetting is one launch setting that a start with no settings sends.",
+        "properties": {
+          "key": {
+            "description": "Key is the option name.",
+            "type": "string"
+          },
+          "source": {
+            "description": "Source is where the value comes from: SettingSourceSaved, SettingSourceProposal or SettingSourceDefaultContext.",
+            "type": "string"
+          },
+          "value": {
+            "description": "Value is the value: a string, a number or a boolean.",
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          }
+        },
+        "required": [
+          "key",
+          "value",
+          "source"
+        ],
         "type": "object"
       },
       "EngineFaultPhase": {
@@ -638,6 +1337,604 @@
         ],
         "type": "object"
       },
+      "FitAnswer": {
+        "description": "FitAnswer is the answer of POST /api/v1/models/{id}/fit: the verdict of one load with the settings of the request. It is also the answer of GET /api/v1/catalog/fit/{id}, with the settings of a start that has none.",
+        "properties": {
+          "basis": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FitBasis"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Basis says which machine reading the verdict uses. It is null when no reading was used."
+          },
+          "engine": {
+            "description": "Engine is the ID of the engine that the model would run on.",
+            "type": "string"
+          },
+          "model": {
+            "description": "Model is the ID of the model. On the catalog route it is the ID of the catalog variant.",
+            "type": "string"
+          },
+          "shown": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FitShown"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Shown says what the page shows. It is null when Verdict is null."
+          },
+          "unavailable": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FitUnavailable"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Unavailable says why there is no verdict. It is null when Verdict is set."
+          },
+          "verdict": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FitVerdict"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Verdict is the full verdict. It is null when Unavailable is set."
+          }
+        },
+        "required": [
+          "model",
+          "engine",
+          "basis",
+          "verdict",
+          "unavailable",
+          "shown"
+        ],
+        "type": "object"
+      },
+      "FitBasis": {
+        "description": "FitBasis says which machine reading a label uses.",
+        "enum": [
+          "current",
+          "before_load"
+        ],
+        "type": "string"
+      },
+      "FitContext": {
+        "description": "FitContext is the largest context that fits for one cache type of the engine. Its answer and its no-answer form have different fields filled.",
+        "properties": {
+          "bound_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FitLimitCode"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "BoundBy is the limit that binds one step above Tokens, or the context that stopped the search: model_context or settings_context. It is null when the search did not say."
+          },
+          "k_type": {
+            "description": "KType and VType name the cache types of the keys and the values.",
+            "type": "string"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FitLabel"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Label is the label at Tokens. It is null when there is no answer."
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FitReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Reason says why there is no answer. It is null when Tokens is an answer."
+          },
+          "tokens": {
+            "description": "Tokens is the largest context that is not will_not_fit. It is a multiple of 256. It is null when there is no answer, and never 0 for an answer.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "v_type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "k_type",
+          "v_type",
+          "tokens",
+          "label",
+          "reason",
+          "bound_by"
+        ],
+        "type": "object"
+      },
+      "FitLabel": {
+        "description": "FitLabel is the verdict of a load. The labels run from the best to the worst.",
+        "enum": [
+          "fits",
+          "streams_from_disk",
+          "tight",
+          "will_not_fit"
+        ],
+        "type": "string"
+      },
+      "FitLimit": {
+        "description": "FitLimit is the result of one limit of a load.",
+        "properties": {
+          "capacity_bytes": {
+            "description": "CapacityBytes is the capacity, in bytes. It is null when the capacity is not known. For locked_ram it is the smallest whole number of bytes that reaches the capacity, so a sum at this value is over.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "capacity_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FitSource"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CapacitySource says where the capacity comes from. It is null when the capacity is not known."
+          },
+          "code": {
+            "$ref": "#/components/schemas/FitLimitCode",
+            "description": "Code names the limit: one of the FitLimitCode constants."
+          },
+          "margin_bytes": {
+            "description": "MarginBytes is the capacity less the sum, in bytes. It is negative when the sum is over the capacity. It is null when the capacity is not known.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "page_file_below_share": {
+            "description": "PageFileBelowShare says the status was made at least tight because the page file, the commit limit less the Windows RAM, is smaller than the GPU share. It is true only for commit_limit.",
+            "type": "boolean"
+          },
+          "status": {
+            "$ref": "#/components/schemas/FitStatus",
+            "description": "Status is pass, tight, over or unknown."
+          },
+          "sum_bytes": {
+            "description": "SumBytes is the sum of the known terms, in bytes. It saturates at the largest int64, and a saturated sum is over.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "terms": {
+            "description": "Terms are the parts of the sum, in the order that the fit model lists them. It is never null.",
+            "items": {
+              "$ref": "#/components/schemas/FitTerm"
+            },
+            "type": "array"
+          },
+          "tight_above_bytes": {
+            "description": "TightAboveBytes is the sum above which the status is tight, in bytes. It is null when the capacity is not known. For locked_ram it is the largest whole number of bytes that passes.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "code",
+          "status",
+          "capacity_bytes",
+          "capacity_source",
+          "tight_above_bytes",
+          "sum_bytes",
+          "margin_bytes",
+          "page_file_below_share",
+          "terms"
+        ],
+        "type": "object"
+      },
+      "FitLimitCode": {
+        "description": "FitLimitCode names a limit, or the context that stopped a search.",
+        "enum": [
+          "gpu_memory",
+          "windows_ram",
+          "locked_ram",
+          "commit_limit",
+          "disk",
+          "model_context",
+          "settings_context"
+        ],
+        "type": "string"
+      },
+      "FitListEntry": {
+        "description": "FitListEntry is the label of one model in the list. Exactly one of Label and Unavailable is set.",
+        "properties": {
+          "label": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FitLabel"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Label is the verdict of the model. It is null when Unavailable is set."
+          },
+          "model": {
+            "description": "Model is the ID of the model, or of the catalog variant on the catalog route.",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FitReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Reason is weights_exceed_memory when the model has that reason and may still load. It is left out in every other case. The verdict of the model holds every reason."
+          },
+          "unavailable": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FitUnavailable"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Unavailable says why there is no label. It is null when Label is set."
+          }
+        },
+        "required": [
+          "model",
+          "label",
+          "unavailable"
+        ],
+        "type": "object"
+      },
+      "FitListResponse": {
+        "description": "FitListResponse is the answer of GET /api/v1/models/fit: one label for each model of the library, in the order of GET /api/v1/models. It is also the answer of GET /api/v1/catalog/fit, in the order of the catalog, with only the variants that have a download source and memory facts.",
+        "properties": {
+          "basis": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FitBasis"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Basis says which machine reading the labels use. It is null when no label uses a reading: a prep job runs, or an instance runs and no reading was kept for it."
+          },
+          "models": {
+            "description": "Models holds one entry for each model, at most 512. It is never null.",
+            "items": {
+              "$ref": "#/components/schemas/FitListEntry"
+            },
+            "type": "array"
+          },
+          "truncated": {
+            "description": "Truncated says the library holds more models than Models shows.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "models",
+          "truncated",
+          "basis"
+        ],
+        "type": "object"
+      },
+      "FitNextStep": {
+        "description": "FitNextStep is the one step that the page suggests for a verdict. Each code names an action. The page writes the words.",
+        "enum": [
+          "shorter_context",
+          "smaller_model",
+          "free_ram",
+          "lower_ram_tier",
+          "larger_page_file",
+          "free_disk",
+          "set_ram_tier",
+          "set_expert_cache",
+          "set_context",
+          "check_settings",
+          "remove_setting",
+          "keep_default_context",
+          "larger_kv_cache",
+          "watch_first_load",
+          "open_doctor",
+          "expect_slower",
+          "choose_model",
+          "expect_slow_replies"
+        ],
+        "type": "string"
+      },
+      "FitPlanUse": {
+        "description": "FitPlanUse says whether the engine's own plan changed a verdict.",
+        "enum": [
+          "none",
+          "used",
+          "ignored_gpu_busy"
+        ],
+        "type": "string"
+      },
+      "FitReason": {
+        "description": "FitReason names a fact that limits a verdict or a context. A client shows the words of the reason and the next step, and no number that the reason does not back.",
+        "enum": [
+          "ram_tier_engine_decides",
+          "kv_geometry_unknown",
+          "kv_type_unknown",
+          "coefficient_missing",
+          "reading_missing",
+          "split_untested",
+          "kv_inside_reserve",
+          "plan_gpu_busy",
+          "input_invalid",
+          "context_unknown",
+          "expert_share_unknown",
+          "kv_cache_too_small",
+          "no_context_fits",
+          "limit_ignores_context",
+          "page_file_below_share",
+          "setting_not_modeled",
+          "weights_gpu_only",
+          "weights_exceed_memory"
+        ],
+        "type": "string"
+      },
+      "FitRequest": {
+        "description": "FitRequest is the body of POST /api/v1/models/{id}/fit. The body changes nothing on the daemon.",
+        "properties": {
+          "options": {
+            "additionalProperties": {},
+            "description": "Options are the launch settings to check. Null or an empty object means the settings that a start with no settings sends.",
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
+      "FitShown": {
+        "description": "FitShown is the short form of a verdict that the page shows. It holds codes and numbers only. The page writes the words.",
+        "properties": {
+          "context_tokens": {
+            "description": "ContextTokens is the launch context that the verdict checked. It is null when the context is not known.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FitLimitCode"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Limit is the binding limit, when its status is over or tight."
+          },
+          "next_step": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FitNextStep"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "NextStep is the one next step. It is null for fits, and when no step applies."
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FitReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Reason explains the label when no limit explains it by its sum, or it is the rule that made a limit tight. It is null when none applies."
+          },
+          "tokens": {
+            "description": "Tokens is the context of the shorter_context step. For the labels fits and streams_from_disk it is the longest conversation that fits beside the model, when that is shorter than the launch context. Otherwise it is null.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "limit",
+          "reason",
+          "next_step",
+          "tokens",
+          "context_tokens"
+        ],
+        "type": "object"
+      },
+      "FitSource": {
+        "description": "FitSource says where a number comes from.",
+        "enum": [
+          "measured",
+          "engine",
+          "setting",
+          "estimate"
+        ],
+        "type": "string"
+      },
+      "FitStatus": {
+        "description": "FitStatus is the result of one limit.",
+        "enum": [
+          "pass",
+          "tight",
+          "over",
+          "unknown"
+        ],
+        "type": "string"
+      },
+      "FitTerm": {
+        "description": "FitTerm is one part of the sum of a limit.",
+        "properties": {
+          "bytes": {
+            "description": "Bytes is the size of the part, in bytes. It is null when the part is unknown. A known part of 0 bytes is 0, not null.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "code": {
+            "$ref": "#/components/schemas/FitTermCode",
+            "description": "Code names the part: one of the FitTermCode constants."
+          },
+          "field_note": {
+            "description": "FieldNote is the ID of the field note that backs the size, such as \"FN-46\". It is \"\" when no field note backs it.",
+            "type": "string"
+          },
+          "refuses": {
+            "description": "Refuses says the engine refuses the load when this known part is in the sum, so the limit is over whatever the sum is.",
+            "type": "boolean"
+          },
+          "source": {
+            "$ref": "#/components/schemas/FitSource",
+            "description": "Source says where the size comes from."
+          }
+        },
+        "required": [
+          "code",
+          "bytes",
+          "source",
+          "refuses",
+          "field_note"
+        ],
+        "type": "object"
+      },
+      "FitTermCode": {
+        "description": "FitTermCode names a part of a sum.",
+        "enum": [
+          "weights_gpu",
+          "expert_cache",
+          "expert_cache_reserve",
+          "kv_cache",
+          "gpu_overhead",
+          "ram_tier",
+          "kv_locked",
+          "kv_ram",
+          "weights_ram",
+          "engine_process",
+          "ram_floor",
+          "commit_charge",
+          "gpu_allocations",
+          "engine_ram",
+          "download",
+          "engine_cache",
+          "kv_cache_shortfall"
+        ],
+        "type": "string"
+      },
+      "FitUnavailable": {
+        "description": "FitUnavailable says why a label or a verdict is not given.",
+        "enum": [
+          "prep_running",
+          "engine_not_checked",
+          "engine_not_modeled",
+          "no_idle_reading",
+          "machine_settling",
+          "check_failed"
+        ],
+        "type": "string"
+      },
+      "FitVerdict": {
+        "description": "FitVerdict is the answer of the fit model for one load: whether the model fits, which limit binds, and the arithmetic behind each limit. A client shows the words of a code and the numbers of the trail. It writes no number that the trail does not hold.",
+        "properties": {
+          "binding": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FitLimitCode"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Binding is the limit with the worst status. It is null when no limit was evaluated, because the engine has no coefficients."
+          },
+          "engine_plan": {
+            "$ref": "#/components/schemas/FitPlanUse",
+            "description": "EnginePlan says whether the engine's own plan changed the verdict."
+          },
+          "label": {
+            "$ref": "#/components/schemas/FitLabel",
+            "description": "Label is the verdict: one of the FitLabel constants."
+          },
+          "largest_context": {
+            "description": "LargestContext holds one entry for each cache type of the engine. It is never null.",
+            "items": {
+              "$ref": "#/components/schemas/FitContext"
+            },
+            "type": "array"
+          },
+          "limits": {
+            "description": "Limits holds the limits that apply, in the order gpu_memory, windows_ram, locked_ram, commit_limit and disk. Windows has all five. Linux leaves out locked_ram when nothing is locked, and commit_limit when it is not enforced. It is never null.",
+            "items": {
+              "$ref": "#/components/schemas/FitLimit"
+            },
+            "type": "array"
+          },
+          "reasons": {
+            "description": "Reasons lists the facts that limit the verdict, once each. It is never null. A client shows the reason and the next step for each one.",
+            "items": {
+              "$ref": "#/components/schemas/FitReason"
+            },
+            "type": "array"
+          },
+          "streamed_bytes": {
+            "description": "StreamedBytes is the part of the weights that the SSD serves while the model runs, in bytes. It is 0 when no part streams.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "label",
+          "binding",
+          "limits",
+          "streamed_bytes",
+          "engine_plan",
+          "reasons",
+          "largest_context"
+        ],
+        "type": "object"
+      },
       "FleetPolicy": {
         "description": "FleetPolicy is when the fleet unloads a model by itself. It is the answer of GET and PUT /api/v1/fleet/policy, the body of the PUT, and the data of the event TopicFleetPolicy. The PUT replaces the whole policy.",
         "properties": {
@@ -654,9 +1951,21 @@
             "type": "array"
           }
         },
+        "type": "object"
+      },
+      "FleetResponse": {
+        "description": "FleetResponse is the answer of GET /api/v1/fleet.",
+        "properties": {
+          "instances": {
+            "description": "Instances are the instances, newest first: the one that runs, and the last ones that ended.",
+            "items": {
+              "$ref": "#/components/schemas/Instance"
+            },
+            "type": "array"
+          }
+        },
         "required": [
-          "idle_unload_minutes",
-          "pinned"
+          "instances"
         ],
         "type": "object"
       },
@@ -1386,6 +2695,22 @@
         ],
         "type": "object"
       },
+      "InstanceLogResponse": {
+        "description": "InstanceLogResponse is the answer of GET /api/v1/fleet/instances/{id}/log.",
+        "properties": {
+          "lines": {
+            "description": "Lines are the last lines of the engine log, oldest first. The engine key is masked in them.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "lines"
+        ],
+        "type": "object"
+      },
       "InstanceReplaces": {
         "description": "InstanceReplaces is the loaded model that a load replaces.",
         "properties": {
@@ -1465,6 +2790,67 @@
           "code",
           "key",
           "message"
+        ],
+        "type": "object"
+      },
+      "LaunchProposal": {
+        "description": "LaunchProposal is what Spork proposes for the launch settings of a model on this machine. Each value comes from a rule that names its field note (docs/field-notes.md). A start that names no settings sends the values only while Applies is true.",
+        "properties": {
+          "applies": {
+            "description": "Applies says that a start that names no settings sends the values now: Spork proposes values, the owner does not ignore them, and no settings are saved for the model.",
+            "type": "boolean"
+          },
+          "ignored": {
+            "description": "Ignored says that the owner ignores the proposal for this model (PUT /api/v1/models/{id}/settings/proposal). A clear of the saved settings of the model forgets it.",
+            "type": "boolean"
+          },
+          "reason": {
+            "description": "Reason says why Spork proposes nothing, in English, for people who read the API. It is empty for ProposalProposed. The workbench writes its own words from Status.",
+            "type": "string"
+          },
+          "status": {
+            "description": "Status is ProposalProposed when Values holds a value. Otherwise it says why Spork proposes nothing: one of the Proposal constants.",
+            "type": "string"
+          },
+          "values": {
+            "description": "Values are the proposed values, in the order of the rules. It is empty unless Status is ProposalProposed.",
+            "items": {
+              "$ref": "#/components/schemas/ProposedSetting"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "status",
+          "reason",
+          "ignored",
+          "applies",
+          "values"
+        ],
+        "type": "object"
+      },
+      "LaunchRecipe": {
+        "description": "LaunchRecipe is one named set of launch settings of a model. The name is the key of the recipe; a request names it after a colon, as in coder:long.",
+        "properties": {
+          "name": {
+            "description": "Name is the name of the recipe: 1 to 32 lower case letters, digits, dots and dashes.",
+            "type": "string"
+          },
+          "options": {
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "description": "Options are the launch settings of the recipe, by option name.",
+            "type": "object"
+          }
+        },
+        "required": [
+          "name",
+          "options"
         ],
         "type": "object"
       },
@@ -2220,6 +3606,209 @@
         ],
         "type": "object"
       },
+      "Model": {
+        "description": "Model is one model that this daemon can serve, or a file of the kind ModelKindOther that no engine serves.",
+        "properties": {
+          "architecture": {
+            "description": "Architecture is the architecture that the model file states, or empty when it states none or one that Spork refuses.",
+            "type": "string"
+          },
+          "context_length": {
+            "description": "ContextLength is the context length of the model in tokens, or 0 when it is not known.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "demo": {
+            "description": "Demo says that the model is a pretend model of the fake engine. It has no files.",
+            "type": "boolean"
+          },
+          "engine": {
+            "description": "Engine is the ID of the engine that serves the model. It is empty for the kind ModelKindOther.",
+            "type": "string"
+          },
+          "format": {
+            "description": "Format is the file format of the model, such as \"gguf\".",
+            "type": "string"
+          },
+          "general_type": {
+            "description": "GeneralType is the general.type that a file of the kind ModelKindOther states. It is absent for every other kind, and when the file states an empty type.",
+            "type": "string"
+          },
+          "id": {
+            "description": "ID names the model in StartInstanceRequest.Model.",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ModelKind",
+            "description": "Kind says what the model is for: ModelKindModel, ModelKindDraft or ModelKindOther. The daemon always fills it. The tag allows an empty value only so that a value built by hand in the workbench tests stays valid."
+          },
+          "name": {
+            "description": "Name is the name that people read.",
+            "type": "string"
+          },
+          "path": {
+            "description": "Path is where the model is on this machine: its file, the first file of a set, or the folder of a checkpoint. It is empty for a demo model.",
+            "type": "string"
+          },
+          "size_bytes": {
+            "description": "SizeBytes is the size of the model on the disk.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "unsupported": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelUnsupported"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Unsupported says that the engine copy cannot load the model. It is absent when the copy knows the architecture, and when Spork cannot tell."
+          },
+          "vision": {
+            "description": "Vision says that the model takes images.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "engine",
+          "format",
+          "size_bytes",
+          "context_length",
+          "vision",
+          "demo",
+          "path"
+        ],
+        "type": "object"
+      },
+      "ModelFacts": {
+        "description": "ModelFacts is the answer of GET, PUT and DELETE /api/v1/models/{id}/facts: what the model list of the gateway (GET /v1/models) states about the model now, with where each fact comes from, and the facts that the owner set. The facts never change how an engine starts.",
+        "properties": {
+          "context_length": {
+            "description": "ContextLength is the context length in tokens that the model list states: the context that a request gets. It is 0 when Spork does not know it, and the list then states none.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "context_source": {
+            "description": "ContextSource is where ContextLength comes from: one of the ContextSource constants.",
+            "type": "string"
+          },
+          "max_output_default": {
+            "description": "MaxOutputDefault is the longest reply that the list states when the owner sets none: a quarter of the context, at most MaxOutputDefaultMost tokens. It is 0 when the context is not known.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "max_output_source": {
+            "description": "MaxOutputSource is where MaxOutputTokens comes from: FactSourceOwner, FactSourceDefault or FactSourceNone.",
+            "type": "string"
+          },
+          "max_output_tokens": {
+            "description": "MaxOutputTokens is the longest reply in tokens that the model list states, or 0 when it states none. It is the owner's value when that is below the known context; else the default of the rule (see MaxOutputDefault), or 0 when that is 0.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "model": {
+            "description": "Model is the ID of the model.",
+            "type": "string"
+          },
+          "owner": {
+            "$ref": "#/components/schemas/ModelFactsRequest",
+            "description": "Owner holds the facts that the owner set. A null field is not set."
+          },
+          "reasoning": {
+            "description": "Reasoning says whether the list states that the model reasons. It is null when Spork does not know, and the list then says nothing about reasoning.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "reasoning_levels": {
+            "description": "ReasoningLevels are the reasoning levels that the owner set, in the order of the ReasoningLevel constants. The list states them only when Reasoning is true.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "reasoning_source": {
+            "description": "ReasoningSource is FactSourceOwner, or FactSourceNone when Reasoning is null.",
+            "type": "string"
+          },
+          "request_name": {
+            "description": "RequestName is the name that a request sends for the model: the short name when the owner set one, else the served name, else the model ID. A request that sends it names this model alone.",
+            "type": "string"
+          },
+          "vision": {
+            "description": "Vision says whether the list states that the model takes images.",
+            "type": "boolean"
+          },
+          "vision_detected": {
+            "description": "VisionDetected says that the files of the model hold an image part.",
+            "type": "boolean"
+          },
+          "vision_source": {
+            "description": "VisionSource is where Vision comes from: FactSourceOwner or FactSourceDetected.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "model",
+          "context_length",
+          "context_source",
+          "max_output_tokens",
+          "max_output_source",
+          "max_output_default",
+          "vision",
+          "vision_source",
+          "vision_detected",
+          "reasoning",
+          "reasoning_source",
+          "reasoning_levels",
+          "owner"
+        ],
+        "type": "object"
+      },
+      "ModelFactsRequest": {
+        "description": "ModelFactsRequest is the body of PUT /api/v1/models/{id}/facts: the facts that the owner sets for the model. It replaces every fact that the owner set before: a null field, or an empty list, sets nothing. A value that breaks a rule gets CodeFactInvalid with the field, and nothing changes. The saved launch settings of the model do not change. The answer is the ModelFacts after the save.",
+        "properties": {
+          "alias": {
+            "description": "Alias is the short name that a request can send for the model. It is 1 to 64 lower case letters, digits, dots or dashes, and it starts and ends with a letter or a digit. An empty text sets no short name. No other model can have the name, and a draft takes none.",
+            "type": "string"
+          },
+          "max_output_tokens": {
+            "description": "MaxOutputTokens is the longest reply in tokens: a whole number from 1 to the context that the model list states, or to MaxOutputMost when that context is not known.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "reasoning": {
+            "description": "Reasoning says whether the model reasons.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "reasoning_levels": {
+            "description": "ReasoningLevels are the reasoning levels that the model takes: at most ReasoningLevelsMax of the ReasoningLevel constants, each once.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "vision": {
+            "description": "Vision says whether the model takes images.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "ModelFolders": {
         "description": "ModelFolders is the answer of GET and PUT /api/v1/settings/models: the folders that the model library scans, as the config file holds them.",
         "properties": {
@@ -2256,6 +3845,159 @@
             "type": "array"
           }
         },
+        "type": "object"
+      },
+      "ModelKind": {
+        "description": "ModelKind says what a model of the library is for.",
+        "enum": [
+          "model",
+          "draft",
+          "other"
+        ],
+        "type": "string"
+      },
+      "ModelSettingsRequest": {
+        "description": "ModelSettingsRequest is the body of PUT /api/v1/models/{id}/settings. The options replace the saved launch settings of the model after the checks of a start: the limits of StartInstanceRequest give CodeInvalidRequest, and a key or a value that the engine does not take gives CodeOptionValueInvalid with the key. No options clear them, as DELETE does. The answer is the ModelSettingsResponse after the change.",
+        "properties": {
+          "options": {
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "description": "Options are the launch settings by option name. A value is a string, a number or a boolean.",
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
+      "ModelSettingsResponse": {
+        "description": "ModelSettingsResponse is the answer of GET, PUT and DELETE /api/v1/models/{id}/settings: the launch settings of the engine of the model, as the copy of the engine on this machine offers them, with the saved settings of the model and what a start with no settings sends now.",
+        "properties": {
+          "context_default": {
+            "description": "ContextDefault is the context length, in tokens, that a start gets when its settings name none, or 0 when the engine decides.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "context_key": {
+            "description": "ContextKey is the key of the setting that sets the context size, or empty when the engine has none.",
+            "type": "string"
+          },
+          "context_length": {
+            "description": "ContextLength is the context length that the model states, in tokens, or 0 when it is not known.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "effective": {
+            "description": "Effective lists what a start that names no settings sends now, in the order of the option names, each with where it comes from.",
+            "items": {
+              "$ref": "#/components/schemas/EffectiveSetting"
+            },
+            "type": "array"
+          },
+          "engine": {
+            "description": "Engine is the ID of the engine that serves the model.",
+            "type": "string"
+          },
+          "engine_name": {
+            "description": "EngineName is the name of the engine that people read.",
+            "type": "string"
+          },
+          "model": {
+            "description": "Model is the ID of the model.",
+            "type": "string"
+          },
+          "proposal": {
+            "$ref": "#/components/schemas/LaunchProposal",
+            "description": "Proposal is what Spork proposes for the launch settings of the model on this machine, with the choice of the owner about it."
+          },
+          "recipes": {
+            "description": "Recipes are the named sets of launch settings that were saved for the model, sorted by name. It is absent when the model has none.",
+            "items": {
+              "$ref": "#/components/schemas/LaunchRecipe"
+            },
+            "type": "array"
+          },
+          "saved": {
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "description": "Saved are the launch settings that were saved for the model, by option name, as they were saved. A saved setting that the engine no longer takes is here too, and SavedProblems names it. It is empty when none are saved.",
+            "type": "object"
+          },
+          "saved_problems": {
+            "description": "SavedProblems lists the saved settings that a start leaves out, because the engine no longer takes their key or their value.",
+            "items": {
+              "$ref": "#/components/schemas/LaunchProblem"
+            },
+            "type": "array"
+          },
+          "settings": {
+            "description": "Settings are the settings, in the order of the engine adapter.",
+            "items": {
+              "$ref": "#/components/schemas/Setting"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "model",
+          "engine",
+          "engine_name",
+          "context_length",
+          "context_key",
+          "context_default",
+          "settings",
+          "saved",
+          "saved_problems",
+          "effective",
+          "proposal"
+        ],
+        "type": "object"
+      },
+      "ModelUnsupported": {
+        "description": "ModelUnsupported says that the engine copy does not know the architecture of a model, so a load of the model fails before it starts.",
+        "properties": {
+          "code": {
+            "description": "Code is CodeModelNotSupported.",
+            "type": "string"
+          },
+          "engine_version": {
+            "description": "EngineVersion is the version of the engine copy. It is empty when the version is not known.",
+            "type": "string"
+          },
+          "message": {
+            "description": "Message is one sentence for people, with the next step.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "engine_version"
+        ],
+        "type": "object"
+      },
+      "ModelsResponse": {
+        "description": "ModelsResponse is the answer of GET /api/v1/models.",
+        "properties": {
+          "models": {
+            "description": "Models are the models of the library, drafts and files of the kind ModelKindOther included. A draft has the kind ModelKindDraft.",
+            "items": {
+              "$ref": "#/components/schemas/Model"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "models"
+        ],
         "type": "object"
       },
       "NonceResponse": {
@@ -2525,6 +4267,93 @@
           "pack_bytes",
           "started_at",
           "ended_at"
+        ],
+        "type": "object"
+      },
+      "ProposalRequest": {
+        "description": "ProposalRequest is the body of PUT /api/v1/models/{id}/settings/proposal: the choice of the owner about the proposed launch settings of the model. The answer is the ModelSettingsResponse after the change.",
+        "properties": {
+          "ignored": {
+            "description": "Ignored true ignores the proposal: a start that names no settings sends no proposed value. False takes the choice back.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "ProposedSetting": {
+        "description": "ProposedSetting is one value that a rule proposes.",
+        "properties": {
+          "key": {
+            "description": "Key is the option name.",
+            "type": "string"
+          },
+          "note": {
+            "description": "Note is the ID of the field note that proves the value, such as \"FN-46\".",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Reason says why, in English, for people who read the API. The workbench writes its own words from Rule.",
+            "type": "string"
+          },
+          "replaces": {
+            "description": "Replaces is the value that the setting has without the proposal: the saved value, else the default of the engine. It is null when the engine decides.",
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          },
+          "replaces_source": {
+            "description": "ReplacesSource says what Replaces is: one of the Replaces constants.",
+            "type": "string"
+          },
+          "rule": {
+            "description": "Rule names the rule: one of the ProposalRule constants.",
+            "type": "string"
+          },
+          "value": {
+            "description": "Value is the proposed value: a string, a number or a boolean.",
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "verified": {
+            "description": "Verified says that the value was measured on the reference machine of the field notes.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "key",
+          "value",
+          "rule",
+          "note",
+          "verified",
+          "reason",
+          "replaces",
+          "replaces_source"
+        ],
+        "type": "object"
+      },
+      "RecipeRequest": {
+        "description": "RecipeRequest is the body of PUT /api/v1/models/{id}/recipes/{name}. The options are the launch settings of the recipe. A recipe needs at least one. The answer is the ModelSettingsResponse after the change.",
+        "properties": {
+          "options": {
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "description": "Options are the launch settings by option name. A value is a string, a number or a boolean.",
+            "type": "object"
+          }
+        },
+        "required": [
+          "options"
         ],
         "type": "object"
       },
@@ -2860,6 +4689,207 @@
         ],
         "type": "object"
       },
+      "Setting": {
+        "description": "Setting is one launch setting of an engine, as the answer of GET /api/v1/models/{id}/settings gives it.",
+        "properties": {
+          "choices": {
+            "description": "Choices are the allowed values of a choice. The list is empty for every other type.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "default": {
+            "description": "Default is the value that the engine uses when the start sets none. It is null when the engine has no fixed default. A switch with no default is off.",
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          },
+          "group": {
+            "description": "Group is SettingGroupSimple or SettingGroupAdvanced.",
+            "type": "string"
+          },
+          "help": {
+            "description": "Help says what the setting does, in the words of the engine adapter.",
+            "type": "string"
+          },
+          "json": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SettingJSONBounds"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "JSON bounds a value of type SettingJSON. It is absent for every other type. The value is text that holds one JSON object within these bounds."
+          },
+          "key": {
+            "description": "Key is the option name, as the engine spells it without the dashes in front. It is the key in StartInstanceRequest.Options.",
+            "type": "string"
+          },
+          "label": {
+            "description": "Label is the name of the setting that people read.",
+            "type": "string"
+          },
+          "max": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "min": {
+            "description": "Min and Max limit a number. Both ends are allowed values. Each is null when the number has no such limit.",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "type": {
+            "description": "Type is the type of the value: one of the Setting constants.",
+            "type": "string"
+          },
+          "unit": {
+            "description": "Unit is the unit of a number, such as \"tokens\". It is empty when the number has none.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "help",
+          "type",
+          "group",
+          "unit",
+          "min",
+          "max",
+          "choices",
+          "default"
+        ],
+        "type": "object"
+      },
+      "SettingJSONBounds": {
+        "description": "SettingJSONBounds states the bounds of a SettingJSON value. The bounds are for display: the daemon checks every value again when it is saved and when a start is planned.",
+        "properties": {
+          "denied": {
+            "description": "Denied are the keys that no object of an open value may hold, at any depth. The list is empty for a closed object.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "fields": {
+            "description": "Fields are the keys of a closed object, each with its own bounds. The list is empty for an open object.",
+            "items": {
+              "$ref": "#/components/schemas/SettingJSONField"
+            },
+            "type": "array"
+          },
+          "key_pattern": {
+            "description": "KeyPattern is the regular expression that every key must match, in an open object. It is empty for a closed object.",
+            "type": "string"
+          },
+          "max_bytes": {
+            "description": "MaxBytes is the largest size of the text, in bytes.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "max_depth": {
+            "description": "MaxDepth is the number of objects that the value may nest, the top object included. 1 means a flat object.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "max_keys": {
+            "description": "MaxKeys is the largest number of keys in one object.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "open": {
+            "description": "Open says that the object takes any key that fits KeyPattern. An open object has no Fields. A closed object takes only the keys of Fields.",
+            "type": "boolean"
+          },
+          "scalars": {
+            "description": "Scalars says that every value of an open object is true or false, a number or text. A nested object or a list is then refused.",
+            "type": "boolean"
+          },
+          "value_no_double_dot": {
+            "description": "ValueNoDoubleDot says that no text value of an open object holds two dots in a row.",
+            "type": "boolean"
+          },
+          "value_pattern": {
+            "description": "ValuePattern is the regular expression that every text value of an open object must match in full. It is empty for no rule.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "max_bytes",
+          "max_depth",
+          "max_keys",
+          "open",
+          "key_pattern",
+          "denied",
+          "scalars",
+          "value_pattern",
+          "value_no_double_dot",
+          "fields"
+        ],
+        "type": "object"
+      },
+      "SettingJSONField": {
+        "description": "SettingJSONField is one key of a closed SettingJSONBounds object.",
+        "properties": {
+          "choices": {
+            "description": "Choices are the allowed values of a choice. The list is empty for every other type.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "key": {
+            "description": "Key is the key, as the JSON text spells it.",
+            "type": "string"
+          },
+          "max": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "max_len": {
+            "description": "MaxLen is the longest text in bytes, or the longest list in items. It is 0 when the type has no such limit.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "min": {
+            "description": "Min and Max limit a number, or each item of an int_list. Each is null when the limit is unknown.",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "pattern": {
+            "description": "Pattern is the regular expression that the whole text must match. It is empty for no rule.",
+            "type": "string"
+          },
+          "type": {
+            "description": "Type is the type of the value: \"bool\", \"int\", \"float\", \"string\", \"choice\", \"path\" or \"int_list\".",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "type",
+          "min",
+          "max",
+          "choices",
+          "max_len",
+          "pattern"
+        ],
+        "type": "object"
+      },
       "SetupRequest": {
         "description": "SetupRequest is the body of PUT /api/v1/setup. It replaces the whole state. A step that is not known, or that is named twice, gets CodeInvalidRequest with the step in the detail. A list of more than six steps is refused the same way. The answer is the SetupState after the save.",
         "properties": {
@@ -2951,6 +4981,40 @@
         "required": [
           "version",
           "url"
+        ],
+        "type": "object"
+      },
+      "StartInstanceRequest": {
+        "description": "StartInstanceRequest is the body of POST /api/v1/fleet/instances. The answer is the Instance in the state starting, with the status 202. With Replace the answer is the Instance in the state queued.",
+        "properties": {
+          "ignore_unsupported": {
+            "description": "IgnoreUnsupported starts the model even when the engine copy does not know its architecture. The check is skipped, so the load may fail after the running model has stopped. The field can be left out.",
+            "type": "boolean"
+          },
+          "model": {
+            "description": "Model is the ID of the model to serve.",
+            "type": "string"
+          },
+          "options": {
+            "additionalProperties": {},
+            "description": "Options are the launch settings: the option names of the engine and their values. A value is a string, a number or a boolean. The field can be left out. Each option whose key the settings route lists is checked against its setting before anything starts. A value that does not fit gets the code CodeOptionValueInvalid. A start with no options uses the saved settings of the model (PUT /api/v1/models/{id}/settings). A start with options uses those alone. In both cases, on an engine whose cache grows with the conversation, a start whose settings hold no context length gets the full context length of the model.",
+            "type": "object"
+          },
+          "recipe": {
+            "description": "Recipe is the name of a recipe of the model. The start then uses the launch settings of that recipe, and nothing of the saved settings or of the proposal. Do not send it with options: the request gets the code CodeInvalidRequest. An unknown name gets CodeRecipeNotFound and nothing starts. The field can be left out.",
+            "type": "string"
+          },
+          "replace": {
+            "description": "Replace is the ID of the loaded instance that this load replaces. The answer is then an Instance in the state queued: Spork waits until the replies of that instance end, unloads it, and loads this model. Another loaded instance than the named one gives the code CodeBusy. The field can be left out. With no loaded model it changes nothing.",
+            "type": "string"
+          },
+          "replace_pinned": {
+            "description": "ReplacePinned lets Replace unload a pinned model. Without it such a request gets the code CodeModelPinned.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "model"
         ],
         "type": "object"
       },
@@ -4421,6 +6485,409 @@
         "summary": "Trade a login code for a session."
       }
     },
+    "/api/v1/catalog": {
+      "get": {
+        "description": "The catalog is data that Spork checks at its start. It does not change until the next start.",
+        "operationId": "catalog",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Catalog"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Read the model catalog.",
+        "x-spork-features": [
+          "catalog"
+        ]
+      }
+    },
+    "/api/v1/catalog/fit": {
+      "get": {
+        "description": "A catalog model needs a download source and memory facts to have a label. The check may search for a copy of an engine that is not kept. It loads nothing.",
+        "operationId": "catalogFit",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FitListResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Read the fit of each catalog model that can be checked.",
+        "x-spork-features": [
+          "catalog",
+          "fit"
+        ]
+      }
+    },
+    "/api/v1/catalog/fit/{id}": {
+      "get": {
+        "description": "The ID is the ID of a catalog variant. A variant with no download source or no memory facts gets not_found. The check may search for a copy of an engine that is not kept. It loads nothing.",
+        "operationId": "catalogModelFit",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FitAnswer"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_request"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_found"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Check the fit of one catalog model.",
+        "x-spork-features": [
+          "catalog",
+          "fit"
+        ]
+      }
+    },
+    "/api/v1/chat/completions": {
+      "post": {
+        "description": "The gateway passes every field of the body to the engine, not only the fields listed here. A stream ends with the event \"[DONE]\". The body can be up to 64 MiB. An error of the gateway or of an engine has the shape of the OpenAI API, ChatFaultBody, and not the error body of this API.",
+        "operationId": "chatCompletions",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              },
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                },
+                "x-spork-event-schema": {
+                  "$ref": "#/components/schemas/ChatChunk"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "unsupported_media_type"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatFaultBody"
+                }
+              }
+            },
+            "description": "An error of the gateway or of an engine, in the shape of the OpenAI API."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Send a chat completion to a loaded model.",
+        "x-spork-features": [
+          "chat"
+        ]
+      }
+    },
     "/api/v1/daemon/stop": {
       "post": {
         "operationId": "daemonStop",
@@ -4725,6 +7192,931 @@
         "summary": "Read the event stream.",
         "x-spork-features": [
           "events"
+        ]
+      }
+    },
+    "/api/v1/fleet": {
+      "get": {
+        "description": "The list holds the instance that runs, and the last ones that ended.",
+        "operationId": "fleet",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FleetResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "List the instances, newest first.",
+        "x-spork-features": [
+          "fleet"
+        ]
+      }
+    },
+    "/api/v1/fleet/instances": {
+      "post": {
+        "description": "The answer comes when the engine process runs, with the instance in the state starting. The load goes on after that, and each change arrives as an event. Without options, the start uses the saved settings of the model. With replace, the answer has the state queued until the replaced instance has ended its replies and unloaded. A 409 answer names the code: busy when another instance starts, loads, serves or stops; model_pinned when the loaded model is pinned and would have to stop; prep_job_running when a preparation job runs; model_wont_fit when the model does not fit, so the loaded model stays. A 422 answer names the code: engine_unknown when this Spork has no engine for the model, and launch_refused when the engine refuses the launch.",
+        "operationId": "instanceStart",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartInstanceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Instance"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_json",
+                                "invalid_request",
+                                "option_value_invalid"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "model_not_found",
+                                "recipe_not_found"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "request_timeout"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Timeout"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "busy",
+                                "model_is_draft",
+                                "model_not_supported",
+                                "model_pinned",
+                                "model_wont_fit",
+                                "prep_job_running"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "body_too_large"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "unsupported_media_type"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "engine_unknown",
+                                "launch_refused"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "no_free_port",
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Start an engine for a model.",
+        "x-spork-features": [
+          "fleet"
+        ]
+      }
+    },
+    "/api/v1/fleet/instances/{id}": {
+      "delete": {
+        "description": "Without the query parameter, the call starts the stop and returns at once: the answer is 202 while the instance stops, and 200 when it has ended. With \"while\" set to \"queued\", the call stops a load only while it is still queued and its unload has not started. In any other state it changes nothing and returns the instance as it is.",
+        "operationId": "instanceStop",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Set it to \"queued\" to cancel only a load that is still queued.",
+            "in": "query",
+            "name": "while",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Instance"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Instance"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_request"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "instance_not_found"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Stop an instance, or cancel its load while it is queued.",
+        "x-spork-features": [
+          "fleet"
+        ]
+      }
+    },
+    "/api/v1/fleet/instances/{id}/log": {
+      "get": {
+        "description": "The engine key is masked in the lines.",
+        "operationId": "instanceLog",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A whole number from 1 to 2000. Without it, the answer has 200 lines.",
+            "in": "query",
+            "name": "lines",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstanceLogResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_request"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "instance_not_found"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Read the last lines of the engine log of an instance.",
+        "x-spork-features": [
+          "fleet"
+        ]
+      }
+    },
+    "/api/v1/fleet/policy": {
+      "get": {
+        "operationId": "fleetPolicy",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FleetPolicy"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Read when the fleet unloads a model by itself.",
+        "x-spork-features": [
+          "fleet"
+        ]
+      },
+      "put": {
+        "description": "The request replaces the whole policy. A field that is left out turns idle unload off, or empties the list of pinned models.",
+        "operationId": "fleetPolicyPut",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FleetPolicy"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FleetPolicy"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_json",
+                                "invalid_request"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "request_timeout"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Timeout"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "body_too_large"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "unsupported_media_type"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Save when the fleet unloads a model by itself.",
+        "x-spork-features": [
+          "fleet"
         ]
       }
     },
@@ -5323,6 +8715,2218 @@
           }
         ],
         "summary": "Describe the daemon: its version, its features and its addresses."
+      }
+    },
+    "/api/v1/models": {
+      "get": {
+        "operationId": "models",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelsResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "List the models of the library.",
+        "x-spork-features": [
+          "fleet"
+        ]
+      }
+    },
+    "/api/v1/models/fit": {
+      "get": {
+        "description": "The route starts nothing and reads no model file. The labels come from the library, the copies of the engines that are kept and the vitals samples.",
+        "operationId": "modelsFit",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FitListResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Read the fit of each model of the library.",
+        "x-spork-features": [
+          "fit"
+        ]
+      }
+    },
+    "/api/v1/models/{id}/facts": {
+      "delete": {
+        "description": "The saved launch settings do not change.",
+        "operationId": "modelFactsDelete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelFacts"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_request"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "model_not_found"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Clear the facts that the owner set for a model.",
+        "x-spork-features": [
+          "model_settings"
+        ]
+      },
+      "get": {
+        "description": "The facts say where each value comes from. The route probes no engine copy.",
+        "operationId": "modelFacts",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelFacts"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_request"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "model_not_found"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Read the facts of a model.",
+        "x-spork-features": [
+          "model_settings"
+        ]
+      },
+      "put": {
+        "description": "The request replaces every fact that the owner set before. A field that is left out clears that fact. A fact that breaks a rule gets fact_invalid with the field, and nothing changes. The saved launch settings do not change.",
+        "operationId": "modelFactsPut",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelFactsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelFacts"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "fact_invalid",
+                                "invalid_json",
+                                "invalid_request"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "model_not_found"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "request_timeout"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Timeout"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "body_too_large"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "unsupported_media_type"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Save the facts that the owner sets for a model.",
+        "x-spork-features": [
+          "model_settings"
+        ]
+      }
+    },
+    "/api/v1/models/{id}/fit": {
+      "post": {
+        "description": "The request changes nothing on the daemon. Without options, the check uses the settings that a start with no settings sends.",
+        "operationId": "modelFit",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FitRequest"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FitAnswer"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_json",
+                                "invalid_request",
+                                "option_value_invalid"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "model_not_found"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "request_timeout"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Timeout"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "body_too_large"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "unsupported_media_type"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Check the fit of a model with launch settings.",
+        "x-spork-features": [
+          "fit"
+        ]
+      }
+    },
+    "/api/v1/models/{id}/recipes/{name}": {
+      "delete": {
+        "description": "A 404 answer names the code: model_not_found for the model, recipe_not_found for the recipe.",
+        "operationId": "modelRecipeDelete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelSettingsResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_request"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "model_not_found",
+                                "recipe_not_found"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "engine_unknown"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Delete a recipe of a model.",
+        "x-spork-features": [
+          "model_settings"
+        ]
+      },
+      "put": {
+        "description": "The name is in the path. A recipe needs at least one launch setting. A 400 answer names the code: option_value_invalid names the key in the detail, recipe_invalid names a name that is not a recipe name, a recipe with no settings, or a model that holds 16 recipes already, and invalid_request is over a limit. A 409 answer with model_is_draft: a draft has no recipes.",
+        "operationId": "modelRecipePut",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecipeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelSettingsResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_json",
+                                "invalid_request",
+                                "option_value_invalid",
+                                "recipe_invalid"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "model_not_found"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "request_timeout"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Timeout"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "model_is_draft"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "body_too_large"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "unsupported_media_type"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "engine_unknown"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Save a recipe of a model under a name.",
+        "x-spork-features": [
+          "model_settings"
+        ]
+      }
+    },
+    "/api/v1/models/{id}/settings": {
+      "delete": {
+        "description": "The recipes of the model stay.",
+        "operationId": "modelSettingsDelete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelSettingsResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_request"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "model_not_found"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "engine_unknown"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Clear the launch settings of a model.",
+        "x-spork-features": [
+          "model_settings"
+        ]
+      },
+      "get": {
+        "description": "The answer holds the settings of the engine of the model, as the copy of the engine on this machine offers them, with the saved settings and what a start with no settings sends now.",
+        "operationId": "modelSettings",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelSettingsResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_request"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "model_not_found"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "engine_unknown"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Read the launch settings of a model.",
+        "x-spork-features": [
+          "fleet"
+        ]
+      },
+      "put": {
+        "description": "The options are checked as a start checks them. A field that is left out clears the saved settings. A 400 answer with option_value_invalid names the key in the detail. A 400 answer with invalid_request is over a limit.",
+        "operationId": "modelSettingsPut",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelSettingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelSettingsResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_json",
+                                "invalid_request",
+                                "option_value_invalid"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "model_not_found"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "request_timeout"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Timeout"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "body_too_large"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "unsupported_media_type"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "engine_unknown"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Save the launch settings of a model.",
+        "x-spork-features": [
+          "model_settings"
+        ]
+      }
+    },
+    "/api/v1/models/{id}/settings/proposal": {
+      "put": {
+        "description": "A field that is left out takes the choice back, as false does.",
+        "operationId": "modelProposalPut",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProposalRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelSettingsResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_json",
+                                "invalid_request"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "model_not_found"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "request_timeout"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Timeout"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "body_too_large"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "unsupported_media_type"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "engine_unknown"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Choose whether a start ignores the proposed launch settings.",
+        "x-spork-features": [
+          "model_settings"
+        ]
       }
     },
     "/api/v1/ping": {
