@@ -58,7 +58,7 @@ export function useHubDownloads(enabled: boolean): UseQueryResult<HubDownloadLis
   const state = useSessionState();
   return useQuery({
     queryKey: queryKeys.hubDownloads,
-    queryFn: ({ signal }) => client.request<HubDownloadList>("GET", "/hub/downloads", { signal }),
+    queryFn: ({ signal }) => client.call("hubDownloads", { signal }),
     enabled: state.kind === "signedIn" && enabled,
     refetchInterval: (query) => downloadsPollMs(query.state.data),
   });
@@ -69,10 +69,17 @@ export function useAddDownload(): UseMutationResult<HubDownload, unknown, HubDow
   const client = useApiClient();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (body: HubDownloadRequest) => client.request<HubDownload>("POST", "/hub/downloads", { body }),
+    mutationFn: (body: HubDownloadRequest) => client.call("hubDownloadAdd", { body }),
     onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.hubDownloads }),
   });
 }
+
+/** The operation of each action that takes no body. */
+const plainActions = {
+  pause: "hubDownloadPause",
+  resume: "hubDownloadResume",
+  retry: "hubDownloadRetry",
+} as const;
 
 /** Runs an action on a download. The list is read again when it settles. */
 export function useDownloadAction(): UseMutationResult<HubDownload, unknown, ActionInput> {
@@ -80,11 +87,9 @@ export function useDownloadAction(): UseMutationResult<HubDownload, unknown, Act
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ id, action, removeFiles }: ActionInput) =>
-      client.request<HubDownload>(
-        "POST",
-        `/hub/downloads/${encodeURIComponent(id)}/${action}`,
-        action === "cancel" ? { body: { remove_files: removeFiles === true } } : {},
-      ),
+      action === "cancel"
+        ? client.call("hubDownloadCancel", { params: { id }, body: { remove_files: removeFiles === true } })
+        : client.call(plainActions[action], { params: { id } }),
     onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.hubDownloads }),
   });
 }

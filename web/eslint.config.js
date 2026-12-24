@@ -19,4 +19,27 @@ export default tseslint.config(
       "no-console": ["error", { allow: ["warn", "error"] }],
     },
   },
+  {
+    // A page names a route by its operation ID (D1603). The client, the tests
+    // and the fake daemon of the tests hold paths.
+    files: ["src/**/*.{ts,tsx}"],
+    ignores: ["src/api/**", "src/test/**", "src/**/*.test.{ts,tsx}"],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector: "CallExpression[callee.property.name=/^(request|openStream|postStream)$/]",
+          message: "Call the route by its operation ID: client.call or client.stream.",
+        },
+        {
+          selector: "Literal[value=/^.api.v1(.|$)/]",
+          message: "Do not write a path of the control API. Call the route by its operation ID.",
+        },
+        {
+          selector: "TemplateElement[value.raw=/^.api.v1(.|$)/]",
+          message: "Do not write a path of the control API. Call the route by its operation ID.",
+        },
+      ],
+    },
+  },
 );

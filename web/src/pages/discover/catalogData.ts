@@ -42,7 +42,7 @@ export function useCatalog(enabled: boolean): UseQueryResult<Catalog> {
   const state = useSessionState();
   return useQuery({
     queryKey: queryKeys.catalog,
-    queryFn: ({ signal }) => client.request<Catalog>("GET", "/catalog", { signal }),
+    queryFn: ({ signal }) => client.call("catalog", { signal }),
     enabled: state.kind === "signedIn" && enabled,
   });
 }

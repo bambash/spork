@@ -77,7 +77,7 @@ export function useEngines(): UseQueryResult<EnginesResponse> {
   const state = useSessionState();
   return useQuery({
     queryKey: queryKeys.engines,
-    queryFn: ({ signal }) => client.request<EnginesResponse>("GET", "/engines", { signal }),
+    queryFn: ({ signal }) => client.call("engines", { signal }),
     enabled: state.kind === "signedIn",
   });
 }
@@ -88,7 +88,7 @@ export function useEngineFolders(): UseQueryResult<EngineFolders> {
   const state = useSessionState();
   return useQuery({
     queryKey: queryKeys.engineFolders,
-    queryFn: ({ signal }) => client.request<EngineFolders>("GET", "/settings/engines", { signal }),
+    queryFn: ({ signal }) => client.call("engineFolders", { signal }),
     enabled: state.kind === "signedIn",
   });
 }
@@ -102,7 +102,7 @@ export function useSaveEngineFolders(): UseMutationResult<EngineFolders, unknown
   const client = useApiClient();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (body: EngineFoldersRequest) => client.request<EngineFolders>("PUT", "/settings/engines", { body }),
+    mutationFn: (body: EngineFoldersRequest) => client.call("engineFoldersPut", { body }),
     onSuccess: (data) => {
       queryClient.setQueryData(queryKeys.engineFolders, data);
       void queryClient.invalidateQueries({ queryKey: queryKeys.engines });
@@ -144,11 +144,6 @@ export function keptAsDefault(copy: EngineInstallation): boolean {
   return !copy.adopted && copy.default && canRun(copy);
 }
 
-/** Returns the path of the routes of one copy, under /api/v1. */
-function copyPath({ engineId, copyId }: CopyRef): string {
-  return `/engines/${encodeURIComponent(engineId)}/installations/${encodeURIComponent(copyId)}`;
-}
-
 /** POST /api/v1/engines/{engine}/default. The engine list is read again. */
 export function useMakeDefault(): UseMutationResult<void, unknown, CopyRef> {
   const client = useApiClient();
@@ -156,7 +151,7 @@ export function useMakeDefault(): UseMutationResult<void, unknown, CopyRef> {
   return useMutation({
     mutationFn: ({ engineId, copyId }: CopyRef) => {
       const body: EngineDefaultRequest = { id: copyId };
-      return client.request<void>("POST", `/engines/${encodeURIComponent(engineId)}/default`, { body });
+      return client.call("engineDefault", { params: { engine: engineId }, body });
     },
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.engines });
@@ -173,7 +168,8 @@ export function useCheckCopy(): UseMutationResult<EngineInstallation, unknown, C
   const client = useApiClient();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (ref: CopyRef) => client.request<EngineInstallation>("POST", `${copyPath(ref)}/check`),
+    mutationFn: ({ engineId, copyId }: CopyRef) =>
+      client.call("engineCheck", { params: { engine: engineId, id: copyId } }),
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.engines });
     },
@@ -190,7 +186,8 @@ export function useRemoveCopy(): UseMutationResult<void, unknown, CopyRef> {
   const client = useApiClient();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (ref: CopyRef) => client.request<void>("DELETE", copyPath(ref)),
+    mutationFn: ({ engineId, copyId }: CopyRef) =>
+      client.call("engineCopyRemove", { params: { engine: engineId, id: copyId } }),
     onSettled: (_data, _error, { engineId }) => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.engines });
       void queryClient.invalidateQueries({ queryKey: queryKeys.engineFolders });

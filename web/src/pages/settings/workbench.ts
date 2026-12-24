@@ -100,7 +100,7 @@ export function useControlSettings(): UseQueryResult<ControlSettings> {
   const state = useSessionState();
   return useQuery({
     queryKey: queryKeys.controlSettings,
-    queryFn: ({ signal }) => client.request<ControlSettings>("GET", "/settings/control", { signal }),
+    queryFn: ({ signal }) => client.call("controlSettings", { signal }),
     enabled: state.kind === "signedIn",
   });
 }
@@ -110,7 +110,7 @@ export function useSaveControl(): UseMutationResult<ControlSettings, unknown, Co
   const client = useApiClient();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (body: ControlSettingsRequest) => client.request<ControlSettings>("PUT", "/settings/control", { body }),
+    mutationFn: (body: ControlSettingsRequest) => client.call("controlSettingsPut", { body }),
     onSuccess: (data) => {
       queryClient.setQueryData(queryKeys.controlSettings, data);
     },
@@ -128,7 +128,7 @@ export function useSetPassword(): UseMutationResult<void, unknown, PasswordReque
   const client = useApiClient();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (body: PasswordRequest) => client.request<void>("PUT", "/auth/password", { body }),
+    mutationFn: (body: PasswordRequest) => client.call("passwordSet", { body }),
     // The variables of a mutation hold the password, so the cache must not keep them.
     gcTime: 0,
     onSuccess: () => {
@@ -147,7 +147,7 @@ export function useClearPassword(): UseMutationResult<void, unknown, void> {
   const client = useApiClient();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: () => client.request<void>("DELETE", "/auth/password"),
+    mutationFn: () => client.call("passwordClear"),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.controlSettings });
     },

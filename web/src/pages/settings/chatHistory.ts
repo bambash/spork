@@ -21,7 +21,7 @@ export function useChatSettings(): UseQueryResult<ChatSettings> {
   const enabled = useChatFeatureEnabled();
   return useQuery({
     queryKey: queryKeys.chatSettings,
-    queryFn: ({ signal }) => client.request<ChatSettings>("GET", "/settings/chat", { signal }),
+    queryFn: ({ signal }) => client.call("chatSettings", { signal }),
     enabled: state.kind === "signedIn" && enabled,
   });
 }
@@ -31,7 +31,7 @@ export function useSaveChatSettings(): UseMutationResult<ChatSettings, unknown, 
   const client = useApiClient();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (body: ChatSettingsRequest) => client.request<ChatSettings>("PUT", "/settings/chat", { body }),
+    mutationFn: (body: ChatSettingsRequest) => client.call("chatSettingsPut", { body }),
     onSuccess: (data) => {
       queryClient.setQueryData(queryKeys.chatSettings, data);
       void queryClient.invalidateQueries({ queryKey: queryKeys.chats });
@@ -44,7 +44,7 @@ export function useDeleteAllConversations(): UseMutationResult<void, unknown, vo
   const client = useApiClient();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: () => client.request<void>("DELETE", "/chats"),
+    mutationFn: () => client.call("chatsDelete"),
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.chats });
       void queryClient.invalidateQueries({ queryKey: queryKeys.chatSettings });

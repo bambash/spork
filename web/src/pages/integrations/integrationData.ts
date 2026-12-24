@@ -101,19 +101,15 @@ export function useIntegrations(): UseQueryResult<IntegrationList> {
   const state = useSessionState();
   return useQuery({
     queryKey: queryKeys.integrations,
-    queryFn: ({ signal }) => client.request<IntegrationList>("GET", "/integrations", { signal }),
+    queryFn: ({ signal }) => client.call("integrations", { signal }),
     enabled: state.kind === "signedIn",
   });
-}
-
-function path(id: string, step: string): string {
-  return `/integrations/${encodeURIComponent(id)}/${step}`;
 }
 
 /** POST .../preview. The variable is the integration ID. Nothing changes. */
 export function usePreviewIntegration(): UseMutationResult<IntegrationPreview, unknown, string> {
   const client = useApiClient();
-  return useMutation({ mutationFn: (id: string) => client.request<IntegrationPreview>("POST", path(id, "preview")) });
+  return useMutation({ mutationFn: (id: string) => client.call("integrationPreview", { params: { id } }) });
 }
 
 /** The variables of an apply. */
@@ -128,7 +124,7 @@ export function useApplyIntegration(): UseMutationResult<IntegrationResult, unkn
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ id, token }: ApplyVars) =>
-      client.request<IntegrationResult>("POST", path(id, "apply"), { body: { token } satisfies IntegrationApplyRequest }),
+      client.call("integrationApply", { params: { id }, body: { token } satisfies IntegrationApplyRequest }),
     onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.integrations }),
   });
 }
@@ -138,7 +134,7 @@ export function useUndoIntegration(): UseMutationResult<IntegrationResult, unkno
   const client = useApiClient();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => client.request<IntegrationResult>("POST", path(id, "undo")),
+    mutationFn: (id: string) => client.call("integrationUndo", { params: { id } }),
     onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.integrations }),
   });
 }
@@ -146,5 +142,5 @@ export function useUndoIntegration(): UseMutationResult<IntegrationResult, unkno
 /** POST .../test. A test changes nothing, so the list is not read again. */
 export function useTestIntegration(): UseMutationResult<IntegrationTestResult, unknown, string> {
   const client = useApiClient();
-  return useMutation({ mutationFn: (id: string) => client.request<IntegrationTestResult>("POST", path(id, "test")) });
+  return useMutation({ mutationFn: (id: string) => client.call("integrationTest", { params: { id } }) });
 }

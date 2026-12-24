@@ -45,7 +45,7 @@ export function useBenchList(): UseQueryResult<BenchListResponse> {
   const visible = usePageVisible();
   return useQuery({
     queryKey: queryKeys.bench,
-    queryFn: ({ signal }) => client.request<BenchListResponse>("GET", "/bench", { signal }),
+    queryFn: ({ signal }) => client.call("benchList", { signal }),
     enabled: state.kind === "signedIn",
     refetchInterval: (query) => pollInterval(query.state.data, visible),
   });
@@ -57,7 +57,7 @@ export function useBenchRun(id: string | null): UseQueryResult<BenchRun> {
   const state = useSessionState();
   return useQuery({
     queryKey: [...queryKeys.benchRun, id ?? ""],
-    queryFn: ({ signal }) => client.request<BenchRun>("GET", `/bench/${encodeURIComponent(id ?? "")}`, { signal }),
+    queryFn: ({ signal }) => client.call("benchGet", { params: { id: id ?? "" }, signal }),
     enabled: state.kind === "signedIn" && id !== null,
   });
 }
@@ -67,7 +67,7 @@ export function useStartBench(): UseMutationResult<BenchRun, unknown, void> {
   const client = useApiClient();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: () => client.request<BenchRun>("POST", "/bench"),
+    mutationFn: () => client.call("benchStart"),
     onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.bench }),
   });
 }
@@ -77,7 +77,7 @@ export function useCancelBench(): UseMutationResult<BenchRun, unknown, string> {
   const client = useApiClient();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => client.request<BenchRun>("POST", `/bench/${encodeURIComponent(id)}/cancel`),
+    mutationFn: (id: string) => client.call("benchCancel", { params: { id } }),
     onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.bench }),
   });
 }
@@ -87,7 +87,7 @@ export function useBenchReport(): UseMutationResult<BenchReport, unknown, readon
   const client = useApiClient();
   return useMutation({
     mutationFn: (runs) =>
-      client.request<BenchReport>("POST", "/bench/report", { body: { runs: [...runs] } satisfies BenchReportRequest }),
+      client.call("benchReport", { body: { runs: [...runs] } satisfies BenchReportRequest }),
   });
 }
 
