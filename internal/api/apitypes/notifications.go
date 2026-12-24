@@ -226,5 +226,5 @@ type UpdateSettings struct {
 type UpdateSettingsRequest struct {
 	// Check turns the daily check on or off. It takes effect at the next
 	// check, without a restart.
-	Check bool `json:"check"`
+	Check bool `json:"check" openapi:"optional"`
 }

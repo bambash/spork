@@ -39,7 +39,7 @@ type GatewayKeyCreateRequest struct {
 	Name string `json:"name"`
 	// Scope is GatewayScopeInference or GatewayScopeInferenceModels. Empty
 	// means GatewayScopeInference.
-	Scope string `json:"scope"`
+	Scope string `json:"scope" openapi:"optional"`
 }
 
 // GatewayKeyCreated is the answer of POST /api/v1/gateway/keys. It is the
