@@ -4,7 +4,7 @@
 import { useMutation, useQuery, useQueryClient, type UseMutationResult, type UseQueryResult } from "@tanstack/react-query";
 
 import { ApiError } from "../../api/errors";
-import { useApiClient, useSessionState } from "../../api/provider";
+import { useApiClient, useMeta, useSessionState } from "../../api/provider";
 import { queryKeys } from "../../api/queries";
 import {
   CodeModelDeleteIncomplete,
@@ -20,7 +20,9 @@ import {
   ModelDeleteDetailRemaining,
   ModelFoldersFieldDir,
   ModelFoldersFieldExtraDirs,
+  UnlistedChanging,
   type Instance,
+  type LibraryNotes,
   type LibraryStorage,
   type Model,
   type ModelDeletePreview,
@@ -273,5 +275,53 @@ export function useLibraryStorage(): UseQueryResult<LibraryStorage> {
     // the daemon keeps its measure for 30 seconds, so the read is cheap.
     staleTime: 0,
     refetchOnMount: "always",
+  });
+}
+
+/** The name of the notes of the model folders in the features of the meta. */
+export const NOTES_FEATURE = "model_notes";
+
+/** How often the notes are read while a file is still being written, in milliseconds. */
+export const NOTES_POLL_MS = 10_000;
+
+/**
+ * Reports whether the notes count an item that a program still writes, or that
+ * changed a moment ago. It reads the count of all the items, not the names: the
+ * names stop at the cut of the route, and a changing item past the cut still counts.
+ */
+export function hasChanging(notes: LibraryNotes | undefined): boolean {
+  return (notes?.counts[UnlistedChanging] ?? 0) > 0;
+}
+
+/** Returns the interval of the notes query: 10 seconds while an item is still being written, and none otherwise. */
+export function notesPollMs(notes: LibraryNotes | undefined): number | false {
+  return hasChanging(notes) ? NOTES_POLL_MS : false;
+}
+
+/**
+ * Reads GET /api/v1/library/notes while signed in, and while the meta lists
+ * the notes. A daemon without the route or the feature gives no query. The
+ * query shares the key of the models, so every change of the list marks it
+ * stale too. When an item that is still being written is gone, the list of
+ * models is read again, so the finished model shows without a click.
+ */
+export function useLibraryNotes(): UseQueryResult<LibraryNotes> {
+  const client = useApiClient();
+  const state = useSessionState();
+  const meta = useMeta();
+  const queryClient = useQueryClient();
+  const enabled = state.kind === "signedIn" && meta.data?.features.includes(NOTES_FEATURE) === true;
+  return useQuery({
+    queryKey: queryKeys.libraryNotes,
+    queryFn: async ({ signal }) => {
+      const before = queryClient.getQueryData<LibraryNotes>(queryKeys.libraryNotes);
+      const next = await client.request<LibraryNotes>("GET", "/library/notes", { signal });
+      if (hasChanging(before) && !hasChanging(next)) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.models, exact: true });
+      }
+      return next;
+    },
+    enabled,
+    refetchInterval: (query) => notesPollMs(query.state.data),
   });
 }

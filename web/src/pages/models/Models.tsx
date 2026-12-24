@@ -69,6 +69,7 @@ import { DeleteDialog, RemainingPaths } from "./DeleteModel";
 import { EngineFaultNotice } from "./EngineFaultNotice";
 import { EngineLog } from "./EngineLog";
 import { Folders } from "./Folders";
+import { LibraryNotes } from "./LibraryNotes";
 import { ModelPanel, shownView } from "./ModelPanel";
 import { ModelTable, hasLoadFailure, type PanelView } from "./ModelTable";
 import { RunningSection, comebackText, unloadedText } from "./RunningModel";
@@ -1073,6 +1074,7 @@ export function Models() {
         </div>
         {instanceNotices}
         {body}
+        <LibraryNotes />
         {anyActive ? <p className={styles.quiet}>{t("models.load.one")}</p> : null}
         {comeback !== null ? <p className={styles.quiet}>{comebackText(t, comeback)}</p> : null}
         {unloaded !== null ? <p className={styles.quiet}>{unloadedText(t, unloaded)}</p> : null}

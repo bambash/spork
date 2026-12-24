@@ -45,6 +45,7 @@ import {
   type HubRepo,
   type HubRepoSummary,
   type Instance,
+  type LibraryNotes,
   type LibraryStorage,
   type Meta,
   type Model,
@@ -744,6 +745,14 @@ export class FakeDaemon {
   storageService: "on" | "off" = "on";
   /** The number of reads of the storage route. */
   storageReads = 0;
+  /** The answer of the notes route. Empty by default, so the page shows no note. Invented values. */
+  libraryNotes: LibraryNotes = { unlisted: [], unlisted_count: 0, counts: {}, slow_folders: [] };
+  /** "off" answers the notes route with 503 not_available, as a daemon without the service. */
+  notesService: "on" | "off" = "on";
+  /** The number of reads of the notes route. */
+  notesReads = 0;
+  /** While set, a read of the notes route waits for this promise before it answers. */
+  notesHold: Promise<void> | null = null;
   /** The model folders that the folder routes send. Invented paths. */
   modelFolders: ModelFolders = { dir: "/models/main", extra_dirs: ["/models/more"] };
   /** "off" answers the folder routes with 503 not_available, as a daemon without a model library. */
@@ -1303,6 +1312,8 @@ export class FakeDaemon {
           this.storageReads += 1;
           return json(200, this.libraryStorage);
         });
+      case "GET /api/v1/library/notes":
+        return this.#notes();
       case "GET /api/v1/engines":
         this.engineReads += 1;
         return this.#service(this.engineService, "engines", () => json(200, { engines: this.engines }));
@@ -1769,6 +1780,17 @@ export class FakeDaemon {
 
   // The download routes, as internal/api/hub.go answers them. A page asks
   // them only when the meta names "downloads".
+  /** The notes route: it waits while notesHold is set, then answers as the service is set. */
+  async #notes(): Promise<Response> {
+    if (this.notesHold !== null) {
+      await this.notesHold;
+    }
+    return this.#service(this.notesService, "model_notes", () => {
+      this.notesReads += 1;
+      return json(200, this.libraryNotes);
+    });
+  }
+
   async #downloads(route: string, body: BodyInit | null | undefined): Promise<Response> {
     const parsed: unknown = typeof body === "string" ? JSON.parse(body) : null;
     this.downloadRequests.push({ route, body: parsed });

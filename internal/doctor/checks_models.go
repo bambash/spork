@@ -162,7 +162,7 @@ func unlistedResult(n apitypes.LibraryNotes) Result {
 	if n.UnlistedCount > 1 {
 		summary = fmt.Sprintf("%d items in the model folders are not listed.", n.UnlistedCount)
 	}
-	why = append(why, "`GET /api/v1/library/notes` names each item with its reason.")
+	why = append(why, "The Models page lists each item with its reason.")
 	return Result{Status: apitypes.DoctorInfo, Summary: summary, Explanation: strings.Join(why, " "), Evidence: evidence}
 }
 
