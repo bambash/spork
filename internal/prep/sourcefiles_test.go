@@ -387,3 +387,51 @@ func TestCheckSourceFollowsThePinnedVersion(t *testing.T) {
 		t.Errorf("a missing folder: checkSource = (%q, %v), want an error and no refusal", code, err)
 	}
 }
+
+// TestPreprocessorLinkCountsOnlyWhenItLeadsToAFile checks the three kinds of link that can
+// hold the name of preprocessor_config.json: a link to a regular file counts, and a broken
+// link or a link to a folder does not. The test is skipped where the system does not allow a
+// symbolic link.
+func TestPreprocessorLinkCountsOnlyWhenItLeadsToAFile(t *testing.T) {
+	shards := []string{"model-00001-of-00001.safetensors", "tokenizer.json", "tokenizer_config.json"}
+	tests := []struct {
+		name   string
+		target func(t *testing.T) string
+		refuse bool
+	}{
+		{name: "a link to a regular file counts", target: func(t *testing.T) string {
+			file := filepath.Join(t.TempDir(), "preprocessor.bin")
+			writeFile(t, file, "")
+			return file
+		}},
+		{name: "a broken link is refused", target: func(t *testing.T) string {
+			return filepath.Join(t.TempDir(), "missing.bin")
+		}, refuse: true},
+		{name: "a link to a folder is refused", target: func(t *testing.T) string {
+			return t.TempDir()
+		}, refuse: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := writeSourceFolder(t, shards...)
+			link := filepath.Join(dir, "preprocessor_config.json")
+			if err := os.Symlink(tt.target(t), link); err != nil {
+				t.Skipf("the system does not allow a symbolic link: %v", err)
+			}
+			code, detail, err := checkSource(dir, mustRecipe(t, "checkpoint-qwen35"), checkpointConfig{Vision: true}, "0.10.0", false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := map[string]any{"file": "preprocessor_config.json", "need": apitypes.PrepNeedFile}
+			if !tt.refuse {
+				if code != "" {
+					t.Errorf("checkSource = (%q, %v), want a pass", code, detail)
+				}
+				return
+			}
+			if code != apitypes.CodePrepSourceFileMissing || !reflect.DeepEqual(detail, want) {
+				t.Errorf("checkSource = (%q, %v), want the preprocessor refusal", code, detail)
+			}
+		})
+	}
+}

@@ -181,6 +181,11 @@ func TestPinnedRulesFollowThePins(t *testing.T) {
 		if len(r.Pinned.Versions) == 0 {
 			continue
 		}
+		// preflight skips the source check when the file rule is zero, so a pinned rule
+		// without one would never run.
+		if r.Files.isZero() {
+			t.Errorf("recipe %s has a pinned rule but no file rule, so preflight would never run the rule", r.ID)
+		}
 		for _, v := range r.EngineVersions {
 			if _, ok := reviewed[v]; !ok {
 				t.Errorf("recipe %s lists the Basalt version %s, and its converter code was not read for the pinned rule. The rule applies only to the versions it was read for. %s", r.ID, v, again)

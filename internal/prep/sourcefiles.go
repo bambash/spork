@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -56,10 +57,28 @@ func listFolder(dir string, fold bool) (folderNames, error) {
 		if e.IsDir() {
 			continue
 		}
-		out.isFile[foldName(e.Name(), fold)] = true
+		if countsAsFile(filepath.Join(dir, e.Name()), e) {
+			out.isFile[foldName(e.Name(), fold)] = true
+		}
 		out.files = append(out.files, e.Name())
 	}
 	return out, nil
+}
+
+// countsAsFile reports whether an entry that is not a directory counts as a file of a rule.
+// A link counts when its target is a regular file, which a model cache relies on. A broken
+// link, or a link to a folder, does not: the converter opens the name and fails late. A link
+// whose target cannot be read for another reason still counts, so the folder is not refused
+// for a fault that the check cannot judge.
+func countsAsFile(path string, e fs.DirEntry) bool {
+	if e.Type()&fs.ModeSymlink == 0 {
+		return true
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		return !errors.Is(err, fs.ErrNotExist)
+	}
+	return fi.Mode().IsRegular()
 }
 
 // foldName returns the name as a rule compares it. With fold set, the ASCII letters are

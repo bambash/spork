@@ -194,18 +194,6 @@ export function sourcesWithRecipes(overview: PrepOverview): PrepSource[] {
   return overview.sources.filter((source) => source.recipes.length > 0);
 }
 
-/**
- * The tokenizer files that the converter takes in one of its layouts. The converter needs one
- * layout, not each of these files, so a missing one does not get the "needs it" sentence.
- */
-const tokenizerFiles = new Set([
-  "tokenizer.json",
-  "tokenizer_config.json",
-  "tiktoken.model",
-  "tokenizer-compat/tokenizer.json",
-  "tokenizer-compat/tokenizer_config.json",
-]);
-
 /** Returns the text of a value of a blocker's detail: a string as it is, a number as digits, and "not known" for the rest. */
 function detailText(t: Translate, value: unknown): string {
   if (typeof value === "string") {
@@ -295,15 +283,15 @@ export function blockerText(
         ? t("prep.blocker.prep_source_shape_unsupported.qwen35")
         : t("prep.blocker.prep_source_shape_unsupported");
     case CodePrepSourceFileMissing: {
-      // The numbered shards come first. A tokenizer file is one of several layouts that the
-      // converter takes, so it keeps the short sentence. Any other named file is needed.
+      // The numbered shards come first. Only preprocessor_config.json gets the sentence that
+      // says what the file is for. Another file keeps the short sentence.
       if (detail["need"] === PrepNeedNumberedShards) {
         return t("prep.blocker.prep_source_file_missing.shards");
       }
       const file = detailText(t, detail["file"]);
-      return tokenizerFiles.has(file)
-        ? t("prep.blocker.prep_source_file_missing.file", { file })
-        : t("prep.blocker.prep_source_file_missing.required", { file });
+      return file === "preprocessor_config.json"
+        ? t("prep.blocker.prep_source_file_missing.required", { file })
+        : t("prep.blocker.prep_source_file_missing.file", { file });
     }
     case CodePrepSourceUnreadable:
       return t("prep.blocker.prep_source_unreadable", { file: detailText(t, detail["file"]) });
