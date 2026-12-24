@@ -161,7 +161,39 @@ func identityEvidence(p machine.Profile, linux bool) []apitypes.DoctorEvidence {
 	if !linux {
 		evidence = append(evidence, apitypes.DoctorEvidence{Label: "windows", Value: windows})
 	}
-	return append(evidence, apitypes.DoctorEvidence{Label: "gpu", Value: gpu})
+	evidence = append(evidence, apitypes.DoctorEvidence{Label: "gpu", Value: gpu})
+	return append(evidence, keptGPUEvidence(p)...)
+}
+
+// keptGPUEvidence returns the row that says how old the GPU facts are, when the
+// NVIDIA tool did not answer in time and the profile holds the facts of an
+// earlier read (D1560). It returns nil for the facts of this read.
+func keptGPUEvidence(p machine.Profile) []apitypes.DoctorEvidence {
+	if p.DevicesReadAt == nil {
+		return nil
+	}
+	return []apitypes.DoctorEvidence{{Label: "GPU facts",
+		Value: ageText(p.ReadAt.Sub(*p.DevicesReadAt)) + " old, because the NVIDIA tool did not answer in time"}}
+}
+
+// ageText writes an age in its largest whole unit: minutes, hours or days. An
+// age below one minute, also a negative one, is "less than a minute": two reads
+// that overlap can give a negative age, and the text never shows a minus sign.
+func ageText(age time.Duration) string {
+	if age < time.Minute {
+		return "less than a minute"
+	}
+	count, unit := int(age/time.Minute), "minute"
+	switch {
+	case age >= 48*time.Hour:
+		count, unit = int(age/(24*time.Hour)), "day"
+	case age >= time.Hour:
+		count, unit = int(age/time.Hour), "hour"
+	}
+	if count != 1 {
+		unit += "s"
+	}
+	return fmt.Sprintf("%d %s", count, unit)
 }
 
 // absentText returns the reason why a part of the profile is missing.

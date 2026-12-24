@@ -30,7 +30,9 @@ func driverVersion(profile *profileSource) Check {
 			p, err := profile.get(ctx)
 			if err == nil && onRTXLinux(p) {
 				wsl2, known := underWSL2(p)
-				return linuxDriverResult(p.GPU.DriverVersion, wsl2, known)
+				r := linuxDriverResult(p.GPU.DriverVersion, wsl2, known)
+				r.Evidence = append(r.Evidence, keptGPUEvidence(p)...)
+				return r
 			}
 			if skip, skipped := onlyOnSpark(p, err); skipped {
 				return skip
@@ -46,6 +48,7 @@ func driverVersion(profile *profileSource) Check {
 				{Label: "oldest branch for CUDA", Value: fmt.Sprintf("R%d", minDriverBranch)},
 				{Label: "newest tested", Value: newestKnownDriver},
 			}}
+			r.Evidence = append(r.Evidence, keptGPUEvidence(p)...)
 			branch, minor, ok := parseDriver(version)
 			if !ok {
 				r.Status, r.Summary = apitypes.DoctorWarn, "Spork cannot read the version of the NVIDIA driver."
