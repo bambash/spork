@@ -214,16 +214,36 @@ Keep these limits in mind:
   because the recipe reads a checkpoint.
 - **Muse Glimmer 1.5 NVFP4 checkpoint to a Basalt pack** takes only the NVFP4 release that NVIDIA
   Model Optimizer exported with `MIXED_PRECISION`.
-- A checkpoint folder must hold the files of its recipe, or **Check** refuses it. The Qwen4 MoE,
-  Qwen3.5-family and Muse Glimmer 1.5 recipes read numbered weight files named
-  `model-NNNNN-of-NNNNN.safetensors`, in the folder or its `tensors` folder. The DeepSeek V4.1 recipe
-  reads `model.safetensors.index.json` instead, and needs `config.json`, `tokenizer.json` and
-  `tokenizer_config.json` in the folder itself.
 - A pack that Prep makes has no tuned drafter. It decodes slower than a published pack. Use a
   published pack from the **Discover** tab of the **Models** page when one exists.
 - A conversion can take hours. Keep the laptop plugged in and awake until it ends.
 - During the conversion, the job view shows the time since the start. The conversion can take
   several minutes at a time with no visible progress.
+
+### Files that a checkpoint needs
+
+A checkpoint folder needs the files of its recipe. **Check** finds most faults in these files
+before a start, and names the file. It also refuses a draft head in a file that the converter does
+not read.
+
+| Recipe | Files in the folder |
+|---|---|
+| Qwen4 MoE | `config.json`, numbered weight files, and a tokenizer |
+| Qwen3.5 family | `config.json`, numbered weight files that hold the draft head, a tokenizer, and `preprocessor_config.json` |
+| Muse Glimmer 1.5 | `config.json`, numbered weight files, and a tokenizer |
+| DeepSeek V4.1 | `config.json`, `model.safetensors.index.json`, `tokenizer.json`, and `tokenizer_config.json` |
+
+- **Numbered weight files** are named `model-NNNNN-of-NNNNN.safetensors`. They are in the folder
+  or in its `tensors` folder.
+- **The draft head** is the set of tensors whose names start with `mtp.`. **Check** refuses a
+  checkpoint whose draft head is in another weights file, such as `model-auxiliary.safetensors`,
+  and in no numbered weight file.
+- **A tokenizer** is `tokenizer.json` with `tokenizer_config.json`, or `tiktoken.model` with
+  `tokenizer_config.json`. The `tokenizer.json` can also be in the `tokenizer-compat` folder.
+
+Some faults show only when the converter runs, such as a `tokenizer.json` with another split
+pattern. The failed job then shows the last error line of the converter. The newest log in the
+`logs/prep` folder of the Spork home folder has the full output.
 
 ## Delete a model
 

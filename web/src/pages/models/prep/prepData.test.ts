@@ -16,6 +16,7 @@ import {
   CodePrepRAMLow,
   CodePrepRecipeNotFound,
   CodePrepRecipeNotForSource,
+  CodePrepSourceDraftHeadUnused,
   CodePrepSourceFileMissing,
   CodePrepSourceNotFound,
   CodePrepSourceNotNVFP4,
@@ -289,6 +290,14 @@ describe("blockerText", () => {
     expect(
       blockerText(t, { code: CodePrepSourceFileMissing, detail: { file: "model.safetensors.index.json", need: "future" } }),
     ).toBe("The checkpoint folder has no model.safetensors.index.json.");
+  });
+
+  test("names the file that holds the draft head, and what the shards must hold", () => {
+    expect(
+      blockerText(t, { code: CodePrepSourceDraftHeadUnused, detail: { file: "model-auxiliary.safetensors" } }),
+    ).toBe(
+      "The converter does not use model-auxiliary.safetensors. That file holds the draft head (the mtp.* tensors), and no numbered weight file does. Use a checkpoint whose model-00001-of-0000N.safetensors files hold these tensors.",
+    );
   });
 
   test("says what preprocessor_config.json is for, and where to get it", () => {

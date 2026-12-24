@@ -195,6 +195,15 @@ func TestPinnedRulesFollowThePins(t *testing.T) {
 			if !slices.Contains(r.EngineVersions, v) {
 				t.Errorf("recipe %s pins a rule for %s, which is not in its engine versions. %s", r.ID, v, again)
 			}
+			// The draft head is read from the file that lists the shards and from the file that
+			// checks the draft head, so both files must be in the table.
+			if r.Pinned.DraftHead != "" {
+				for _, path := range []string{"tools/convert/checkpoint_file.py", "tools/convert/checkpoint_qwen35.py"} {
+					if _, ok := reviewed[v][path]; !ok {
+						t.Errorf("recipe %s has a draft-head rule, and the converter file %s of %s was not read for it. %s", r.ID, path, v, again)
+					}
+				}
+			}
 			pin, ok := pins[v]
 			if !ok {
 				t.Errorf("recipe %s pins a rule for %s, which has no converter pin. %s", r.ID, v, again)
