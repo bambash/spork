@@ -186,6 +186,7 @@ func RenderReport(in ReportInput) apitypes.BenchReport {
 	fields.Set("version", c.guard(orText(spork, notRead)))
 	fields.Set("speeds", c.guard(benchBody))
 	fields.Set("doctor", c.guard(doctorBody))
+	explainMark(fields)
 
 	complete := true
 	link := formURL(fields)
@@ -193,6 +194,7 @@ func RenderReport(in ReportInput) apitypes.BenchReport {
 		complete = false
 		fields.Del("speeds")
 		fields.Del("doctor")
+		explainMark(fields)
 		link = formURL(fields)
 		if len(link) > MaxFormURLBytes {
 			link = DeviceFormURL + "?template=" + DeviceFormTemplate
@@ -204,6 +206,28 @@ func RenderReport(in ReportInput) apitypes.BenchReport {
 // formURL returns the device report form with the fields in its query.
 func formURL(fields url.Values) string {
 	return DeviceFormURL + "?" + fields.Encode()
+}
+
+// explainMark adds the explanation of the mark to the fields of the form when
+// one of them holds the mark. The text stands once: after the benchmark
+// results, or after the Doctor findings when only they hold the mark.
+func explainMark(fields url.Values) {
+	held := false
+	for key := range fields {
+		held = held || strings.Contains(fields.Get(key), withheld)
+	}
+	if !held {
+		return
+	}
+	key := "speeds"
+	if !strings.Contains(fields.Get("speeds"), withheld) && strings.Contains(fields.Get("doctor"), withheld) {
+		key = "doctor"
+	}
+	text := withheldNote
+	if before := fields.Get(key); before != "" {
+		text = before + "\n\n" + withheldNote
+	}
+	fields.Set(key, text)
 }
 
 // Sources are the functions that read the names of this machine and this
@@ -301,9 +325,19 @@ const maxGuardPasses = 10
 var (
 	drivePattern  = regexp.MustCompile(`(?i)^[a-z]:`)
 	rootedPattern = regexp.MustCompile(`(^|\s)~?/\S`)
-	envVarPattern = regexp.MustCompile(`%[A-Za-z_]+%`)
 	macPattern    = regexp.MustCompile(`(?i)\b[0-9a-f]{2}([:-][0-9a-f]{2}){5}\b`)
 	cellReplacer  = strings.NewReplacer("\r", " ", "\n", " ", "|", `\|`)
+
+	// envVarPattern matches a variable of the Windows command line, such as
+	// %USERPROFILE% or %ProgramFiles(x86)%. The name starts with a letter or "_"
+	// and holds no space, so "50% to 60%" does not match.
+	envVarPattern = regexp.MustCompile(`%[A-Za-z_][^%\s]*%`)
+	// delayedVarPattern matches the other form of such a variable: !NAME!.
+	delayedVarPattern = regexp.MustCompile(`![A-Za-z_][^!\s]*!`)
+	// userHomePattern matches the home folder of a named user, such as
+	// "~name/models". The name starts with a letter or "_", so "~110/s" does not
+	// match.
+	userHomePattern = regexp.MustCompile(`~[\p{L}_][\p{L}\p{N}._-]*/`)
 
 	// driveInPattern matches a drive letter and a separator anywhere in a value,
 	// such as "x:/" or "C:\".
@@ -329,20 +363,28 @@ var (
 	// shellVarPattern matches a variable of a shell, such as $HOME, ${HOME},
 	// $env:HOME or $(pwd). A path often follows it.
 	shellVarPattern  = regexp.MustCompile(`\$[({]?[A-Za-z_]`)
-	keyPrefixPattern = regexp.MustCompile(`(^|[^A-Za-z0-9_-])` +
+	keyPrefixPattern = regexp.MustCompile(`(^|[^A-Za-z0-9])` +
 		`(hf_|sk-|gh[oprsu]_|github_pat_|glpat-|nvapi-|spork_|xox[abprs]-|AKIA|AIza|eyJ)` +
 		`[A-Za-z0-9_-]*[A-Za-z0-9]{16}`)
+	// keyPrefixInPattern matches the prefixes that count after a letter or a
+	// digit too. The others can end a word: "disk-" ends with "sk-".
+	keyPrefixInPattern = regexp.MustCompile(
+		`(hf_|gh[oprsu]_|github_pat_|glpat-|nvapi-|xox[abprs]-|AIza)` +
+			`[A-Za-z0-9_-]*[A-Za-z0-9]{16}`)
 	alnumRunPattern = regexp.MustCompile(`[A-Za-z0-9]+`)
 	digitRunPattern = regexp.MustCompile(`[0-9]+`)
-	// nameWordPattern matches a word of a name. Random text rarely holds six
-	// small letters in a row.
+	// nameWordPattern matches a word of a name. Random text can hold one too, so
+	// changesOften judges a run as well (D1535).
 	nameWordPattern = regexp.MustCompile(`[a-z]{6}`)
+	// base64RunPattern matches a run of the characters of standard base64. A
+	// model ID with one "/" is such a run too.
+	base64RunPattern = regexp.MustCompile(`[A-Za-z0-9+/]+`)
 	// sporkKeyPattern matches a gateway key of Spork: its prefix and 43
 	// characters of unpadded base64url, the encoding of 32 random bytes (see
 	// KeyPrefix and Create in internal/gateway/keys.go). Its "-" and "_" can
 	// split the body into runs too short for keyPrefixPattern, so this exact
 	// form is matched too. The package does not import internal/gateway.
-	sporkKeyPattern = regexp.MustCompile(`(^|[^A-Za-z0-9_-])spork_[A-Za-z0-9_-]{43}`)
+	sporkKeyPattern = regexp.MustCompile(`spork_[A-Za-z0-9_-]{43}`)
 )
 
 const (
@@ -352,6 +394,14 @@ const (
 	// keyRunLength is the shortest run of letters and digits that counts as a
 	// key without a known prefix.
 	keyRunLength = 24
+	// base64RunLength is the shortest run with "+" and "/" that counts as a key:
+	// the length of 24 bytes in base64.
+	base64RunLength = 32
+	// A run changes often from 13 groups of one kind of character for each 25
+	// characters. Random text has about 16. The long model names of the tests
+	// have at most 13 (D1535).
+	oftenGroups     = 13
+	oftenCharacters = 25
 	// settingKeyRunLength is that length for the value of a launch setting. No
 	// launch setting needs a checksum or a long name.
 	settingKeyRunLength = 16
@@ -359,20 +409,65 @@ const (
 
 // looksLikeKey reports whether a value holds a text that looks like a key: a
 // known key prefix, the exact form of a gateway key of Spork, or a long run of
-// small letters, big letters and at least three groups of digits with no word
-// in it. A checksum and a commit ID have letters of one case, so they pass. So
-// does a key of that form, which is a known limit.
+// characters that looks random. A checksum and a commit ID have letters of one
+// case, so they pass. So does a key of that form. D1535 names each form of a key
+// that passes.
 func looksLikeKey(s string) bool {
-	if keyPrefixPattern.MatchString(s) || sporkKeyPattern.MatchString(s) {
+	if keyPrefixPattern.MatchString(s) || keyPrefixInPattern.MatchString(s) || sporkKeyPattern.MatchString(s) {
 		return true
 	}
 	for _, run := range alnumRunPattern.FindAllString(s, -1) {
-		if len(run) >= keyRunLength && strings.ContainsAny(run, smallLetters) && strings.ContainsAny(run, bigLetters) &&
-			len(digitRunPattern.FindAllString(run, -1)) >= 3 && !nameWordPattern.MatchString(run) {
+		if len(run) >= keyRunLength && (hasDigitGroups(run) || changesOften(run)) {
+			return true
+		}
+	}
+	for _, run := range base64RunPattern.FindAllString(s, -1) {
+		if len(run) >= base64RunLength && changesOften(run) {
 			return true
 		}
 	}
 	return false
+}
+
+// hasEachKind reports whether a run holds small letters, big letters and digits.
+func hasEachKind(run string) bool {
+	return strings.ContainsAny(run, smallLetters) && strings.ContainsAny(run, bigLetters) && strings.ContainsAny(run, digits)
+}
+
+// hasDigitGroups reports whether a run holds letters of both cases, at least
+// three groups of digits, and no word of a name.
+func hasDigitGroups(run string) bool {
+	return hasEachKind(run) && len(digitRunPattern.FindAllString(run, -1)) >= 3 && !nameWordPattern.MatchString(run)
+}
+
+// changesOften reports whether a run holds letters of both cases and digits,
+// and goes from one kind of character to another as often as random text does.
+func changesOften(run string) bool {
+	if !hasEachKind(run) {
+		return false
+	}
+	groups := 1
+	for i := 1; i < len(run); i++ {
+		if kindOf(run[i]) != kindOf(run[i-1]) {
+			groups++
+		}
+	}
+	return groups*oftenCharacters >= len(run)*oftenGroups
+}
+
+// kindOf returns a small letter, a big letter, a digit or "+" for the kind of
+// character that b is. "+" stands for every other character.
+func kindOf(b byte) byte {
+	switch {
+	case b >= 'a' && b <= 'z':
+		return 'a'
+	case b >= 'A' && b <= 'Z':
+		return 'A'
+	case b >= '0' && b <= '9':
+		return '0'
+	default:
+		return '+'
+	}
 }
 
 // settingLooksLikeKey reports whether the value of a launch setting looks like
@@ -482,13 +577,14 @@ func (c cleaner) text(s string) string {
 	return s
 }
 
-// withholds reports whether a cleaned value looks private: a path, a MAC
-// address, an environment variable, a network address, a mail address, a key,
-// or a private word.
+// withholds reports whether a cleaned value looks private: a path, a home
+// folder, a MAC address, an environment variable, a network address, a mail
+// address, a key, or a private word.
 func (c cleaner) withholds(s string) bool {
 	if strings.Contains(s, `\`) || drivePattern.MatchString(s) || rootedPattern.MatchString(s) ||
 		driveInPattern.MatchString(s) || doubleSlashPattern.MatchString(s) || rootedInPattern.MatchString(s) ||
-		envVarPattern.MatchString(s) || shellVarPattern.MatchString(s) || macPattern.MatchString(s) ||
+		envVarPattern.MatchString(s) || delayedVarPattern.MatchString(s) || userHomePattern.MatchString(s) ||
+		shellVarPattern.MatchString(s) || macPattern.MatchString(s) ||
 		emailPattern.MatchString(s) || holdsNetworkAddress(s) || looksLikeKey(s) {
 		return true
 	}
@@ -933,11 +1029,21 @@ func launchCell(t apitypes.BenchTarget, c cleaner) string {
 // withheld, and its key stays.
 func launchSetting(key string, value any, c cleaner) string {
 	name := c.text(key)
-	val := fmt.Sprint(value)
+	val := settingText(value)
 	if !plainTokenPattern.MatchString(val) || settingLooksLikeKey(val) {
 		return name + "=" + withheld
 	}
 	return name + "=" + c.text(val)
+}
+
+// settingText writes the value of a launch setting. A number has no exponent,
+// so a count reads as a whole number. A saved run gives every number as a
+// float64.
+func settingText(value any) string {
+	if f, ok := value.(float64); ok {
+		return strconv.FormatFloat(f, 'f', -1, 64)
+	}
+	return fmt.Sprint(value)
 }
 
 // contextCell writes the context length with grouped thousands.
