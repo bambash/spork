@@ -7,7 +7,7 @@ Date: 2026-12-24
 Adds to D1602. `docs/api.md` has one table row for each route of the control
 API: its area, its method, its path and who can call it. The step `docs` of
 `tools/ci.sh` compares the rows with `internal/api/openapi.json`. A code span
-on the page with a method and a path must name a route too.
+on the page with a method and a path of the control API must name a route too.
 
 People write the page. The check does not compare the text, the fields or the
 error codes.

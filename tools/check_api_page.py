@@ -137,7 +137,7 @@ def run(repo: Path) -> tuple[int, list[str]]:
         return 2, [f"{DESCRIPTION}: the check cannot read the description: {error}"]
     try:
         text = (repo / PAGE).read_text(encoding="utf-8")
-    except OSError as error:
+    except (OSError, UnicodeDecodeError) as error:
         return 2, [f"{PAGE}: the check cannot read the page: {error}"]
     try:
         found = problems(text, routes)

@@ -348,8 +348,10 @@ The **Access** column says who can call a route:
 
 - **None**: The route needs no credential.
 - **Session**: The route takes the admin token or the credential of a workbench session.
-- **Session, HTTPS**: The same as **Session**. A session of another device must use HTTPS.
+- **Session, HTTPS**: The same as **Session**. The route checks a second time that a session of another device uses HTTPS.
 - **Admin token**: The route takes the admin token only.
+
+In network mode, another device needs HTTPS for every route. See [the control API](#the-control-api).
 
 | Area | Method | Path | Access |
 |---|---|---|---|

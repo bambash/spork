@@ -175,6 +175,13 @@ class RunTest(unittest.TestCase):
         self.assertEqual(status, 2)
         self.assertIn("no table has the columns Area, Method, Path, Access", lines[0])
 
+    def test_a_page_that_is_not_utf_8_exits_2_and_names_the_file(self) -> None:
+        folder = self.repo(None, description())
+        (folder / check_api_page.PAGE).write_bytes(b"# API\n\xff\xfe not UTF-8\n")
+        status, lines = check_api_page.run(folder)
+        self.assertEqual(status, 2)
+        self.assertTrue(lines[0].startswith("docs/api.md: the check cannot read the page"), lines[0])
+
     def test_a_description_that_is_not_json_exits_2(self) -> None:
         status, lines = check_api_page.run(self.repo(page(GOOD_ROWS), "{not json"))
         self.assertEqual(status, 2)
