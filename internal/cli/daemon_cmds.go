@@ -125,6 +125,9 @@ type daemonDeps struct {
 	// tempDir returns the temporary folder of the system. "spork serve
 	// --demo" makes the folder of its run in it.
 	tempDir func() string
+	// unreadLimit is the longest wait of spork status for the number of unread
+	// notifications. Zero means unreadWait. Tests set a shorter one.
+	unreadLimit time.Duration
 	// daemonOptions, when not nil, changes the options of a daemon that
 	// "spork serve" runs in this process. Tests use it.
 	daemonOptions func(*daemon.Options)
@@ -348,7 +351,11 @@ func newStatusCmd(deps *daemonDeps) *cobra.Command {
 			}
 			s := newStatus(p, layout, deps.now())
 			if p.client != nil {
-				s.UnreadNotifications = unreadNow(cmd.Context(), p.client)
+				limit := deps.unreadLimit
+				if limit <= 0 {
+					limit = unreadWait
+				}
+				s.UnreadNotifications = unreadNow(cmd.Context(), p.client, limit)
 				p.client.Close()
 			}
 			if asJSON {
@@ -437,10 +444,10 @@ func newStatus(p probe, layout config.Layout, now time.Time) status {
 }
 
 // unreadNow returns the number of unread notifications, or nil when the daemon
-// does not give it. The status must not fail for it, so an error is not
-// reported.
-func unreadNow(ctx context.Context, c daemonClient) *int {
-	callCtx, cancel := context.WithTimeout(ctx, unreadWait)
+// does not give it within limit. The status must not fail for it, so an error
+// is not reported.
+func unreadNow(ctx context.Context, c daemonClient, limit time.Duration) *int {
+	callCtx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	list, err := c.Notifications(callCtx)
 	if err != nil {

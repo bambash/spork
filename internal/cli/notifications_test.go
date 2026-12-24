@@ -189,6 +189,8 @@ func TestNotifyTitle(t *testing.T) {
 			"Update {version} to 9.9"},
 		{"an unknown kind shows no parameter", apitypes.NotificationEntry{Kind: "from_a_newer_daemon",
 			Params: map[string]string{apitypes.NotifyParamModelName: "Brioche 27B"}}, notifyUnknownTitle},
+		{"a missing parameter gives the general title", apitypes.NotificationEntry{Kind: apitypes.NotifyKindLoadFailed,
+			Params: map[string]string{apitypes.NotifyParamClass: "exited"}}, notifyUnknownTitle},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -243,6 +245,9 @@ func TestNotificationsList(t *testing.T) {
 
 	got = runCmd(t, newNotificationsCmd(fakeNotificationsDeps(f)), "--all")
 	got.wantCode(t, ExitOK)
+	if sent := f.sentChanges(); len(sent) != 0 {
+		t.Errorf("the list sent changes %q, want none: it marks nothing as read", sent)
+	}
 	lines = strings.Split(strings.TrimSpace(got.stdout), "\n")
 	if len(lines) != 4 {
 		t.Fatalf("--all list has %d lines, want a header and three rows:\n%s", len(lines), got.stdout)
@@ -325,20 +330,30 @@ func notifKeys(m map[string]any) []string {
 }
 
 // TestNotificationsPrintNoPrivateValue checks that no parameter with a private
-// value reaches an output: the message of a failed install or conversion, and
-// the fingerprint of the certificate authority. The sentinel is in each one.
+// value reaches an output: the message of a failed install or conversion, the
+// fingerprint, the code, the class, the step, and the URL. Each sentinel is in
+// one of them. The values are letters and spaces only, so that a completion
+// description keeps them, and one value holds a folder for the table and the
+// JSON. The sentinels must not reach any output.
 func TestNotificationsPrintNoPrivateValue(t *testing.T) {
-	const sentinel = "SENTINEL-/invented/folder"
-	list := apitypes.NotificationList{Unread: 3, Notifications: []apitypes.NotificationEntry{
+	const folder = "SENTINEL-/invented/folder"
+	list := apitypes.NotificationList{Unread: 5, Notifications: []apitypes.NotificationEntry{
 		{ID: "n-1a2b3c4d", Kind: apitypes.NotifyKindEngineUpdateFailed, Severity: apitypes.NotifySeverityProblem,
 			Params: map[string]string{apitypes.NotifyParamEngineName: "Fake engine", apitypes.NotifyParamVersion: "1.2.3",
-				apitypes.NotifyParamMessage: sentinel, apitypes.NotifyParamStep: "install", apitypes.NotifyParamCode: "install_failed"},
+				apitypes.NotifyParamMessage: folder, apitypes.NotifyParamStep: "SENTINEL step",
+				apitypes.NotifyParamCode: "SENTINEL code", apitypes.NotifyParamURL: "SENTINEL url"},
 			CreatedAt: fixtureTime},
 		{ID: "n-2b3c4d5e", Kind: apitypes.NotifyKindPrepFailed, Severity: apitypes.NotifySeverityProblem,
-			Params: map[string]string{apitypes.NotifyParamSource: "example/Plover-3B", apitypes.NotifyParamMessage: sentinel,
-				apitypes.NotifyParamCode: "verify_failed"}, CreatedAt: fixtureTime.Add(-time.Minute)},
+			Params: map[string]string{apitypes.NotifyParamSource: "example Plover", apitypes.NotifyParamMessage: "SENTINEL message",
+				apitypes.NotifyParamCode: "SENTINEL code"}, CreatedAt: fixtureTime.Add(-time.Minute)},
 		{ID: "n-3c4d5e6f", Kind: apitypes.NotifyKindWorkbenchHTTPS, Severity: apitypes.NotifySeverityWarning,
-			Params: map[string]string{apitypes.NotifyParamFingerprint: sentinel}, CreatedAt: fixtureTime.Add(-2 * time.Minute)},
+			Params: map[string]string{apitypes.NotifyParamFingerprint: "SENTINEL fingerprint"}, CreatedAt: fixtureTime.Add(-2 * time.Minute)},
+		{ID: "n-4d5e6f7a", Kind: apitypes.NotifyKindLoadFailed, Severity: apitypes.NotifySeverityProblem,
+			Params:    map[string]string{apitypes.NotifyParamModelName: "Sourdough 7B", apitypes.NotifyParamClass: "SENTINEL class"},
+			CreatedAt: fixtureTime.Add(-3 * time.Minute)},
+		{ID: "n-5e6f7a8b", Kind: apitypes.NotifyKindEngineUpdate, Severity: apitypes.NotifySeverityInfo,
+			Params: map[string]string{apitypes.NotifyParamEngineName: "Fake engine", apitypes.NotifyParamVersion: "1.2.4",
+				apitypes.NotifyParamURL: "SENTINEL url"}, CreatedAt: fixtureTime.Add(-4 * time.Minute)},
 	}}
 	f := &fakeNotifications{list: list}
 	deps := fakeNotificationsDeps(f)
@@ -350,23 +365,42 @@ func TestNotificationsPrintNoPrivateValue(t *testing.T) {
 		}
 	}
 	entries := notificationEntries(context.Background(), deps, false)
+	if len(entries) != len(list.Notifications) {
+		t.Fatalf("completion entries = %q, want one for each notification", entries)
+	}
 	if strings.Contains(strings.Join(entries, "\n"), "SENTINEL") {
 		t.Errorf("completion prints a private value: %q", entries)
 	}
 }
 
 // TestNotificationsPrintEscapesAsPlainText checks that a name with a control
-// character is written as a plain escape, and no escape reaches the screen.
+// character or a bidirectional mark is written as a plain escape in the table,
+// and that the JSON holds the value itself, with the mark escaped by the JSON
+// encoder once.
 func TestNotificationsPrintEscapesAsPlainText(t *testing.T) {
+	const mark = '\u202e'
 	f := &fakeNotifications{list: apitypes.NotificationList{Unread: 1, Notifications: []apitypes.NotificationEntry{
 		{ID: nLoad, Kind: apitypes.NotifyKindLoadFailed, Severity: apitypes.NotifySeverityProblem,
-			Params: map[string]string{apitypes.NotifyParamModelName: "Bad\x1b[31mName"}, CreatedAt: fixtureTime},
+			Params: map[string]string{apitypes.NotifyParamModelName: "Bad\x1b[31mName" + string(mark) + "Model"}, CreatedAt: fixtureTime},
 	}}}
 	got := runCmd(t, newNotificationsCmd(fakeNotificationsDeps(f)))
 	got.wantCode(t, ExitOK)
 	assertNoEscape(t, got.stdout)
-	if !strings.Contains(got.stdout, `Bad\u001b[31mName did not load`) {
-		t.Errorf("stdout = %q, want the plain escape of the control character", got.stdout)
+	if !strings.Contains(got.stdout, `Bad\u001b[31mName\u202eModel did not load`) {
+		t.Errorf("stdout = %q, want the plain escapes of the control character and the mark", got.stdout)
+	}
+
+	got = runCmd(t, newNotificationsCmd(fakeNotificationsDeps(f)), "--json")
+	got.wantCode(t, ExitOK)
+	if strings.ContainsRune(got.stdout, mark) {
+		t.Errorf("--json holds the raw mark:\n%q", got.stdout)
+	}
+	var doc notificationsDoc
+	if err := json.Unmarshal([]byte(got.stdout), &doc); err != nil || len(doc.Notifications) != 1 {
+		t.Fatalf("--json = %q: %v", got.stdout, err)
+	}
+	if want := "Bad\x1b[31mName" + string(mark) + "Model did not load"; doc.Notifications[0].Title != want {
+		t.Errorf("--json title = %q, want %q", doc.Notifications[0].Title, want)
 	}
 }
 

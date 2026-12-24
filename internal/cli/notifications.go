@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"strings"
 	"time"
 
@@ -72,18 +73,31 @@ var notifyTitles = map[string]string{
 // as from a newer daemon. It shows no parameter.
 const notifyUnknownTitle = "Spork has a notice"
 
-// notifyTitle returns the title of a notification. The replacer makes one
-// pass, so a mark inside a value is not filled in.
+// notifyMark matches one mark of a title, such as {model_name}.
+var notifyMark = regexp.MustCompile(`\{(\w+)\}`)
+
+// notifyTitle returns the title of a notification. It makes one pass over the
+// text of the kind, so a mark inside a value is not filled in again. A mark
+// whose parameter is missing gives the general title, because the title would
+// otherwise show the mark.
 func notifyTitle(n apitypes.NotificationEntry) string {
 	text, ok := notifyTitles[n.Kind]
 	if !ok {
 		return notifyUnknownTitle
 	}
-	pairs := make([]string, 0, 2*len(n.Params))
-	for name, value := range n.Params {
-		pairs = append(pairs, "{"+name+"}", value)
+	missing := false
+	title := notifyMark.ReplaceAllStringFunc(text, func(mark string) string {
+		value, ok := n.Params[mark[1:len(mark)-1]]
+		if !ok {
+			missing = true
+			return mark
+		}
+		return value
+	})
+	if missing {
+		return notifyUnknownTitle
 	}
-	return strings.NewReplacer(pairs...).Replace(text)
+	return title
 }
 
 // notificationEntry is one notification in the JSON. It leaves out the
@@ -108,7 +122,7 @@ type notificationsDoc struct {
 func notificationEntryOf(n apitypes.NotificationEntry) notificationEntry {
 	return notificationEntry{
 		ID: n.ID, CreatedAt: n.CreatedAt, Kind: n.Kind, Severity: n.Severity,
-		Title: plain(notifyTitle(n)), Read: n.Read,
+		Title: notifyTitle(n), Read: n.Read,
 	}
 }
 

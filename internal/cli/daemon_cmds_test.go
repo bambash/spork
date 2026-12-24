@@ -341,6 +341,8 @@ type fakeClient struct {
 	// notes is the answer of Notifications, and notesErr its error.
 	notes    apitypes.NotificationList
 	notesErr error
+	// notesHang, when set, makes Notifications wait until its context ends.
+	notesHang bool
 }
 
 func (f *fakeClient) Ping(context.Context) error { return f.metaErr }
@@ -364,7 +366,11 @@ func (f *fakeClient) StopDaemon(_ context.Context, wait time.Duration, engines b
 func (f *fakeClient) Close() {}
 
 // Notifications answers the list that the test sets.
-func (f *fakeClient) Notifications(context.Context) (apitypes.NotificationList, error) {
+func (f *fakeClient) Notifications(ctx context.Context) (apitypes.NotificationList, error) {
+	if f.notesHang {
+		<-ctx.Done()
+		return apitypes.NotificationList{}, ctx.Err()
+	}
 	return f.notes, f.notesErr
 }
 
@@ -1318,7 +1324,27 @@ func TestVersionJSONAsksNoDaemon(t *testing.T) {
 
 // notificationRow matches the row of the unread notifications in the status. A
 // row starts at the left margin, so a path that holds the word does not match.
-var notificationRow = regexp.MustCompile(`(?m)^  Notifications +\d+ unread\.`)
+var notificationRow = regexp.MustCompile(`(?m)^  Notifications `)
+
+// TestStatusDoesNotWaitLongForTheUnreadNotifications checks that a read that
+// never answers gives no row and a null number, and that the status exits 0.
+// The limit is short, so the test does not wait for the real one.
+func TestStatusDoesNotWaitLongForTheUnreadNotifications(t *testing.T) {
+	layout := daemonHome(t)
+	writeStaleRun(t, layout, "127.0.0.1:41234")
+	c := &fakeClient{meta: apitypes.Meta{Version: "0.0.1"}, notesHang: true}
+	deps := fakeDeps(t, c)
+	deps.unreadLimit = time.Millisecond
+
+	code, out, _ := runDaemonCmd(t, deps, "status")
+	if code != ExitOK || notificationRow.MatchString(out) {
+		t.Errorf("code %d, output %s; want exit 0 and no row", code, out)
+	}
+	_, got := statusJSON(t, deps)
+	if v, ok := got["unread_notifications"]; !ok || v != nil {
+		t.Errorf("unread_notifications = %v, want null", v)
+	}
+}
 
 // TestStatusCountsTheUnreadNotifications checks the row of the unread
 // notifications: a row with some, none without a row, and no row and a null
@@ -1332,8 +1358,8 @@ func TestStatusCountsTheUnreadNotifications(t *testing.T) {
 	if code != ExitOK {
 		t.Fatalf("exit code = %d, want %d", code, ExitOK)
 	}
-	if !notificationRow.MatchString(out) {
-		t.Errorf("output = %s\nwant the row of two unread notifications", out)
+	if !strings.Contains(out, "\n  Notifications 2 unread. Run spork notifications to see them.\n") {
+		t.Errorf("output = %s\nwant the exact row of two unread notifications", out)
 	}
 	_, got := statusJSON(t, fakeDeps(t, c))
 	if got["unread_notifications"] != float64(2) {
