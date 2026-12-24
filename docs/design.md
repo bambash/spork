@@ -580,6 +580,8 @@ Spork reads, and never guesses:
 - Disks: free space and which disk holds the models.
 - On Linux: total and available RAM and swap from `/proc/meminfo`, and the free space of a disk from `statfs`. The commit numbers are null unless the system enforces its commit limit.
 
+When `nvidia-smi` does not answer in time, the profile keeps the GPU and the other devices of its last answer and gives the time of that answer (D1560).
+
 The memory share is set in firmware (through the OEM tool or the NVIDIA app). Spork cannot
 change it. Spork explains the trade and links to the right tool.
 

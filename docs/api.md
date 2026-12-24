@@ -480,6 +480,7 @@ The reply speed is `decode_tokens` divided by `decode_seconds`, over any set of 
 | `architecture` | The processor architecture of the system, such as `arm64` or `amd64`. It is missing when Spork cannot read it. |
 | `memory_kind` | `unified`: the CPU and the GPU share one memory. `discrete`: the GPU has its own memory. `unknown`: Spork cannot tell. |
 | `linux` | On Linux only: `distribution`, `version`, `kernel`, and `wsl2`. A text is empty when Spork cannot read it. `kernel` holds the version numbers only. |
+| `devices_read_at` | Present only when `nvidia-smi` did not answer in time. The GPU and the other devices then come from an earlier read, and this is the time of that read. |
 
 ### Fields of the machine of a benchmark
 

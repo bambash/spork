@@ -6717,6 +6717,13 @@ export interface MachineProfile {
    */
   verdict: MachineVerdict;
   /**
+   * DevicesReadAt is set when the NVIDIA tool did not answer this read in
+   * time, and the GPU, the other GPUs, the NPU and the other devices come from
+   * an earlier read (D1560). It is the time at which that read began. It is
+   * left out when the devices come from this read, and when they are missing.
+   */
+  devices_read_at?: string /* RFC 3339 */;
+  /**
    * ReadAt is the time at which the read of the profile began.
    */
   read_at: string /* RFC 3339 */;
