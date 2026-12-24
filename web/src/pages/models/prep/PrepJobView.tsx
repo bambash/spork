@@ -150,9 +150,8 @@ export function FinishedJob({ job, live }: { readonly job: PrepJob; readonly liv
   } else if (job.state === PrepJobFailed) {
     result = (
       <Notice kind="failure" live={live} title={t("prep.job.failed", { source: job.source_title })}>
-        <p>{t(failureKey(job.code))}</p>
-        {job.message !== "" ? <p>{job.message}</p> : null}
-        {job.detail !== "" ? <pre className={styles.log}>{job.detail}</pre> : null}
+        <p>{t(failureKey(job.code, job.message))}</p>
+        {job.message !== "" ? <p className={styles.cause}>{job.message}</p> : null}
       </Notice>
     );
   } else {

@@ -32,6 +32,11 @@
   font-weight: var(--weight-strong);
 }
 
+.cause {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 .path {
   margin: 0;
   font-family: var(--font-mono);

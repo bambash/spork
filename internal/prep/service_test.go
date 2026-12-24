@@ -797,3 +797,111 @@ func TestStartOnLinuxWithLowRAMIsNotRefused(t *testing.T) {
 	close(release)
 	<-h.ended
 }
+
+func TestAFailedJobKeepsItsReason(t *testing.T) {
+	h := newHarness(t, failConverter, nil)
+	if _, err := h.svc.Start(context.Background(), h.request()); err != nil {
+		t.Fatal(err)
+	}
+	h.waitEnd()
+	list, err := h.svc.Jobs(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Jobs) != 1 || list.Jobs[0].Message != "bad input" {
+		t.Fatalf("the job list holds %+v, want the message %q", list.Jobs, "bad input")
+	}
+	st := stateOf(t, h)
+	if len(st.History) != 1 {
+		t.Fatalf("the state holds %d records, want 1", len(st.History))
+	}
+	if got := jobFromRecord(st.History[0]).Message; got != "bad input" {
+		t.Errorf("the saved record gives the message %q, want %q", got, "bad input")
+	}
+}
+
+func TestAFailureNamesNoFolder(t *testing.T) {
+	for _, doubled := range []bool{false, true} {
+		name := "native"
+		if doubled {
+			name = "doubled backslashes"
+		}
+		t.Run(name, func(t *testing.T) {
+			var h *harness
+			h = newHarness(t, func(_ context.Context, spec proc.Spec) int {
+				path := filepath.Join(filepath.Dir(h.src.Path), "x.safetensors")
+				line := "convert: " + path + ": too short"
+				if doubled {
+					line = "convert: '" + strings.ReplaceAll(path, `\`, `\\`) + "': too short"
+				}
+				appendLine(spec.LogFile, line)
+				return 1
+			}, nil)
+			root := filepath.Dir(filepath.Dir(h.src.Path))
+			if _, err := h.svc.Start(context.Background(), h.request()); err != nil {
+				t.Fatal(err)
+			}
+			end := h.waitEnd()
+			if !strings.Contains(end.Message, "x.safetensors") {
+				t.Errorf("message %q does not name the file", end.Message)
+			}
+			doubledRoot := strings.ReplaceAll(root, `\`, `\\`)
+			for field, text := range map[string]string{
+				"message":  end.Message,
+				"detail":   end.Detail,
+				"log_tail": strings.Join(end.LogTail, "\n"),
+			} {
+				if strings.Contains(text, root) || strings.Contains(text, doubledRoot) {
+					t.Errorf("%s %q holds a folder of the harness", field, text)
+				}
+			}
+			entries, err := os.ReadDir(h.svc.logsDir)
+			if err != nil || len(entries) == 0 {
+				t.Fatalf("the log folder has no log: %v", err)
+			}
+			logged, err := os.ReadFile(filepath.Join(h.svc.logsDir, entries[0].Name()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(logged), root) && !strings.Contains(string(logged), doubledRoot) {
+				t.Errorf("the log %q does not keep the line as it is", logged)
+			}
+		})
+	}
+}
+
+func TestAnUnsafeReasonIsDropped(t *testing.T) {
+	h := newHarness(t, func(_ context.Context, spec proc.Spec) int {
+		appendLine(spec.LogFile, "convert: /invented/other/file is bad")
+		return 1
+	}, nil)
+	if _, err := h.svc.Start(context.Background(), h.request()); err != nil {
+		t.Fatal(err)
+	}
+	end := h.waitEnd()
+	want := "The converter stopped with exit code 1. The newest log in the folder logs/prep of Spork has its output."
+	if end.Message != want {
+		t.Errorf("message = %q, want %q", end.Message, want)
+	}
+	if strings.Contains(end.Detail, "/invented/") || strings.Contains(strings.Join(end.LogTail, "\n"), "/invented/") {
+		t.Errorf("the tail holds the path: detail %q, log tail %q", end.Detail, end.LogTail)
+	}
+}
+
+func TestAnOldRecordHasNoReason(t *testing.T) {
+	var st stateFile
+	old := []byte(`{"history":[{"job_id":"p-000000000001","state":"failed","code":"converter_failed"}]}`)
+	if err := decodeState(&st)(old); err != nil {
+		t.Fatalf("a record of an earlier version does not load: %v", err)
+	}
+	if len(st.History) != 1 || jobFromRecord(st.History[0]).Message != "" {
+		t.Fatalf("the old record gives %+v, want no message", st.History)
+	}
+	current := []byte(`{"history":[{"job_id":"p-000000000002","state":"failed","code":"converter_failed","message":"bad input"}]}`)
+	if err := decodeState(&st)(current); err != nil {
+		t.Fatal(err)
+	}
+	if got := jobFromRecord(st.History[0]).Message; got != "bad input" {
+		t.Errorf("the record gives the message %q, want %q", got, "bad input")
+	}
+}

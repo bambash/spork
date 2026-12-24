@@ -48,6 +48,8 @@ type job struct {
 	tail []string
 	// converterErr is the text of the last "convert:" line. Guarded by Service.mu.
 	converterErr string
+	// clean makes the lines of the converter safe. Set before the converter starts.
+	clean lineCleaner
 
 	cancel context.CancelFunc
 	// keepWork is set when the converter, or a process of its group, did not end. Its
@@ -166,6 +168,14 @@ func (s *Service) convert(ctx context.Context, j *job, conv Converter) *Error {
 		s.opts.Logger.Warn("check the converter command", "error", err)
 		return internalError("The converter command was refused. Nothing was started.")
 	}
+	source := pf.source.Path
+	if pf.source.Kind == SourceGGUF {
+		source = filepath.Dir(source)
+	}
+	j.clean = newLineCleaner(s.foldNames,
+		folderName{source, "the source folder"},
+		folderName{j.run.WorkDir, "the work folder"},
+		folderName{filepath.Dir(conv.Script), "the converter folder"})
 	env, err := converterEnv(s.opts.Environ(), tmpDir)
 	if err != nil {
 		s.opts.Logger.Warn("build the converter environment", "error", err)
@@ -241,10 +251,13 @@ func (s *Service) convert(ctx context.Context, j *job, conv Converter) *Error {
 	msg := j.converterErr
 	j.view.Detail = tailDetail(j.tail)
 	s.mu.Unlock()
-	if !end.known {
-		msg = "The converter stopped with an unknown exit code."
-	} else if msg == "" {
-		msg = fmt.Sprintf("The converter stopped with exit code %d.", end.exit)
+	if msg == "" {
+		const inLog = " The newest log in the folder logs/prep of Spork has its output."
+		if end.known {
+			msg = fmt.Sprintf("The converter stopped with exit code %d.", end.exit) + inLog
+		} else {
+			msg = "The converter stopped with an unknown exit code." + inLog
+		}
 	}
 	if end.groupLeft {
 		msg = joinSentences(msg, membersMessage(end.left))
@@ -337,9 +350,12 @@ func (s *Service) handleLine(j *job, raw string) {
 	case LineWarning:
 		addWarning(&j.view)
 	case LineError:
-		j.converterErr = line.Text
+		// An unsafe last line leaves no text: an earlier line is not the last one.
+		j.converterErr = j.clean.reason(line.Text)
 	}
-	j.tail = appendTail(j.tail, truncateText(ansiCode.ReplaceAllString(raw, ""), maxTailLine))
+	if text, ok := j.clean.clean(raw); ok {
+		j.tail = appendTail(j.tail, truncateText(text, maxTailLine))
+	}
 	j.view.LogTail = append([]string{}, j.tail...)
 	s.publishLocked(j, false)
 }
@@ -466,6 +482,7 @@ func (s *Service) finish(j *job, fail *Error) {
 	}
 	rec.State = v.State
 	rec.Code = v.Code
+	rec.Message = v.Message
 	rec.EndedAt = now
 	rec.Seconds = j.convertSecs
 	s.st.History = appendHistory(s.st.History, rec)
