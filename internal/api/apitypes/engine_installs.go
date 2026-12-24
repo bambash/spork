@@ -456,8 +456,10 @@ const (
 	// CodeEngineVersionInstalled: the version folder of the version exists.
 	// The status is 409.
 	CodeEngineVersionInstalled = "engine_version_installed"
-	// CodeEngineInstallRunning: an install of the engine runs. The detail
-	// holds "job", the ID of that job. The status is 409.
+	// CodeEngineInstallRunning: an install of the engine runs. The refusal of
+	// a second install holds "job" in the detail, the ID of the job that runs.
+	// The removal of a copy into whose folder an install runs gets this code
+	// with no detail. The status is 409.
 	CodeEngineInstallRunning = "engine_install_running"
 	// CodeEngineInstallNotFound: this daemon has no such job. The status is
 	// 404.
@@ -468,9 +470,9 @@ const (
 	// CodeEngineFeedFailed: Spork could not read the release feed and has
 	// no earlier answer. The status is 502.
 	CodeEngineFeedFailed = "engine_feed_failed"
-	// CodeEngineCopyDefault: the copy is a copy that Spork installed and the
-	// default copy, so its removal, which deletes its folder, is refused.
-	// The status is 409.
+	// CodeEngineCopyDefault: the copy is a copy that Spork installed, and it is
+	// the default copy and can run, so its removal, which deletes its folder,
+	// is refused. The status is 409.
 	CodeEngineCopyDefault = "engine_copy_default"
 	// CodeEngineInstallUnconfirmed: the engine needs a confirmation of its
 	// install, and the request did not carry confirm: true. Nothing started.
