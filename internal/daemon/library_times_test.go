@@ -71,17 +71,16 @@ func TestAScanThatEndedEarlyIsLogged(t *testing.T) {
 	l := newModelLibrary([]string{root}, testLogger(buf))
 	clock := time.Now().Add(time.Hour)
 	l.now = func() time.Time { return clock }
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	// The client leaves during the read, so the scan ends with no list.
-	l.readPack = func(_ context.Context, _ string) (*basaltpack.Info, error) {
+	// The library closes during the read, so the scan ends with no list. A client
+	// that leaves does not end a scan (D1678-2), so the library is the one that does.
+	l.readPack = func(ctx context.Context, _ string) (*basaltpack.Info, error) {
 		clock = clock.Add(3 * time.Second)
-		cancel()
+		l.end()
 		return nil, ctx.Err()
 	}
 
-	if _, err := l.List(ctx); err == nil {
-		t.Fatal("List after the client left = no error, want one")
+	if _, err := l.List(context.Background()); err == nil {
+		t.Fatal("List after the library closed = no error, want one")
 	}
 	lines := scanLines(buf)
 	if len(lines) != 1 {
@@ -110,5 +109,42 @@ func TestAFastScanIsLoggedAtDebug(t *testing.T) {
 	}
 	if !strings.Contains(lines[0], "level=DEBUG") {
 		t.Errorf("a fast scan is not logged at debug level:\n%s", lines[0])
+	}
+}
+
+func TestAScanWhoseCallerLeftIsLoggedOnce(t *testing.T) {
+	l, buf := newRunLibrary(t, "tern-9b.basalt")
+	open := make(chan struct{})
+	entered := make(chan struct{}, 16)
+	gateReads(l, open, entered)
+
+	ctx, leave := context.WithCancel(context.Background())
+	listInBackground(ctx, l)
+	awaitEvent(t, entered, "the read")
+	leave()
+	// The client has left, and the scan goes on until its reader is released.
+	close(open)
+
+	deadline := time.Now().Add(scanWaitLimit)
+	for len(scanLines(buf)) < 1 {
+		if time.Now().After(deadline) {
+			t.Fatalf("the scan whose caller left was not logged within %s", scanWaitLimit)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	// The scan logs before it gives its turn back. Taking the turn shows that
+	// the scan has ended, so no second line can come from it.
+	select {
+	case l.turn <- struct{}{}:
+		<-l.turn
+	case <-time.After(scanWaitLimit):
+		t.Fatalf("the scan did not give its turn back within %s", scanWaitLimit)
+	}
+	lines := scanLines(buf)
+	if len(lines) != 1 {
+		t.Fatalf("scan lines = %d, want 1:\n%s", len(lines), buf.String())
+	}
+	if !strings.Contains(lines[0], "complete=true") {
+		t.Errorf("the scan whose caller left lacks complete=true:\n%s", lines[0])
 	}
 }
