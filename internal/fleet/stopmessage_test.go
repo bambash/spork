@@ -167,3 +167,156 @@ func TestTheMessageOfAFailedLoadFollowsItsStop(t *testing.T) {
 		t.Errorf("failure = %+v, want the message %q", got, want)
 	}
 }
+
+// wantFailedStop runs a stop that must fail with the cause.
+func wantFailedStop(t *testing.T, h *harness, id string, cause error) {
+	t.Helper()
+	if err := h.m.Stop(t.Context(), id); !errors.Is(err, cause) {
+		t.Fatalf("Stop = %v, want the cause %v", err, cause)
+	}
+}
+
+// wantReasonAndField checks a failure that keeps its own code and reason: the
+// text of the field follows the reason, and nothing of an earlier note stays.
+func wantReasonAndField(t *testing.T, got apitypes.Instance, code, reason string, pid int) {
+	t.Helper()
+	if got.Failure == nil || got.StopUnconfirmed == nil {
+		t.Fatalf("failure = %+v, field = %+v; want both", got.Failure, got.StopUnconfirmed)
+	}
+	if got.Failure.Code != code {
+		t.Errorf("failure code = %s, want %s", got.Failure.Code, code)
+	}
+	if want := reason + " " + got.StopUnconfirmed.Message; got.Failure.Message != want {
+		t.Errorf("failure message = %q, want %q", got.Failure.Message, want)
+	}
+	if strings.Contains(got.Failure.Message, strconv.Itoa(pid)) {
+		t.Errorf("failure message = %q, names the process number %d that does not run", got.Failure.Message, pid)
+	}
+}
+
+// TestALaterFailedStopUpdatesTheFailure: a stop fails while the process runs,
+// and the next stop fails too. The failure follows the last stop.
+func TestALaterFailedStopUpdatesTheFailure(t *testing.T) {
+	cause := errors.New("the pretend system cannot say whether the process runs")
+
+	t.Run("no process that runs names no number", func(t *testing.T) {
+		h, g, ready, id := readyInGroup(t)
+		h.procs.set(func(p *fakeProcs) { p.stopErr = cause })
+		wantFailedStop(t, h, ready.ID, cause)
+		if got, want := h.get(ready.ID).Failure, stopFailedMessage(id.PID, cause); got == nil || got.Message != want {
+			t.Fatalf("failure after the first stop = %+v, want the message %q", got, want)
+		}
+
+		// The second stop ends the process, and the group is not empty.
+		h.procs.set(func(p *fakeProcs) { p.stopErr = nil })
+		g.setGroupErr(errLeft)
+		wantFailedStop(t, h, ready.ID, errLeft)
+		if n := h.procs.running(); n != 0 {
+			t.Fatalf("%d processes run after the second stop, want none", n)
+		}
+		got := h.get(ready.ID)
+		wantNoProcessText(t, got, id.PID)
+		if got.Failure.Code != apitypes.FailureStopFailed {
+			t.Errorf("failure code = %s, want %s", got.Failure.Code, apitypes.FailureStopFailed)
+		}
+
+		g.setGroupErr(nil)
+		if err := h.m.Stop(t.Context(), ready.ID); err != nil {
+			t.Fatalf("the third Stop: %v", err)
+		}
+		if got := h.get(ready.ID); got.Failure != nil {
+			t.Errorf("failure = %+v after a stop that worked, want none", got.Failure)
+		}
+	})
+
+	t.Run("a process that may run is named with the last cause", func(t *testing.T) {
+		h, _, ready, id := readyInGroup(t)
+		h.procs.set(func(p *fakeProcs) { p.stopErr = cause })
+		wantFailedStop(t, h, ready.ID, cause)
+		last := errors.New("the pretend system refused the stop")
+		h.procs.set(func(p *fakeProcs) { p.stopErr = last })
+		wantFailedStop(t, h, ready.ID, last)
+		got := h.get(ready.ID)
+		if want := stopFailedMessage(id.PID, last); got.Failure == nil || got.Failure.Message != want {
+			t.Errorf("failure = %+v, want the message %q", got.Failure, want)
+		}
+		wantUnconfirmed(t, got, id.PID)
+	})
+
+	t.Run("a load that timed out keeps its reason", func(t *testing.T) {
+		g := &groupProcs{}
+		h := newHarness(t, withGroups(g))
+		h.procs.set(func(p *fakeProcs) { p.stopErr = cause })
+		started := h.start(map[string]any{"fail": "slow"})
+		failed := h.ended(started.ID)
+		if failed.Failure == nil {
+			t.Fatal("the load that timed out has no failure")
+		}
+		reason, found := strings.CutSuffix(failed.Failure.Message, " "+stopFailedMessage(started.PID, cause))
+		if !found || reason == "" {
+			t.Fatalf("failure message = %q, want a reason and then the note with the process number", failed.Failure.Message)
+		}
+
+		h.procs.set(func(p *fakeProcs) { p.stopErr = nil })
+		g.setGroupErr(errLeft)
+		wantFailedStop(t, h, started.ID, errLeft)
+		wantReasonAndField(t, h.get(started.ID), apitypes.FailureReadyTimeout, reason, started.PID)
+
+		g.setGroupErr(nil)
+		if err := h.m.Stop(t.Context(), started.ID); err != nil {
+			t.Fatalf("the third Stop: %v", err)
+		}
+		if got, want := h.get(started.ID).Failure, reason+" "+endConfirmedNote; got == nil || got.Message != want {
+			t.Errorf("failure = %+v, want the message %q", got, want)
+		}
+	})
+}
+
+// TestALaterFailedStopOfARestoredRecord: the record names the process of an
+// earlier failed stop. The new fleet cannot confirm the end either.
+func TestALaterFailedStopOfARestoredRecord(t *testing.T) {
+	const id, pid = "i-earlier22", 51001
+	const reason = "The pretend engine failed."
+	cause := errors.New("the pretend system cannot say whether the process runs")
+
+	t.Run("the fleet starts and no process runs", func(t *testing.T) {
+		layout := newLayout(t)
+		record := groupRecord(t, layout, apitypes.InstanceStopped)
+		finishRecord(&record, true)
+		// The record has no object stop_unconfirmed, as in an earlier version.
+		record.Instance.Failure.Message = stopFailedMessage(pid, cause)
+		writeState(t, layout, record)
+		h := newHarnessIn(t, layout, withGroups(&groupProcs{groupErr: errLeft}))
+		wantNoProcessText(t, h.get(id), pid)
+	})
+
+	t.Run("a failure with another code keeps its reason", func(t *testing.T) {
+		layout := newLayout(t)
+		record := groupRecord(t, layout, apitypes.InstanceFailed)
+		finishRecord(&record, true)
+		note := stopFailedMessage(pid, cause)
+		record.Instance.Failure.Message = reason + " " + note
+		record.Instance.StopUnconfirmed = &apitypes.InstanceStopUnconfirmed{Message: note}
+		writeState(t, layout, record)
+		h := newHarnessIn(t, layout, withGroups(&groupProcs{groupErr: errLeft}))
+		wantReasonAndField(t, h.get(id), apitypes.FailureEngineExited, reason, pid)
+	})
+
+	t.Run("the process ends between two tries of the new fleet", func(t *testing.T) {
+		layout := newLayout(t)
+		record := groupRecord(t, layout, apitypes.InstanceStopped)
+		finishRecord(&record, true)
+		writeState(t, layout, record)
+		g := &groupProcs{}
+		h := newHarnessIn(t, layout,
+			func(d *Deps) { d.Procs.(*fakeProcs).stopErr = cause }, withGroups(g, record.Process))
+		if got, want := h.get(id).Failure, stopFailedMessage(pid, cause); got == nil || got.Message != want {
+			t.Fatalf("failure after the start of the fleet = %+v, want the message %q", got, want)
+		}
+
+		h.procs.set(func(p *fakeProcs) { p.stopErr = nil })
+		g.setGroupErr(errLeft)
+		wantFailedStop(t, h, id, errLeft)
+		wantNoProcessText(t, h.get(id), pid)
+	})
+}

@@ -615,7 +615,9 @@ func (m *Manager) confirmRestored(in *instance) {
 		default:
 			// One try is all: the daemon must start. A stop of the instance
 			// tries again.
-			in.setUnconfirmed(err, m.unconfirmedText(in, err))
+			note, field := m.stopFailure(in, in.identity.PID, err)
+			in.setUnconfirmed(err, field)
+			in.setStopNote(note)
 			log.Warn("the fleet could not stop an engine whose end an earlier daemon could not confirm; the process may still run",
 				"error", err.Error())
 			return
@@ -625,7 +627,9 @@ func (m *Manager) confirmRestored(in *instance) {
 	if !alive {
 		end := m.endTree(context.Background(), in)
 		if end.err != nil {
-			in.setUnconfirmed(end.err, m.unconfirmedText(in, end.err))
+			note, field := m.stopFailure(in, end.pid, end.err)
+			in.setUnconfirmed(end.err, field)
+			in.setStopNote(note)
 			return
 		}
 		ended = end.ended
