@@ -289,7 +289,7 @@ type BenchReportRequest struct {
 	// Runs are the IDs of the saved runs that the report holds, at most 10.
 	// Each run must be in the state done. An empty list makes a report of
 	// the machine alone.
-	Runs []string `json:"runs"`
+	Runs []string `json:"runs" openapi:"optional"`
 }
 
 // BenchReport is the answer of POST /api/v1/bench/report. Spork sends the

@@ -88,24 +88,29 @@ func TestModelDeleteRefusesAPathInTheBody(t *testing.T) {
 }
 
 func TestModelDeleteErrorsKeepTheirCodes(t *testing.T) {
+	// The preview never answers model_delete_stale: only the delete compares
+	// the files with the preview. So that code goes through the delete alone.
 	tests := []struct {
-		code   string
-		status int
+		code    string
+		status  int
+		preview bool
 	}{
-		{apitypes.CodeModelNotFound, http.StatusNotFound},
-		{apitypes.CodeModelNotManaged, http.StatusConflict},
-		{apitypes.CodeModelInUse, http.StatusConflict},
-		{apitypes.CodeModelDownloading, http.StatusConflict},
-		{apitypes.CodeModelPathLink, http.StatusConflict},
-		{apitypes.CodeModelPathOutside, http.StatusConflict},
-		{apitypes.CodeModelDeleteStale, http.StatusConflict},
-		{apitypes.CodeModelDeleteTooLarge, http.StatusConflict},
-		{apitypes.CodeModelHoldsAnother, http.StatusConflict},
+		{apitypes.CodeModelNotFound, http.StatusNotFound, true},
+		{apitypes.CodeModelNotManaged, http.StatusConflict, true},
+		{apitypes.CodeModelInUse, http.StatusConflict, true},
+		{apitypes.CodeModelDownloading, http.StatusConflict, true},
+		{apitypes.CodeModelPathLink, http.StatusConflict, true},
+		{apitypes.CodeModelPathOutside, http.StatusConflict, true},
+		{apitypes.CodeModelDeleteStale, http.StatusConflict, false},
+		{apitypes.CodeModelDeleteTooLarge, http.StatusConflict, true},
+		{apitypes.CodeModelHoldsAnother, http.StatusConflict, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.code, func(t *testing.T) {
 			h := modelDeleteHarness(t, &fakeModelDelete{err: &models.Error{Code: tt.code, Message: "Example message."}})
-			wantError(t, h.serve(request(http.MethodPost, deleteRoute+"/preview", withBearer(h.token))), tt.status, tt.code)
+			if tt.preview {
+				wantError(t, h.serve(request(http.MethodPost, deleteRoute+"/preview", withBearer(h.token))), tt.status, tt.code)
+			}
 			wantError(t, h.serve(request(http.MethodPost, deleteRoute, withBearer(h.token), withJSON(`{"token":"x"}`))),
 				tt.status, tt.code)
 		})

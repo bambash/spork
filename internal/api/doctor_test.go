@@ -123,17 +123,16 @@ func TestDoctorErrorsKeepTheirCodes(t *testing.T) {
 	}{
 		{apitypes.CodeFixTokenInvalid, http.StatusBadRequest, "apply"},
 		{apitypes.CodeFixNotFound, http.StatusNotFound, "apply"},
-		{apitypes.CodeFixNotApplied, http.StatusConflict, "apply"},
 		{apitypes.CodeFixRefused, http.StatusConflict, "apply"},
-		{apitypes.CodeCheckNotFound, http.StatusNotFound, "report"},
+		{apitypes.CodeFixNotApplied, http.StatusConflict, "undo"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.code, func(t *testing.T) {
 			fake := &fakeDoctor{err: &doctor.Error{Code: tt.code, Message: "Example message."}}
 			h := doctorHarness(t, fake)
 			var rec *httptest.ResponseRecorder
-			if tt.route == "report" {
-				rec = h.serve(request(http.MethodGet, "/api/v1/doctor", withBearer(h.token)))
+			if tt.route == "undo" {
+				rec = h.serve(request(http.MethodPost, "/api/v1/doctor/fixes/example-fix/undo", withBearer(h.token)))
 			} else {
 				rec = h.serve(request(http.MethodPost, "/api/v1/doctor/fixes/example-fix/apply",
 					withBearer(h.token), withJSON(`{"token":"x"}`)))
@@ -148,6 +147,16 @@ func TestDoctorErrorsKeepTheirCodes(t *testing.T) {
 	wantError(t, rec, http.StatusInternalServerError, apitypes.CodeInternalError)
 	if body := rec.Body.String(); strings.Contains(body, "Example failure") {
 		t.Errorf("the body %q holds the cause of the failure", body)
+	}
+}
+
+// TestDoctorStatusAnswersAnUnknownCheckAsNotFound tests the check code on
+// doctorStatus. No route of the doctor answers it: the report runs every check,
+// so no check ID is passed.
+func TestDoctorStatusAnswersAnUnknownCheckAsNotFound(t *testing.T) {
+	status, ok := doctorStatus(apitypes.CodeCheckNotFound)
+	if !ok || status != http.StatusNotFound {
+		t.Errorf("doctorStatus(check_not_found) = %d, %t; want %d, true", status, ok, http.StatusNotFound)
 	}
 }
 
