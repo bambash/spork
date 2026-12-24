@@ -627,6 +627,10 @@ func (m *Manager) Models(ctx context.Context) ([]apitypes.Model, error) {
 			GeneralType:   e.GeneralType,
 			Architecture:  e.Architecture,
 		}
+		if !e.Kind.IsOther() {
+			model.ServedName = e.Ref.Name
+			model.Alias = m.facts.get(e.Ref.ID).Alias
+		}
 		if u := unsupported[e.Ref.ID]; u != nil {
 			model.Unsupported = u.wire()
 		}

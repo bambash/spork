@@ -676,9 +676,9 @@ func TestModels(t *testing.T) {
 	}
 	const gib = 1 << 30
 	want := []apitypes.Model{
-		{ID: "demo-mirepoix-9b", Name: "Mirepoix 9B", Engine: "fake", Format: "fake", SizeBytes: 21 * gib / 4, ContextLength: 32768, Demo: true, Kind: apitypes.ModelKindModel},
-		{ID: "demo-brioche-27b", Name: "Brioche 27B", Engine: "fake", Format: "fake", SizeBytes: 33 * gib / 2, ContextLength: 131072, Demo: true, Kind: apitypes.ModelKindModel},
-		{ID: "demo-garnish-2b-vision", Name: "Garnish 2B Vision", Engine: "fake", Format: "fake", SizeBytes: 7 * gib / 4, ContextLength: 16384, Vision: true, Demo: true, Kind: apitypes.ModelKindModel},
+		{ID: "demo-mirepoix-9b", Name: "Mirepoix 9B", ServedName: "mirepoix-9b", Engine: "fake", Format: "fake", SizeBytes: 21 * gib / 4, ContextLength: 32768, Demo: true, Kind: apitypes.ModelKindModel},
+		{ID: "demo-brioche-27b", Name: "Brioche 27B", ServedName: "brioche-27b", Engine: "fake", Format: "fake", SizeBytes: 33 * gib / 2, ContextLength: 131072, Demo: true, Kind: apitypes.ModelKindModel},
+		{ID: "demo-garnish-2b-vision", Name: "Garnish 2B Vision", ServedName: "garnish-2b-vision", Engine: "fake", Format: "fake", SizeBytes: 7 * gib / 4, ContextLength: 16384, Vision: true, Demo: true, Kind: apitypes.ModelKindModel},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Models = %+v, want %+v", got, want)
@@ -708,6 +708,51 @@ func TestModelsGiveThePath(t *testing.T) {
 	got, err := h.m.Models(t.Context())
 	if err != nil || len(got) != 1 || got[0].Path != path {
 		t.Errorf("Models = %+v, %v; want one model with the path %s", got, err, path)
+	}
+}
+
+// TestModelsStateTheNames checks the served name and the short name of each
+// kind: an ordinary model states both, a draft states its served name only,
+// and a file of the kind ModelKindOther states neither.
+func TestModelsStateTheNames(t *testing.T) {
+	ternPath := filepath.Join(t.TempDir(), "tern-9b.gguf")
+	finchPath := filepath.Join(t.TempDir(), "finch-draft.gguf")
+	otherPath := filepath.Join(t.TempDir(), "invented-stats.gguf")
+	model, err := NewStaticModels([]ModelEntry{
+		{
+			Engine: engine.Fake,
+			Ref:    engine.ModelRef{ID: "gguf-tern-9b-0a1b2c3d", Name: "tern-9b", Format: engine.FormatGGUF, Path: ternPath},
+			Title:  "Tern 9B",
+		},
+		{
+			Engine: engine.Fake,
+			Ref:    engine.ModelRef{ID: "gguf-finch-draft-5e6f7a8b", Name: "finch-draft", Format: engine.FormatGGUF, Path: finchPath},
+			Title:  "Finch Draft",
+			Kind:   KindDraft,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := ModelEntry{
+		Ref:   engine.ModelRef{ID: "gguf-invented-stats-0a1b2c3d", Name: "invented-stats", Format: engine.FormatGGUF, Path: otherPath},
+		Title: "invented-stats.gguf",
+		Kind:  KindOther,
+	}
+	h := newHarness(t, func(d *Deps) { d.Models = listAllModels{StaticModels: model, other: other} })
+	h.saveFacts("gguf-tern-9b-0a1b2c3d", OwnerFacts{Alias: "coder"})
+
+	got, err := h.m.Models(t.Context())
+	if err != nil {
+		t.Fatalf("Models: %v", err)
+	}
+	want := []apitypes.Model{
+		{ID: "gguf-tern-9b-0a1b2c3d", Name: "Tern 9B", ServedName: "tern-9b", Alias: "coder", Engine: "fake", Format: "gguf", Path: ternPath, Kind: apitypes.ModelKindModel},
+		{ID: "gguf-finch-draft-5e6f7a8b", Name: "Finch Draft", ServedName: "finch-draft", Engine: "fake", Format: "gguf", Path: finchPath, Kind: apitypes.ModelKindDraft},
+		{ID: other.Ref.ID, Name: "invented-stats.gguf", Format: "gguf", Path: otherPath, Kind: apitypes.ModelKindOther},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("Models = %+v, want %+v", got, want)
 	}
 }
 

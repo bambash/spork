@@ -4402,6 +4402,18 @@ export interface Model {
    */
   name: string;
   /**
+   * ServedName is the name under which an engine serves the model: the
+   * "model" value of a request. Two models can share it. It is absent for
+   * the kind ModelKindOther.
+   */
+  served_name?: string;
+  /**
+   * Alias is the short name that the owner set for the model. It is absent
+   * when there is none, and while the file with the short names cannot be
+   * read.
+   */
+  alias?: string;
+  /**
    * Engine is the ID of the engine that serves the model. It is empty for
    * the kind ModelKindOther.
    */
