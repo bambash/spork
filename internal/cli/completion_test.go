@@ -502,3 +502,51 @@ func TestCompletionLogsOffersNoNameOfAnEndedInstance(t *testing.T) {
 		}
 	})
 }
+
+// ModelSettings is a daemon that never answers the settings until the context ends.
+func (s slowFleet) ModelSettings(ctx context.Context, _ string) (apitypes.ModelSettingsResponse, error) {
+	<-ctx.Done()
+	return apitypes.ModelSettingsResponse{}, ctx.Err()
+}
+
+// TestCompletionOffersRecipes checks the names that load --recipe offers. A
+// name that is not safe to complete is left out, and an unknown model, an
+// error, or a slow daemon gives none.
+func TestCompletionOffersRecipes(t *testing.T) {
+	settings := apitypes.ModelSettingsResponse{Recipes: recipesOf("long", "short", "Bad Name")}
+	f := &fakeFleet{models: demoModels(), settings: settings}
+	got := completeCmd(t, newLoadCmd(fakeServeDeps(f)), "load", "demo-mirepoix-9b", "--recipe", "")
+	got.wantCode(t, ExitOK)
+	if lines := completedLines(got); strings.Join(lines, ",") != "long,short" {
+		t.Errorf("completed = %q, want long and short", lines)
+	}
+	if strings.Contains(got.stdout, "Bad Name") {
+		t.Errorf("stdout = %q, want no unsafe name", got.stdout)
+	}
+
+	tests := []struct {
+		name string
+		deps func() *serveDeps
+		arg  string
+	}{
+		{"unknown model", func() *serveDeps { return fakeServeDeps(f) }, "nope"},
+		{"error of the settings", func() *serveDeps {
+			return fakeServeDeps(&fakeFleet{models: demoModels(), settingsErr: client.ErrNoAnswer})
+		}, "demo-mirepoix-9b"},
+		{"slow daemon", func() *serveDeps {
+			d := fakeServeDeps(f)
+			d.api = func(config.Layout) (fleetAPI, error) { return slowFleet{f}, nil }
+			d.completeWait = 10 * time.Millisecond
+			return d
+		}, "demo-mirepoix-9b"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := completeCmd(t, newLoadCmd(tt.deps()), "load", tt.arg, "--recipe", "")
+			got.wantCode(t, ExitOK)
+			if lines := completedLines(got); len(lines) != 0 {
+				t.Errorf("completed = %q, want none", lines)
+			}
+		})
+	}
+}

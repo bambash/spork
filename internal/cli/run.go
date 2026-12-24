@@ -88,10 +88,12 @@ func newRunCmd(deps *runDeps) *cobra.Command {
 	if deps == nil {
 		deps = defaultRunDeps()
 	}
+	var recipe string
 	cmd := &cobra.Command{
 		Use:   "run MODEL [PROMPT...]",
 		Short: "Chat with a model from the terminal",
-		Long: "Send a prompt to a model and print the reply. " + modelArgHelp + "\n" +
+		Long: "Send a prompt to a model and print the reply. " + modelArgHelp + " To use a recipe, pass\n" +
+			"--recipe NAME directly after MODEL, or MODEL:NAME.\n" +
 			"The command loads the model first when it is not loaded.\n\n" +
 			"Give the prompt as words, or on standard input, or type it in a session. A session\n" +
 			"starts when the command has no prompt and runs in a terminal. Type /clear to start\n" +
@@ -107,17 +109,52 @@ func newRunCmd(deps *runDeps) *cobra.Command {
 		},
 		ValidArgsFunction: completeModels(deps.serveDeps, libraryRefs),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runChat(commandContext(cmd), deps, args[0], args[1:], cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr())
+			given := cmd.Flags().Changed("recipe")
+			name, words, after := recipeAfterModel(args[1:])
+			switch {
+			case given && after:
+				return usageError{errors.New("name the recipe once: before MODEL or after it")}
+			case after:
+				recipe = name
+			}
+			if (given || after) && recipe == "" {
+				return usageError{errors.New("--recipe needs a name")}
+			}
+			return runChat(commandContext(cmd), deps, args[0], recipe, words, cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr())
 		},
 	}
+	cmd.Flags().StringVar(&recipe, "recipe", "", "chat with this recipe of the model")
+	_ = cmd.RegisterFlagCompletionFunc("recipe", completeRecipes(deps.serveDeps, 0))
 	// The words after MODEL are the prompt, even when a word looks like a flag.
+	// --recipe directly after MODEL is the one exception (D1606).
 	cmd.Flags().SetInterspersed(false)
 	return cmd
 }
 
+// recipeAfterModel takes --recipe NAME or --recipe=NAME from the start of the
+// words after MODEL. The words after MODEL are the prompt, so the flag counts
+// only in the first place (D1606). A quoted prompt is one word, and it is
+// never read as the flag unless it starts with "--recipe=".
+func recipeAfterModel(words []string) (recipe string, rest []string, given bool) {
+	if len(words) == 0 {
+		return "", words, false
+	}
+	if name, ok := strings.CutPrefix(words[0], "--recipe="); ok {
+		return name, words[1:], true
+	}
+	if words[0] != "--recipe" {
+		return "", words, false
+	}
+	if len(words) == 1 {
+		return "", nil, true
+	}
+	return words[1], words[2:], true
+}
+
 // runChat matches the model, loads it, and chats with it. A terminal input
-// with no prompt starts a session. Any other input is one reply.
-func runChat(ctx context.Context, deps *runDeps, arg string, words []string, stdin io.Reader, stdout, stderr io.Writer) error {
+// with no prompt starts a session. Any other input is one reply. The recipe
+// is the one that the flag or the colon names, or empty.
+func runChat(ctx context.Context, deps *runDeps, arg, flag string, words []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	layout, err := deps.layout()
 	if err != nil {
 		return err
@@ -127,7 +164,7 @@ func runChat(ctx context.Context, deps *runDeps, arg string, words []string, std
 		return apiError(err)
 	}
 	defer api.Close()
-	model, err := chooseModel(ctx, api, arg)
+	model, recipe, err := chooseModel(ctx, api, arg, flag)
 	if err != nil {
 		return err
 	}
@@ -156,7 +193,7 @@ func runChat(ctx context.Context, deps *runDeps, arg string, words []string, std
 		}
 	}
 
-	if err := loadModel(ctx, deps.serveDeps, api, model, loadOptions{}, stderr, stderr); err != nil {
+	if err := loadModel(ctx, deps.serveDeps, api, model, loadOptions{recipe: recipe}, stderr, stderr); err != nil {
 		return err
 	}
 	chat, err := deps.chat(layout)
@@ -164,17 +201,24 @@ func runChat(ctx context.Context, deps *runDeps, arg string, words []string, std
 		return apiError(err)
 	}
 	defer chat.Close()
-	inst, err := readyInstance(ctx, chat, model)
+	inst, err := readyInstance(ctx, chat, model, recipe)
 	if err != nil {
 		return err
 	}
 
+	// A chat with a recipe names the model and the recipe in each request, so a
+	// swap by another client is seen as a change of settings (D1606).
+	name := inst.ServedName
+	if recipe != "" {
+		name = inst.Model + ":" + recipe
+	}
 	ch, stop := deps.interrupts()
 	defer stop()
 	s := &session{
 		deps:   deps,
 		chat:   chat,
 		inst:   inst,
+		name:   name,
 		stdout: stdout,
 		stderr: stderr,
 	}
@@ -188,31 +232,33 @@ func runChat(ctx context.Context, deps *runDeps, arg string, words []string, std
 	return s.interactive(ctx, ch, bufio.NewReader(stdin))
 }
 
-// chooseModel matches arg against the models that the daemon can serve. It
-// reads the library once, and the instances only when the library alone does
-// not decide.
-func chooseModel(ctx context.Context, api fleetAPI, arg string) (modelRef, error) {
+// chooseModel matches arg against the models that the daemon can serve, and
+// returns the model and the recipe that arg or flag names. It reads the library
+// once, and the instances only when the library alone does not decide.
+func chooseModel(ctx context.Context, api fleetAPI, arg, flag string) (modelRef, string, error) {
 	models, err := bounded(ctx, api.Models)
 	if err != nil {
-		return modelRef{}, apiError(err)
+		return modelRef{}, "", apiError(err)
 	}
 	var ref modelRef
+	var recipe string
 	err = matchLibrary(ctx, models, api.Fleet, func(cands []modelRef) error {
 		var merr error
-		ref, merr = matchModel(cands, arg)
+		ref, recipe, merr = matchModelRecipe(cands, arg, flag)
 		return merr
 	})
-	return ref, err
+	return ref, recipe, err
 }
 
-// readyInstance returns the ready instance of the model. The served name of
-// that instance is the name that the chat request sends.
-func readyInstance(ctx context.Context, api fleetAPI, model modelRef) (apitypes.Instance, error) {
+// readyInstance returns the ready instance of the model that was loaded with
+// the recipe, or without one when recipe is empty. The served name of that
+// instance is the name that the chat request sends.
+func readyInstance(ctx context.Context, api fleetAPI, model modelRef, recipe string) (apitypes.Instance, error) {
 	fleet, err := bounded(ctx, api.Fleet)
 	if err != nil {
 		return apitypes.Instance{}, apiError(err)
 	}
-	inst, ok := findActive(fleet, model.ID)
+	inst, ok := findLoad(fleet, model.ID, recipe)
 	if !ok || inst.State != apitypes.InstanceReady {
 		return apitypes.Instance{}, serveError{exit: exitFailed, code: codeLoadMissing,
 			message: fmt.Sprintf("%s is not loaded.", plain(model.Name))}
@@ -236,9 +282,11 @@ func joinPrompt(words []string, piped string) string {
 
 // session is one chat with a loaded model. The history lives in memory only.
 type session struct {
-	deps   *runDeps
-	chat   chatAPI
-	inst   apitypes.Instance
+	deps *runDeps
+	chat chatAPI
+	inst apitypes.Instance
+	// name is the model name that each chat request sends.
+	name   string
 	stdout io.Writer
 	stderr io.Writer
 
@@ -424,7 +472,7 @@ func (s *session) stream(ctx context.Context, ch <-chan struct{}) (stopped bool,
 		maxThink:   bound(s.deps.thinkLimit, maxThinkBytes),
 		maxVisible: bound(s.deps.replyLimit, maxReplyBytes)}
 	req := apitypes.ChatRequest{
-		Model:         s.inst.ServedName,
+		Model:         s.name,
 		Messages:      slices.Clone(s.history),
 		Stream:        true,
 		StreamOptions: &apitypes.ChatStreamOptions{IncludeUsage: true},

@@ -140,6 +140,65 @@ func completeEntries(ctx context.Context, deps *serveDeps, list refLister) []str
 	return entries
 }
 
+// completeRecipes returns a completion of the names of the recipes of a model.
+// The argument at the index model names the model. It offers nothing when no
+// model is named yet or anything fails, and it never offers a file.
+func completeRecipes(deps *serveDeps, model int) func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
+	return func(cmd *cobra.Command, args []string, _ string) ([]string, cobra.ShellCompDirective) {
+		const directive = cobra.ShellCompDirectiveNoFileComp
+		if len(args) <= model {
+			return nil, directive
+		}
+		return recipeEntries(commandContext(cmd), deps, args[model]), directive
+	}
+}
+
+// recipeEntries returns the names of the recipes of the model that arg names.
+// It makes at most three calls of the daemon, all within the limit of completeLimit. It
+// returns none when anything fails, and it prints nothing.
+func recipeEntries(ctx context.Context, deps *serveDeps, arg string) []string {
+	layout, err := deps.layout()
+	if err != nil {
+		return nil
+	}
+	api, err := deps.api(layout)
+	if err != nil {
+		return nil
+	}
+	defer api.Close()
+
+	limit := deps.completeWait
+	if limit <= 0 {
+		limit = completeLimit
+	}
+	cctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	models, err := api.Models(cctx)
+	if err != nil {
+		return nil
+	}
+	var id string
+	err = matchLibrary(cctx, models, api.Fleet, func(cands []modelRef) error {
+		ref, merr := matchModel(cands, arg)
+		id = ref.ID
+		return merr
+	})
+	if err != nil {
+		return nil
+	}
+	s, err := api.ModelSettings(cctx, id)
+	if err != nil {
+		return nil
+	}
+	var names []string
+	for _, r := range s.Recipes {
+		if safeID(r.Name) {
+			names = append(names, r.Name)
+		}
+	}
+	return names
+}
+
 // maxNameRunes is the longest description that a completion entry carries.
 const maxNameRunes = 80
 
