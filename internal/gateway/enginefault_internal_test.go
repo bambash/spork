@@ -283,6 +283,25 @@ type errReader struct{}
 
 func (errReader) Read([]byte) (int, error) { return 0, errors.New("the engine went away") }
 
+// An error body that cannot be read keeps the status of the engine in the
+// flow. The stream had sent 200, so without it a client that leaves here is
+// recorded as 200. The error was not read whole, so it gets no code.
+func TestAnErrorThatCannotBeReadKeepsItsStatus(t *testing.T) {
+	part := `{"error":{"message":"half`
+	res := flowReply(http.StatusInternalServerError, "application/json", "", true)
+	res.Body = io.NopCloser(io.MultiReader(strings.NewReader(part), errReader{}))
+	if err := watchEnd(res); err == nil {
+		t.Fatal("watchEnd: no error, want the read error of the body")
+	}
+	f := res.Request.Context().Value(flowKey{}).(*flow)
+	if f.call.failed != http.StatusInternalServerError {
+		t.Errorf("call.failed = %d, want 500", f.call.failed)
+	}
+	if f.call.code != "" {
+		t.Errorf("call.code = %q, want none: the error was not read whole", f.call.code)
+	}
+}
+
 // A refusal of the request inside a stream keeps its bytes, even when its type
 // is server_error, its text is not plain, or the stream has the status 200.
 func TestAStreamRefusalKeepsItsBytes(t *testing.T) {

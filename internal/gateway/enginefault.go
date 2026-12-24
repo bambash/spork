@@ -95,27 +95,28 @@ func engineMessage(raw json.RawMessage) string {
 // pauses, not a failure, so it gets no code. A reply that gets no code passes
 // unchanged, with its headers. A body that is too large, or that a read fails
 // on, is given back as it was read, so the proxy copies the same bytes that
-// the engine sent.
-func codeEngineReply(res *http.Response) {
+// the engine sent. It reports whether the reply got the code.
+func codeEngineReply(res *http.Response) (failed bool) {
 	if res.StatusCode < http.StatusInternalServerError ||
 		(res.StatusCode == http.StatusServiceUnavailable && res.Header.Get("Retry-After") != "") ||
 		!strings.HasPrefix(res.Header.Get("Content-Type"), "application/json") ||
 		res.Header.Get("Content-Encoding") != "" {
-		return
+		return false
 	}
 	data, err := io.ReadAll(io.LimitReader(res.Body, maxEngineError+1))
 	if err != nil || len(data) > maxEngineError {
 		res.Body = replayBody{Reader: io.MultiReader(bytes.NewReader(data), res.Body), Closer: res.Body}
-		return
+		return false
 	}
 	_ = res.Body.Close()
 	coded := withEngineCode(data)
 	res.Body = io.NopCloser(bytes.NewReader(coded))
 	if bytes.Equal(coded, data) {
-		return
+		return false
 	}
 	res.ContentLength = int64(len(coded))
 	res.Header.Set("Content-Length", strconv.Itoa(len(coded)))
+	return true
 }
 
 // replayBody gives back the bytes that were read, then the rest of the body.
@@ -127,10 +128,11 @@ type replayBody struct {
 
 // codeEngineEvents adds the code to each error event among the whole events
 // of a stream. Every other event passes unchanged, and so does the event when
-// its code is there already. The caller passes whole events only.
-func codeEngineEvents(events []byte) []byte {
+// its code is there already. The caller passes whole events only. It reports
+// whether an event got the code.
+func codeEngineEvents(events []byte) (out []byte, failed bool) {
 	if !bytes.Contains(events, []byte(`"error"`)) {
-		return events
+		return events, false
 	}
 	lines := bytes.SplitAfter(events, []byte("\n"))
 	changed := false
@@ -148,9 +150,9 @@ func codeEngineEvents(events []byte) []byte {
 		changed = true
 	}
 	if !changed {
-		return events
+		return events, false
 	}
-	return bytes.Join(lines, nil)
+	return bytes.Join(lines, nil), true
 }
 
 // isErrorEvent tells whether the data of an event is an error object. Each

@@ -37,8 +37,13 @@ type Finished struct {
 	// Route is the path of the allow-list, such as /v1/chat/completions.
 	Route string
 	// Status is the status of the reply. A reply that broke off is 502. A stream
-	// that sent 200 before a load failed has the status of the failure.
+	// that sent 200 before a load failed, or before the engine failed, has the
+	// status of the failure.
 	Status int
+	// Code is the code of the gateway for a request that failed, such as
+	// engine_error, or empty. It is always one of the codes in errors.go. It
+	// never holds a code or a text of the engine.
+	Code string
 	// Stream says whether the reply was an event stream.
 	Stream bool
 	// FirstByte is the time from Start to the first byte of the reply of
@@ -202,6 +207,7 @@ func (g *Gateway) observe(r *http.Request, c *call, t *tap, status int, start ti
 		InstanceID: c.instance,
 		Route:      r.URL.Path,
 		Status:     status,
+		Code:       c.code,
 		Stream:     t.stream,
 		Total:      end.Sub(start),
 		Tokens:     usageOf(r.URL.Path, t.head, t.tail),

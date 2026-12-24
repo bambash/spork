@@ -116,13 +116,18 @@ func watchEnd(res *http.Response) error {
 	maps.DeleteFunc(res.Header, func(name string, _ []string) bool {
 		return strings.HasPrefix(name, "Access-Control-")
 	})
-	codeEngineReply(res)
+	failed := codeEngineReply(res)
 	if f, ok := res.Request.Context().Value(flowKey{}).(*flow); ok {
+		if failed {
+			f.call.code = codeEngineError
+		}
 		if f.started && res.StatusCode >= http.StatusBadRequest {
+			// The status is noted before the body is read: a client that
+			// leaves during that read still had an error of the engine.
+			f.call.failed = res.StatusCode
 			if err := frameEngineError(res); err != nil {
 				return err
 			}
-			f.call.failed = res.StatusCode
 		}
 		res.Body = &endBody{ReadCloser: res.Body, f: f}
 	}
@@ -180,6 +185,8 @@ type eventWriter struct {
 	// complete says that the last whole event that passed on is the end
 	// marker. A cut then ends nothing: the reply was whole.
 	complete bool
+	// failed says that an event of the stream is a failure of the engine.
+	failed bool
 }
 
 // WriteHeader notes the head and sends it.
@@ -219,7 +226,9 @@ func (e *eventWriter) Write(b []byte) (int, error) {
 	// An error event of a status from 400 to 499 is a wrong request, not a
 	// failure of the engine, so it gets no code.
 	if e.status < http.StatusBadRequest || e.status >= http.StatusInternalServerError {
-		whole = codeEngineEvents(whole)
+		coded, failed := codeEngineEvents(whole)
+		whole = coded
+		e.failed = e.failed || failed
 	}
 	_, err := e.ResponseWriter.Write(whole)
 	e.held = append(e.held[:0], e.held[end:]...)

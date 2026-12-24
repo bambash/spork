@@ -221,8 +221,13 @@ func TestObserverSeesNoTextOfARequest(t *testing.T) {
 		}
 	}
 
-	if got := stringFields(reflect.TypeOf(gateway.Finished{})); !slices.Equal(got, []string{"InstanceID", "Route", "KeyName"}) {
-		t.Errorf("string fields of gateway.Finished = %v, want InstanceID, Route, KeyName", got)
+	// Code holds a code of the gateway only, never a text of the engine. It is
+	// empty for a request that succeeded.
+	if got := stringFields(reflect.TypeOf(gateway.Finished{})); !slices.Equal(got, []string{"InstanceID", "Route", "Code", "KeyName"}) {
+		t.Errorf("string fields of gateway.Finished = %v, want InstanceID, Route, Code, KeyName", got)
+	}
+	if records[0].Code != "" {
+		t.Errorf("the record of a request that succeeded has the code %q, want none", records[0].Code)
 	}
 	if got := stringFields(reflect.TypeOf(gateway.TokenCounts{})); len(got) != 0 {
 		t.Errorf("TokenCounts has string fields %v", got)
