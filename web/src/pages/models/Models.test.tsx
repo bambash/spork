@@ -243,6 +243,42 @@ function withPrep(daemon: FakeDaemon, jobs: PrepJob[]): FetchOf {
   };
 }
 
+/**
+ * Records the ID of the element of each scrollIntoView call, until restore is called. jsdom has no
+ * scrollIntoView, so the test gives one, and takes it away again.
+ */
+function recordScrolls(): (() => string[]) & { restore: () => void } {
+  const ids: string[] = [];
+  const element = Element.prototype as { scrollIntoView?: unknown };
+  const original = element.scrollIntoView;
+  element.scrollIntoView = function (this: Element) {
+    ids.push(this.id);
+  };
+  return Object.assign(() => [...ids], {
+    restore: () => {
+      if (original === undefined) {
+        delete element.scrollIntoView;
+      } else {
+        element.scrollIntoView = original;
+      }
+    },
+  });
+}
+
+/** A fetch whose first read of the models fails, then answers as the daemon does. */
+function failModelsRead(daemon: FakeDaemon): FetchOf {
+  let failed = false;
+  return async (input, init) => {
+    const path = new URL(input, "http://localhost").pathname;
+    if (!failed && path === "/api/v1/models" && (init.method ?? "GET") === "GET") {
+      failed = true;
+      const body = { error: { code: "internal", message: "The models could not be read.", detail: {} } };
+      return new Response(JSON.stringify(body), { status: 500, headers: { "Content-Type": "application/json" } });
+    }
+    return daemon.fetch(input, init);
+  };
+}
+
 /** A fetch whose first read of the model folders fails, then answers as the daemon does. */
 function failFolderRead(daemon: FakeDaemon): FetchOf {
   let failed = false;
@@ -1349,6 +1385,66 @@ describe("Models", () => {
     const main = await screen.findByRole("textbox", { name: "Main folder" });
     expect(main).toHaveValue("/models/main");
     expect(main).not.toHaveFocus();
+  });
+
+  test("the address with #prep opens Prep, scrolls to it, and moves the focus to its button", async () => {
+    const scrolled = recordScrolls();
+    try {
+      window.history.replaceState(null, "", "#prep");
+      await renderModels(libraryDaemon());
+      const prep = await screen.findByRole("button", { name: /^Prep/ });
+      expect(prep).toHaveAttribute("aria-expanded", "true");
+      await waitFor(() => expect(prep).toHaveFocus());
+      expect(scrolled()).toContain("prep");
+    } finally {
+      scrolled.restore();
+    }
+  });
+
+  test("a page with no hash keeps Prep closed, takes no focus, and scrolls nowhere", async () => {
+    const scrolled = recordScrolls();
+    try {
+      await renderModels(libraryDaemon());
+      await screen.findByRole("table", { name: LIST });
+      const prep = screen.getByRole("button", { name: /^Prep/ });
+      expect(prep).toHaveAttribute("aria-expanded", "false");
+      expect(prep).not.toHaveFocus();
+      expect(scrolled()).toEqual([]);
+    } finally {
+      scrolled.restore();
+    }
+  });
+
+  test("a hash change on a mounted page opens Prep again for each request, and closing it keeps it closed", async () => {
+    const user = userEvent.setup();
+    const scrolled = recordScrolls();
+    try {
+      await renderModels(libraryDaemon());
+      const prep = await screen.findByRole("button", { name: /^Prep/ });
+      expect(prep).toHaveAttribute("aria-expanded", "false");
+      act(() => {
+        window.history.replaceState(null, "", "#prep");
+        window.dispatchEvent(new Event("pushState"));
+      });
+      expect(prep).toHaveAttribute("aria-expanded", "true");
+      await waitFor(() => expect(prep).toHaveFocus());
+      await user.click(prep);
+      expect(prep).toHaveAttribute("aria-expanded", "false");
+      expect(scrolled().filter((id) => id === "prep")).toHaveLength(1);
+      act(() => window.dispatchEvent(new Event("pushState")));
+      expect(prep).toHaveAttribute("aria-expanded", "true");
+      await waitFor(() => expect(scrolled().filter((id) => id === "prep")).toHaveLength(2));
+    } finally {
+      scrolled.restore();
+    }
+  });
+
+  test("a failed read of the models with #prep still opens Prep", async () => {
+    window.history.replaceState(null, "", "#prep");
+    const daemon = libraryDaemon();
+    await renderModels(daemon, failModelsRead(daemon));
+    const prep = await screen.findByRole("button", { name: /^Prep/ });
+    expect(prep).toHaveAttribute("aria-expanded", "true");
   });
 
   test("the search field shows for a list of models, and no list has a format or engine filter", async () => {
