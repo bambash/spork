@@ -68,8 +68,9 @@ type checkpointConfig struct {
 	// TopQuant is the top-level quantization_config alone. Meta's release is
 	// judged by this one only.
 	TopQuant quantFacts
-	// Vision is true when the top level has a vision_config object.
-	Vision bool
+	// Vision is the top-level vision_config. It is nil when the key is absent, is null, or
+	// is not an object. An empty object is not nil.
+	Vision map[string]json.RawMessage
 }
 
 // quantFacts holds what a quantization config states.
@@ -168,7 +169,7 @@ func parseCheckpointConfig(data []byte) (checkpointConfig, error) {
 		}
 	}
 	cfg.TopQuant, _ = quantOf(top["quantization_config"])
-	_, cfg.Vision = objectOf(top, "vision_config")
+	cfg.Vision, _ = objectOf(top, "vision_config")
 	for _, raw := range []json.RawMessage{top["quantization_config"], top["compression_config"], cfg.Text["quantization_config"]} {
 		if q, ok := quantOf(raw); ok {
 			cfg.Quant = q

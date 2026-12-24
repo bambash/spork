@@ -567,7 +567,9 @@ func familyHarness(t *testing.T, h *harness, architecture, recipeID, config stri
 // returns the request for the Qwen3.5 recipe.
 func checkpointHarness(t *testing.T, h *harness, config string) apitypes.PrepRequest {
 	t.Helper()
-	return familyHarness(t, h, "qwen3_5", "checkpoint-qwen35", config)
+	req := familyHarness(t, h, "qwen3_5", "checkpoint-qwen35", config)
+	writeFile(t, filepath.Join(h.src.Path, "preprocessor_config.json"), goodPreprocessor)
+	return req
 }
 
 // onlyBlocker fails the test unless the plan has exactly one blocker with the code, and
@@ -744,7 +746,7 @@ func TestPlanRefusesAnUnsupportedSize(t *testing.T) {
 
 func TestPlanAcceptsAnNVFP4Qwen35Checkpoint(t *testing.T) {
 	h := newHarness(t, nil, nil)
-	req := checkpointHarness(t, h, qwen35Config(48, "qwen3_5_text", "", quantModelOptMixed))
+	req := checkpointHarness(t, h, withVision(qwen35Config(48, "qwen3_5_text", "", quantModelOptMixed)))
 	plan, err := h.svc.Plan(context.Background(), req)
 	if err != nil {
 		t.Fatal(err)
@@ -965,6 +967,116 @@ func TestAJobNamesNoWorkOrConverterFolder(t *testing.T) {
 	}
 }
 
+// withVisionMember returns the config with a vision_config object of visionMembers, and the
+// member of the text replaces the member of the same name.
+func withVisionMember(cfg, member string) string {
+	return strings.TrimSuffix(cfg, "}") + `,"vision_config":{` + visionMembers + `,` + member + `}}`
+}
+
+// TestPlanRefusesATextOnlyCheckpoint checks that a checkpoint whose config has no vision part
+// has one blocker: the converter always builds the vision part, so a text-only checkpoint
+// never converts.
+func TestPlanRefusesATextOnlyCheckpoint(t *testing.T) {
+	plain := qwen35Config(48, "qwen3_5_text", "", quantModelOptMixed)
+	tests := []struct {
+		name   string
+		config string
+	}{
+		{name: "no vision_config", config: plain},
+		{name: "a null vision_config", config: strings.TrimSuffix(plain, "}") + `,"vision_config":null}`},
+		{name: "a string vision_config", config: strings.TrimSuffix(plain, "}") + `,"vision_config":"x"}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHarness(t, nil, nil)
+			req := checkpointHarness(t, h, tt.config)
+			plan, err := h.svc.Plan(context.Background(), req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			onlyBlocker(t, plan, apitypes.CodePrepSourceVisionMissing)
+		})
+	}
+}
+
+// TestStartRefusesATextOnlyCheckpoint checks that the refusal stops the start before any
+// converter process runs.
+func TestStartRefusesATextOnlyCheckpoint(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	req := checkpointHarness(t, h, qwen35Config(48, "qwen3_5_text", "", quantModelOptMixed))
+	_, err := h.svc.Start(context.Background(), req)
+	if got := errorCode(err); got != apitypes.CodePrepSourceVisionMissing {
+		t.Fatalf("Start code = %q, want %s (err %v)", got, apitypes.CodePrepSourceVisionMissing, err)
+	}
+	if n := len(h.procs.startedSpecs()); n != 0 {
+		t.Errorf("%d converter processes started, want none", n)
+	}
+	if h.svc.cur != nil {
+		t.Errorf("a job exists after the refusal")
+	}
+}
+
+// TestPlanRefusesAVisionFaultWithItsKey checks that each member of vision_config that the
+// converter does not take is refused by Plan with its key, and by Start before a process runs.
+func TestPlanRefusesAVisionFaultWithItsKey(t *testing.T) {
+	faults := []struct {
+		name, member, key string
+	}{
+		{name: "another model_type", member: `"model_type":"qwen2_vl"`, key: "model_type"},
+		{name: "deepstack layers", member: `"deepstack_visual_indexes":[8]`, key: "deepstack_visual_indexes"},
+		{name: "a depth of null", member: `"depth":null`, key: "depth"},
+		{name: "a gelu activation", member: `"hidden_act":"gelu"`, key: "hidden_act"},
+		{name: "a temporal patch of 3", member: `"temporal_patch_size":3`, key: "temporal_patch_size"},
+	}
+	for _, tt := range faults {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHarness(t, nil, nil)
+			req := checkpointHarness(t, h, withVisionMember(qwen35Config(48, "qwen3_5_text", "", quantModelOptMixed), tt.member))
+			plan, err := h.svc.Plan(context.Background(), req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			detail := onlyBlocker(t, plan, apitypes.CodePrepSourceVisionUnsupported)
+			if want := map[string]any{"key": tt.key}; !reflect.DeepEqual(detail, want) {
+				t.Errorf("detail = %v, want %v", detail, want)
+			}
+			_, err = h.svc.Start(context.Background(), req)
+			if got := errorCode(err); got != apitypes.CodePrepSourceVisionUnsupported {
+				t.Fatalf("Start code = %q, want %s (err %v)", got, apitypes.CodePrepSourceVisionUnsupported, err)
+			}
+			if n := len(h.procs.startedSpecs()); n != 0 {
+				t.Errorf("%d converter processes started, want none", n)
+			}
+		})
+	}
+}
+
+// TestStartRefusesAPreprocessorWithoutImageMean checks that a preprocessor file without
+// image_mean is refused by Plan and by Start, and that Start runs no converter process.
+func TestStartRefusesAPreprocessorWithoutImageMean(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	req := checkpointHarness(t, h, withVision(qwen35Config(48, "qwen3_5_text", "", quantModelOptMixed)))
+	writeFile(t, filepath.Join(h.src.Path, "preprocessor_config.json"), `{"image_std":[0.5,0.5,0.5]}`)
+	plan, err := h.svc.Plan(context.Background(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	detail := onlyBlocker(t, plan, apitypes.CodePrepSourcePreprocessorInvalid)
+	if want := map[string]any{"file": "preprocessor_config.json", "key": "image_mean"}; !reflect.DeepEqual(detail, want) {
+		t.Errorf("detail = %v, want %v", detail, want)
+	}
+	_, err = h.svc.Start(context.Background(), req)
+	if got := errorCode(err); got != apitypes.CodePrepSourcePreprocessorInvalid {
+		t.Fatalf("Start code = %q, want %s (err %v)", got, apitypes.CodePrepSourcePreprocessorInvalid, err)
+	}
+	if n := len(h.procs.startedSpecs()); n != 0 {
+		t.Errorf("%d converter processes started, want none", n)
+	}
+	if h.svc.cur != nil {
+		t.Errorf("a job exists after the refusal")
+	}
+}
+
 func TestACheckpointJobNamesNoFolder(t *testing.T) {
 	var h *harness
 	h = newHarness(t, func(_ context.Context, spec proc.Spec) int {
@@ -972,7 +1084,7 @@ func TestACheckpointJobNamesNoFolder(t *testing.T) {
 		appendLine(spec.LogFile, line)
 		return 1
 	}, nil)
-	req := checkpointHarness(t, h, qwen35Config(48, "qwen3_5_text", "", quantModelOptMixed))
+	req := checkpointHarness(t, h, withVision(qwen35Config(48, "qwen3_5_text", "", quantModelOptMixed)))
 	if _, err := h.svc.Start(context.Background(), req); err != nil {
 		t.Fatal(err)
 	}

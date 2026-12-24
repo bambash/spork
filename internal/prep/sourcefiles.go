@@ -267,9 +267,14 @@ func checkSource(ctx context.Context, dir string, r Recipe, cfg checkpointConfig
 }
 
 // checkPinned returns the code of the first part of the pinned rule that the folder
-// fails. A part that depends on config.json is checked only when config.json has it.
+// fails. A part that depends on config.json is checked only when config.json has it. The
+// settings of the vision part come first, because they need no weight file, so a refusal
+// for them stops the check before any header is read.
 func checkPinned(ctx context.Context, f *sourceFolder, rule PinnedRule, cfg checkpointConfig) (string, map[string]any, error) {
-	if cfg.Vision {
+	if code, detail := checkVisionConfig(rule.Vision, cfg.Vision); code != "" {
+		return code, detail, nil
+	}
+	if cfg.Vision != nil {
 		for _, name := range rule.WithVision {
 			ok, err := f.isFile(name)
 			if err != nil {
@@ -279,6 +284,9 @@ func checkPinned(ctx context.Context, f *sourceFolder, rule PinnedRule, cfg chec
 				return apitypes.CodePrepSourceFileMissing, map[string]any{"file": name, "need": apitypes.PrepNeedFile}, nil
 			}
 		}
+	}
+	if code, detail := checkPreprocessor(f.dir, rule.Vision); code != "" {
+		return code, detail, nil
 	}
 	return checkDraftHead(ctx, f, rule.DraftHead)
 }

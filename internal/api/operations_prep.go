@@ -51,6 +51,8 @@ var prepOperations = map[string]operation{
 				apitypes.CodePrepSourceUnreadable, apitypes.CodePrepNameReserved, apitypes.CodePrepNoHardLink,
 				apitypes.CodePrepSourceNotNVFP4, apitypes.CodePrepSourceShapeUnsupported,
 				apitypes.CodePrepSourceFileMissing, apitypes.CodePrepSourceDraftHeadUnused,
+				apitypes.CodePrepSourceVisionMissing, apitypes.CodePrepSourceVisionUnsupported,
+				apitypes.CodePrepSourcePreprocessorInvalid,
 			},
 		},
 	},

@@ -263,9 +263,9 @@ func TestDraftHeadCheckReadsNoHeaderWithoutAnotherFile(t *testing.T) {
 		t.Errorf("a header was opened in a checkpoint with no other weights file")
 		return nil, 0, errors.New("not opened")
 	}
-	code, detail, err := checkPinned(context.Background(), f, mustRecipe(t, "checkpoint-qwen35").Pinned, checkpointConfig{})
+	code, detail, err := checkDraftHead(context.Background(), f, "mtp.")
 	if code != "" || detail != nil || err != nil {
-		t.Errorf("checkPinned = (%q, %v, %v), want a pass", code, detail, err)
+		t.Errorf("checkDraftHead = (%q, %v, %v), want a pass", code, detail, err)
 	}
 }
 

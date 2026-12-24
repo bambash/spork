@@ -231,7 +231,7 @@ not read.
 | Recipe | Files in the folder |
 |---|---|
 | Qwen4 MoE | `config.json`, numbered weight files, and a tokenizer |
-| Qwen3.5 family | `config.json`, numbered weight files that hold the draft head, a tokenizer, and `preprocessor_config.json` |
+| Qwen3.5 family | `config.json` with a `vision_config`, numbered weight files that hold the draft head, a tokenizer, and `preprocessor_config.json` |
 | Muse Glimmer 1.5 | `config.json`, numbered weight files, and a tokenizer |
 | DeepSeek V4.1 | `config.json`, `model.safetensors.index.json`, `tokenizer.json`, and `tokenizer_config.json` |
 
@@ -242,6 +242,10 @@ not read.
   and in no numbered weight file.
 - **A tokenizer** is `tokenizer.json` with `tokenizer_config.json`, or `tiktoken.model` with
   `tokenizer_config.json`. The `tokenizer.json` can also be in the `tokenizer-compat` folder.
+- **The vision part** of a Qwen3.5-family checkpoint is required. The converter has no option that
+  leaves it out, so **Check** refuses a text-only checkpoint.
+- **`preprocessor_config.json`** needs `image_mean` and `image_std`. If **Check** refuses the file,
+  get it from the base model.
 
 Some faults show only when the converter runs, such as a `tokenizer.json` with another split
 pattern. The failed job then shows the last error line of the converter. The newest log in the
