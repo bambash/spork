@@ -199,15 +199,18 @@ To save a recipe in the workbench:
 
 1. Open **Models**, and open the settings of the model.
 1. Open **Advanced settings**.
-1. Change the settings. The box under **Save as a recipe** lists every setting that the recipe holds.
-1. Open **Recipes**.
+1. Change the settings.
+1. Open **Recipes**. The box at the end of the section lists the settings that the recipe holds.
 1. Type a name in **Recipe name**.
 1. Select **Save as a recipe**.
-1. Select **Copy** to copy the name for requests, such as `example-model-7b:long`.
+1. In the row of the recipe, select **Copy** to copy the name for requests, such as `example-model-7b:long`.
 
-The recipe holds the settings that **Settings for this load** lists, without the full context of the model.
-To keep the proposed value in a changed form, select **Use the proposed settings** first. Select **Load**
-in a recipe row to load the model with it.
+About the settings of a recipe:
+
+- The recipe holds the settings that **Settings for this load** lists, without the full context of the model.
+  When the list shows the full context, a load with the recipe adds it.
+- To keep the proposed value in a changed form, select **Use the proposed settings** first.
+- To load the model with a recipe, select **Load** in the row of the recipe.
 
 | Request `model` | Result |
 |---|---|
