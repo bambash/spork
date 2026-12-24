@@ -34,9 +34,10 @@
 #   bash tools/ci.sh go-vulncheck   govulncheck of the Go code; installs it
 #                                   in GOPATH/bin
 #   bash tools/ci.sh api-schema     the OpenAPI description against the 3.1
-#                                   schema; installs jv in GOPATH/bin. The
-#                                   check first proves that jv refuses a
-#                                   broken document
+#                                   schema, and each schema object against
+#                                   JSON Schema 2020-12; installs jv in
+#                                   GOPATH/bin. The check first proves that
+#                                   jv refuses a broken document
 #   bash tools/ci.sh linux-archive  the Linux archives of a release, for x86-64
 #                                   and Arm64, in dist/out; starts the program
 #                                   that is for the processor of a Linux host.
@@ -183,28 +184,32 @@ step_go_test() {
 
 step_api_schema() {
     retry go install "github.com/santhosh-tekuri/jsonschema/cmd/jv@${JV_VERSION}"
-    local jv data broken
+    local jv data schema broken
     jv="$(go env GOPATH)/bin/jv"
     data=internal/api/openapigen/testdata
+    # The official schema says nothing about the inside of a schema object.
+    # This one adds the JSON Schema 2020-12 meta-schema, which jv holds, so
+    # the check loads nothing from the network.
+    schema="$data/openapi-3.1-with-schema-objects.json"
     # The validator must refuse a wrong document, or its yes says nothing.
     # jv exits 1 for a refusal and for a file it cannot open or read, so the
     # exit code alone proves nothing. A refusal prints the line below; the
     # other failures print other text.
-    "$jv" "$data/openapi-3.1-schema.json" "$data/small.json"
-    for broken in broken-parameter broken-schema; do
+    "$jv" "$schema" "$data/small.json"
+    for broken in broken-parameter broken-schema broken-type; do
         local doc="$data/${broken}.json" out
         if [ ! -f "$doc" ]; then
             echo "the broken document $doc is missing" >&2
             exit 1
         fi
-        out="$("$jv" "$data/openapi-3.1-schema.json" "$doc" 2>&1 || true)"
+        out="$("$jv" "$schema" "$doc" 2>&1 || true)"
         if ! grep -q "jsonschema validation failed" <<<"$out"; then
             echo "jv did not refuse ${broken}.json as an invalid document:" >&2
             echo "$out" >&2
             exit 1
         fi
     done
-    "$jv" "$data/openapi-3.1-schema.json" internal/api/openapi.json
+    "$jv" "$schema" internal/api/openapi.json
 }
 
 step_go_vulncheck() {
