@@ -7349,6 +7349,16 @@ export const NotifyKindWorkbenchHTTPSReplaced = "workbench_https_replaced";
  */
 export const NotifyKindDownloadFailed = "download_failed";
 /**
+ * NotifyKindPrepFinished: a conversion ended, and its pack is in the
+ * models folder. Parameters: output.
+ */
+export const NotifyKindPrepFinished = "prep_finished";
+/**
+ * NotifyKindPrepFailed: a conversion failed. Parameters: source, code,
+ * message.
+ */
+export const NotifyKindPrepFailed = "prep_failed";
+/**
  * NotifySeverityInfo: something ended well. Its popup leaves by itself.
  */
 export const NotifySeverityInfo = "info";
@@ -7409,6 +7419,16 @@ export const NotifyParamLabel = "label";
  * NotifyParamCode is the code of a failure.
  */
 export const NotifyParamCode = "code";
+/**
+ * NotifyParamSource is the name of the model that a conversion reads. It
+ * is the name of the pack when the name of the model holds a slash or a
+ * backslash, or is blank.
+ */
+export const NotifyParamSource = "source";
+/**
+ * NotifyParamOutput is the name of the pack that a conversion makes.
+ */
+export const NotifyParamOutput = "output";
 /**
  * NotifyChangeRaised: a new notification. Entry holds it.
  */
@@ -7571,8 +7591,9 @@ export const NotifyParamRunningOnPrevious = "running_on_previous";
  */
 export const NotifyParamStep = "step";
 /**
- * NotifyParamMessage is what went wrong in an install that failed, as the
- * installer wrote it. It is empty when the installer wrote nothing.
+ * NotifyParamMessage is what went wrong in an install or a conversion that
+ * failed. For a conversion it holds no path of a folder. For an install it
+ * is the text of the installer. It is empty when there is no text to show.
  */
 export const NotifyParamMessage = "message";
 /**

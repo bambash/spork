@@ -37,6 +37,34 @@ describe("textOf", () => {
       title: "Download failed: example/tern-9b",
       body: "The Discover tab of the Models page has the reason. Retry goes on from where it stopped.",
     },
+    {
+      name: "a conversion that finished",
+      kind: "prep_finished",
+      params: { output: "Example-27B-NVFP4" },
+      title: "Prep finished: Example-27B-NVFP4",
+      body: "The pack is in the library now.",
+    },
+    {
+      name: "a conversion that failed with a reason",
+      kind: "prep_failed",
+      params: { source: "Example-27B-NVFP4", code: "converter_failed", message: "The converter stopped with an error." },
+      title: "The prep of Example-27B-NVFP4 failed",
+      body: "Reason: The converter stopped with an error.",
+    },
+    {
+      name: "a conversion that failed with no reason",
+      kind: "prep_failed",
+      params: { source: "Example-27B-NVFP4", code: "converter_failed", message: "" },
+      title: "The prep of Example-27B-NVFP4 failed",
+      body: "The Prep section of the Models page has the details.",
+    },
+    {
+      name: "a conversion whose pack did not pass verification",
+      kind: "prep_failed",
+      params: { source: "Example-27B-NVFP4", code: "verify_failed", message: "" },
+      title: "The prep of Example-27B-NVFP4 failed",
+      body: "The conversion made no pack that passed verification, so Spork did not add one to the library.",
+    },
   ])("writes the words of $name from its parameters", ({ kind, params, title, body }) => {
     const text = textOf(t, fakeNotification({ kind, params }));
     expect(text).toEqual({ title, body, known: true });
@@ -67,6 +95,8 @@ describe("targetPath", () => {
     { kind: "engine_fault", target: "serve", path: "/models" },
     { kind: "download_finished", target: "models", path: "/models" },
     { kind: "download_failed", target: "discover", path: "/models/discover" },
+    { kind: "prep_finished", target: "models", path: "/models" },
+    { kind: "prep_failed", target: "models", path: "/models" },
   ])("leads $kind to its page", ({ kind, target, path }) => {
     expect(targetPath(fakeNotification({ kind, target }))).toBe(path);
   });
