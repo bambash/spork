@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"io/fs"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -53,51 +52,63 @@ type fakeLaunch struct {
 
 func (f *fakeLaunch) Close() {}
 
-func (f *fakeLaunch) Do(_ context.Context, method, path string, in, out any) error {
-	f.calls = append(f.calls, method+" "+path)
-	switch {
-	case method == http.MethodGet && path == "/api/v1/settings/gateway":
-		*out.(*apitypes.GatewaySettings) = f.gateway
-	case method == http.MethodGet && path == "/api/v1/models":
-		if f.modelsErr != nil {
-			return f.modelsErr
-		}
-		*out.(*apitypes.ModelsResponse) = apitypes.ModelsResponse{Models: f.models}
-	case method == http.MethodGet && path == "/api/v1/fleet":
-		if f.pending != "" {
-			f.reads++
-			for i := range f.instances {
-				if f.instances[i].ID == f.pending && f.reads >= 2 {
-					if f.ends != nil {
-						f.instances[i] = *f.ends
-					} else {
-						f.instances[i].State = apitypes.InstanceReady
-					}
+func (f *fakeLaunch) GatewaySettings(context.Context) (apitypes.GatewaySettings, error) {
+	f.calls = append(f.calls, "GET /api/v1/settings/gateway")
+	return f.gateway, nil
+}
+
+func (f *fakeLaunch) Models(context.Context) ([]apitypes.Model, error) {
+	f.calls = append(f.calls, "GET /api/v1/models")
+	if f.modelsErr != nil {
+		return nil, f.modelsErr
+	}
+	return f.models, nil
+}
+
+func (f *fakeLaunch) Fleet(context.Context) ([]apitypes.Instance, error) {
+	f.calls = append(f.calls, "GET /api/v1/fleet")
+	if f.pending != "" {
+		f.reads++
+		for i := range f.instances {
+			if f.instances[i].ID == f.pending && f.reads >= 2 {
+				if f.ends != nil {
+					f.instances[i] = *f.ends
+				} else {
+					f.instances[i].State = apitypes.InstanceReady
 				}
 			}
 		}
-		*out.(*apitypes.FleetResponse) = apitypes.FleetResponse{Instances: f.instances}
-	case method == http.MethodPost && path == "/api/v1/fleet/instances":
-		req := in.(apitypes.StartInstanceRequest)
-		f.started = append(f.started, req)
-		inst := apitypes.Instance{ID: "i-example1", Model: req.Model, ServedName: req.Model, State: apitypes.InstanceStarting}
-		f.instances = append(f.instances, inst)
-		f.pending = inst.ID
-		*out.(*apitypes.Instance) = inst
-	case method == http.MethodGet && path == "/api/v1/gateway/keys":
-		*out.(*apitypes.GatewayKeyList) = apitypes.GatewayKeyList{Keys: f.keys}
-	case method == http.MethodPost && path == "/api/v1/gateway/keys":
-		req := in.(apitypes.GatewayKeyCreateRequest)
-		f.created = append(f.created, req)
-		*out.(*apitypes.GatewayKeyCreated) = apitypes.GatewayKeyCreated{
-			Key:   apitypes.GatewayKey{ID: "k-example1", Name: req.Name, Scope: req.Scope},
-			Value: launchKeyText,
-		}
-	case method == http.MethodDelete && strings.HasPrefix(path, "/api/v1/gateway/keys/"):
-		f.revoked = append(f.revoked, path)
-	default:
-		return errors.New("the fake daemon has no route for " + method + " " + path)
 	}
+	return f.instances, nil
+}
+
+func (f *fakeLaunch) StartInstance(_ context.Context, req apitypes.StartInstanceRequest) (apitypes.Instance, error) {
+	f.calls = append(f.calls, "POST /api/v1/fleet/instances")
+	f.started = append(f.started, req)
+	inst := apitypes.Instance{ID: "i-example1", Model: req.Model, ServedName: req.Model, State: apitypes.InstanceStarting}
+	f.instances = append(f.instances, inst)
+	f.pending = inst.ID
+	return inst, nil
+}
+
+func (f *fakeLaunch) GatewayKeys(context.Context) ([]apitypes.GatewayKey, error) {
+	f.calls = append(f.calls, "GET /api/v1/gateway/keys")
+	return f.keys, nil
+}
+
+func (f *fakeLaunch) CreateGatewayKey(_ context.Context, req apitypes.GatewayKeyCreateRequest) (apitypes.GatewayKeyCreated, error) {
+	f.calls = append(f.calls, "POST /api/v1/gateway/keys")
+	f.created = append(f.created, req)
+	return apitypes.GatewayKeyCreated{
+		Key:   apitypes.GatewayKey{ID: "k-example1", Name: req.Name, Scope: req.Scope},
+		Value: launchKeyText,
+	}, nil
+}
+
+func (f *fakeLaunch) RevokeGatewayKey(_ context.Context, id string) error {
+	path := "/api/v1/gateway/keys/" + id
+	f.calls = append(f.calls, "DELETE "+path)
+	f.revoked = append(f.revoked, path)
 	return nil
 }
 
@@ -341,16 +352,18 @@ type cancelAfterStart struct {
 	done    bool
 }
 
-func (c *cancelAfterStart) Do(ctx context.Context, method, path string, in, out any) error {
-	err := c.launchAPI.Do(ctx, method, path, in, out)
-	if method == http.MethodPost && path == "/api/v1/fleet/instances" {
-		c.started = true
-	}
-	if c.started && !c.done && method == http.MethodGet && path == "/api/v1/fleet" {
+func (c *cancelAfterStart) StartInstance(ctx context.Context, req apitypes.StartInstanceRequest) (apitypes.Instance, error) {
+	c.started = true
+	return c.launchAPI.StartInstance(ctx, req)
+}
+
+func (c *cancelAfterStart) Fleet(ctx context.Context) ([]apitypes.Instance, error) {
+	instances, err := c.launchAPI.Fleet(ctx)
+	if c.started && !c.done {
 		c.done = true
 		c.cancel()
 	}
-	return err
+	return instances, err
 }
 
 // TestLaunchInterruptSaysThatTheLoadGoesOn: a Ctrl+C while the model loads
