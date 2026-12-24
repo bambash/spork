@@ -50,7 +50,7 @@ The commands, in the order that `spork --help` lists them:
 | `spork open` | Open the workbench in the default browser, signed in. Starts Spork first when it is not running. |
 | `spork password clear` | Clear the workbench password. Sign-in from other devices is then off. |
 | `spork password set [--stdin]` | Set the workbench password for sign-in from other devices. It asks twice and shows nothing. |
-| `spork ps [--all] [--json]` | List the models that Spork runs: the state, the time since ready, the recipe, and whether the model is pinned. `--all` adds the instances that ended. An instance whose unload Spork cannot confirm is listed without `--all`. |
+| `spork ps [--all] [--json \| --watch]` | List the models that Spork runs: the state, the time since ready, the recipe, and whether the model is pinned. `--all` adds the instances that ended. An instance whose unload Spork cannot confirm is listed without `--all`. `--watch` keeps the list on the screen and updates it until Ctrl+C. |
 | `spork pull [MODEL] [--choice CHOICE] [--yes] [--no-wait] [--json]` | Download a model into the main models folder, and wait until it is installed. `MODEL` is a name of the catalog, or a Hugging Face repository as `owner/name`. Without `MODEL`, in a terminal, the command lists the recommended models and asks for a number. Spork must be running. |
 | `spork recipes list MODEL [--json]` | List the recipes of a model, with the names of their settings. Spork must be running. |
 | `spork recipes rm MODEL NAME [--yes]` | Delete a recipe, after a preview. Spork must be running. |
@@ -178,6 +178,17 @@ sourdough-7b  sourdough-7b  Basalt  ready  12m  yes     i-k3v9x2ab
 ```
 
 When a listed model has a recipe, the table has a `RECIPE` column. With `--json`, each entry has the key `recipe`, which is `null` for a load without a recipe.
+
+`spork ps --watch` keeps the list on the screen:
+
+- The list changes when Spork loads, swaps, or unloads a model, and when you change a pin.
+- A load that fails leaves the list. Pass `--all` to keep it on the screen.
+- A narrow window cuts the right side of the table.
+- Ctrl+C ends the view with 130. The models keep running.
+- When Spork stops, the view ends with 3.
+- When Spork does not answer, the view says so and tries again.
+- The view needs a terminal. In a pipe or with `--json`, the command ends with 2.
+- A terminal that cannot redraw a screen prints the list once. One line on standard error says why.
 
 After a restart, Spork can fail to read the key file of a loaded model. The state is then `starting`, and a line under the table says why:
 
@@ -623,6 +634,7 @@ To keep completion, add the same line to your profile: the file that `$PROFILE` 
 | `--stdin` | `password set` | Read the password from one line of standard input, for a script. Without a terminal and without `--stdin`, the command ends with `[terminal_needed]`. |
 | `--undo ID` | `doctor` | Undo the fix with this ID: put back the value from before the fix. |
 | `--wait DURATION` | `stop`, `restart` | How long the replies in flight may run before Spork cuts them, such as `30s` or `5m`. The default is `2m`, the most is `1h`, and `0s` cuts them at once. |
+| `--watch` | `ps` | Keep the list on the screen and update it until Ctrl+C. Takes no `--json`. |
 | `--yes` | `models rm`, `pull`, `recipes rm`, `engines rm`, `engines install`, `engines update` | Act without a question, for a script. `models rm`, `engines rm`, and `recipes rm` delete without a question. `pull`, `engines install`, and `engines update` answer yes. Each command still prints its preview, its size, or its notice. Without a terminal and without `--yes`, a command that must ask ends with `[confirm_needed]`: `models rm`, `engines rm`, `recipes rm`, `pull MODEL`, `engines install`, and `engines update`. |
 
 `--check`, `--fix`, and `--undo` exclude each other. `--wait` and `--now` exclude each other.
@@ -650,6 +662,7 @@ To keep completion, add the same line to your profile: the file that `$PROFILE` 
 | 3 or 4 | Ctrl+C during the wait of a `load --replace` that this command sent, when the cancel does not reach Spork: 3 when Spork is stopped, and 4 when it gives no answer. The command makes no claim about the models. Check them with `spork ps`. |
 | 130 | Ctrl+C during a one-reply `run`. The reply stops. |
 | 130 | Ctrl+C during `logs -f`. The model keeps running. |
+| 130 | Ctrl+C during `ps --watch`. The models keep running. |
 | 130 | Ctrl+C during `top`. The view only reads, so nothing else changes. |
 | 130 | Ctrl+C during the wait of `pull`. The download goes on. |
 | 130 | Ctrl+C during the wait of `engines install` or `engines update`. The install goes on. Cancel it with `spork engines cancel`. |

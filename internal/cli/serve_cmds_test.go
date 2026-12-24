@@ -154,6 +154,9 @@ type fakeFleet struct {
 	settings      apitypes.ModelSettingsResponse
 	settingsErr   error
 	settingsCalls int
+
+	// events, when set, answers Events. Without it, Events waits for its context.
+	events func(ctx context.Context, each func(client.Event)) error
 }
 
 // ModelSettings answers the settings that the fake holds.
@@ -249,6 +252,15 @@ func (f *fakeFleet) SetFleetPolicy(_ context.Context, p apitypes.FleetPolicy) (a
 	f.puts = append(f.puts, p)
 	f.policy = p
 	return p, nil
+}
+
+// Events answers the stream that the fake holds, or waits for the context.
+func (f *fakeFleet) Events(ctx context.Context, _ []string, each func(client.Event)) error {
+	if f.events != nil {
+		return f.events(ctx, each)
+	}
+	<-ctx.Done()
+	return ctx.Err()
 }
 
 func (f *fakeFleet) Close() {}
