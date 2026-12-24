@@ -54,7 +54,7 @@ func defaultHubDeps() *hubDeps {
 }
 
 // downloadEntry is one download in the JSON. The names and the values are
-// those of the API. It leaves out the folder and the files (D1604).
+// those of the API. It leaves out the folder and the files.
 type downloadEntry struct {
 	ID             string                       `json:"id"`
 	Repo           string                       `json:"repo"`
@@ -91,7 +91,7 @@ func downloadEntryOf(job apitypes.HubDownload) downloadEntry {
 }
 
 // withoutFolder takes the folder of a download out of a text from the daemon,
-// so that no output holds a full path (D1604).
+// so that no output holds a full path.
 func withoutFolder(text, folder string) string {
 	if folder == "" {
 		return text
