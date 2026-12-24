@@ -114,3 +114,94 @@ func TestAFailedConversionRaisesANotification(t *testing.T) {
 		}
 	}
 }
+
+// TestAnInterruptedConversionRaisesOneNotification: a conversion that was running
+// when Spork stopped without a stop raises one prep_interrupted at the next start,
+// through the real start of the daemon. The source is named without its folder.
+// A later start that finds the same job raises nothing new.
+func TestAnInterruptedConversionRaisesOneNotification(t *testing.T) {
+	opts := testOptions(t)
+	home := opts.Layout.Home
+	models := t.TempDir()
+	const jobID = "p-0123456789ab"
+	if err := os.MkdirAll(opts.Layout.StateDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// The state of a job that was running: no converter process was saved, so
+	// the start settles it without a signal. The title holds a folder.
+	saveRunningState := func() {
+		raw, err := json.Marshal(map[string]any{
+			"running": map[string]any{
+				"job_id":   jobID,
+				"work_dir": filepath.Join(models, ".spork-prep", jobID),
+				"record": map[string]any{
+					"job_id":       jobID,
+					"model_id":     "gguf-invented",
+					"source_title": filepath.Join(home, "Example-27B-NVFP4"),
+					"output_name":  "Example-27B-NVFP4",
+					"state":        apitypes.PrepJobRunning,
+				},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(opts.Layout.StateDir(), "prep.json"), raw)
+	}
+	// interrupted reads the notifications file and counts the prep_interrupted
+	// entries in it, and checks the parameter and the folders.
+	interrupted := func(t *testing.T, wantEntries int) {
+		t.Helper()
+		raw, err := os.ReadFile(filepath.Join(opts.Layout.StateDir(), notify.FileName))
+		if err != nil && !os.IsNotExist(err) {
+			t.Fatalf("read the notifications: %v", err)
+		}
+		var file struct {
+			Notifications []struct {
+				Kind   string            `json:"kind"`
+				Params map[string]string `json:"params"`
+			} `json:"notifications"`
+		}
+		if len(raw) > 0 {
+			if err := json.Unmarshal(raw, &file); err != nil {
+				t.Fatalf("decode the notifications: %v", err)
+			}
+		}
+		n := 0
+		for _, e := range file.Notifications {
+			if e.Kind != apitypes.NotifyKindPrepInterrupted {
+				continue
+			}
+			n++
+			if got := e.Params[apitypes.NotifyParamSource]; got != "Example-27B-NVFP4" {
+				t.Errorf("source = %q, want the name of the pack", got)
+			}
+		}
+		if n != wantEntries {
+			t.Errorf("prep_interrupted entries = %d, want %d", n, wantEntries)
+		}
+		for _, folder := range []string{home, models} {
+			escaped, err := json.Marshal(folder)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, form := range []string{folder, string(escaped[1 : len(escaped)-1])} {
+				if strings.Contains(string(raw), form) {
+					t.Errorf("the file of the notifications holds the folder %q", form)
+				}
+			}
+		}
+	}
+
+	saveRunningState()
+	if err := start(t, opts).stop(t); err != nil {
+		t.Fatalf("the first stop: %v", err)
+	}
+	interrupted(t, 1)
+
+	saveRunningState()
+	if err := start(t, opts).stop(t); err != nil {
+		t.Fatalf("the second stop: %v", err)
+	}
+	interrupted(t, 1)
+}

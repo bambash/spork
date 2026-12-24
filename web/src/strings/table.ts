@@ -2013,6 +2013,8 @@ export const table = {
   "notify.prepFailed.body": "The Prep section of the Models page has the details.",
   "notify.prepFailed.body.message": "Reason: {message}",
   "notify.prepFailed.body.verify": "The conversion made no pack that passed verification, so Spork did not add one to the library.",
+  "notify.prepInterrupted.title": "The prep of {source} stopped when Spork stopped",
+  "notify.prepInterrupted.body": "The source files did not change. Start prep again on the Models page.",
   "notify.list.failed": "Spork could not change the notifications. Try again.",
 
   // The releases of an engine and its installs, on the Engines tab.

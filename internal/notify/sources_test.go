@@ -386,11 +386,76 @@ func TestALongPrepReasonIsCut(t *testing.T) {
 func TestACancelledPrepRaisesNothing(t *testing.T) {
 	f := newFixture(t)
 	c := f.open()
-	for _, state := range []string{apitypes.PrepJobCancelled, apitypes.PrepJobRunning, apitypes.PrepJobInterrupted} {
+	for _, state := range []string{apitypes.PrepJobCancelled, apitypes.PrepJobRunning} {
 		c.NotePrepFinished(t.Context(), endedPrep("p-0123456789ab", state))
 	}
 	if n := len(c.List(t.Context()).Notifications); n != 0 {
 		t.Errorf("list has %d entries, want 0", n)
+	}
+}
+
+// TestAnInterruptedPrepWarnsWithItsSource: a job that Spork settles while it
+// was still running raises a warning with the name of the source and no other parameter.
+func TestAnInterruptedPrepWarnsWithItsSource(t *testing.T) {
+	f := newFixture(t)
+	c := f.open()
+	job := endedPrep("p-0123456789ab", apitypes.PrepJobInterrupted)
+	job.SourceTitle = "Example-27B-NVFP4"
+	c.NotePrepFinished(t.Context(), job)
+	list := c.List(t.Context()).Notifications
+	if len(list) != 1 {
+		t.Fatalf("list has %d entries, want 1", len(list))
+	}
+	e := list[0]
+	if e.Kind != apitypes.NotifyKindPrepInterrupted || e.Severity != apitypes.NotifySeverityWarning || e.Target != apitypes.NotifyTargetModels {
+		t.Errorf("entry = %+v, want prep_interrupted, warning, models", e)
+	}
+	if len(e.Params) != 1 || e.Params[apitypes.NotifyParamSource] != "Example-27B-NVFP4" {
+		t.Errorf("params = %v, want only source", e.Params)
+	}
+}
+
+// TestAnInterruptedPrepKeepsOneEntry: a job that failed and is then settled as
+// interrupted has one entry, as the key of the job says.
+func TestAnInterruptedPrepKeepsOneEntry(t *testing.T) {
+	f := newFixture(t)
+	c := f.open()
+	failed := endedPrep("p-0123456789ab", apitypes.PrepJobFailed)
+	failed.Code = apitypes.PrepFailureConverter
+	failed.Message = "The converter stopped with an error."
+	c.NotePrepFinished(t.Context(), failed)
+	c.NotePrepFinished(t.Context(), endedPrep("p-0123456789ab", apitypes.PrepJobInterrupted))
+	if n := len(c.List(t.Context()).Notifications); n != 1 {
+		t.Errorf("list has %d entries, want 1", n)
+	}
+}
+
+// TestAnInterruptedPrepHoldsNoPath: the source of an interrupted job is its name,
+// never a title that holds a folder.
+func TestAnInterruptedPrepHoldsNoPath(t *testing.T) {
+	const pack = "Example-27B-NVFP4"
+	tests := []struct {
+		name  string
+		title string
+	}{
+		{name: "a title with a slash", title: "/data/x/" + pack},
+		{name: "a title with a backslash", title: `D:\x\` + pack},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(t)
+			c := f.open()
+			job := endedPrep("p-0123456789ab", apitypes.PrepJobInterrupted)
+			job.SourceTitle = tt.title
+			c.NotePrepFinished(t.Context(), job)
+			list := c.List(t.Context()).Notifications
+			if len(list) != 1 {
+				t.Fatalf("list has %d entries, want 1", len(list))
+			}
+			if got := list[0].Params[apitypes.NotifyParamSource]; got != pack {
+				t.Errorf("source = %q, want %q", got, pack)
+			}
+		})
 	}
 }
 
