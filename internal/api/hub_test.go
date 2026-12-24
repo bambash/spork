@@ -285,22 +285,36 @@ func TestHubDownloadActionsPassTheID(t *testing.T) {
 }
 
 func TestHubDownloadErrorsHaveTheirStatus(t *testing.T) {
-	tests := map[string]int{
-		apitypes.CodeHubDownloadNotFound: http.StatusNotFound,
-		apitypes.CodeHubChoiceNotFound:   http.StatusNotFound,
-		apitypes.CodeHubDownloadState:    http.StatusConflict,
-		apitypes.CodeHubChoiceIncomplete: http.StatusConflict,
-		apitypes.CodeHubDownloadExists:   http.StatusConflict,
-		apitypes.CodeHubQueueFull:        http.StatusConflict,
-		apitypes.CodeHubNoModelsFolder:   http.StatusConflict,
-		apitypes.CodeHubFolderRefused:    http.StatusConflict,
-		apitypes.CodeHubNoSpace:          http.StatusConflict,
+	// A code is sent through the route whose service answers it: the codes of
+	// a download by its ID through pause, and the codes of adding a download
+	// through the add route.
+	const pause = "/api/v1/hub/downloads/d-0a0b0c0d/pause"
+	const add = "/api/v1/hub/downloads"
+	tests := []struct {
+		code   string
+		status int
+		path   string
+		body   string
+	}{
+		{apitypes.CodeHubDownloadNotFound, http.StatusNotFound, pause, ""},
+		{apitypes.CodeHubDownloadState, http.StatusConflict, pause, ""},
+		{apitypes.CodeHubChoiceNotFound, http.StatusNotFound, add, `{"repo":"mapleworks/heron-7b","choice":"checkpoint"}`},
+		{apitypes.CodeHubChoiceIncomplete, http.StatusConflict, add, `{"repo":"mapleworks/heron-7b","choice":"checkpoint"}`},
+		{apitypes.CodeHubDownloadExists, http.StatusConflict, add, `{"repo":"mapleworks/heron-7b","choice":"checkpoint"}`},
+		{apitypes.CodeHubQueueFull, http.StatusConflict, add, `{"repo":"mapleworks/heron-7b","choice":"checkpoint"}`},
+		{apitypes.CodeHubNoModelsFolder, http.StatusConflict, add, `{"repo":"mapleworks/heron-7b","choice":"checkpoint"}`},
+		{apitypes.CodeHubFolderRefused, http.StatusConflict, add, `{"repo":"mapleworks/heron-7b","choice":"checkpoint"}`},
+		{apitypes.CodeHubNoSpace, http.StatusConflict, add, `{"repo":"mapleworks/heron-7b","choice":"checkpoint"}`},
 	}
-	for code, status := range tests {
-		t.Run(code, func(t *testing.T) {
-			h := downloadsHarness(t, &fakeDownloads{err: &hub.Error{Code: code, Message: "The download cannot go on."}})
-			rec := h.serve(request(http.MethodPost, "/api/v1/hub/downloads/d-0a0b0c0d/pause", withBearer(h.token), withHost(h.host)))
-			wantError(t, rec, status, code)
+	for _, tt := range tests {
+		t.Run(tt.code, func(t *testing.T) {
+			h := downloadsHarness(t, &fakeDownloads{err: &hub.Error{Code: tt.code, Message: "The download cannot go on."}})
+			opts := []func(*http.Request){withBearer(h.token), withHost(h.host)}
+			if tt.body != "" {
+				opts = append(opts, withJSON(tt.body))
+			}
+			rec := h.serve(request(http.MethodPost, tt.path, opts...))
+			wantError(t, rec, tt.status, tt.code)
 		})
 	}
 }

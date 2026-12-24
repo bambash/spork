@@ -86,14 +86,16 @@ var fleetOperations = map[string]operation{
 			"gets 400 invalid_request, and with none loaded it gets 503 no_model_running. " +
 			"A request that names a model which is not loaded loads it when load on demand is on, as it is by " +
 			"default, and the model's engine is on the list of on-demand engines, which is basalt by default. " +
-			"The loaded model stops first, once no request for it is in flight. A model of another engine gets " +
+			"The loaded model stops first, once no request for it is in flight. A loaded model that is pinned " +
+			"does not stop: the request gets 503 model_load_failed, with no Retry-After, and the loaded model keeps running. " +
+			"A model of another engine gets " +
 			"409 model_not_on_demand, and nothing starts or stops. " +
 			"A request without stream waits for a set time for the load, then gets 503 model_loading with " +
 			"Retry-After. A load that fails gets 503 model_load_failed, with failure_class, failure_code and " +
 			"failed_at. A 503 model_busy means that the loaded model is in use or is being swapped: send the request again. " +
 			"A stream waits for the load and sends comment lines while it waits. " +
 			"A stream that succeeds ends with the event \"[DONE]\". A stream whose load fails has status 200, " +
-			"and its last event is an error in the shape of ChatFaultBody, with no \"[DONE]\" after it. " +
+			"and its last event is an error in the shape of GatewayError, with no \"[DONE]\" after it. " +
 			"Without stream, the answer is one JSON object. " +
 			"The gateway passes every other field of the body to the engine. The body can be up to 64 MiB. " +
 			"An error of the gateway or of an engine has the shape of the OpenAI API, with an error object that " +

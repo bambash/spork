@@ -188,9 +188,14 @@ func TestPrepErrorStatuses(t *testing.T) {
 	stub := &stubPrep{}
 	h := newHarness(t, func(o *Options) { o.Services.Prep = stub })
 	for code, want := range statuses {
+		// The job codes come only from the cancel of a job, so they are sent there.
+		route := 3
+		if code == apitypes.CodePrepJobNotFound || code == apitypes.CodePrepJobEnded {
+			route = 4
+		}
 		t.Run(code, func(t *testing.T) {
 			stub.err = &prep.Error{Code: code, Message: "A message for people.", Detail: map[string]any{"name": "x"}}
-			rec := h.serve(prepRequests(h)[3])
+			rec := h.serve(prepRequests(h)[route])
 			wantStatus(t, rec, want)
 			if !strings.Contains(rec.Body.String(), `"code":"`+code+`"`) || !strings.Contains(rec.Body.String(), `"name":"x"`) {
 				t.Errorf("body = %s, want the code and the detail", rec.Body.String())

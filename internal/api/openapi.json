@@ -987,6 +987,96 @@
         ],
         "type": "object"
       },
+      "Engine": {
+        "description": "Engine is one engine that this daemon knows, with the copy of it that Spork found.",
+        "properties": {
+          "folder": {
+            "description": "Folder is the folder of the copy. It is empty when Spork found no copy.",
+            "type": "string"
+          },
+          "formats": {
+            "description": "Formats are the model formats that the engine serves, such as \"gguf\".",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "id": {
+            "description": "ID names the engine, such as \"basalt\". Model.Engine holds the same ID.",
+            "type": "string"
+          },
+          "installations": {
+            "description": "Installations are the copies of the engine that Spork knows, in the order of the engine folders. The fields above describe one of them, or the copy that a start found on the search path.",
+            "items": {
+              "$ref": "#/components/schemas/EngineInstallation"
+            },
+            "type": "array"
+          },
+          "name": {
+            "description": "Name is the name that people read, such as \"llama.cpp\".",
+            "type": "string"
+          },
+          "problem": {
+            "description": "Problem says in plain words what is wrong with the copy and what to do. It is empty for a copy without a problem.",
+            "type": "string"
+          },
+          "program": {
+            "description": "Program is the program of the copy that a start runs. It is empty when Spork found no copy, or when the probe could not tell.",
+            "type": "string"
+          },
+          "state": {
+            "description": "State is EngineStateWorking, EngineStateFailed or EngineStateNotFound.",
+            "type": "string"
+          },
+          "version": {
+            "description": "Version is the version as the copy reports it. It is empty when the probe could not read it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "formats",
+          "state",
+          "folder",
+          "program",
+          "version",
+          "problem",
+          "installations"
+        ],
+        "type": "object"
+      },
+      "EngineChannelChoice": {
+        "description": "EngineChannelChoice is one source of an engine, such as the upstream releases or the Unsloth releases of llama.cpp.",
+        "properties": {
+          "id": {
+            "description": "ID names the source, such as \"upstream\" or \"unsloth\". Spork sets it.",
+            "type": "string"
+          },
+          "repository": {
+            "description": "Repository is the repository that the source follows, in its canonical form, such as \"owner/name\". Saving it as the repository selects the source.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "repository"
+        ],
+        "type": "object"
+      },
+      "EngineDefaultRequest": {
+        "description": "EngineDefaultRequest is the body of POST /api/v1/engines/{engine}/default.",
+        "properties": {
+          "id": {
+            "description": "ID is the ID of the copy that becomes the default.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
       "EngineFaultPhase": {
         "description": "EngineFaultPhase is one of the EngineFault constants.",
         "enum": [
@@ -1146,6 +1236,92 @@
         ],
         "type": "object"
       },
+      "EngineInstallFacts": {
+        "description": "EngineInstallFacts are the facts of an install of an engine that the confirmation shows. They hold for every release of the engine.",
+        "properties": {
+          "advanced": {
+            "description": "Advanced marks an engine that the owner must choose on purpose.",
+            "type": "boolean"
+          },
+          "disk_bytes": {
+            "description": "DiskBytes is the space that the copy takes, as an estimate.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "download_bytes": {
+            "description": "DownloadBytes is the download of the packages that an install takes beyond the archive, as an estimate. It is 0 when the engine has none.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "hosts": {
+            "description": "Hosts are the host names that the install contacts, sorted. Spork sets them: no text of the owner and no address with a path.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "minutes": {
+            "description": "Minutes is the time that the install takes, as an estimate.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "needs_confirm": {
+            "description": "NeedsConfirm is true when an install needs the request to carry confirm: true. The API refuses the install without it.",
+            "type": "boolean"
+          },
+          "unpinned_packages": {
+            "description": "UnpinnedPackages is true when the install gets packages that are pinned by version and not by hash. The index of each package gives its hash, and uv checks that hash.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "advanced",
+          "needs_confirm",
+          "download_bytes",
+          "disk_bytes",
+          "minutes",
+          "hosts",
+          "unpinned_packages"
+        ],
+        "type": "object"
+      },
+      "EngineInstallList": {
+        "description": "EngineInstallList is the answer of GET /api/v1/engines/{engine}/installs: the jobs of the engine since the daemon started, oldest first, at most 20. A job does not survive a restart of the daemon: a stop cancels a running job, and the next start removes what it left.",
+        "properties": {
+          "installs": {
+            "items": {
+              "$ref": "#/components/schemas/EngineInstall"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "installs"
+        ],
+        "type": "object"
+      },
+      "EngineInstallRequest": {
+        "description": "EngineInstallRequest is the body of POST /api/v1/engines/{engine}/installs.",
+        "properties": {
+          "confirm": {
+            "description": "Confirm says that the owner read what the install does and confirms it. An engine whose EngineInstallFacts need a confirmation is refused without it. An engine that needs none ignores it. Absent means false.",
+            "type": "boolean"
+          },
+          "make_default": {
+            "description": "MakeDefault makes the new copy the default copy of its engine as the last step of a job that ends well. It stops nothing: an instance that runs on the older copy keeps running, and the next start uses the new default. When the switch fails, the install still counts as done.",
+            "type": "boolean"
+          },
+          "repository": {
+            "description": "Repository is the repository that the page showed: the same text as EngineReleases.Repository. The install starts only when the repository in effect for the engine is this one; otherwise it is refused with repository_changed, and nothing is fetched. Empty means absent. An absent field skips the check, so a client that sends none (an older workbench, a script, the CLI) installs from the repository in effect.",
+            "type": "string"
+          },
+          "version": {
+            "description": "Version is the version to install, such as \"0.10.0\". Empty means the newest release that is not a pre-release.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "EngineInstallStep": {
         "description": "EngineInstallStep is one step of an install job.",
         "properties": {
@@ -1177,6 +1353,351 @@
           "done_bytes",
           "total_bytes",
           "note"
+        ],
+        "type": "object"
+      },
+      "EngineInstallation": {
+        "description": "EngineInstallation is one copy of an engine that Spork knows.",
+        "properties": {
+          "added_at": {
+            "description": "AddedAt is when Spork first recorded the copy, or null when not known.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "adopted": {
+            "description": "Adopted is true for a copy that the user pointed Spork at. Spork never changes or deletes an adopted copy. It is false for a copy that Spork installed into its engines folder: removing such a copy deletes its folder.",
+            "type": "boolean"
+          },
+          "checked_at": {
+            "description": "CheckedAt is when Spork last probed the copy, or null when not known.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "default": {
+            "description": "Default is true for the default copy of its engine: a start of a model of the engine tries it first.",
+            "type": "boolean"
+          },
+          "folder": {
+            "description": "Folder is the engine folder that holds the copy: an entry of engines.dirs.",
+            "type": "string"
+          },
+          "health": {
+            "description": "Health is EngineHealthOK, EngineHealthDegraded or EngineHealthBroken.",
+            "type": "string"
+          },
+          "id": {
+            "description": "ID names the copy in the routes of the engine copies.",
+            "type": "string"
+          },
+          "problems": {
+            "description": "Problems are what the last check found wrong, the ones that stop the copy first.",
+            "items": {
+              "$ref": "#/components/schemas/EngineProblem"
+            },
+            "type": "array"
+          },
+          "program": {
+            "description": "Program is the program that the last check found. It is empty when the check could not tell.",
+            "type": "string"
+          },
+          "version": {
+            "description": "Version is the version as the copy reported it at the last check. It is empty when the check could not read it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "folder",
+          "program",
+          "version",
+          "adopted",
+          "health",
+          "problems",
+          "default",
+          "added_at",
+          "checked_at"
+        ],
+        "type": "object"
+      },
+      "EngineProblem": {
+        "description": "EngineProblem is one thing that is wrong with a copy of an engine.",
+        "properties": {
+          "code": {
+            "description": "Code is stable and machine readable, such as \"library_missing\".",
+            "type": "string"
+          },
+          "message": {
+            "description": "Message says what is wrong and what to do, in plain words.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "type": "object"
+      },
+      "EngineRelease": {
+        "description": "EngineRelease is one release of the channel of an engine.",
+        "properties": {
+          "archive_bytes": {
+            "description": "ArchiveBytes is the size of the archive of this platform as the feed states it, or 0 when the release has none.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "blocked": {
+            "description": "Blocked says why Installable is false: one of the EngineReleaseBlocked values. It is empty when Installable is true.",
+            "type": "string"
+          },
+          "checksum": {
+            "description": "Checksum says how the SHA-256 of the archive of this release is checked: one of the EngineChecksum values. signed_manifest: a file list that a key which Spork pins has signed. publisher_manifest: a checksum file from the publisher; an install must still find the archive in it, and it refuses the install when it does not. forge_digest: the digest that the release host reports for the file; the publisher signs nothing. Empty means that Spork cannot install the release.",
+            "type": "string"
+          },
+          "installable": {
+            "description": "Installable is true when Spork can install the release now.",
+            "type": "boolean"
+          },
+          "installed": {
+            "description": "Installed is true when a copy that Spork knows has this version.",
+            "type": "boolean"
+          },
+          "newer": {
+            "description": "Newer is true when the release is newer than the default copy by the order of its repository. It is false when the engine has no default copy, or when DefaultComparable of the answer is false.",
+            "type": "boolean"
+          },
+          "notes": {
+            "description": "Notes are the release notes in Markdown as the publisher wrote them: text from the internet. The workbench draws them without HTML and without links that open.",
+            "type": "string"
+          },
+          "notes_cut": {
+            "description": "NotesCut is true when Notes holds only the first 16 KiB of the notes.",
+            "type": "boolean"
+          },
+          "prerelease": {
+            "description": "Prerelease is true when the publisher marked the release as one, or when its version has a suffix such as \"-rc.1\".",
+            "type": "boolean"
+          },
+          "published_at": {
+            "description": "PublishedAt is when the release was published, or null when the feed gave no time.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "signed": {
+            "description": "Signed is true when the release has the signed manifest that an install needs.",
+            "type": "boolean"
+          },
+          "tag": {
+            "description": "Tag is the tag of the release, such as \"v0.10.0\".",
+            "type": "string"
+          },
+          "verified": {
+            "description": "Verified is true when Spork checks the release with a key that it pins: the release has its signed manifest and comes from the default repository of the engine. An install from another repository can still find a valid signature of that key; the job then counts it verified.",
+            "type": "boolean"
+          },
+          "version": {
+            "description": "Version is the tag without its leading \"v\", such as \"0.10.0\".",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "tag",
+          "published_at",
+          "prerelease",
+          "notes",
+          "notes_cut",
+          "signed",
+          "archive_bytes",
+          "checksum",
+          "installed",
+          "newer",
+          "verified",
+          "installable",
+          "blocked"
+        ],
+        "type": "object"
+      },
+      "EngineReleases": {
+        "description": "EngineReleases is the answer of GET /api/v1/engines/{engine}/releases. Without refresh=true the daemon answers from its cache of the release feed and sends no request. With refresh=true it asks the publisher.",
+        "properties": {
+          "can_install": {
+            "description": "CanInstall is false for a session that was made from another machine: it cannot start or cancel an install.",
+            "type": "boolean"
+          },
+          "channel": {
+            "description": "Channel is the ID of the source that names Repository, such as \"unsloth\". It is one of the ID values of EngineRepository.Channels. It is empty when the engine lists no choices, or when Repository is not one of the listed repositories. Empty is not an error: the page shows the repository and no source name. For llama.cpp, an install from such a repository still uses the source of its owner: unslothai is Unsloth, any other owner is upstream.",
+            "type": "string"
+          },
+          "check_error": {
+            "description": "CheckError says why the last check failed while the list of an earlier check is shown. It is empty otherwise.",
+            "type": "string"
+          },
+          "checked_at": {
+            "description": "CheckedAt is when the publisher last gave or confirmed the list, or null when Spork has not checked yet.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "default_comparable": {
+            "description": "DefaultComparable is true when the releases order against the default copy: it came from Repository, or it is a copy that Spork did not install and Repository is the default repository of the engine. When it is false, no release is Newer and the daily check raises no notice.",
+            "type": "boolean"
+          },
+          "default_version": {
+            "description": "DefaultVersion is the version of the default copy, or empty.",
+            "type": "string"
+          },
+          "engine": {
+            "description": "Engine is the ID of the engine.",
+            "type": "string"
+          },
+          "install": {
+            "$ref": "#/components/schemas/EngineInstallFacts",
+            "description": "Install holds the facts that an install of the engine shows before it starts. An engine with no facts has the zero value and an empty Hosts."
+          },
+          "latest": {
+            "description": "Latest is the version of the newest release that is not a pre-release and that Spork can install, now or once the repository is accepted. It is empty when there is none.",
+            "type": "string"
+          },
+          "libraries_licence": {
+            "description": "LibrariesLicence is the address of the licence of the libraries that an install of the engine can download on this system, such as NVIDIA's cuBLAS for Basalt. The Engines tab of the Models page links it before an install starts. It is absent when an install of the engine downloads no libraries.",
+            "type": "string"
+          },
+          "platform": {
+            "description": "Platform is the name of this system in the manifests of the engine, such as \"windows-arm64\".",
+            "type": "string"
+          },
+          "releases": {
+            "description": "Releases are the releases, the latest publication first, at most 30.",
+            "items": {
+              "$ref": "#/components/schemas/EngineRelease"
+            },
+            "type": "array"
+          },
+          "repository": {
+            "description": "Repository is the repository that the list comes from, in its canonical form, such as \"jesdga95/basalt\".",
+            "type": "string"
+          },
+          "trust": {
+            "description": "Trust is the trust state of Repository: one of the EngineRepo states.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "engine",
+          "platform",
+          "checked_at",
+          "check_error",
+          "default_version",
+          "repository",
+          "trust",
+          "default_comparable",
+          "latest",
+          "can_install",
+          "channel",
+          "install",
+          "releases"
+        ],
+        "type": "object"
+      },
+      "EngineRepository": {
+        "description": "EngineRepository is the answer of GET and PUT /api/v1/engines/{engine}/repository.",
+        "properties": {
+          "can_change": {
+            "description": "CanChange is false for a session that was made from another machine.",
+            "type": "boolean"
+          },
+          "channels": {
+            "description": "Channels are the sources that the engine can follow, the default source first. The values are fixed by Spork: a repository that the owner typed never becomes an ID. It is empty for an engine that has one source.",
+            "items": {
+              "$ref": "#/components/schemas/EngineChannelChoice"
+            },
+            "type": "array"
+          },
+          "default": {
+            "description": "Default is the default repository of the engine.",
+            "type": "string"
+          },
+          "effective": {
+            "description": "Effective is the repository that Spork follows now, in its canonical form. It is empty when Problem is set.",
+            "type": "string"
+          },
+          "engine": {
+            "description": "Engine is the ID of the engine.",
+            "type": "string"
+          },
+          "has_channel": {
+            "description": "HasChannel is false while Spork cannot install the engine: it then reads no release of the repository.",
+            "type": "boolean"
+          },
+          "problem": {
+            "description": "Problem says why Spork cannot use the saved repository, or is empty. Spork reads no release of the engine until the owner corrects it.",
+            "type": "string"
+          },
+          "saved": {
+            "description": "Saved is engines.repos.<engine>.repo as the config file holds it. Empty means the default repository. It is empty too when Problem is set: a text that Spork cannot follow can hold a user name or a password, and every session may read this answer.",
+            "type": "string"
+          },
+          "trust": {
+            "description": "Trust is one of the EngineRepo trust states.",
+            "type": "string"
+          },
+          "url": {
+            "description": "URL is the address of the page of Effective, or empty.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "engine",
+          "saved",
+          "default",
+          "effective",
+          "url",
+          "trust",
+          "has_channel",
+          "problem",
+          "can_change",
+          "channels"
+        ],
+        "type": "object"
+      },
+      "EngineRepositoryRequest": {
+        "description": "EngineRepositoryRequest is the body of PUT /api/v1/engines/{engine}/repository. It replaces both parts of the setting.",
+        "properties": {
+          "accept": {
+            "description": "Accept accepts installs that Spork cannot verify from Repo. False withdraws an earlier acceptance.",
+            "type": "boolean"
+          },
+          "repo": {
+            "description": "Repo is the repository to follow: owner/name for GitHub, or https://host/owner/name. Empty, or the default repository, means the default repository.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "EnginesResponse": {
+        "description": "EnginesResponse is the answer of GET /api/v1/engines. A read probes only a folder of the engine folders that Spork has no record of yet. The check of a copy probes it again.",
+        "properties": {
+          "engines": {
+            "description": "Engines are the engines that this daemon knows, the primary engine first.",
+            "items": {
+              "$ref": "#/components/schemas/Engine"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "engines"
         ],
         "type": "object"
       },
@@ -2165,6 +2686,74 @@
         ],
         "type": "object"
       },
+      "HubCard": {
+        "description": "HubCard is the answer of GET /api/v1/hub/card.",
+        "properties": {
+          "present": {
+            "description": "Present is false when the repo has no model card.",
+            "type": "boolean"
+          },
+          "text": {
+            "description": "Text is the Markdown of the card without its metadata block. It is text from the internet: the workbench draws it without HTML, without images and without links that open.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "present",
+          "text"
+        ],
+        "type": "object"
+      },
+      "HubChoice": {
+        "description": "HubChoice is one download that a repo offers.",
+        "properties": {
+          "complete": {
+            "description": "Complete is false for a split set or a pack in parts that misses a part.",
+            "type": "boolean"
+          },
+          "files": {
+            "description": "Files are the files of the choice, in the order of their parts.",
+            "items": {
+              "$ref": "#/components/schemas/HubFile"
+            },
+            "type": "array"
+          },
+          "id": {
+            "description": "ID is unique in the repo and stays the same between two reads of the same revision.",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/HubChoiceKind",
+            "description": "Kind is the kind of the choice."
+          },
+          "label": {
+            "description": "Label names the choice for people: the quantisation of a GGUF choice, or the file name of a pack. Empty for the checkpoint.",
+            "type": "string"
+          },
+          "quant": {
+            "description": "Quant is the quantisation that the file name states, such as \"Q4_K_M\", or empty.",
+            "type": "string"
+          },
+          "size_bytes": {
+            "description": "SizeBytes is the sum of the sizes of the files. It is null when the Hub gave no size for a file.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "label",
+          "quant",
+          "size_bytes",
+          "complete",
+          "files"
+        ],
+        "type": "object"
+      },
       "HubChoiceKind": {
         "description": "HubChoiceKind is the kind of a choice.",
         "enum": [
@@ -2279,6 +2868,16 @@
         ],
         "type": "object"
       },
+      "HubDownloadCancelRequest": {
+        "description": "HubDownloadCancelRequest is the body of POST /api/v1/hub/downloads/{id}/cancel. The body can be left out.",
+        "properties": {
+          "remove_files": {
+            "description": "RemoveFiles removes the folder of the download with every file in it. Without it the files that arrived stay, and Retry goes on from them.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
       "HubDownloadCheck": {
         "description": "HubDownloadCheck says how Spork checks a downloaded file.",
         "enum": [
@@ -2355,6 +2954,44 @@
         ],
         "type": "string"
       },
+      "HubDownloadList": {
+        "description": "HubDownloadList is the answer of GET /api/v1/hub/downloads.",
+        "properties": {
+          "downloads": {
+            "description": "Downloads are the downloads in the order they were added: the ones that wait, run, are paused or failed, and the last finished and cancelled ones.",
+            "items": {
+              "$ref": "#/components/schemas/HubDownload"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "downloads"
+        ],
+        "type": "object"
+      },
+      "HubDownloadRequest": {
+        "description": "HubDownloadRequest is the body of POST /api/v1/hub/downloads. It names a choice only: the daemon reads the files, their sizes and their SHA-256 from the Hub itself.",
+        "properties": {
+          "choice": {
+            "description": "Choice is the ID of a choice of the repo at that revision.",
+            "type": "string"
+          },
+          "repo": {
+            "description": "Repo is the repo ID: owner/name.",
+            "type": "string"
+          },
+          "revision": {
+            "description": "Revision is a branch, a tag or a commit. Empty means main. The download keeps the commit that the revision names when it is added.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "repo",
+          "choice"
+        ],
+        "type": "object"
+      },
       "HubDownloadState": {
         "description": "HubDownloadState is how far a download is.",
         "enum": [
@@ -2366,6 +3003,191 @@
           "cancelled"
         ],
         "type": "string"
+      },
+      "HubFile": {
+        "description": "HubFile is one file of a choice.",
+        "properties": {
+          "path": {
+            "description": "Path is the path in the repo, with \"/\" between folders.",
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/HubFileRole",
+            "description": "Role says what the file is for."
+          },
+          "sha256": {
+            "description": "SHA256 is the SHA-256 that the Hub publishes for a file in large-file storage, as 64 lower-case hexadecimal digits. Empty for a small file.",
+            "type": "string"
+          },
+          "size_bytes": {
+            "description": "SizeBytes is the size, or null when the Hub gave none.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "path",
+          "size_bytes",
+          "sha256",
+          "role"
+        ],
+        "type": "object"
+      },
+      "HubFileRole": {
+        "description": "HubFileRole says what a file of a choice is for.",
+        "enum": [
+          "weights",
+          "projector",
+          "other"
+        ],
+        "type": "string"
+      },
+      "HubFormat": {
+        "description": "HubFormat is a format of model files that a search can keep.",
+        "enum": [
+          "",
+          "pack",
+          "gguf",
+          "safetensors"
+        ],
+        "type": "string"
+      },
+      "HubRepo": {
+        "description": "HubRepo is the answer of GET /api/v1/hub/repo: one repo at one revision, with its files grouped into the choices of a download.",
+        "properties": {
+          "choices": {
+            "description": "Choices are the downloads that the repo offers: the packs first, then the GGUF choices, then the checkpoint, each kind by size.",
+            "items": {
+              "$ref": "#/components/schemas/HubChoice"
+            },
+            "type": "array"
+          },
+          "commit": {
+            "description": "Commit is the commit that the revision named at the time of the answer, as 40 hexadecimal digits, or empty when the Hub gave none.",
+            "type": "string"
+          },
+          "downloads": {
+            "description": "Downloads counts the downloads of the last 30 days.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "file_count": {
+            "description": "FileCount counts the files of the repo that Spork accepted.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "gated": {
+            "description": "Gated says that the Hub gives the files only to an account that accepted the terms of the repo.",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "ID is the repo ID: owner/name.",
+            "type": "string"
+          },
+          "license": {
+            "description": "License is the licence that the model card names, such as \"apache-2.0\", or empty.",
+            "type": "string"
+          },
+          "likes": {
+            "description": "Likes counts the likes.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "revision": {
+            "description": "Revision is the revision that was asked for: a branch, a tag or a commit.",
+            "type": "string"
+          },
+          "skipped_files": {
+            "description": "SkippedFiles counts the files whose path Spork refused, such as a path with \"..\". They are in no choice.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "task": {
+            "description": "Task is the task of the models, or empty.",
+            "type": "string"
+          },
+          "token_present": {
+            "description": "TokenPresent says whether Spork found a token of the Hub.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "revision",
+          "commit",
+          "license",
+          "gated",
+          "token_present",
+          "task",
+          "downloads",
+          "likes",
+          "file_count",
+          "skipped_files",
+          "choices"
+        ],
+        "type": "object"
+      },
+      "HubRepoSummary": {
+        "description": "HubRepoSummary is one result of a search.",
+        "properties": {
+          "downloads": {
+            "description": "Downloads counts the downloads of the last 30 days.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "formats": {
+            "description": "Formats are the formats that the tags of the repo name, in the order pack, gguf, safetensors. Empty when the tags name none.",
+            "items": {
+              "$ref": "#/components/schemas/HubFormat"
+            },
+            "type": "array"
+          },
+          "id": {
+            "description": "ID is the repo ID: owner/name.",
+            "type": "string"
+          },
+          "likes": {
+            "description": "Likes counts the likes.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "task": {
+            "description": "Task is the task of the models, such as \"text-generation\", or empty.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "formats",
+          "task",
+          "downloads",
+          "likes"
+        ],
+        "type": "object"
+      },
+      "HubSearchResponse": {
+        "description": "HubSearchResponse is the answer of GET /api/v1/hub/search.",
+        "properties": {
+          "results": {
+            "description": "Results are the repos, in the order of the search. At most 30.",
+            "items": {
+              "$ref": "#/components/schemas/HubRepoSummary"
+            },
+            "type": "array"
+          },
+          "token_present": {
+            "description": "TokenPresent says whether Spork found a token of the Hub. The token itself never leaves the daemon.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "token_present",
+          "results"
+        ],
+        "type": "object"
       },
       "Instance": {
         "description": "Instance is one engine process that serves one model, as it is now. It is the answer of the routes that start and stop an instance, an entry of FleetResponse, and the data of the event TopicFleetInstance.",
@@ -4156,6 +4978,43 @@
         ],
         "type": "object"
       },
+      "PrepBlocker": {
+        "description": "PrepBlocker is a reason that a start is refused.",
+        "properties": {
+          "code": {
+            "description": "Code is one of the CodePrep values.",
+            "type": "string"
+          },
+          "detail": {
+            "additionalProperties": {},
+            "description": "Detail holds the values of the code, or an empty object.",
+            "type": "object"
+          }
+        },
+        "required": [
+          "code",
+          "detail"
+        ],
+        "type": "object"
+      },
+      "PrepEngine": {
+        "description": "PrepEngine is the Basalt copy that prep uses.",
+        "properties": {
+          "converter": {
+            "description": "Converter is a PrepConverter value.",
+            "type": "string"
+          },
+          "version": {
+            "description": "Version is the version of the copy. It is empty when there is no copy.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "converter"
+        ],
+        "type": "object"
+      },
       "PrepJob": {
         "description": "PrepJob is one prep job, running or ended.",
         "properties": {
@@ -4275,6 +5134,280 @@
           "pack_bytes",
           "started_at",
           "ended_at"
+        ],
+        "type": "object"
+      },
+      "PrepJobList": {
+        "description": "PrepJobList lists the jobs of prep.",
+        "properties": {
+          "jobs": {
+            "description": "Jobs lists the jobs, newest first, at most 20. The running job comes first.",
+            "items": {
+              "$ref": "#/components/schemas/PrepJob"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "jobs"
+        ],
+        "type": "object"
+      },
+      "PrepOverview": {
+        "description": "PrepOverview is the state of prep that the workbench shows.",
+        "properties": {
+          "engine": {
+            "$ref": "#/components/schemas/PrepEngine",
+            "description": "Engine is the Basalt copy and the state of its converter."
+          },
+          "jobs": {
+            "description": "Jobs lists the jobs, the running one first.",
+            "items": {
+              "$ref": "#/components/schemas/PrepJob"
+            },
+            "type": "array"
+          },
+          "recipes": {
+            "description": "Recipes lists every recipe of the table.",
+            "items": {
+              "$ref": "#/components/schemas/PrepRecipe"
+            },
+            "type": "array"
+          },
+          "sources": {
+            "description": "Sources lists the models that prep can convert.",
+            "items": {
+              "$ref": "#/components/schemas/PrepSource"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "engine",
+          "recipes",
+          "sources",
+          "jobs"
+        ],
+        "type": "object"
+      },
+      "PrepPlan": {
+        "description": "PrepPlan is what a start would do. It says what blocks the start.",
+        "properties": {
+          "available_ram_bytes": {
+            "description": "AvailableRAMBytes is the free RAM, or null when unknown.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "blockers": {
+            "description": "Blockers lists the reasons that a start is refused.",
+            "items": {
+              "$ref": "#/components/schemas/PrepBlocker"
+            },
+            "type": "array"
+          },
+          "command": {
+            "description": "Command is the converter command line, without secrets.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "engine_version": {
+            "description": "EngineVersion is the version of the Basalt copy. It is empty when there is no copy.",
+            "type": "string"
+          },
+          "estimate_bytes": {
+            "description": "EstimateBytes is the expected size of the pack.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "estimate_seconds": {
+            "description": "EstimateSeconds is the time that earlier jobs of the recipe took, or null when there is none.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "free_bytes": {
+            "description": "FreeBytes is the free space of the models folder, or null when unknown.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "loaded_models": {
+            "description": "LoadedModels is the number of engine instances that may run.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "model_id": {
+            "description": "ModelID is the ID of the model to convert.",
+            "type": "string"
+          },
+          "need_free_bytes": {
+            "description": "NeedFreeBytes is the free space that a start needs.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "need_ram_bytes": {
+            "description": "NeedRAMBytes is the free RAM that a start needs, or 0 when the need is not known.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "notices": {
+            "description": "Notices lists the notices of the plan.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "output_name": {
+            "description": "OutputName is the stem of the pack.",
+            "type": "string"
+          },
+          "output_path": {
+            "description": "OutputPath is the path of the first file of the pack in the models folder.",
+            "type": "string"
+          },
+          "recipe_id": {
+            "description": "RecipeID is the ID of the recipe to run.",
+            "type": "string"
+          },
+          "source_bytes": {
+            "description": "SourceBytes is the total size of the source.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "model_id",
+          "recipe_id",
+          "engine_version",
+          "output_name",
+          "output_path",
+          "source_bytes",
+          "estimate_bytes",
+          "need_free_bytes",
+          "free_bytes",
+          "need_ram_bytes",
+          "available_ram_bytes",
+          "estimate_seconds",
+          "loaded_models",
+          "command",
+          "notices",
+          "blockers"
+        ],
+        "type": "object"
+      },
+      "PrepRecipe": {
+        "description": "PrepRecipe is one recipe of the table.",
+        "properties": {
+          "architectures": {
+            "description": "Architectures lists the values of the source that the recipe accepts.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "engine_versions": {
+            "description": "EngineVersions lists the Basalt versions that the recipe supports.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "field_notes": {
+            "description": "FieldNotes lists the field notes that the recipe depends on.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "id": {
+            "description": "ID names the recipe.",
+            "type": "string"
+          },
+          "measured": {
+            "description": "Measured is true when the recipe ran to a working pack on the reference machine.",
+            "type": "boolean"
+          },
+          "source": {
+            "description": "Source is PrepSourceGGUF or PrepSourceCheckpoint.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "source",
+          "architectures",
+          "engine_versions",
+          "measured",
+          "field_notes"
+        ],
+        "type": "object"
+      },
+      "PrepRequest": {
+        "description": "PrepRequest asks for a plan or starts a job.",
+        "properties": {
+          "model_id": {
+            "description": "ModelID is the ID of the model to convert.",
+            "type": "string"
+          },
+          "recipe_id": {
+            "description": "RecipeID is the ID of the recipe to run.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "model_id",
+          "recipe_id"
+        ],
+        "type": "object"
+      },
+      "PrepSource": {
+        "description": "PrepSource is a model that prep can convert.",
+        "properties": {
+          "architecture": {
+            "description": "Architecture is the architecture of the model as the library reads it.",
+            "type": "string"
+          },
+          "model_id": {
+            "description": "ModelID is the ID of the model in the library.",
+            "type": "string"
+          },
+          "recipes": {
+            "description": "Recipes lists the IDs of the recipes that apply with the default copy.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "size_bytes": {
+            "description": "SizeBytes is the total size of the files of the model.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "source": {
+            "description": "Source is PrepSourceGGUF or PrepSourceCheckpoint.",
+            "type": "string"
+          },
+          "title": {
+            "description": "Title is the name that the workbench shows.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "model_id",
+          "title",
+          "source",
+          "size_bytes",
+          "architecture",
+          "recipes"
         ],
         "type": "object"
       },
@@ -6772,7 +7905,7 @@
     },
     "/api/v1/chat/completions": {
       "post": {
-        "description": "The request goes through the gateway, as a client of the gateway's API does. Without a model field, the request goes to the one loaded model. With more than one model loaded it gets 400 invalid_request, and with none loaded it gets 503 no_model_running. A request that names a model which is not loaded loads it when load on demand is on, as it is by default, and the model's engine is on the list of on-demand engines, which is basalt by default. The loaded model stops first, once no request for it is in flight. A model of another engine gets 409 model_not_on_demand, and nothing starts or stops. A request without stream waits for a set time for the load, then gets 503 model_loading with Retry-After. A load that fails gets 503 model_load_failed, with failure_class, failure_code and failed_at. A 503 model_busy means that the loaded model is in use or is being swapped: send the request again. A stream waits for the load and sends comment lines while it waits. A stream that succeeds ends with the event \"[DONE]\". A stream whose load fails has status 200, and its last event is an error in the shape of ChatFaultBody, with no \"[DONE]\" after it. Without stream, the answer is one JSON object. The gateway passes every other field of the body to the engine. The body can be up to 64 MiB. An error of the gateway or of an engine has the shape of the OpenAI API, with an error object that holds a message, and not the error body of this API.",
+        "description": "The request goes through the gateway, as a client of the gateway's API does. Without a model field, the request goes to the one loaded model. With more than one model loaded it gets 400 invalid_request, and with none loaded it gets 503 no_model_running. A request that names a model which is not loaded loads it when load on demand is on, as it is by default, and the model's engine is on the list of on-demand engines, which is basalt by default. The loaded model stops first, once no request for it is in flight. A loaded model that is pinned does not stop: the request gets 503 model_load_failed, with no Retry-After, and the loaded model keeps running. A model of another engine gets 409 model_not_on_demand, and nothing starts or stops. A request without stream waits for a set time for the load, then gets 503 model_loading with Retry-After. A load that fails gets 503 model_load_failed, with failure_class, failure_code and failed_at. A 503 model_busy means that the loaded model is in use or is being swapped: send the request again. A stream waits for the load and sends comment lines while it waits. A stream that succeeds ends with the event \"[DONE]\". A stream whose load fails has status 200, and its last event is an error in the shape of GatewayError, with no \"[DONE]\" after it. Without stream, the answer is one JSON object. The gateway passes every other field of the body to the engine. The body can be up to 64 MiB. An error of the gateway or of an engine has the shape of the OpenAI API, with an error object that holds a message, and not the error body of this API.",
         "operationId": "chatCompletions",
         "requestBody": {
           "content": {
@@ -7211,6 +8344,2008 @@
         "x-spork-features": [
           "daemon"
         ]
+      }
+    },
+    "/api/v1/engines": {
+      "get": {
+        "description": "A folder that has no record yet is probed once, and the probe writes the record. The answer can take some seconds for that.",
+        "operationId": "engines",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnginesResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "List the engines and their copies.",
+        "x-spork-features": [
+          "engines"
+        ]
+      }
+    },
+    "/api/v1/engines/{engine}/default": {
+      "post": {
+        "description": "The next start of a model of the engine tries this copy first. Nothing starts or stops. A copy that cannot run cannot be the default.",
+        "operationId": "engineDefault",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "engine",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EngineDefaultRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_json",
+                                "invalid_request"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "engine_copy_not_found"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "request_timeout"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Timeout"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "engine_copy_broken"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "body_too_large"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "unsupported_media_type"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Make a copy the default copy of its engine.",
+        "x-spork-features": [
+          "engine_copies"
+        ]
+      }
+    },
+    "/api/v1/engines/{engine}/installations/{id}": {
+      "delete": {
+        "description": "The folder of the copy leaves the engine folders of Spork, with the record of each copy in it. Spork deletes the folder only for a copy that Spork installed. An instance that runs the copy refuses the removal with 409 engine_copy_in_use. So does a folder that cannot be deleted. The default copy that Spork installed gets 409 engine_copy_default. A copy that an install writes into gets 500 internal_error today, not 409: the install is refused, and the copy stays. A session that uses plain HTTP from another machine cannot call this route. The admin token, a session of this machine, and a session over HTTPS can.",
+        "operationId": "engineCopyRemove",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "engine",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_request"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "forbidden_host",
+                                "forbidden_origin",
+                                "https_required",
+                                "local_session_required"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "engine_copy_not_found"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "engine_copy_default",
+                                "engine_copy_in_use"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Take a copy out of Spork.",
+        "x-spork-features": [
+          "engine_copies"
+        ],
+        "x-spork-local-only": true
+      }
+    },
+    "/api/v1/engines/{engine}/installations/{id}/check": {
+      "post": {
+        "description": "The check runs within its time limit. The answer holds the new result, and the next read of the engine list shows it.",
+        "operationId": "engineCheck",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "engine",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineInstallation"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_request"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "engine_copy_not_found"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Check a copy of an engine again.",
+        "x-spork-features": [
+          "engine_copies"
+        ]
+      }
+    },
+    "/api/v1/engines/{engine}/installs": {
+      "get": {
+        "description": "A restart of the daemon empties the list.",
+        "operationId": "engineInstalls",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "engine",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineInstallList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_request"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "engine_channel_not_found"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "List the installs of an engine since the daemon started.",
+        "x-spork-features": [
+          "engine_install"
+        ]
+      },
+      "post": {
+        "description": "The install downloads the release and runs its steps, which can take minutes. The answer comes with the job in the state running, and each change arrives as an event. Without version, the job installs the newest release that is not a pre-release. With make_default, the new copy becomes the default as the last step of a job that ends well. An instance that runs the older copy keeps running. An engine that needs a confirmation gets 409 engine_install_unconfirmed until the request sends confirm set to true. A repository that changed since the page read it gets 409 repository_changed, and nothing is downloaded. A version that the engine has in a folder already gets 409 engine_version_installed. A session that uses plain HTTP from another machine cannot call this route. The admin token, a session of this machine, and a session over HTTPS can.",
+        "operationId": "engineInstallStart",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "engine",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EngineInstallRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineInstall"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "engine_version_invalid",
+                                "invalid_json",
+                                "invalid_request"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "forbidden_host",
+                                "forbidden_origin",
+                                "https_required",
+                                "local_session_required"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "engine_channel_not_found",
+                                "engine_release_not_found"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "request_timeout"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Timeout"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "engine_install_running",
+                                "engine_install_unconfirmed",
+                                "engine_repo_invalid",
+                                "engine_version_installed",
+                                "repository_changed"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "body_too_large"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "unsupported_media_type"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "engine_feed_failed"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Start an install of an engine release.",
+        "x-spork-features": [
+          "engine_install"
+        ],
+        "x-spork-local-only": true
+      }
+    },
+    "/api/v1/engines/{engine}/installs/{job}": {
+      "delete": {
+        "description": "The job removes what it wrote before it ends. The answer is the job as it ended. An install that has ended gets 409 engine_install_ended. A session that uses plain HTTP from another machine cannot call this route. The admin token, a session of this machine, and a session over HTTPS can.",
+        "operationId": "engineInstallCancel",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "engine",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineInstall"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_request"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "forbidden_host",
+                                "forbidden_origin",
+                                "https_required",
+                                "local_session_required"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "engine_channel_not_found",
+                                "engine_install_not_found"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "engine_install_ended"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Cancel a running install.",
+        "x-spork-features": [
+          "engine_install"
+        ],
+        "x-spork-local-only": true
+      }
+    },
+    "/api/v1/engines/{engine}/releases": {
+      "get": {
+        "description": "Without refresh, the answer comes from the cache and sends no request. With refresh set to true, a session of this machine asks the publisher. Another session gets the cached answer. A failed check keeps the last good list, and the answer says that the check failed.",
+        "operationId": "engineReleases",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "engine",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Set it to true to ask the publisher for the list.",
+            "in": "query",
+            "name": "refresh",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineReleases"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_request"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "engine_channel_not_found"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "engine_repo_invalid"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "engine_feed_failed"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "List the releases of the channel of an engine.",
+        "x-spork-features": [
+          "engine_install"
+        ]
+      }
+    },
+    "/api/v1/engines/{engine}/repository": {
+      "get": {
+        "description": "The answer holds the saved repository only when Spork can follow it. A saved text that Spork cannot follow is left out of the answer.",
+        "operationId": "engineRepository",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "engine",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineRepository"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_request"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "engine_channel_not_found"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "file_unreadable",
+                                "internal_error",
+                                "invalid_file"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Read the repository that an engine follows.",
+        "x-spork-features": [
+          "engine_install"
+        ]
+      },
+      "put": {
+        "description": "The next check uses the saved repository. Nothing starts. A field that is left out clears the saved repository and the acceptance, so the engine follows its default repository again. With accept set to true, the installs from this repository go on even when Spork cannot verify them. A text that is not a repository gets 400 with the field repo in the detail: repo_invalid for a text that Spork cannot follow, and repo_not_https for a plain HTTP address. A session that uses plain HTTP from another machine cannot call this route. The admin token, a session of this machine, and a session over HTTPS can.",
+        "operationId": "engineRepositoryPut",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "engine",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EngineRepositoryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineRepository"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_json",
+                                "invalid_request",
+                                "repo_invalid",
+                                "repo_not_https"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "forbidden_host",
+                                "forbidden_origin",
+                                "https_required",
+                                "local_session_required"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "engine_channel_not_found"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "request_timeout"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Timeout"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "body_too_large"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "unsupported_media_type"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "file_busy",
+                                "file_unreadable",
+                                "file_unwritable",
+                                "internal_error",
+                                "invalid_file"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Save the repository that an engine follows.",
+        "x-spork-features": [
+          "engine_install"
+        ],
+        "x-spork-local-only": true
       }
     },
     "/api/v1/events": {
@@ -8738,6 +11873,1821 @@
           "gateway_keys"
         ],
         "x-spork-local-only": true
+      }
+    },
+    "/api/v1/hub/card": {
+      "get": {
+        "description": "The card is the README.md of the repo without its metadata block. A repo with no README.md gets a card with present set to false, not an error. A gated repo gets 403 hub_gated.",
+        "operationId": "hubCard",
+        "parameters": [
+          {
+            "description": "The repo ID: owner/name.",
+            "in": "query",
+            "name": "repo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A branch, a tag or a commit. Empty means main.",
+            "in": "query",
+            "name": "revision",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HubCard"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_request"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "forbidden_host",
+                                "forbidden_origin",
+                                "https_required",
+                                "hub_gated"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "hub_rate_limited"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "hub_answer_too_large",
+                                "hub_bad_answer",
+                                "hub_offline"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Read the model card of a repo at a revision.",
+        "x-spork-features": [
+          "hub"
+        ]
+      }
+    },
+    "/api/v1/hub/downloads": {
+      "get": {
+        "operationId": "hubDownloads",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HubDownloadList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "List the downloads, in the order they were added.",
+        "x-spork-features": [
+          "downloads"
+        ]
+      },
+      "post": {
+        "description": "The route reads the repo from the Hub at once, checks the choice and the free space, and then queues the download. The answer has the state queued. The files arrive later: the downloads run in the background, one at a time, into the models folder, and each change arrives as an event. The download keeps the commit that the revision named. An answer of the Hub that names no commit gets 502 hub_bad_answer. Without revision, the choice is read at the branch main.",
+        "operationId": "hubDownloadAdd",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HubDownloadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HubDownload"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_json",
+                                "invalid_request"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "forbidden_host",
+                                "forbidden_origin",
+                                "https_required",
+                                "hub_gated"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "hub_choice_not_found",
+                                "hub_not_found"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "request_timeout"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Timeout"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "hub_choice_incomplete",
+                                "hub_download_exists",
+                                "hub_folder_refused",
+                                "hub_no_models_folder",
+                                "hub_no_space",
+                                "hub_queue_full"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "body_too_large"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "unsupported_media_type"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "hub_rate_limited"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "hub_answer_too_large",
+                                "hub_bad_answer",
+                                "hub_offline"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Add a download of a choice of a repo.",
+        "x-spork-features": [
+          "downloads"
+        ]
+      }
+    },
+    "/api/v1/hub/downloads/{id}/cancel": {
+      "post": {
+        "description": "Without remove_files, or with it set to false, the files that arrived stay, and retry goes on from them. With remove_files set to true, the route removes the folder of the download with every file in it. The download is cancelled before its folder is removed. A folder that Spork does not own stays, and the answer is 409 hub_folder_refused.",
+        "operationId": "hubDownloadCancel",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HubDownloadCancelRequest"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HubDownload"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_json",
+                                "invalid_request"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "hub_download_not_found"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "request_timeout"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Timeout"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "hub_download_state",
+                                "hub_folder_refused"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "body_too_large"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "unsupported_media_type"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Cancel a download.",
+        "x-spork-features": [
+          "downloads"
+        ]
+      }
+    },
+    "/api/v1/hub/downloads/{id}/pause": {
+      "post": {
+        "operationId": "hubDownloadPause",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HubDownload"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_request"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "hub_download_not_found"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "hub_download_state"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Pause a download that runs or waits.",
+        "x-spork-features": [
+          "downloads"
+        ]
+      }
+    },
+    "/api/v1/hub/downloads/{id}/resume": {
+      "post": {
+        "operationId": "hubDownloadResume",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HubDownload"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_request"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "hub_download_not_found"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "hub_download_state"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Put a paused download back in the queue.",
+        "x-spork-features": [
+          "downloads"
+        ]
+      }
+    },
+    "/api/v1/hub/downloads/{id}/retry": {
+      "post": {
+        "description": "The download goes on from the files that arrived.",
+        "operationId": "hubDownloadRetry",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HubDownload"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_request"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "hub_download_not_found"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "hub_download_state"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Put a failed or cancelled download back in the queue.",
+        "x-spork-features": [
+          "downloads"
+        ]
+      }
+    },
+    "/api/v1/hub/repo": {
+      "get": {
+        "description": "The Hub answers 401 for a repo that does not exist, and the same answer comes for a private repo, so both get 404 hub_not_found. A gated repo gets 403 hub_gated. Without revision, the answer is the branch main. The daemon sends the saved Hub token when one is saved, and the answer says only whether it does.",
+        "operationId": "hubRepo",
+        "parameters": [
+          {
+            "description": "The repo ID: owner/name.",
+            "in": "query",
+            "name": "repo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A branch, a tag or a commit. Empty means main.",
+            "in": "query",
+            "name": "revision",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HubRepo"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_request"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "forbidden_host",
+                                "forbidden_origin",
+                                "https_required",
+                                "hub_gated"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "hub_not_found"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "hub_rate_limited"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "hub_answer_too_large",
+                                "hub_bad_answer",
+                                "hub_offline"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Read a repo of the Hub and its files, grouped into choices.",
+        "x-spork-features": [
+          "hub"
+        ]
+      }
+    },
+    "/api/v1/hub/search": {
+      "get": {
+        "description": "The daemon asks the Hub for at most 30 repos. The answer holds token_present, which says whether the daemon sends a saved Hub token. The token is never in the answer. Without format, the answer holds every format. Without sort, the order is downloads.",
+        "operationId": "hubSearch",
+        "parameters": [
+          {
+            "description": "The search text.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "One of pack, gguf or safetensors. Empty means every format.",
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The task of the models, such as text-generation.",
+            "in": "query",
+            "name": "task",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "One of downloads, likes, updated or trending. Empty means downloads.",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HubSearchResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_request"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "hub_rate_limited"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "hub_answer_too_large",
+                                "hub_bad_answer",
+                                "hub_offline"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Search the Hugging Face Hub for repos.",
+        "x-spork-features": [
+          "hub"
+        ]
       }
     },
     "/api/v1/machine": {
@@ -11132,6 +16082,800 @@
         },
         "security": [],
         "summary": "Say that this is Spork."
+      }
+    },
+    "/api/v1/prep": {
+      "get": {
+        "description": "The state holds the engine copy, the recipes, the models and the jobs. The route changes nothing.",
+        "operationId": "prep",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrepOverview"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Read the state of the conversions.",
+        "x-spork-features": [
+          "prep"
+        ]
+      }
+    },
+    "/api/v1/prep/jobs": {
+      "get": {
+        "operationId": "prepJobs",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrepJobList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "List the conversion jobs, the running one first.",
+        "x-spork-features": [
+          "prep"
+        ]
+      },
+      "post": {
+        "description": "The request names a model and a recipe only. Spork takes the converter, its files and its arguments from its own recipes. The answer comes when the job starts, in the state running. The conversion runs for minutes and writes a pack into the models folder. A start that a blocker refuses gets 409 with the code of the first blocker, and nothing starts. The plan route lists every blocker.",
+        "operationId": "prepStart",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PrepRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrepJob"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_json"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "prep_recipe_not_found",
+                                "prep_source_not_found"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "request_timeout"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Timeout"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "prep_converter_missing",
+                                "prep_job_running",
+                                "prep_model_loaded",
+                                "prep_name_reserved",
+                                "prep_no_engine",
+                                "prep_no_hard_link",
+                                "prep_no_models_folder",
+                                "prep_no_space",
+                                "prep_output_exists",
+                                "prep_ram_low",
+                                "prep_recipe_not_for_source",
+                                "prep_source_file_missing",
+                                "prep_source_not_nvfp4",
+                                "prep_source_shape_unsupported",
+                                "prep_source_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "body_too_large"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "unsupported_media_type"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Start a conversion of a model with a recipe.",
+        "x-spork-features": [
+          "prep"
+        ]
+      }
+    },
+    "/api/v1/prep/jobs/{id}/cancel": {
+      "post": {
+        "description": "The answer is the job as it ended.",
+        "operationId": "prepCancel",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrepJob"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_request"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "prep_job_not_found"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "prep_job_ended"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Cancel the running conversion.",
+        "x-spork-features": [
+          "prep"
+        ]
+      }
+    },
+    "/api/v1/prep/plan": {
+      "post": {
+        "description": "The plan holds the command that a start would run, and every blocker that refuses a start. The route changes nothing.",
+        "operationId": "prepPlan",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PrepRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrepPlan"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_json"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "prep_recipe_not_found",
+                                "prep_source_not_found"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "request_timeout"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Timeout"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "body_too_large"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "unsupported_media_type"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorBody"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_available",
+                                "state_unreadable"
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "adminToken": []
+          }
+        ],
+        "summary": "Plan a conversion without starting it.",
+        "x-spork-features": [
+          "prep"
+        ]
       }
     },
     "/api/v1/settings/chat": {
