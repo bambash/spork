@@ -28,8 +28,10 @@ import (
 	"time"
 )
 
-// ToolTimeout is the time that the NVIDIA tool gets to answer. On the
-// reference machine it answers in less than a fifth of a second.
+// ToolTimeout is the time that the NVIDIA tool gets to answer. On an RTX Spark
+// with a model under load, the slowest of 170 runs took 0.35 s (FN-98). It and
+// DiskTimeout together must stay below the time limit of one Doctor check
+// (D1560-3).
 const ToolTimeout = 5 * time.Second
 
 // Deps holds what a Reader reads from. SystemDeps gives the values for the
