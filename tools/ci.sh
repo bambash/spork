@@ -187,10 +187,20 @@ step_api_schema() {
     jv="$(go env GOPATH)/bin/jv"
     data=internal/api/openapigen/testdata
     # The validator must refuse a wrong document, or its yes says nothing.
+    # jv exits 1 for a refusal and for a file it cannot open or read, so the
+    # exit code alone proves nothing. A refusal prints the line below; the
+    # other failures print other text.
     "$jv" "$data/openapi-3.1-schema.json" "$data/small.json"
     for broken in broken-parameter broken-schema; do
-        if "$jv" "$data/openapi-3.1-schema.json" "$data/${broken}.json" >/dev/null 2>&1; then
-            echo "jv accepts ${broken}.json, so the check proves nothing" >&2
+        local doc="$data/${broken}.json" out
+        if [ ! -f "$doc" ]; then
+            echo "the broken document $doc is missing" >&2
+            exit 1
+        fi
+        out="$("$jv" "$data/openapi-3.1-schema.json" "$doc" 2>&1 || true)"
+        if ! grep -q "jsonschema validation failed" <<<"$out"; then
+            echo "jv did not refuse ${broken}.json as an invalid document:" >&2
+            echo "$out" >&2
             exit 1
         fi
     done
