@@ -95,6 +95,7 @@ type fleetAPI interface {
 	SetFleetPolicy(ctx context.Context, p apitypes.FleetPolicy) (apitypes.FleetPolicy, error)
 	InstanceLog(ctx context.Context, id string, lines int) ([]string, error)
 	ModelSettings(ctx context.Context, model string) (apitypes.ModelSettingsResponse, error)
+	Events(ctx context.Context, topics []string, each func(client.Event)) error
 	Close()
 }
 
@@ -103,6 +104,10 @@ type serveDeps struct {
 	layout func() (config.Layout, error)
 	api    func(config.Layout) (fleetAPI, error)
 	now    func() time.Time
+	// open turns the control codes of an output on for a live view.
+	open func(io.Writer) (liveTerminal, error)
+	// ticks delivers one value each second to a live view until stop is called.
+	ticks func() (ch <-chan time.Time, stop func())
 	// poll is the time between two looks at the fleet.
 	poll time.Duration
 	// logEvery is the time between two reads of the log in spork logs -f.
@@ -137,7 +142,12 @@ func defaultServeDeps() *serveDeps {
 			}
 			return c, nil
 		},
-		now:          time.Now,
+		now:  time.Now,
+		open: openLiveTerminal,
+		ticks: func() (<-chan time.Time, func()) {
+			t := time.NewTicker(time.Second)
+			return t.C, t.Stop
+		},
 		poll:         pollInterval,
 		logEvery:     logPollInterval,
 		completeWait: completeLimit,
@@ -799,20 +809,31 @@ func newPsCmd(deps *serveDeps) *cobra.Command {
 	if deps == nil {
 		deps = defaultServeDeps()
 	}
-	var all, asJSON bool
+	var all, asJSON, watch bool
 	cmd := &cobra.Command{
 		Use:   "ps",
 		Short: "List the loaded models and their state",
 		Long: "List the instances of the models that Spork runs: the model, its state, how long\n" +
 			"it has been up, and whether it is pinned. --all adds the instances that ended.\n" +
-			"A RECIPE column shows when a model was loaded with a recipe.",
+			"A RECIPE column shows when a model was loaded with a recipe.\n\n" +
+			"--watch keeps the list on the screen and updates it until Ctrl+C. It needs a terminal.",
 		Args: usageArgs(0, 0),
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if watch && asJSON {
+				return usageError{errors.New("ps takes --watch or --json, and not both")}
+			}
+			if watch && !deps.isTerminal(cmd.OutOrStdout()) {
+				return usageError{errors.New("ps --watch needs a terminal. Run spork ps to print the list once")}
+			}
+			if watch {
+				return runPsWatch(commandContext(cmd), deps, all, cmd.OutOrStdout(), cmd.ErrOrStderr())
+			}
 			return runPs(commandContext(cmd), deps, all, asJSON, cmd.OutOrStdout())
 		},
 	}
 	cmd.Flags().BoolVar(&all, "all", false, "also list the instances that ended")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the instances as JSON")
+	cmd.Flags().BoolVar(&watch, "watch", false, "keep the list on the screen and update it until Ctrl+C")
 	return cmd
 }
 
@@ -1774,6 +1795,44 @@ func replyLine(name string, n int) string {
 	return fmt.Sprintf("%s has %d replies in flight. They end now.", name, n)
 }
 
+// psList is one read of the model list: the instances, and the pins of the
+// policy.
+type psList struct {
+	fleet []apitypes.Instance
+	pins  []string
+	// pinsKnown is false when the policy could not be read. The list then shows
+	// the pins as unknown.
+	pinsKnown bool
+}
+
+// readPs reads the instances and the pins. A policy that cannot be read is no
+// error: the list shows its pins as unknown.
+func readPs(ctx context.Context, api fleetAPI) (psList, error) {
+	fleet, err := bounded(ctx, api.Fleet)
+	if err != nil {
+		return psList{}, err
+	}
+	policy, perr := bounded(ctx, api.FleetPolicy)
+	return psList{fleet: fleet, pins: policy.Pinned, pinsKnown: perr == nil}, nil
+}
+
+// rows returns the instances that the list shows: all of them with all, and
+// otherwise the ones that unload can name.
+func (l psList) rows(all bool) []apitypes.Instance {
+	var rows []apitypes.Instance
+	for _, in := range l.fleet {
+		if all || unloadable(in) {
+			rows = append(rows, in)
+		}
+	}
+	return rows
+}
+
+// pinnedOf reports whether the model is pinned, and whether the list knows it.
+func (l psList) pinnedOf(model string) (pinned, known bool) {
+	return slices.Contains(l.pins, model), l.pinsKnown
+}
+
 // runPs prints the instances of the daemon.
 func runPs(ctx context.Context, deps *serveDeps, all, asJSON bool, stdout io.Writer) error {
 	layout, err := deps.layout()
@@ -1786,38 +1845,33 @@ func runPs(ctx context.Context, deps *serveDeps, all, asJSON bool, stdout io.Wri
 	}
 	defer api.Close()
 
-	fleet, err := bounded(ctx, api.Fleet)
+	list, err := readPs(ctx, api)
 	if err != nil {
 		return apiError(err)
 	}
-	// A policy that cannot be read shows as unknown, and the list still runs.
-	policy, policyErr := bounded(ctx, api.FleetPolicy)
-	pinnedOf := func(model string) (bool, bool) {
-		return slices.Contains(policy.Pinned, model), policyErr == nil
-	}
-
-	var rows []apitypes.Instance
-	for _, in := range fleet {
-		if all || unloadable(in) {
-			rows = append(rows, in)
-		}
-	}
 	if asJSON {
+		rows := list.rows(all)
 		entries := make([]psEntry, 0, len(rows))
 		for _, in := range rows {
-			pinned, _ := pinnedOf(in.Model)
+			pinned, _ := list.pinnedOf(in.Model)
 			entries = append(entries, entryOf(in, pinned))
 		}
 		return writeJSON(stdout, map[string][]psEntry{"instances": entries})
 	}
-	if len(rows) == 0 {
-		if _, err := fmt.Fprintln(stdout, "No model is loaded. Load one with spork load MODEL."); err != nil {
-			return err
-		}
-		return writeLeftRunning(stdout, fleet)
+	if err := writePsTable(stdout, list, all, deps.now()); err != nil {
+		return err
 	}
-	now := deps.now()
-	tw := newTable(stdout)
+	return writePsNotes(stdout, list, all)
+}
+
+// writePsTable prints the table of the rows, or the sentence of an empty list.
+func writePsTable(w io.Writer, l psList, all bool, now time.Time) error {
+	rows := l.rows(all)
+	if len(rows) == 0 {
+		_, err := fmt.Fprintln(w, "No model is loaded. Load one with spork load MODEL.")
+		return err
+	}
+	tw := newTable(w)
 	// The RECIPE column shows only when a listed model has a recipe.
 	withRecipe := slices.ContainsFunc(rows, func(in apitypes.Instance) bool { return in.Recipe != "" })
 	recipeCell := func(text string) string {
@@ -1828,7 +1882,7 @@ func runPs(ctx context.Context, deps *serveDeps, all, asJSON bool, stdout io.Wri
 	}
 	fmt.Fprintln(tw, "MODEL\tSERVED AS"+recipeCell("RECIPE")+"\tENGINE\tSTATE\tUP\tPINNED\tINSTANCE")
 	for _, in := range rows {
-		pinned, known := pinnedOf(in.Model)
+		pinned, known := l.pinnedOf(in.Model)
 		pin := "-"
 		switch {
 		case !known:
@@ -1839,16 +1893,20 @@ func runPs(ctx context.Context, deps *serveDeps, all, asJSON bool, stdout io.Wri
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 			plain(in.Model), plain(in.ServedName)+recipeCell(orDash(in.Recipe)), plain(in.EngineName), stateText(in), upText(in, now), pin, plain(in.ID))
 	}
-	if err := tw.Flush(); err != nil {
+	return tw.Flush()
+}
+
+// writePsNotes prints the lines under the table: the reason of each held model,
+// each unconfirmed unload, and each process that Spork left running.
+func writePsNotes(w io.Writer, l psList, all bool) error {
+	rows := l.rows(all)
+	if err := writeHeld(w, rows); err != nil {
 		return err
 	}
-	if err := writeHeld(stdout, rows); err != nil {
+	if err := writeUnconfirmed(w, rows); err != nil {
 		return err
 	}
-	if err := writeUnconfirmed(stdout, rows); err != nil {
-		return err
-	}
-	return writeLeftRunning(stdout, fleet)
+	return writeLeftRunning(w, l.fleet)
 }
 
 // writeUnconfirmed prints one line for each instance whose unload Spork cannot
