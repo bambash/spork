@@ -7,8 +7,10 @@ Date: 2026-12-24
 Spork keeps the options that it reads from the help text of a vLLM copy in
 `cache\engine-options.json`. It uses them at the next start while the Spork program, the
 version of the copy, its program, its package record and its pyvenv.cfg keep their size and
-change time. A check of the copy drops its saved options. Spork still probes the copy before
-each use, so a copy that cannot run is skipped.
+change time. The adapter checks the saved option names before it uses them. A check of the copy
+drops its saved options, and the kept copy of that engine is forgotten too. Spork still probes the
+copy at each search, so a copy whose files show a fault is skipped. A fault that only a run of the
+program shows appears at the load of a model. Check the copy again to have the options read again.
 
 ## Why
 

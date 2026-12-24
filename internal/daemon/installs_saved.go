@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 
 	"github.com/bambash/spork/internal/engine"
@@ -24,11 +23,10 @@ const (
 	savedOptionsVersion = 1
 	// maxSavedCopies bounds the file. The oldest copy goes first.
 	maxSavedCopies = 16
+	// maxSavedOptionsBytes bounds the size of the file. A larger file is
+	// ignored without being read, as a damaged file is.
+	maxSavedOptionsBytes = 1 << 20
 )
-
-// optionNamePattern is the shape of an option name in a saved file. A name
-// outside it is not used: it would not be an option of any build.
-var optionNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 
 // capabilityFiler is an adapter that names the files which decide what its
 // Capabilities read. Only vLLM has the method: its read takes half a minute,
@@ -36,6 +34,13 @@ var optionNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 // start.
 type capabilityFiler interface {
 	CapabilityFiles(inst engine.Installation) []string
+}
+
+// capabilityRestorer is an adapter that checks saved capabilities before they
+// are used. It gives what a fresh read gives for the saved option names, or
+// false when a read is needed. The daemon never trusts the saved lists itself.
+type capabilityRestorer interface {
+	RestoreCapabilities(saved engine.Capabilities) (engine.Capabilities, bool)
 }
 
 // savedOptions is the content of the saved options file.
@@ -113,7 +118,7 @@ func (f *foundInstalls) capabilities(ctx context.Context, adapter engine.Engine,
 	before, ok := statFiles(paths)
 	if ok {
 		f.loadOptions()
-		if caps, ok := f.savedCapabilities(adapter.ID(), inst, before); ok {
+		if caps, ok := f.savedCapabilities(adapter, inst, before); ok {
 			return caps, true, nil
 		}
 	}
@@ -132,16 +137,21 @@ func (f *foundInstalls) capabilities(ctx context.Context, adapter engine.Engine,
 }
 
 // savedCapabilities returns the saved options of the copy when the copy and
-// every one of its files match the saved state. The caller holds mu.
-func (f *foundInstalls) savedCapabilities(id engine.ID, inst engine.Installation, files []savedFile) (engine.Capabilities, bool) {
+// every one of its files match the saved state, and the adapter restores them.
+// The caller holds mu.
+func (f *foundInstalls) savedCapabilities(adapter engine.Engine, inst engine.Installation, files []savedFile) (engine.Capabilities, bool) {
+	r, ok := adapter.(capabilityRestorer)
+	if !ok {
+		return engine.Capabilities{}, false
+	}
 	for _, c := range f.saved {
-		if c.Engine != id || !sameFolder(c.Root, inst.Root) {
+		if c.Engine != adapter.ID() || !sameFolder(c.Root, inst.Root) {
 			continue
 		}
 		if c.Executable != inst.Executable || c.Version != inst.Version || !slices.Equal(c.Files, files) {
 			return engine.Capabilities{}, false
 		}
-		return engine.NewCapabilities(c.Capabilities.Options, c.Capabilities.Features, c.Capabilities.APIs), true
+		return r.RestoreCapabilities(c.Capabilities)
 	}
 	return engine.Capabilities{}, false
 }
@@ -154,11 +164,20 @@ func (f *foundInstalls) loadOptions() {
 		return
 	}
 	f.optionsLoaded = true
-	var file savedOptions
-	err := store.ReadJSON(f.optionsFile, &file)
+	info, err := os.Stat(f.optionsFile)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return
+	case err != nil:
+		f.log.Debug("the saved options of the engine copies could not be read, so they are read again", "error", store.Cause(err))
+		return
+	case info.Size() > maxSavedOptionsBytes:
+		f.log.Debug("the saved options of the engine copies are too large, so they are read again")
+		return
+	}
+	var file savedOptions
+	err = store.ReadJSON(f.optionsFile, &file)
+	switch {
 	case err != nil:
 		f.log.Debug("the saved options of the engine copies could not be read, so they are read again", "error", store.Cause(err))
 		return
@@ -178,30 +197,11 @@ func (f *foundInstalls) loadOptions() {
 	f.saved = kept
 }
 
-// validSavedCopy reports whether a saved copy can be used. Its options pass
-// the checks that options of a read pass: each name is an option name, each
-// list is in order without repeats, and each API is known. An empty list of
-// options is not used.
+// validSavedCopy reports whether a saved copy has the shape that a copy of
+// the daemon has. The options are checked by the adapter when they are used
+// (capabilityRestorer), not here.
 func validSavedCopy(c savedCopy) bool {
-	if c.Engine == "" || c.Root == "" || !filepath.IsAbs(c.Root) || c.Executable == "" || len(c.Files) == 0 {
-		return false
-	}
-	caps := c.Capabilities
-	if len(caps.Options) == 0 {
-		return false
-	}
-	for _, name := range caps.Options {
-		if !optionNamePattern.MatchString(name) {
-			return false
-		}
-	}
-	for _, api := range caps.APIs {
-		if api.Path() == "" {
-			return false
-		}
-	}
-	norm := engine.NewCapabilities(caps.Options, caps.Features, caps.APIs)
-	return slices.Equal(norm.Options, caps.Options) && slices.Equal(norm.Features, caps.Features) && slices.Equal(norm.APIs, caps.APIs)
+	return c.Engine != "" && c.Root != "" && filepath.IsAbs(c.Root) && c.Executable != "" && len(c.Files) > 0
 }
 
 // keepOptions saves the options of a copy in place of any saved options of

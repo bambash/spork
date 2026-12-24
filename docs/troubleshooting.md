@@ -54,6 +54,7 @@ ones.
 | `engine.basalt`, `engine.llamacpp`, `engine.vllm` | `<Name> <version> cannot run.` | Open the **Engines** tab and install the engine again. |
 | `engine.basalt`, `engine.llamacpp`, `engine.vllm` | An install ends with `[engine_version_installed]`. The message says that the folder holds the version already, but the **Engines** tab lists no such copy. | An install that failed in Spork 0.6.0 or earlier can leave part of its folder. Delete the version folder that the message names, then install the version again. |
 | `engine.basalt`, `engine.llamacpp`, `engine.vllm` | `<Name> <version> is installed, and the NVIDIA driver <version> is older than R616.` | Install the newest driver for your device from the NVIDIA app or from the maker of the device, then restart Windows. |
+| `engine.vllm` | The launch settings of a vLLM model do not show an option after a change inside the vLLM environment, such as an editable install, a patched package, or an upgraded dependency. | Open the **Engines** tab and select **Check again** on the copy. The next use of vLLM reads the options again. |
 | `engine.basalt` | `<Name> <version> is installed, and the NVIDIA driver <version> is older than R580.` | Install a newer driver from your distribution or from NVIDIA, then restart the machine. Under WSL2, update the driver on Windows. |
 | `engine.basalt`, `engine.llamacpp`, `engine.vllm` | `<Name> <version> can run. Version <version> is available.` | Information. Open the **Engines** tab to install the update. |
 

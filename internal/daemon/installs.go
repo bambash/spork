@@ -495,8 +495,14 @@ func (f *foundInstalls) check(ctx context.Context, id engine.ID, copyID string) 
 		return enginemgr.Record{}, false, copyNotFound(id, copyID)
 	}
 	f.forgetEmpty(r.Dir)
-	// A check reads the copy again, so its saved options go too (D1678-5).
+	// A check reads the copy again, so its saved options go too (D1678-5). The
+	// copy that a start keeps goes too when it is this copy, so the next use of
+	// the engine searches and reads the options again without a restart.
 	f.dropOptions(id, r.Root)
+	if in, kept := f.found[id]; kept && sameFolder(in.Installation.Root, r.Root) && in.Installation.Executable == r.Installation().Executable {
+		delete(f.found, id)
+		f.forget(id)
+	}
 	probeCtx, cancel := context.WithTimeout(ctx, f.checkTimeout)
 	defer cancel()
 	inst, found, err := probeDir(probeCtx, adapter, r.Dir)

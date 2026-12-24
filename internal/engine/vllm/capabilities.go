@@ -120,18 +120,8 @@ func (a *Adapter) CapabilityFiles(inst engine.Installation) []string {
 	}
 	venv := filepath.Join(inst.Root, venvDir)
 	site := filepath.Join(venv, "Lib", "site-packages")
-	entries, err := a.files.ReadDir(site)
-	if err != nil {
-		return nil
-	}
-	var records []string
-	for _, e := range entries {
-		name := e.Name()
-		if e.IsDir() && strings.HasPrefix(strings.ToLower(name), distPrefix) && strings.HasSuffix(strings.ToLower(name), distSuffix) {
-			records = append(records, name)
-		}
-	}
-	if len(records) != 1 {
+	records, err := a.recordFolders(site)
+	if err != nil || len(records) != 1 {
 		return nil
 	}
 	record := filepath.Join(site, records[0])
@@ -141,6 +131,38 @@ func (a *Adapter) CapabilityFiles(inst engine.Installation) []string {
 		filepath.Join(record, metadataFile),
 		filepath.Join(record, "RECORD"),
 	}
+}
+
+// RestoreCapabilities returns the capabilities that a fresh read gives for
+// the saved option names of a build. A saved list is used only when every
+// name is one that survey offers: a setting of the form or a free option,
+// or the "no-" spelling of one. The features and the APIs come from the
+// names and from this adapter, as in a read; the saved lists of features and
+// APIs are ignored. It returns false for an empty list and for a list with a
+// name that survey would not offer, so a read is needed.
+func (a *Adapter) RestoreCapabilities(saved engine.Capabilities) (engine.Capabilities, bool) {
+	if len(saved.Options) == 0 {
+		return engine.Capabilities{}, false
+	}
+	for _, name := range saved.Options {
+		if !a.offerable(name) {
+			return engine.Capabilities{}, false
+		}
+	}
+	options := slices.Clone(saved.Options)
+	return engine.NewCapabilities(options, features(options), apis()), true
+}
+
+// offerable reports whether survey offers the option name: its long spelling
+// has the class of a setting of the form or of a free option, and the "no-"
+// spelling of such an option is offered too.
+func (a *Adapter) offerable(name string) bool {
+	base := strings.TrimPrefix(name, "no-")
+	cl, known := a.classes.classOf(HelpOption{Long: []string{base}})
+	if !known {
+		return false
+	}
+	return cl == classSchema || cl == classFree
 }
 
 // readHelp runs the program for its help text.
