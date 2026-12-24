@@ -186,3 +186,61 @@ func TestUsageKeepsNoTextOfARequest(t *testing.T) {
 		t.Errorf("requests in the log = %d, want 4", n)
 	}
 }
+
+// TestUsageObserverKeepsTheFirstTokenOfAToolCall passes a finished request
+// through the usage observer of the daemon. A stream whose first token is a
+// tool call keeps its first-token time and has no speed in the request log. A
+// stream without the mark has both (D1544).
+func TestUsageObserverKeepsTheFirstTokenOfAToolCall(t *testing.T) {
+	now := time.Date(2031, 3, 4, 5, 0, 0, 0, time.UTC)
+	cases := []struct {
+		name      string
+		toolFirst bool
+		wantSpeed bool
+	}{
+		{"a tool call first", true, false},
+		{"a reply with text first", false, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec, err := usage.New(usage.Options{
+				Dir:           t.TempDir(),
+				Enabled:       true,
+				RetentionDays: 400,
+				Requests:      10,
+				Now:           func() time.Time { return now },
+				Logger:        slog.New(slog.DiscardHandler),
+			})
+			if err != nil {
+				t.Fatalf("build the recorder: %v", err)
+			}
+			obs := usageObserver{rec: rec, instances: usageInstances{}}
+			obs.Observe(gateway.Finished{
+				Start:         now,
+				InstanceID:    "inst-1",
+				Route:         "/v1/chat/completions",
+				Status:        http.StatusOK,
+				Stream:        true,
+				FirstByte:     3 * time.Second,
+				Total:         5 * time.Second,
+				Tokens:        gateway.TokenCounts{Known: true, Prompt: 40, Output: 11},
+				ToolCallFirst: tc.toolFirst,
+			})
+
+			got := rec.Requests().Requests
+			if len(got) != 1 {
+				t.Fatalf("request log has %d entries, want 1", len(got))
+			}
+			row := got[0]
+			if row.FirstTokenSeconds == nil || *row.FirstTokenSeconds != 3 {
+				t.Errorf("first token = %v, want 3 seconds", row.FirstTokenSeconds)
+			}
+			switch {
+			case tc.wantSpeed && (row.DecodeTokensPerSecond == nil || *row.DecodeTokensPerSecond != 5):
+				t.Errorf("speed = %v, want 5 tokens a second", row.DecodeTokensPerSecond)
+			case !tc.wantSpeed && row.DecodeTokensPerSecond != nil:
+				t.Errorf("speed = %v, want none for a tool call first", *row.DecodeTokensPerSecond)
+			}
+		})
+	}
+}

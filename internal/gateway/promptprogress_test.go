@@ -2,22 +2,21 @@ package gateway_test
 
 import (
 	"encoding/json"
-	"net/http"
 	"strings"
 	"testing"
+	"time"
 
-	"github.com/bambash/spork/internal/engine/fake"
 	"github.com/bambash/spork/internal/gateway"
-	"github.com/bambash/spork/internal/gateway/gatewaytest"
 )
 
 // progressStream is a streamed chat request with a prompt that the engine
 // reads in several reports. withField asks for the reports.
 func progressStream(withField bool) string {
 	m := map[string]any{
-		"model":    model,
-		"stream":   true,
-		"messages": []map[string]string{{"role": "user", "content": strings.Repeat("word ", 1500)}},
+		"model":          model,
+		"stream":         true,
+		"stream_options": map[string]bool{"include_usage": true},
+		"messages":       []map[string]string{{"role": "user", "content": strings.Repeat("word ", 1500)}},
 	}
 	if withField {
 		m["return_progress"] = true
@@ -62,24 +61,13 @@ func parseStream(t *testing.T, body string) []streamEvent {
 }
 
 // runProgress sends one streamed request through the gateway. The engine
-// reports its prompt, and the gateway records the request.
+// reports its prompt, and the clock of the engine is the clock of the
+// gateway, so the first-token time is the time the engine made the first text.
 func runProgress(t *testing.T, withField bool) (gateway.Finished, string) {
 	t.Helper()
-	e := gatewaytest.NewEngine(t, model, gatewaytest.Key, func(c *fake.Config) {
-		c.PromptProgress = true
-	})
-	e.Clock.Free()
-	targets := &staticTargets{list: []gateway.Target{targetOf("inst-1", model, e, gatewaytest.Key)}}
-	gw, obs := observedGateway(t, targets)
-	rec := serveInternal(gw, http.MethodPost, "/v1/chat/completions", progressStream(withField))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d: %s", rec.Code, rec.Body)
-	}
-	records := obs.all()
-	if len(records) != 1 {
-		t.Fatalf("records = %d, want 1", len(records))
-	}
-	return records[0], rec.Body.String()
+	clock := newLockstepClock()
+	eng := newLockstepEngine(t, clock)
+	return runLockstep(t, clock, eng, "/v1/chat/completions", progressStream(withField))
 }
 
 // TestProgressReportsDoNotMoveTheFirstToken runs a request through the
@@ -118,7 +106,15 @@ func TestProgressReportsDoNotMoveTheFirstToken(t *testing.T) {
 			t.Fatalf("a request without the field got a report")
 		}
 	}
-	if withReports.FirstByte <= 0 || withReports.FirstByte != without.FirstByte {
-		t.Errorf("first byte with reports = %v, without = %v; want the same and above zero", withReports.FirstByte, without.FirstByte)
+	if withReports.FirstByte != without.FirstByte {
+		t.Errorf("first token with reports = %v, without = %v; want the same", withReports.FirstByte, without.FirstByte)
+	}
+	// Two wrong values can be equal, so each run is also checked against the
+	// time of its prompt: 100 prompt tokens a second.
+	for name, rec := range map[string]gateway.Finished{"with reports": withReports, "without": without} {
+		want := time.Duration(float64(rec.Tokens.Prompt) / 100 * float64(time.Second))
+		if d := absDuration(rec.FirstByte - want); d > time.Millisecond {
+			t.Errorf("%s: first token = %v, want the prompt time %v", name, rec.FirstByte, want)
+		}
 	}
 }
