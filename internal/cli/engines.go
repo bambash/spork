@@ -68,6 +68,9 @@ func newEnginesCmd(deps *enginesDeps) *cobra.Command {
 		RunE:  func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
 	cmd.AddCommand(newEnginesListCmd(deps))
+	cmd.AddCommand(newEnginesDefaultCmd(deps))
+	cmd.AddCommand(newEnginesCheckCmd(deps))
+	cmd.AddCommand(newEnginesRmCmd(deps))
 	return cmd
 }
 
