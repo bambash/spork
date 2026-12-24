@@ -1,9 +1,12 @@
 package bench
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
+	"math/rand/v2"
 	"net/url"
 	"os"
 	"os/user"
@@ -925,6 +928,16 @@ func TestCleanerWithholds(t *testing.T) {
 		{name: "a date", in: "2026-12-22", want: "2026-12-22"},
 		{name: "a tag", in: "v0.5.0", want: "v0.5.0"},
 		{name: "a count with separators", in: "1,048,576", want: "1,048,576"},
+		{name: "a delayed variable", in: "!" + "NAME" + "!", want: withheld},
+		{name: "a variable with a name in parentheses", in: "%" + "ProgramFiles(x86)" + "%", want: withheld},
+		{name: "a home folder of a named user", in: "~" + "name" + "/models", want: withheld},
+		{name: "a home folder of a named user after an equals sign", in: "path=~" + "demo_1.x" + "/models", want: withheld},
+		{name: "a variable with a substring", in: "%" + "NAME:~0,3" + "%", want: withheld},
+		{name: "two percent signs with a space: a rate", in: "50% to 60%", want: "50% to 60%"},
+		{name: "a slash after a percent sign: the rule of paths withholds it, as before", in: "10%/20%", want: withheld},
+		{name: "a speed with a tilde", in: "~110 tok/s", want: "~110 tok/s"},
+		{name: "a count with a tilde and a slash", in: "~110/s", want: "~110/s"},
+		{name: "two exclamation marks with spaces", in: "Done! Really! ok", want: "Done! Really! ok"},
 		{name: "an empty value", in: "", want: ""},
 		{name: "a control character only", in: "\t\n\r", want: ""},
 	}
@@ -948,6 +961,8 @@ func pathRules() map[string]func(string) bool {
 		"rootedIn":    rootedInPattern.MatchString,
 		"doubleSlash": doubleSlashPattern.MatchString,
 		"envVar":      envVarPattern.MatchString,
+		"delayedVar":  delayedVarPattern.MatchString,
+		"userHome":    userHomePattern.MatchString,
 		"shellVar":    shellVarPattern.MatchString,
 		"mac":         macPattern.MatchString,
 		"email":       emailPattern.MatchString,
@@ -988,6 +1003,9 @@ func TestCleanerPathRulesWithoutAPrivateWord(t *testing.T) {
 		{name: "a variable of PowerShell", in: "$" + "env:EXAMPLE", want: []string{"shellVar"}},
 		{name: "a path after a command", in: "$" + "(pwd)" + "/x", want: []string{"shellVar", "rootedIn"}},
 		{name: "a key without a prefix", in: mixedRun, want: []string{"key"}},
+		{name: "a delayed variable", in: "!" + "NAME" + "!", want: []string{"delayedVar"}},
+		{name: "a variable with a parenthesis", in: "%" + "ProgramFiles(x86)" + "%", want: []string{"envVar"}},
+		{name: "a home folder of a named user", in: "~" + "name" + "/models", want: []string{"userHome"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1057,6 +1075,12 @@ func TestCleanerWithholdsAKey(t *testing.T) {
 		{name: "a SHA-256 checksum", in: strings.Repeat("0123456789abcdef", 4)},
 		{name: "a SHA-256 checksum in big letters", in: strings.Repeat("0123456789ABCDEF", 4)},
 		{name: "a suite", in: "spork-bench-1"},
+		{name: "a key without a prefix, one digit", in: "aBcDeFgH" + "iJkLmNoP" + "qRsTuVw" + "1", withheld: true},
+		{name: "a standard base64 key in short runs", in: "aB3dE+" + "fG4hJ/" + "kL5mN+" + "pQ6rS/" + "tU7vW+" + "xY8zA/", withheld: true},
+		{name: "a long model name near the limit", in: "DeepSeekV3MoEForCausalLMFP8"},
+		{name: "a long model name with a slash", in: "ExampleOrg/ExampleNano30BA3BInstructFP8v2"},
+		{name: "a known limit: a key that a dash splits", in: strings.Repeat("aB3dEf-", 6)},
+		{name: "a known limit: a run of letters of both cases without a digit", in: strings.Repeat("aBcD", 8)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1169,6 +1193,8 @@ func TestCleanerWithholdsAGatewayKey(t *testing.T) {
 		{name: "a gateway key alone", in: gatewayKey},
 		{name: "a gateway key in a model name", in: "Example 7B " + gatewayKey},
 		{name: "a gateway key after an equals sign", in: "token=" + gatewayKey},
+		{name: "a gateway key after an underscore", in: "my_" + gatewayKey},
+		{name: "a gateway key after a letter", in: "x" + gatewayKey},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1182,30 +1208,34 @@ func TestCleanerWithholdsAGatewayKey(t *testing.T) {
 // TestCleanerWithholdsEachKeyPrefix gives each known prefix of the key rule its
 // own case. The body is 16 letters, so only the prefix rule can catch it: no run
 // reaches the 24 of the long-run rule, and no body has digits. Each value is
-// built from a prefix and the body at run time.
+// built from a prefix and the body at run time. A prefix with anywhere false
+// counts only at the start of a word (D1535).
 func TestCleanerWithholdsEachKeyPrefix(t *testing.T) {
 	c := newCleaner(privateTest)
 	body := strings.Repeat("qWeR", 4)
-	tests := []struct{ name, prefix string }{
-		{"a key of a model hub", "hf" + "_"},
-		{"an API key", "sk" + "-"},
-		{"a key of GitHub, prefix ghp", "gh" + "p_"},
-		{"a key of GitHub, prefix gho", "gh" + "o_"},
-		{"a key of GitHub, prefix ghr", "gh" + "r_"},
-		{"a key of GitHub, prefix ghs", "gh" + "s_"},
-		{"a key of GitHub, prefix ghu", "gh" + "u_"},
-		{"a personal token of GitHub", "github" + "_pat" + "_"},
-		{"a token of GitLab", "glpat" + "-"},
-		{"a key of NVIDIA", "nvapi" + "-"},
-		{"a token of Slack, prefix xoxa", "xox" + "a-"},
-		{"a token of Slack, prefix xoxb", "xox" + "b-"},
-		{"a token of Slack, prefix xoxp", "xox" + "p-"},
-		{"a token of Slack, prefix xoxr", "xox" + "r-"},
-		{"a token of Slack, prefix xoxs", "xox" + "s-"},
-		{"an access key of AWS", "AK" + "IA"},
-		{"a key of Google", "AI" + "za"},
-		{"a token of a JSON web token", "ey" + "J"},
-		{"a key of Spork, short body", "spork" + "_"},
+	tests := []struct {
+		name, prefix string
+		anywhere     bool
+	}{
+		{"a key of a model hub", "hf" + "_", true},
+		{"an API key", "sk" + "-", false},
+		{"a key of GitHub, prefix ghp", "gh" + "p_", true},
+		{"a key of GitHub, prefix gho", "gh" + "o_", true},
+		{"a key of GitHub, prefix ghr", "gh" + "r_", true},
+		{"a key of GitHub, prefix ghs", "gh" + "s_", true},
+		{"a key of GitHub, prefix ghu", "gh" + "u_", true},
+		{"a personal token of GitHub", "github" + "_pat" + "_", true},
+		{"a token of GitLab", "glpat" + "-", true},
+		{"a key of NVIDIA", "nvapi" + "-", true},
+		{"a token of Slack, prefix xoxa", "xox" + "a-", true},
+		{"a token of Slack, prefix xoxb", "xox" + "b-", true},
+		{"a token of Slack, prefix xoxp", "xox" + "p-", true},
+		{"a token of Slack, prefix xoxr", "xox" + "r-", true},
+		{"a token of Slack, prefix xoxs", "xox" + "s-", true},
+		{"an access key of AWS", "AK" + "IA", false},
+		{"a key of Google", "AI" + "za", true},
+		{"a token of a JSON web token", "ey" + "J", false},
+		{"a key of Spork, short body", "spork" + "_", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1216,7 +1246,27 @@ func TestCleanerWithholdsEachKeyPrefix(t *testing.T) {
 			if got := c.text("Example 7B " + in); got != withheld {
 				t.Errorf("text(in a longer text) = %q, want %q", got, withheld)
 			}
+			if got := c.text("my_" + in); got != withheld {
+				t.Errorf("text(after an underscore) = %q, want %q", got, withheld)
+			}
+			if got := c.text("my-" + in); got != withheld {
+				t.Errorf("text(after a dash) = %q, want %q", got, withheld)
+			}
+			// A letter before the prefix: the prefixes that can end a word show,
+			// unless they count after a letter (D1535).
+			after := "x" + in
+			want := after
+			if tt.anywhere {
+				want = withheld
+			}
+			if got := c.text(after); got != want {
+				t.Errorf("text(after a letter) = %q, want %q", got, want)
+			}
 		})
+	}
+	// "sk-" ends the word "disk", so a long word after it must show.
+	if got := c.text("disk-" + "conversationalmode"); got != "disk-conversationalmode" {
+		t.Errorf("text(disk-conversationalmode) = %q, want it to show", got)
 	}
 }
 
@@ -1424,5 +1474,248 @@ func TestWindowsText(t *testing.T) {
 				t.Errorf("windowsText = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+// TestLaunchSettingWritesANumberWithoutAnExponent: a saved run gives each number
+// as a float64, and a count of it has no exponent in the report.
+func TestLaunchSettingWritesANumberWithoutAnExponent(t *testing.T) {
+	c := newCleaner(privateTest)
+	var saved map[string]any
+	if err := json.Unmarshal([]byte(`{"example": 1048576}`), &saved); err != nil {
+		t.Fatalf("decode the saved run: %v", err)
+	}
+	tests := []struct {
+		name  string
+		value any
+		want  string
+	}{
+		{name: "a float64 count", value: float64(1048576), want: "example=1048576"},
+		{name: "an int64 count", value: int64(1048576), want: "example=1048576"},
+		{name: "a float64 of a small count", value: float64(8), want: "example=8"},
+		{name: "a fraction", value: 0.75, want: "example=0.75"},
+		{name: "a small fraction", value: 0.00001, want: "example=0.00001"},
+		{name: "a count of a saved run", value: saved["example"], want: "example=1048576"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := launchSetting("example", tt.value, c); got != tt.want {
+				t.Errorf("launchSetting = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestTheKeyRuleOnRandomText measures the share of random texts that pass the
+// key rule. The seed is fixed, so the shares do not change between runs. The
+// share of the rule of digit groups alone shows what changesOften adds (D1535).
+func TestTheKeyRuleOnRandomText(t *testing.T) {
+	const samples = 10000
+	rng := rand.New(rand.NewPCG(535, 535))
+	letters := smallLetters + bigLetters + digits
+	base62 := func(n int) string {
+		b := make([]byte, n)
+		for i := range b {
+			b[i] = letters[rng.IntN(len(letters))]
+		}
+		return string(b)
+	}
+	standard := func(n int) string {
+		b := make([]byte, n)
+		for i := range b {
+			b[i] = byte(rng.IntN(256))
+		}
+		return base64.StdEncoding.EncodeToString(b)
+	}
+	urlSafe := func(n int) string {
+		b := make([]byte, n)
+		for i := range b {
+			b[i] = byte(rng.IntN(256))
+		}
+		return base64.RawURLEncoding.EncodeToString(b)
+	}
+	prefixed := func(n int) string {
+		return "hf_" + urlSafe(n)
+	}
+	digitGroupsAlone := func(s string) bool {
+		return slices.ContainsFunc(alnumRunPattern.FindAllString(s, -1), func(run string) bool {
+			return len(run) >= keyRunLength && hasDigitGroups(run)
+		})
+	}
+	tests := []struct {
+		name string
+		gen  func(int) string
+		n    int
+		most float64 // the largest share in percent that may pass
+	}{
+		{"base62 of 24 characters", base62, 24, 12},
+		{"base62 of 28 characters", base62, 28, 9},
+		{"base62 of 32 characters", base62, 32, 7},
+		{"base62 of 40 characters", base62, 40, 5},
+		{"base62 of 48 characters", base62, 48, 4},
+		{"base62 of 64 characters", base62, 64, 4},
+		{"base64 of 24 bytes", standard, 24, 6},
+		{"base64 of 32 bytes", standard, 32, 4.5},
+		{"base64 of 48 bytes", standard, 48, 2.5},
+		{"base64url of 32 bytes, no padding", urlSafe, 32, 31.5},
+		{"base64url of 48 bytes, no padding", urlSafe, 48, 13},
+		{"a prefix hf_ and a base64url body of 32 bytes", prefixed, 32, 5},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			alone, all := 0, 0
+			for range samples {
+				s := tt.gen(tt.n)
+				if !digitGroupsAlone(s) {
+					alone++
+				}
+				if !looksLikeKey(s) {
+					all++
+				}
+			}
+			aloneShare := 100 * float64(alone) / samples
+			share := 100 * float64(all) / samples
+			t.Logf("%.1f%% pass the rule of digit groups alone, %.1f%% pass the whole rule", aloneShare, share)
+			if share > tt.most {
+				t.Errorf("%.1f%% of the random texts pass, want at most %.1f%%", share, tt.most)
+			}
+			if aloneShare < 12 {
+				t.Errorf("%.1f%% pass the rule of digit groups alone, want at least 12%%: the sample is wrong", aloneShare)
+			}
+		})
+	}
+}
+
+// dataPath is a path of the tests. It holds no private word.
+var dataPath = "/" + "data" + "/x.gguf"
+
+// longDoctor is a Doctor report of n findings that need a look.
+func longDoctor(n int) *apitypes.DoctorReport {
+	doctor := &apitypes.DoctorReport{Grade: apitypes.DoctorGradeC, GradeReason: "Many checks need a look."}
+	for range n {
+		doctor.Groups = append(doctor.Groups, apitypes.DoctorGroup{ID: "g", Findings: []apitypes.DoctorFinding{{
+			Check: "example.check", Title: "Example check title", Status: apitypes.DoctorWarn,
+		}}})
+	}
+	return doctor
+}
+
+// privateDevice is the profile of reportProfile with a private word in the
+// model of the device.
+func privateDevice() *apitypes.MachineProfile {
+	p := reportProfile()
+	p.Device.Model = "Book quillon 16"
+	return p
+}
+
+// TestTheFormExplainsWithheld: a form field that holds the mark gets the
+// explanation once, after the benchmark results or after the Doctor findings.
+func TestTheFormExplainsWithheld(t *testing.T) {
+	pathRun := func() ReportRun {
+		run := reportRun(reportCase(caseConversation, 0, 90, 0.3, 0))
+		run.Target.LaunchSettings = map[string]any{"model-draft": dataPath}
+		return ReportRun{Run: run}
+	}
+	pathDoctor := func() *apitypes.DoctorReport {
+		doctor := reportDoctor()
+		doctor.Groups[0].Findings[1].Summary = "The model is at " + dataPath + "."
+		return doctor
+	}
+	t.Run("a launch setting that is a path", func(t *testing.T) {
+		got := RenderReport(ReportInput{Now: reportNow, Version: reportVersion, Profile: reportProfile(),
+			Doctor: reportDoctor(), Runs: []ReportRun{pathRun()}, Private: privateTest})
+		query := formQuery(t, got.FormURL)
+		if !strings.HasSuffix(query.Get("speeds"), "\n\n"+withheldNote) {
+			t.Errorf("speeds = %q, want it to end with the explanation", query.Get("speeds"))
+		}
+		if strings.Contains(query.Get("doctor"), withheldNote) {
+			t.Errorf("doctor holds the explanation: %q", query.Get("doctor"))
+		}
+	})
+	t.Run("a Doctor summary with a path", func(t *testing.T) {
+		got := RenderReport(ReportInput{Now: reportNow, Version: reportVersion, Profile: reportProfile(),
+			Doctor: pathDoctor(), Private: privateTest})
+		query := formQuery(t, got.FormURL)
+		if !strings.HasSuffix(query.Get("doctor"), "\n\n"+withheldNote) {
+			t.Errorf("doctor = %q, want it to end with the explanation", query.Get("doctor"))
+		}
+		if strings.Contains(query.Get("speeds"), withheldNote) {
+			t.Errorf("speeds holds the explanation: %q", query.Get("speeds"))
+		}
+	})
+	t.Run("both the launch setting and the Doctor summary", func(t *testing.T) {
+		got := RenderReport(ReportInput{Now: reportNow, Version: reportVersion, Profile: reportProfile(),
+			Doctor: pathDoctor(), Runs: []ReportRun{pathRun()}, Private: privateTest})
+		query := formQuery(t, got.FormURL)
+		if !strings.HasSuffix(query.Get("speeds"), "\n\n"+withheldNote) {
+			t.Errorf("speeds = %q, want it to end with the explanation", query.Get("speeds"))
+		}
+		if n := strings.Count(got.FormURL, url.QueryEscape(withheldNote)); n != 1 {
+			t.Errorf("the explanation stands %d times in the address, want once", n)
+		}
+	})
+	t.Run("only the model of the device holds a private word", func(t *testing.T) {
+		got := RenderReport(ReportInput{Now: reportNow, Version: reportVersion, Profile: privateDevice(),
+			Doctor: reportDoctor(), Private: privateTest})
+		query := formQuery(t, got.FormURL)
+		if !strings.HasSuffix(query.Get("speeds"), withheldNote) {
+			t.Errorf("speeds = %q, want it to end with the explanation", query.Get("speeds"))
+		}
+	})
+	t.Run("a long report with a private word in the device", func(t *testing.T) {
+		got := RenderReport(ReportInput{Now: reportNow, Version: reportVersion, Profile: privateDevice(),
+			Doctor: longDoctor(600), Private: privateTest})
+		if got.FormComplete {
+			t.Error("FormComplete = true, want false for a long report")
+		}
+		if len(got.FormURL) > MaxFormURLBytes {
+			t.Errorf("FormURL is %d bytes, want at most %d", len(got.FormURL), MaxFormURLBytes)
+		}
+		query := formQuery(t, got.FormURL)
+		if speeds := query.Get("speeds"); speeds != withheldNote {
+			t.Errorf("speeds = %q, want the explanation alone", speeds)
+		}
+		if _, ok := query["doctor"]; ok {
+			t.Error("the short address holds doctor")
+		}
+	})
+	t.Run("a clean report has no mark and no explanation", func(t *testing.T) {
+		got := RenderReport(ReportInput{Now: reportNow, Version: reportVersion, Profile: reportProfile(),
+			Doctor: reportDoctor(), Runs: []ReportRun{{Run: reportRun(reportCase(caseConversation, 0, 90, 0.3, 0))}},
+			Private: privateTest})
+		if strings.Contains(got.FormURL, url.QueryEscape(withheld)) {
+			t.Errorf("the address holds the mark: %s", got.FormURL)
+		}
+	})
+}
+
+// TestTheFormStaysWithinItsLimit sweeps the length of a report that holds the
+// mark. Every address stays within the limit, and the explanation comes with
+// the mark in both the complete form and the short one.
+func TestTheFormStaysWithinItsLimit(t *testing.T) {
+	complete, short := 0, 0
+	for n := 1; n <= 150; n++ {
+		got := RenderReport(ReportInput{Now: reportNow, Version: reportVersion, Profile: privateDevice(),
+			Doctor: longDoctor(n), Private: privateTest})
+		if len(got.FormURL) > MaxFormURLBytes {
+			t.Fatalf("%d findings: FormURL is %d bytes, want at most %d", n, len(got.FormURL), MaxFormURLBytes)
+		}
+		query := formQuery(t, got.FormURL)
+		holds, explained := false, false
+		for key := range query {
+			holds = holds || strings.Contains(query.Get(key), withheld)
+			explained = explained || strings.Contains(query.Get(key), withheldNote)
+		}
+		if holds && !explained {
+			t.Errorf("%d findings: the form holds the mark but not the explanation", n)
+		}
+		if got.FormComplete {
+			complete++
+		} else {
+			short++
+		}
+	}
+	if complete == 0 || short == 0 {
+		t.Errorf("complete forms %d, short forms %d: the sweep did not cross the limit", complete, short)
 	}
 }
