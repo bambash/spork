@@ -36,7 +36,7 @@ part opens it. The count on its button shows how many problems it holds.
 
 ## Use the terminal
 
-Run these commands in a terminal while Spork runs. The flags and the exit codes are in
+From version 0.8.0, run these commands in a terminal while Spork runs. The flags and the exit codes are in
 [Manage engines from the terminal](cli.md#manage-engines-from-the-terminal).
 
 | Task | Command |
@@ -198,7 +198,7 @@ confirm.
 - An RTX Spark laptop with Windows on Arm64.
 - Free disk space for the **Disk space** figure in the dialog, and for the cache of a model's first start.
 - Network access to the hosts that the dialog lists.
-- A workbench that signed in on the machine that runs Spork.
+- The command line on the machine that runs Spork, or a workbench that signed in there or over HTTPS.
 
 ### Steps
 

@@ -311,19 +311,23 @@ spork engines rm basalt 0.9.0
 ```
 
 - `ENGINE` is an engine ID, such as `basalt`, `llamacpp`, or `vllm`. The name of an engine also works, without regard to case.
-- `VERSION` is a version, or the ID of a copy, as `spork engines list` shows them.
+- For `install`, `VERSION` is the version of a release. For `default`, `check`, and `rm`, `VERSION` is a version, or the ID of a copy, as `spork engines list` shows them.
 - Before an install that can download NVIDIA libraries, the command prints the license notice and its link on standard error. The notice needs no answer.
 - The command asks before it installs a release that Spork cannot verify, and before it installs vLLM. `--yes` answers the question.
-- Without a terminal and without `--yes`, the command ends with `[confirm_needed]` and installs nothing.
+- When the command has to ask, and it has no terminal and no `--yes`, it ends with `[confirm_needed]` and installs nothing.
 - `--yes` does not accept a repository that is not accepted. The command refuses that install and prints the `spork config set` command that accepts the repository. See [The repository that an engine follows](engines.md#the-repository-that-an-engine-follows).
-- If an install of the engine runs already, the command waits for it when the version matches and the default choice is the same. Otherwise, it refuses with `[engine_install_running]`.
+- If an install of the engine runs already, the command waits for it. If you name a `VERSION`, the versions must match.
+- For `update`, the running install must also make the new copy the default. Otherwise, the command refuses with `[engine_install_running]`.
 - Ctrl+C during the wait ends the wait, and the install goes on. To stop the install, run `spork engines cancel ENGINE`.
 - An install ends when Spork stops.
 - `update` never makes an older release the default. When Spork cannot compare the newest release with the default copy, it refuses with `[engine_not_comparable]`.
 - `rm` deletes the folder of a copy that Spork installed. It deletes no file of a copy that you added.
-- `rm` refuses a copy that a running model uses. It also refuses the default copy that Spork installed, while that copy can run.
+- `rm` always asks. Without a terminal, it needs `--yes`.
+- `rm` refuses a copy that a running model uses, with `[engine_copy_in_use]`. It refuses a copy that an install still writes into, with `[engine_install_running]`. It also refuses the default copy that Spork installed, while that copy can run.
 - `check` ends with 7 when the copy cannot run.
-- With `--json`, `install` and `update` print one document with `outcome`, `version`, and `install`. The `install` key is `null` when no install started. `outcome` is `installed`, `started`, `failed`, `cancelled`, `interrupted`, `daemon_stopped`, `unknown`, `up_to_date`, or `default_changed`.
+- With `--json`, `install` and `update` print one document with `outcome`, `version`, and `install`.
+- A command that ends before an install starts, such as at a refusal or at an answer of no, prints no document. The exceptions are `up_to_date` and `default_changed`, where `install` is `null`.
+- `outcome` is `installed`, `started`, `failed`, `cancelled`, `interrupted`, `daemon_stopped`, `unknown`, `up_to_date`, or `default_changed`.
 - `started` means that `--no-wait` returned before the install ended. `unknown` means that a read of the install failed, and the install may still run.
 
 ### Shell completion
@@ -348,7 +352,7 @@ To keep completion, add the same line to your profile: the file that `$PROFILE` 
 - Completion leaves out an ID that holds a character other than a letter, a digit, `.`, `_`, or `-`.
 - `pull` completes the IDs of the catalog that have a download source.
 - The downloads commands complete the IDs of the downloads that the action fits.
-- The engines commands complete the engine IDs and the versions of the copies.
+- `engines default`, `engines check`, and `engines rm` complete the engine IDs, then the versions of the copies. `engines install`, `engines update`, and `engines cancel` complete the engine IDs only.
 
 ## Flags
 
@@ -391,8 +395,8 @@ To keep completion, add the same line to your profile: the file that `$PROFILE` 
 | 2 | The command was called wrongly, such as with an unknown flag, or with an empty prompt to `run`. |
 | 3 | Spork is not running. From `status`, `stop`, `open`, `restart`, `report`, `load`, `unload`, `ps`, `logs`, `run`, `fit`, `models list`, `downloads`, `pull`, `engines list`, `engines default`, `engines check`, `engines rm`, `engines install`, `engines update`, and `engines cancel`. |
 | 4 | Spork did not answer in time. From `status`, `stop`, `open`, `restart`, `report`, `load`, `unload`, `ps`, `logs`, `run`, `fit`, `models list`, `downloads`, `pull`, `engines list`, `engines default`, `engines check`, `engines rm`, `engines install`, `engines update`, and `engines cancel`. |
-| 5 | No model, download, engine, or engine copy fits the name, or more than one does. From `load`, `unload`, `logs`, `run`, `fit`, `downloads`, `pull`, `engines default`, `engines check`, `engines rm`, `engines install`, `engines update`, and `engines cancel`. |
-| 6 | Spork refused the request, such as when another model is loaded, or a download or an engine change is refused. From `load`, `unload`, `logs`, `run`, `fit`, `downloads`, `pull`, `engines default`, `engines rm`, `engines install`, and `engines update`. |
+| 5 | No model, download, engine, or engine copy fits the name, or more than one does. No release fits the `VERSION` of `engines install`, and `engines cancel` with no install that runs also ends with 5. From `load`, `unload`, `logs`, `run`, `fit`, `downloads`, `pull`, `engines default`, `engines check`, `engines rm`, `engines install`, `engines update`, and `engines cancel`. |
+| 6 | Spork refused the request, such as when another model is loaded, or a download or an engine change is refused. From `load`, `unload`, `logs`, `run`, `fit`, `downloads`, `pull`, `engines default`, `engines rm`, `engines install`, `engines update`, and `engines cancel`. `engines cancel` ends with 6 and `[engine_install_ended]` when the install has ended already. |
 | 7 | The load failed, the model was unloaded before the wait ended, the wait ran out of time, or a reply failed. A download that failed, was paused, or was canceled before the wait of `pull` ended also ends with 7. So does a download that Spork no longer lists (`[download_missing]`), and a finished download whose model the model list does not show (`[model_not_listed]`). From `load`, `unload`, `run`, `pull`, `engines install`, `engines update`, and `engines check`. An engine install that fails or is cancelled ends with 7, and so does a copy that cannot run in `engines check`. |
 | 8 | The model will not fit. From `fit` with a `MODEL`. |
 | 130 | `spork serve` ended at once at a second Ctrl+C. |

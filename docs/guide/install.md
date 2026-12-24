@@ -166,9 +166,7 @@ These steps are for Linux x86-64. On Linux on Arm64, from version 0.7.0, write
 
    If no browser opens, `spork open` prints an address. Open it within 60 seconds.
 
-   On a machine without a browser, see [Download a model from the terminal](first-run.md#download-a-model-from-the-terminal).
-
-On a machine without a browser, start Spork with `spork start`, then run `spork engines install basalt`.
+   On a machine without a browser, start Spork with `spork start`, then run `spork engines install basalt`. From version 0.8.0, you can use `spork engines`. See [Download a model from the terminal](first-run.md#download-a-model-from-the-terminal).
 
 The release workflow scans only the Windows program for malware. To check that the workflow of
 Spork built a Linux archive, run this command with the [GitHub CLI](https://cli.github.com). Replace
