@@ -540,14 +540,17 @@ func TestAgeText(t *testing.T) {
 	}
 }
 
-// TestKeptEvidenceOfAnOverlappingRead checks that a devices time after the read
-// time, which overlapping reads can give, shows no minus sign.
+// TestKeptEvidenceOfAnOverlappingRead checks that a devices time several minutes
+// after the read time, which overlapping reads can give, shows the exact text
+// with no minus sign (D1560).
 func TestKeptEvidenceOfAnOverlappingRead(t *testing.T) {
 	p := keptProfile()
-	later := exampleTime.Add(time.Second)
+	later := exampleTime.Add(5 * time.Minute)
 	p.DevicesReadAt = &later
 	rows := keptGPUEvidence(p)
-	if len(rows) != 1 || strings.Contains(rows[0].Value, "-") {
-		t.Errorf("evidence = %+v, want one row without a minus sign", rows)
+	want := []apitypes.DoctorEvidence{{Label: "GPU facts",
+		Value: "less than a minute old, because the NVIDIA tool did not answer in time"}}
+	if !slices.Equal(rows, want) {
+		t.Errorf("evidence = %+v, want %+v", rows, want)
 	}
 }
