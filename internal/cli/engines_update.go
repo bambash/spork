@@ -104,9 +104,11 @@ func (r *installRun) updateInstalled(ctx context.Context, all apitypes.EngineRel
 	name, ver, id := plain(engineName(r.e)), plain(rel.Version), plain(r.e.ID)
 	if isDefaultCopy && !canRun(def) {
 		return releaseRefused(apitypes.CodeEngineCopyBroken, fmt.Sprintf(
-			"%s %s is the default, and it cannot run, so Spork cannot say that it is up to date. "+
-				"Check it with spork engines check %s %s. Make another working copy the default with spork engines default %s VERSION.",
-			name, ver, id, ver, id))
+			"%s %s is the default, and it cannot run. Spork cannot say that it is up to date. "+
+				"Check it with spork engines check %s %s. "+
+				"If another copy works, make that one the default with spork engines default %s VERSION. "+
+				"Or remove this copy with spork engines rm %s %s, then run spork engines update %s.",
+			name, ver, id, ver, id, id, ver, id))
 	}
 	if isDefaultCopy || all.DefaultVersion == rel.Version {
 		fmt.Fprintf(r.result, "%s %s is the newest release, and it is the default.\n", name, ver)

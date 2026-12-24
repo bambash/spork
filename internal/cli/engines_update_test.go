@@ -155,6 +155,7 @@ func TestUpdateDecidesByTheNewestRelease(t *testing.T) {
 			},
 			copies:   []apitypes.EngineInstallation{copyOf("c-2b3c4d", "0.11.0", false, true, apitypes.EngineHealthBroken)},
 			wantExit: exitRefused, wantCode: apitypes.CodeEngineCopyBroken,
+			wantOut: "spork engines rm basalt 0.11.0, then run spork engines update basalt",
 		},
 		{
 			name: "the newest release is installed and is older than the default copy",
