@@ -272,6 +272,7 @@ func (h *harness) serve(req *http.Request) *httptest.ResponseRecorder {
 	} else {
 		wantDocumentHeaders(h.t, rec.Header())
 	}
+	wantDescribed(h.t, h.srv, req, rec)
 	return rec
 }
 

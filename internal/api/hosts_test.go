@@ -305,6 +305,7 @@ func (h *harness) serveBelowTransport(req *http.Request) *httptest.ResponseRecor
 	h.t.Helper()
 	rec := httptest.NewRecorder()
 	h.srv.checkOrigin(h.srv.checkBody(http.HandlerFunc(h.srv.dispatch))).ServeHTTP(rec, req)
+	wantDescribed(h.t, h.srv, req, rec)
 	return rec
 }
 
