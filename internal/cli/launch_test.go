@@ -32,7 +32,10 @@ const (
 // fakeLaunch answers the daemon routes that launch calls. It keeps the
 // calls, so that a test can check which routes were used.
 type fakeLaunch struct {
-	gateway   apitypes.GatewaySettings
+	gateway apitypes.GatewaySettings
+	models  []apitypes.Model
+	// modelsErr, when set, is the answer of the model list in place of the models.
+	modelsErr error
 	instances []apitypes.Instance
 	keys      []apitypes.GatewayKey
 	// pending is the ID of an instance that loads. It is ready after the
@@ -55,6 +58,11 @@ func (f *fakeLaunch) Do(_ context.Context, method, path string, in, out any) err
 	switch {
 	case method == http.MethodGet && path == "/api/v1/settings/gateway":
 		*out.(*apitypes.GatewaySettings) = f.gateway
+	case method == http.MethodGet && path == "/api/v1/models":
+		if f.modelsErr != nil {
+			return f.modelsErr
+		}
+		*out.(*apitypes.ModelsResponse) = apitypes.ModelsResponse{Models: f.models}
 	case method == http.MethodGet && path == "/api/v1/fleet":
 		if f.pending != "" {
 			f.reads++
@@ -108,6 +116,10 @@ func newLaunchRig(t *testing.T) *launchRig {
 	t.Helper()
 	r := &launchRig{home: t.TempDir(), fake: &fakeLaunch{
 		gateway: apitypes.GatewaySettings{Host: "127.0.0.1", Port: 7775, ClientURLs: []string{launchOrigin + "/v1"}},
+		models: []apitypes.Model{
+			{ID: launchModel, Name: "Example 7B", ServedName: launchModel},
+			{ID: "other-model-3b", Name: "Other 3B", ServedName: "other-model-3b"},
+		},
 		instances: []apitypes.Instance{{
 			ID: "i-ready", Model: launchModel, ServedName: launchModel, State: apitypes.InstanceReady, ContextLength: 32768,
 		}},
@@ -668,5 +680,159 @@ func TestLaunchHermesAcceptsADashName(t *testing.T) {
 	}
 	if len(r.cmds) != 1 {
 		t.Fatalf("the tool ran %d times, want once", len(r.cmds))
+	}
+}
+
+// servedNameModels is a library of two models that the names of the tests
+// name. The ID and the served name of the first differ.
+var servedNameModels = []apitypes.Model{
+	{ID: "example-org-7b-q4", Name: "Example 7B Q4", ServedName: "example-7b"},
+	{ID: "example-org-3b-q8", Name: "Example 3B Q8", ServedName: "example-3b"},
+}
+
+// TestLaunchStartsAModelByItsServedName: a served name of a model that no
+// instance serves starts the model by its ID. Without the change the request
+// would hold the served name.
+func TestLaunchStartsAModelByItsServedName(t *testing.T) {
+	r := newLaunchRig(t)
+	r.fake.models = servedNameModels
+	r.fake.instances = nil
+	if err := r.launch("claude-code", "example-7b"); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.fake.started) != 1 || r.fake.started[0].Model != "example-org-7b-q4" {
+		t.Fatalf("starts = %+v, want one start with the ID example-org-7b-q4", r.fake.started)
+	}
+	if !strings.Contains(r.stderr.String(), "spork: loading example-7b...") {
+		t.Errorf("the progress line = %q, want the name that the person typed", r.stderr.String())
+	}
+}
+
+// TestLaunchCodexStartsTheServedNameOfItsFile: the settings file of codex names
+// a served name, and no model is loaded. The start holds the ID.
+func TestLaunchCodexStartsTheServedNameOfItsFile(t *testing.T) {
+	r := newLaunchRig(t)
+	r.fake.models = servedNameModels
+	r.fake.instances = nil
+	r.writeToolFile(t, []string{".codex", "config.toml"}, strings.Replace(launchCodexConfig, "example-model-7b", "example-7b", 1))
+	if err := r.launch("codex", ""); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.fake.started) != 1 || r.fake.started[0].Model != "example-org-7b-q4" {
+		t.Fatalf("starts = %+v, want one start with the ID example-org-7b-q4", r.fake.started)
+	}
+}
+
+// TestLaunchRefusesAnUnknownModelName: a name that fits no model stops the
+// launch before a start, a key and the tool.
+func TestLaunchRefusesAnUnknownModelName(t *testing.T) {
+	r := newLaunchRig(t)
+	r.fake.models = servedNameModels
+	r.fake.instances = nil
+	err := r.launch("claude-code", "example-9b")
+	if err == nil || !strings.Contains(err.Error(), "["+apitypes.CodeModelNotFound+"]") {
+		t.Fatalf("launch error = %v, want the code %s", err, apitypes.CodeModelNotFound)
+	}
+	if code := exitCodeOf(err, &r.stderr); code != ExitError {
+		t.Errorf("exit code = %d, want %d", code, ExitError)
+	}
+	if len(r.fake.started) != 0 || len(r.fake.created) != 0 || len(r.cmds) != 0 {
+		t.Errorf("launch started %d models, made %d keys and ran %d tools", len(r.fake.started), len(r.fake.created), len(r.cmds))
+	}
+}
+
+// TestLaunchRefusesANameOfTwoModels: a served name that two models share, and
+// none loaded, stops the launch before a start.
+func TestLaunchRefusesANameOfTwoModels(t *testing.T) {
+	r := newLaunchRig(t)
+	r.fake.models = []apitypes.Model{
+		{ID: "example-org-7b-q4", Name: "Example 7B Q4", ServedName: "example-7b"},
+		{ID: "example-org-7b-q8", Name: "Example 7B Q8", ServedName: "example-7b"},
+	}
+	r.fake.instances = nil
+	err := r.launch("claude-code", "example-7b")
+	if err == nil || !strings.Contains(err.Error(), "["+codeModelAmbiguous+"]") {
+		t.Fatalf("launch error = %v, want the code %s", err, codeModelAmbiguous)
+	}
+	if !strings.Contains(err.Error(), "example-org-7b-q4") || !strings.Contains(err.Error(), "example-org-7b-q8") {
+		t.Errorf("launch error = %v, want both IDs", err)
+	}
+	if code := exitCodeOf(err, &r.stderr); code != ExitError {
+		t.Errorf("exit code = %d, want %d", code, ExitError)
+	}
+	if len(r.fake.started) != 0 || len(r.cmds) != 0 {
+		t.Errorf("launch started %d models and ran %d tools", len(r.fake.started), len(r.cmds))
+	}
+}
+
+// TestLaunchFileNameTakesNoStartOfAName: the settings file of codex names a
+// served name that no model has now. A model whose ID only starts with it
+// does not fit, because the tool would then ask for a name that the gateway
+// does not know. Nothing starts.
+func TestLaunchFileNameTakesNoStartOfAName(t *testing.T) {
+	r := newLaunchRig(t)
+	r.fake.models = []apitypes.Model{
+		{ID: "example-7b-instruct-q4", Name: "Example 7B Instruct", ServedName: "example-7b-instruct"},
+	}
+	r.fake.instances = nil
+	r.writeToolFile(t, []string{".codex", "config.toml"}, strings.Replace(launchCodexConfig, "example-model-7b", "example-7b", 1))
+	err := r.launch("codex", "")
+	if err == nil || !strings.Contains(err.Error(), "["+apitypes.CodeModelNotFound+"]") {
+		t.Fatalf("launch error = %v, want the code %s", err, apitypes.CodeModelNotFound)
+	}
+	if len(r.fake.started) != 0 || len(r.fake.created) != 0 || len(r.cmds) != 0 {
+		t.Errorf("launch started %d models, made %d keys and ran %d tools", len(r.fake.started), len(r.fake.created), len(r.cmds))
+	}
+}
+
+// TestLaunchTypedNameStillTakesAStartOfAName: a name that a person types with
+// --model still fits by the start of the ID when one model fits.
+func TestLaunchTypedNameStillTakesAStartOfAName(t *testing.T) {
+	r := newLaunchRig(t)
+	r.fake.models = servedNameModels
+	r.fake.instances = nil
+	if err := r.launch("claude-code", "example-org-7"); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.fake.started) != 1 || r.fake.started[0].Model != "example-org-7b-q4" {
+		t.Fatalf("starts = %+v, want one start with the ID example-org-7b-q4", r.fake.started)
+	}
+}
+
+// TestLaunchUsesAReadyInstanceByAnyExactName: the short name and the display
+// name of a ready model reach that instance, and start nothing.
+func TestLaunchUsesAReadyInstanceByAnyExactName(t *testing.T) {
+	for _, name := range []string{"coder", "example 7b"} {
+		t.Run(name, func(t *testing.T) {
+			r := newLaunchRig(t)
+			r.fake.models[0].Alias = "coder"
+			if err := r.launch("claude-code", name); err != nil {
+				t.Fatal(err)
+			}
+			if len(r.fake.started) != 0 {
+				t.Errorf("starts = %+v, want none: the model is ready", r.fake.started)
+			}
+			if len(r.cmds) != 1 {
+				t.Fatalf("the tool ran %d times, want once", len(r.cmds))
+			}
+		})
+	}
+}
+
+// TestLaunchStopsWhenTheModelListFails: a model list that cannot be read stops
+// the launch before a start, a key and the tool.
+func TestLaunchStopsWhenTheModelListFails(t *testing.T) {
+	r := newLaunchRig(t)
+	r.fake.modelsErr = errors.New("example list failure")
+	r.fake.instances = nil
+	err := r.launch("claude-code", launchModel)
+	if err == nil || !strings.Contains(err.Error(), "list the models") {
+		t.Fatalf("launch error = %v, want the sentence about the list", err)
+	}
+	if code := exitCodeOf(err, &r.stderr); code != ExitError {
+		t.Errorf("exit code = %d, want %d", code, ExitError)
+	}
+	if len(r.fake.started) != 0 || len(r.fake.created) != 0 || len(r.cmds) != 0 {
+		t.Errorf("launch started %d models, made %d keys and ran %d tools", len(r.fake.started), len(r.fake.created), len(r.cmds))
 	}
 }

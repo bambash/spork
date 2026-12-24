@@ -86,8 +86,9 @@ func TestCompletionUnloadListsInstances(t *testing.T) {
 	}}}}
 	got := completeCmd(t, newUnloadCmd(fakeServeDeps(f)), "unload", "")
 	got.wantCode(t, ExitOK)
-	if lines := completedLines(got); strings.Join(lines, "\n") != "demo-mirepoix-9b\tMirepoix 9B" {
-		t.Errorf("unload entries = %q: a model that ended is not loaded", lines)
+	want := "demo-mirepoix-9b\tMirepoix 9B\nmirepoix-9b\tMirepoix 9B"
+	if lines := completedLines(got); strings.Join(lines, "\n") != want {
+		t.Errorf("unload entries = %q, want %q: a model that ended is not loaded", lines, want)
 	}
 }
 
@@ -99,7 +100,9 @@ func TestCompletionLogsListsEveryInstanceModelOnce(t *testing.T) {
 	}}}}
 	got := completeCmd(t, newLogsCmd(fakeServeDeps(f)), "logs", "")
 	got.wantCode(t, ExitOK)
-	want := "demo-mirepoix-9b\tMirepoix 9B\ndemo-brioche-27b\tBrioche 27B"
+	// brioche-27b is not offered: its only instance failed, so the name is not
+	// one that a log can take from the instances alone.
+	want := "demo-mirepoix-9b\tMirepoix 9B\ndemo-brioche-27b\tBrioche 27B\nmirepoix-9b\tMirepoix 9B"
 	if lines := completedLines(got); strings.Join(lines, "\n") != want {
 		t.Errorf("logs entries = %q, want %q", lines, want)
 	}
@@ -155,8 +158,9 @@ func TestCompletionLeavesOutDrafts(t *testing.T) {
 		got := completeCmd(t, newUnloadCmd(fakeServeDeps(f)), "unload", "")
 		got.wantCode(t, ExitOK)
 		lines := completedLines(got)
-		if len(lines) != 1 || !strings.HasPrefix(lines[0], draftModel.ID) {
-			t.Errorf("unload entries = %q, want the loaded draft", lines)
+		// The loaded draft is offered by its ID, and by its served name.
+		if len(lines) != 2 || !strings.HasPrefix(lines[0], draftModel.ID+"\t") || !strings.HasPrefix(lines[1], "heron-draft\t") {
+			t.Errorf("unload entries = %q, want the loaded draft by its ID and its served name", lines)
 		}
 	})
 }
@@ -423,4 +427,78 @@ func TestLibraryRefsLeaveOutAFileOfAnUnknownType(t *testing.T) {
 	if len(refs) != 1 || refs[0].ID != "demo-mirepoix-9b" {
 		t.Errorf("refs = %+v, want only the model", refs)
 	}
+}
+
+// TestCompletionOffersIDsThenNames checks that the IDs come first, in their
+// order, and that the short name and the served name follow, each once.
+func TestCompletionOffersIDsThenNames(t *testing.T) {
+	f := &fakeFleet{models: []apitypes.Model{
+		{ID: "demo-mirepoix-9b", Name: "Mirepoix 9B", ServedName: "mirepoix-9b", Alias: "coder"},
+		{ID: "demo-brioche-27b", Name: "Brioche 27B", ServedName: "brioche-27b"},
+	}}
+	got := completeCmd(t, newLoadCmd(fakeServeDeps(f)), "load", "")
+	got.wantCode(t, ExitOK)
+	want := "demo-mirepoix-9b\tMirepoix 9B\ndemo-brioche-27b\tBrioche 27B\n" +
+		"coder\tMirepoix 9B\nmirepoix-9b\tMirepoix 9B\nbrioche-27b\tBrioche 27B"
+	if lines := completedLines(got); strings.Join(lines, "\n") != want {
+		t.Errorf("entries = %q, want %q", lines, want)
+	}
+}
+
+// TestCompletionSkipsASharedName checks that a served name that two models share
+// is not offered, and that the IDs of both stay.
+func TestCompletionSkipsASharedName(t *testing.T) {
+	f := &fakeFleet{models: []apitypes.Model{
+		{ID: "demo-garnish-2b-vision", Name: "Garnish 2B Vision", ServedName: "garnish-2b"},
+		{ID: "demo-garnish-2b", Name: "Garnish 2B", ServedName: "garnish-2b"},
+	}}
+	got := completeCmd(t, newLoadCmd(fakeServeDeps(f)), "load", "")
+	got.wantCode(t, ExitOK)
+	want := "demo-garnish-2b-vision\tGarnish 2B Vision\ndemo-garnish-2b\tGarnish 2B"
+	if lines := completedLines(got); strings.Join(lines, "\n") != want {
+		t.Errorf("entries = %q, want %q: the shared name is not offered", lines, want)
+	}
+}
+
+// TestCompletionSkipsAnUnsafeServedName checks that a served name with a space
+// is not offered, as an ID with a space is not.
+func TestCompletionSkipsAnUnsafeServedName(t *testing.T) {
+	f := &fakeFleet{models: []apitypes.Model{
+		{ID: "demo-mirepoix-9b", Name: "Mirepoix 9B", ServedName: "mirepoix 9b"},
+	}}
+	got := completeCmd(t, newLoadCmd(fakeServeDeps(f)), "load", "")
+	got.wantCode(t, ExitOK)
+	if lines := completedLines(got); strings.Join(lines, "\n") != "demo-mirepoix-9b\tMirepoix 9B" {
+		t.Errorf("entries = %q, want only the ID", lines)
+	}
+}
+
+// TestCompletionLogsOffersNoNameOfAnEndedInstance checks that the served name of
+// an ended instance is not offered. The log command matches a name against the
+// library, where the same name may belong to another model. The second case has
+// two ended instances that share the name, which the list already refuses.
+func TestCompletionLogsOffersNoNameOfAnEndedInstance(t *testing.T) {
+	t.Run("one ended instance", func(t *testing.T) {
+		brioche := failedInst("i-1", "demo-brioche-27b", nil)
+		brioche.ServedName = "ended-name"
+		f := &fakeFleet{steps: []fleetStep{{insts: []apitypes.Instance{brioche}}}}
+		got := completeCmd(t, newLogsCmd(fakeServeDeps(f)), "logs", "")
+		got.wantCode(t, ExitOK)
+		if lines := completedLines(got); strings.Join(lines, "\n") != "demo-brioche-27b\tBrioche 27B" {
+			t.Errorf("logs entries = %q, want only the ID", lines)
+		}
+	})
+	t.Run("two ended instances with one name", func(t *testing.T) {
+		brioche := failedInst("i-1", "demo-brioche-27b", nil)
+		brioche.ServedName = "shared-name"
+		mirepoix := failedInst("i-2", "demo-mirepoix-9b", nil)
+		mirepoix.ServedName = "shared-name"
+		f := &fakeFleet{steps: []fleetStep{{insts: []apitypes.Instance{brioche, mirepoix}}}}
+		got := completeCmd(t, newLogsCmd(fakeServeDeps(f)), "logs", "")
+		got.wantCode(t, ExitOK)
+		want := "demo-brioche-27b\tBrioche 27B\ndemo-mirepoix-9b\tMirepoix 9B"
+		if lines := completedLines(got); strings.Join(lines, "\n") != want {
+			t.Errorf("logs entries = %q, want %q", lines, want)
+		}
+	})
 }
