@@ -203,19 +203,15 @@ func TestBuildArgsMuseGlimmer(t *testing.T) {
 	}
 }
 
-// TestRecipeFlagsAreInTheConverterUsage checks each recipe against the recorded usage
-// of the converter. Every flag that a recipe passes must be named there, and the
-// section of each family must be there.
+// TestRecipeFlagsAreInTheConverterUsage checks each recipe against the recorded usage of
+// the converter of each Basalt version that the recipe lists. Every flag that a recipe
+// passes must be named there, and the section of each family must be there.
 func TestRecipeFlagsAreInTheConverterUsage(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("testdata", "convert-usage-0.10.0.txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	usage := string(raw)
-	// The heading of the section of each family, as the recording has it.
+	// A text that the section of each family has, in the recording. The section of the
+	// Muse Glimmer family is named by its converter file, so no model name is in the test.
 	headings := map[string]string{
 		"checkpoint-qwen35":      "From a dense qwen35 NVFP4 checkpoint",
-		"checkpoint-museglimmer": "From Meta's Muse Glimmer 1.5 NVFP4 release",
+		"checkpoint-museglimmer": "tools/convert/checkpoint_museglimmer.py",
 	}
 	for _, r := range Recipes() {
 		src := Source{Kind: r.Source, Path: absIn(t, "model"), Architecture: r.Architectures[0]}
@@ -226,16 +222,23 @@ func TestRecipeFlagsAreInTheConverterUsage(t *testing.T) {
 		if err != nil {
 			t.Fatalf("recipe %s: %v", r.ID, err)
 		}
-		for _, a := range args {
-			if !strings.HasPrefix(a, "--") {
-				continue
+		for _, version := range r.EngineVersions {
+			raw, err := os.ReadFile(filepath.Join("testdata", "convert-usage-"+version+".txt"))
+			if err != nil {
+				t.Fatal(err)
 			}
-			if !flagRE(a).MatchString(usage) {
-				t.Errorf("recipe %s passes %s, which the recorded usage does not name", r.ID, a)
+			usage := string(raw)
+			for _, a := range args {
+				if !strings.HasPrefix(a, "--") {
+					continue
+				}
+				if !flagRE(a).MatchString(usage) {
+					t.Errorf("recipe %s passes %s, which the recorded usage of %s does not name", r.ID, a, version)
+				}
 			}
-		}
-		if h, ok := headings[r.ID]; ok && !strings.Contains(usage, h) {
-			t.Errorf("recipe %s has no section %q in the recorded usage", r.ID, h)
+			if h, ok := headings[r.ID]; ok && !strings.Contains(usage, h) {
+				t.Errorf("recipe %s has no section %q in the recorded usage of %s", r.ID, h, version)
+			}
 		}
 	}
 }

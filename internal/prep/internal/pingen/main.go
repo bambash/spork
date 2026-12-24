@@ -1,10 +1,10 @@
-// Command pingen writes the converter pins of one Basalt version as Go source.
+// Command pingen writes the converter pins of Basalt versions as Go source.
 //
 // The pins name each converter file of Basalt at the commit of the signed release
 // file of that version: its repository path, its size and its SHA-256. A maintainer
 // runs the command from the repository root and keeps the output:
 //
-//	go run ./internal/prep/internal/pingen -version 0.10.0 -commit <commit> > internal/prep/pins.go
+//	go run ./internal/prep/internal/pingen -pin 0.10.0=<commit> -pin 0.11.0=<commit> > internal/prep/pins.go
 //
 // The command reads only public HTTPS addresses. It sends no token and no header
 // that names a machine or a user. It downloads each file only to hash it; it keeps
@@ -15,8 +15,7 @@
 // conversion. The command stops, and writes nothing, when the release file names
 // another commit or another version.
 //
-// The output replaces the whole file: it holds the pins of the one version that the
-// command was given.
+// The output replaces the whole file, so give every version that Spork supports.
 package main
 
 import (
@@ -103,11 +102,48 @@ var httpClient = &http.Client{
 	},
 }
 
+// pinRequest names one Basalt version and the commit of its signed release file.
+type pinRequest struct{ version, commit string }
+
+// pinRequests are the values of the flag -pin, in the order of the command line.
+type pinRequests []pinRequest
+
+// String returns the requests as the command line has them.
+func (p *pinRequests) String() string {
+	var out []string
+	for _, r := range *p {
+		out = append(out, "-pin "+r.version+"="+r.commit)
+	}
+	return strings.Join(out, " ")
+}
+
+// Set adds one VERSION=COMMIT.
+func (p *pinRequests) Set(s string) error {
+	version, commit, _ := strings.Cut(s, "=")
+	if !versionPattern.MatchString(version) {
+		return fmt.Errorf("version %q must hold digits and dots", version)
+	}
+	if !commitPattern.MatchString(commit) {
+		return fmt.Errorf("commit %q must be 40 lower-case hexadecimal characters", commit)
+	}
+	for _, r := range *p {
+		if r.version == version {
+			return fmt.Errorf("version %s is given twice", version)
+		}
+	}
+	*p = append(*p, pinRequest{version: version, commit: commit})
+	return nil
+}
+
 func main() {
-	version := flag.String("version", "", "the Basalt version, such as 0.10.0")
-	commit := flag.String("commit", "", "the commit of the signed release file of that version")
+	var reqs pinRequests
+	flag.Var(&reqs, "pin", "VERSION=COMMIT of a signed release file; repeat it for each version")
 	flag.Parse()
-	src, err := generate(*version, *commit)
+	if len(reqs) == 0 {
+		fmt.Fprintln(os.Stderr, "pingen: give at least one -pin VERSION=COMMIT")
+		os.Exit(1)
+	}
+	src, err := generate(reqs)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "pingen:", err)
 		os.Exit(1)
@@ -118,34 +154,49 @@ func main() {
 	}
 }
 
-// generate checks the release file, lists and hashes the files, and returns the
-// Go source of the pins.
-func generate(version, commit string) ([]byte, error) {
-	if !versionPattern.MatchString(version) {
-		return nil, fmt.Errorf("version %q must hold digits and dots", version)
+// versionPin is the pin of one Basalt version: its commit and the files of its converter.
+type versionPin struct {
+	version string
+	commit  string
+	files   []pinnedFile
+}
+
+// generate pins each version that the requests name, and returns the Go source of all
+// of them, in the order of the requests.
+func generate(reqs pinRequests) ([]byte, error) {
+	var pins []versionPin
+	for _, r := range reqs {
+		pin, err := pinVersion(r)
+		if err != nil {
+			return nil, err
+		}
+		pins = append(pins, pin)
 	}
-	if !commitPattern.MatchString(commit) {
-		return nil, fmt.Errorf("commit %q must be 40 lower-case hexadecimal characters", commit)
-	}
+	return render(reqs, pins)
+}
+
+// pinVersion checks the release file of one version, then lists and hashes its
+// converter files.
+func pinVersion(r pinRequest) (versionPin, error) {
 	var rel releaseFile
-	if err := getJSON(releaseBase+"v"+version+"/release.json", &rel); err != nil {
-		return nil, fmt.Errorf("read the release file: %w", err)
+	if err := getJSON(releaseBase+"v"+r.version+"/release.json", &rel); err != nil {
+		return versionPin{}, fmt.Errorf("read the release file of %s: %w", r.version, err)
 	}
 	fmt.Fprintf(os.Stderr, "release file: version %s, commit %s\n", rel.Version, rel.Commit)
-	fmt.Fprintf(os.Stderr, "given:       version %s, commit %s\n", version, commit)
-	if rel.Version != version || rel.Commit != commit {
-		return nil, fmt.Errorf("the release file names another version or commit: stop")
+	fmt.Fprintf(os.Stderr, "given:       version %s, commit %s\n", r.version, r.commit)
+	if rel.Version != r.version || rel.Commit != r.commit {
+		return versionPin{}, fmt.Errorf("the release file of %s names another version or commit: stop", r.version)
 	}
 
-	entries, err := listFiles(commit)
+	entries, err := listFiles(r.commit)
 	if err != nil {
-		return nil, err
+		return versionPin{}, err
 	}
 	var files []pinnedFile
 	for _, e := range entries {
-		pf, err := hashFile(commit, e)
+		pf, err := hashFile(r.commit, e)
 		if err != nil {
-			return nil, err
+			return versionPin{}, err
 		}
 		files = append(files, pf)
 	}
@@ -154,8 +205,8 @@ func generate(version, commit string) ([]byte, error) {
 	for _, f := range files {
 		total += f.Size
 	}
-	fmt.Fprintf(os.Stderr, "pinned %d files, %d bytes\n", len(files), total)
-	return render(version, commit, files)
+	fmt.Fprintf(os.Stderr, "pinned %s: %d files, %d bytes\n", r.version, len(files), total)
+	return versionPin{version: r.version, commit: r.commit, files: files}, nil
 }
 
 // listFiles returns the files of the pin, in no order.
@@ -325,22 +376,26 @@ func getJSON(url string, v any) error {
 	return json.Unmarshal(data, v)
 }
 
-// render writes the Go source of the pins of one version.
-func render(version, commit string, files []pinnedFile) ([]byte, error) {
+// render writes the Go source of the pins of the versions, one map entry for each, in
+// the order of the requests.
+func render(reqs pinRequests, pins []versionPin) ([]byte, error) {
 	var b bytes.Buffer
-	fmt.Fprintf(&b, "// Code generated by go run ./internal/prep/internal/pingen -version %s -commit %s; DO NOT EDIT.\n\n", version, commit)
+	fmt.Fprintf(&b, "// Code generated by go run ./internal/prep/internal/pingen %s; DO NOT EDIT.\n\n", reqs.String())
 	b.WriteString("package prep\n\n")
 	b.WriteString("// DefaultConverterPins returns the converter pins of the Basalt versions that prep\n")
 	b.WriteString("// supports. Each file is named by its repository path, with its size and SHA-256.\n")
 	b.WriteString("func DefaultConverterPins() map[string]ConverterPin {\n")
 	b.WriteString("\treturn map[string]ConverterPin{\n")
-	fmt.Fprintf(&b, "\t\t%q: {\n", version)
-	fmt.Fprintf(&b, "\t\t\tVersion: %q,\n", version)
-	fmt.Fprintf(&b, "\t\t\tCommit:  %q,\n", commit)
-	b.WriteString("\t\t\tFiles: []PinnedFile{\n")
-	for _, f := range files {
-		fmt.Fprintf(&b, "\t\t\t\t{Path: %q, Size: %d, SHA256: %q},\n", f.Path, f.Size, f.SHA256)
+	for _, p := range pins {
+		fmt.Fprintf(&b, "\t\t%q: {\n", p.version)
+		fmt.Fprintf(&b, "\t\t\tVersion: %q,\n", p.version)
+		fmt.Fprintf(&b, "\t\t\tCommit:  %q,\n", p.commit)
+		b.WriteString("\t\t\tFiles: []PinnedFile{\n")
+		for _, f := range p.files {
+			fmt.Fprintf(&b, "\t\t\t\t{Path: %q, Size: %d, SHA256: %q},\n", f.Path, f.Size, f.SHA256)
+		}
+		b.WriteString("\t\t\t},\n\t\t},\n")
 	}
-	b.WriteString("\t\t\t},\n\t\t},\n\t}\n}\n")
+	b.WriteString("\t}\n}\n")
 	return format.Source(b.Bytes())
 }

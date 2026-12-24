@@ -26,9 +26,10 @@ const (
 )
 
 // engineVersions lists the Basalt versions whose converter takes the arguments
-// of the recipes. The list is not measured: a version is added only after a run
-// on the reference machine.
-var engineVersions = []string{"0.10.0"}
+// of the recipes. The list goes from the oldest version to the newest, and the
+// workbench shows it in this order. The list is not measured: a version is added
+// only after a run on the reference machine.
+var engineVersions = []string{"0.10.0", "0.11.0"}
 
 // fieldNotes lists the field notes that every recipe depends on.
 var fieldNotes = []string{"FN-40", "FN-41", "FN-72"}
@@ -229,7 +230,8 @@ type Recipe struct {
 }
 
 // recipeTable is the list of the recipes, in the order that the workbench
-// shows them. Every row is not measured yet.
+// shows them. Every row is not measured yet. The line numbers are the same in
+// every listed Basalt version, unless a comment gives one for each.
 var recipeTable = []Recipe{
 	{
 		ID:             "gguf-deepseek41",
@@ -328,7 +330,9 @@ var recipeTable = []Recipe{
 		// checkpoint of the recipe, and no option skips it (checkpoint_qwen35.py, lines 582
 		// to 626 and 862).
 		Pinned: PinnedRule{
-			Versions:   []string{"0.10.0"},
+			// The versions are written out, because each one needs its own read of the code
+			// (D1677).
+			Versions:   []string{"0.10.0", "0.11.0"},
 			WithVision: []string{"preprocessor_config.json"},
 			DraftHead:  "mtp.",
 			Vision:     qwen35Vision(),
@@ -348,6 +352,8 @@ var recipeTable = []Recipe{
 		MinFreeRAM: minFreeRAM,
 		Measured:   false,
 		FieldNotes: fieldNotes,
+		// The converter of 0.11.0 also takes an unquantized checkpoint and writes an 8-bit
+		// pack. This recipe is for the NVFP4 one only (D1677).
 		// The converter reads the top-level quantization_config only.
 		Config: ConfigRule{
 			TextModelType: "muse_glimmer_text",
@@ -355,7 +361,7 @@ var recipeTable = []Recipe{
 		},
 		// The shards come from Checkpoint (checkpoint_file.py, lines 41 and 42). The
 		// tokenizer comes from tokenizer_kv (checkpoint.py, lines 70 to 86), called at
-		// checkpoint_museglimmer.py, line 315.
+		// checkpoint_museglimmer.py, line 315 in 0.10.0 and line 403 in 0.11.0.
 		Files: FileRule{Shards: ShardsNumbered, Tokenizer: tokenizerLayouts()},
 	},
 }
