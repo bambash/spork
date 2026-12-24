@@ -22,7 +22,10 @@
 #                                   and the decision numbers in them and in
 #                                   the comments of the Go files;
 #                                   then the tests of tools/check_prose.py,
-#                                   then the prose rules of the user documents
+#                                   then the prose rules of the user documents,
+#                                   then the tests of tools/check_api_page.py,
+#                                   then the routes of docs/api.md against the
+#                                   OpenAPI description
 #   bash tools/ci.sh go-prepare     download the Go modules
 #   bash tools/ci.sh go-licences    the tests of tools/notices.py, then the
 #                                   licence check of the Go modules
@@ -145,6 +148,9 @@ step_docs() {
     # The prose rules that a program can test. The limits are in tools/prose-rules.json.
     python3 -m unittest discover -s tools -p 'test_check_prose.py'
     python3 tools/check_prose.py
+    # The routes of the API page against the OpenAPI description.
+    python3 -m unittest discover -s tools -p 'test_check_api_page.py'
+    python3 tools/check_api_page.py
 }
 
 step_go_prepare() {

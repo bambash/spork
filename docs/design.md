@@ -274,7 +274,7 @@ reads a good state file. When the file cannot be moved, the daemon does not star
   `/api/v1/events` for live data (vitals, fleet changes, job progress).
 - The wire types live in `internal/api/apitypes`. `web/src/api/types.gen.ts` is generated
   from them. CI fails when the generated file is stale.
-- `internal/api/openapi.json` describes the control API in OpenAPI 3.1. It is generated from `routes.go`, the records in `operations_*.go` and `apitypes`, and CI fails when it is stale (D1602).
+- `internal/api/openapi.json` describes the control API in OpenAPI 3.1. It is generated from `routes.go`, the records in `operations_*.go` and `apitypes`, and CI fails when it is stale (D1602). CI also compares the routes of `docs/api.md` with it (D1603-3).
 - `web/src/api/routes.gen.ts` holds the method, the path and the types of each route for the workbench, by operation ID. The same generator writes it, and CI fails when it is stale (D1603).
 - Errors use one shape: `{"error": {"code": "...", "message": "...", "detail": {}}}`.
   `code` is stable and machine readable. `message` is for people.

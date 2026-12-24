@@ -119,6 +119,9 @@ jobs:
               - 'tools/check_prose.py'
               - 'tools/test_check_prose.py'
               - 'tools/prose-rules.json'
+              - 'tools/check_api_page.py'
+              - 'tools/test_check_api_page.py'
+              - 'internal/api/openapi.json'
               - 'docs/non-affiliation.txt'
               - '.github/workflows/pr.yaml'
               # A Markdown file can link to any file. Only a deleted or a
@@ -364,7 +367,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check the links and the prose rules of the Markdown files
+      - name: Check the links, the prose rules and the API page
         run: bash tools/ci.sh docs
 
   workflow-lint:
