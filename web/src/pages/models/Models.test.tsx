@@ -959,6 +959,28 @@ describe("Models", () => {
     expect(await screen.findByText("Tern 9B is loading.")).toBeInTheDocument();
   });
 
+  test("a recipe load of a pinned model asks first, and the confirmation keeps the recipe", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [fakeInstance({ id: "i-other", model: plover.id, model_name: plover.name, state: "ready" })];
+    daemon.policy = { ...daemon.policy, pinned: [plover.id] };
+    daemon.modelSettings = { ...daemon.modelSettings, recipes: [{ name: "long", options: { "load-time": 0.5 } }] };
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    const panel = await openPanel(user, "Tern 9B");
+    await openAdvanced(user, panel);
+    await user.click(await within(panel).findByRole("button", { name: /^Recipes/ }));
+    await user.click(within(panel).getByRole("button", { name: "Load Tern 9B with the recipe long" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Replace Plover 3B?" });
+    expect(daemon.starts).toEqual([{ model: tern.id, recipe: "long", replace: "i-other" }]);
+    await user.click(within(dialog).getByRole("button", { name: "Unload and load" }));
+    await waitFor(() =>
+      expect(daemon.starts).toEqual([
+        { model: tern.id, recipe: "long", replace: "i-other" },
+        { model: tern.id, recipe: "long", replace: "i-other", replace_pinned: true },
+      ]),
+    );
+  });
+
   test("Escape closes the pin question with nothing sent, and the focus goes back to the row button", async () => {
     const daemon = libraryDaemon();
     daemon.instances = [fakeInstance({ id: "i-other", model: plover.id, model_name: plover.name, state: "ready" })];

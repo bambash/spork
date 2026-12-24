@@ -423,7 +423,8 @@ export function Models() {
     setFitDraft(key === null ? null : { id, key });
   };
 
-  const startLoad = (model: Model, options: StartOptions | undefined): void => {
+  // A load with a recipe names the recipe and no settings. The recipe replaces the ready instance of the same model.
+  const startLoad = (model: Model, options: StartOptions | undefined, recipe?: string): void => {
     if (load.pending !== null) {
       return;
     }
@@ -434,19 +435,25 @@ export function Models() {
     // Only the panel that was open at the press closes. A panel that opened during the wait stays with its
     // edits, this model's or another's.
     const wasOpen = openId === model.id;
-    load.start(model, options, instances, (instance) => {
-      setStarted({ name: model.name, id: instance.id, seen: false });
-      if (!wasOpen) {
-        return;
-      }
-      const element = panelElement(model.id);
-      const hadFocus = element !== null && element.contains(document.activeElement);
-      if (hadFocus) {
-        focusRow(model.id);
-      }
-      setPanel((current) => (current !== null && current.id === model.id ? null : current));
-      setForm((current) => (current !== null && current.id === model.id ? null : current));
-    });
+    load.start(
+      model,
+      options,
+      instances,
+      (instance) => {
+        setStarted({ name: model.name, id: instance.id, seen: false });
+        if (!wasOpen) {
+          return;
+        }
+        const element = panelElement(model.id);
+        const hadFocus = element !== null && element.contains(document.activeElement);
+        if (hadFocus) {
+          focusRow(model.id);
+        }
+        setPanel((current) => (current !== null && current.id === model.id ? null : current));
+        setForm((current) => (current !== null && current.id === model.id ? null : current));
+      },
+      recipe,
+    );
   };
 
   /** The Load of a row. With the panel of the model open and changed, it sends the same options as the panel. */
@@ -1013,6 +1020,7 @@ export function Models() {
             load={load}
             locked={lockedOf(openModel)}
             onLoad={(options) => startLoad(openModel, options)}
+            onLoadRecipe={(recipe) => startLoad(openModel, undefined, recipe)}
             fit={fitModel.data}
             fitBusy={checking || fitModel.isFetching}
             fitChecking={checking}

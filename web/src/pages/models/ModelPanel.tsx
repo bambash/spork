@@ -8,7 +8,7 @@ import { FailureAdvice } from "../serve/FailureAdvice";
 import { FitPanel } from "../serve/FitPanel";
 import { ModelFactsPanel } from "../serve/ModelFacts";
 import { RequestName } from "../serve/RequestName";
-import { canLoad, useModelSettings } from "../serve/fleet";
+import { canLoad, readyInstance, useModelSettings } from "../serve/fleet";
 import { messageOf } from "../serve/messages";
 import { failureText } from "../serve/refusal";
 import { LaunchSettings } from "../serve/SettingsPanel";
@@ -48,6 +48,8 @@ export interface ModelPanelProps {
   readonly locked: boolean;
   /** Starts the load of this model. options is undefined for a load that names no settings. */
   readonly onLoad: (options: StartOptions | undefined) => void;
+  /** Starts the load of this model with a recipe of it. It follows the rules of Load. */
+  readonly onLoadRecipe: (recipe: string) => void;
   /** The fit verdict of the page for this model, or undefined. */
   readonly fit: FitAnswer | undefined;
   /** True while a newer verdict is on its way. */
@@ -73,6 +75,7 @@ export function ModelPanel({
   instances,
   locked,
   onLoad,
+  onLoadRecipe,
   fit,
   fitBusy,
   fitChecking,
@@ -80,6 +83,8 @@ export function ModelPanel({
 }: ModelPanelProps) {
   const t = useT();
   const headingId = useId();
+  // The recipe that the ready instance of this model holds: its Load badge shows on that recipe's row.
+  const loadedRecipe = readyInstance(instances.filter((instance) => instance.model === model.id))?.recipe ?? null;
   const heading = useRef<HTMLHeadingElement>(null);
   const section = useRef<HTMLElement>(null);
   // The button that opened the panel holds the focus until the panel takes it.
@@ -200,6 +205,9 @@ export function ModelPanel({
           loadTitle={loadTitle}
           describeError={(error) => messageOf(t, error)}
           onLoad={(options, changed) => onLoad(changed ? options : undefined)}
+          onLoadRecipe={onLoadRecipe}
+          loadedRecipe={loadedRecipe}
+          modelName={model.name}
           onDraftChange={onDraftChange}
           fit={<FitPanel model={model.id} answer={fit} busy={fitBusy} checking={fitChecking} />}
         />
