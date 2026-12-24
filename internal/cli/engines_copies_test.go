@@ -148,6 +148,9 @@ func TestEnginesRmAsksFirst(t *testing.T) {
 	if !strings.Contains(out.String(), preview) || !strings.Contains(out.String(), "Removed Basalt 0.7.0 from Spork.") {
 		t.Errorf("--yes: stdout = %q, want the preview and the removal", out.String())
 	}
+	if !strings.Contains(out.String(), "The other copies stay.") {
+		t.Errorf("--yes: stdout = %q, want the line about the other copies", out.String())
+	}
 	if strings.Contains(errOut.String(), "[y/N]") {
 		t.Errorf("--yes asked a question: %q", errOut.String())
 	}
@@ -394,6 +397,38 @@ func TestEnginesRmRemovesABrokenDefaultThatIsTheOnlyCopy(t *testing.T) {
 	}
 	if len(f.removes) != 1 || f.removes[0] != "c-b1r0k3" {
 		t.Errorf("DELETE for %v, want exactly one for c-b1r0k3", f.removes)
+	}
+	if !strings.Contains(out.String(), "It is the only copy of Basalt that Spork knows.") {
+		t.Errorf("the preview does not say that it is the only copy: %q", out.String())
+	}
+	if strings.Contains(out.String(), "The other copies stay.") {
+		t.Errorf("the preview of the only copy says that the other copies stay: %q", out.String())
+	}
+	if !strings.Contains(out.String(), "The engine then has no default copy that can run.") {
+		t.Errorf("the preview does not say that no default copy can run: %q", out.String())
+	}
+}
+
+func TestEnginesRmPreviewWithoutAVersion(t *testing.T) {
+	// A copy that reports no version is named by its folder alone.
+	engines := []apitypes.Engine{{
+		ID: "basalt", Name: "Basalt", State: apitypes.EngineStateFailed,
+		Installations: []apitypes.EngineInstallation{{
+			ID: "c-n0v3r5i0", Folder: "/engines/basalt/unknown", Health: apitypes.EngineHealthBroken,
+		}},
+	}}
+	f := newCopyFake(engines)
+	var out bytes.Buffer
+	err := runEnginesRm(context.Background(), copyDeps(f), "basalt", "c-n0v3r5i0",
+		rmOptions{yes: true}, strings.NewReader(""), &out, new(bytes.Buffer))
+	if err != nil {
+		t.Fatalf("a copy without a version: error = %v", err)
+	}
+	if !strings.Contains(out.String(), "Spork installed this copy, so it also deletes its folder /engines/basalt/unknown from the disk.") {
+		t.Errorf("the preview = %q, want the wording without a version", out.String())
+	}
+	if strings.Contains(out.String(), "version ?") {
+		t.Errorf("the preview names a version for a copy with none: %q", out.String())
 	}
 }
 

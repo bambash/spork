@@ -366,7 +366,7 @@ func runEnginesRm(ctx context.Context, deps *enginesDeps, engineArg, version str
 		return serveError{exit: exitRefused, code: apitypes.CodeEngineCopyDefault,
 			message: fmt.Sprintf("Spork installed this copy and it is the default. Make another copy the default first, with spork engines default %s VERSION.", plain(e.ID))}
 	}
-	if err := writeRemovePreview(stdout, ver, c); err != nil {
+	if err := writeRemovePreview(stdout, e, c); err != nil {
 		return err
 	}
 	if !o.yes && !askYes(in, stderr, fmt.Sprintf("Remove this copy of %s from Spork?", name)) {
@@ -385,16 +385,31 @@ func runEnginesRm(ctx context.Context, deps *enginesDeps, engineArg, version str
 
 // writeRemovePreview prints what a removal does to the copy. The words are
 // those of the workbench.
-func writeRemovePreview(w io.Writer, ver string, c apitypes.EngineInstallation) error {
+func writeRemovePreview(w io.Writer, e apitypes.Engine, c apitypes.EngineInstallation) error {
+	folder := orDash(c.Folder)
 	var text string
-	if c.Adopted {
-		text = fmt.Sprintf("Spork forgets the copy in %s and stops looking in that folder. Every engine copy in that folder leaves Spork. Nothing on the disk is deleted: the folder and its files stay.\n",
-			orDash(c.Folder))
-	} else {
-		text = fmt.Sprintf("Spork installed this copy, version %s, so it also deletes its folder %s from the disk. The other copies stay.\n",
-			ver, orDash(c.Folder))
+	switch {
+	case c.Adopted:
+		text = fmt.Sprintf("Spork forgets the copy in %s and stops looking in that folder. Every engine copy in that folder leaves Spork. Nothing on the disk is deleted: the folder and its files stay.",
+			folder)
+	case c.Version == "":
+		text = fmt.Sprintf("Spork installed this copy, so it also deletes its folder %s from the disk.", folder)
+	default:
+		text = fmt.Sprintf("Spork installed this copy, version %s, so it also deletes its folder %s from the disk.",
+			plain(c.Version), folder)
 	}
-	_, err := io.WriteString(w, text)
+	if !c.Adopted {
+		if len(e.Installations) == 1 {
+			name := plain(engineName(e))
+			text += fmt.Sprintf(" It is the only copy of %s that Spork knows. To use %s again, install a release or add the folder of a copy.", name, name)
+		} else {
+			text += " The other copies stay."
+		}
+	}
+	if c.Default && !canRun(c) {
+		text += " The engine then has no default copy that can run."
+	}
+	_, err := io.WriteString(w, text+"\n")
 	return err
 }
 

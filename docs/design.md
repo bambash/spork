@@ -764,7 +764,8 @@ downloaded code.
 
 The removal of a managed copy deletes its folder, only when the folder is
 `engines\<engine>\<version>` inside the home, also after links are resolved, and only when the copy
-is not the default. Spork never deletes an adopted copy. The folder goes first, and the record
+is not a default copy that can run. A default copy that cannot run can be removed, also when it is
+the only one (D1642). Spork never deletes an adopted copy. The folder goes first, and the record
 leaves only after it: a failed delete keeps the record, so the owner can remove the copy again. A
 folder that is already gone counts as deleted. No remove runs while an instance runs from the copy
 or while an install into its folder still runs. Every remove needs a session of this machine, also the
