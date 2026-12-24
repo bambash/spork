@@ -2473,8 +2473,10 @@ export const CodeEngineVersionInvalid = "engine_version_invalid";
  */
 export const CodeEngineVersionInstalled = "engine_version_installed";
 /**
- * CodeEngineInstallRunning: an install of the engine runs. The detail
- * holds "job", the ID of that job. The status is 409.
+ * CodeEngineInstallRunning: an install of the engine runs. The refusal of
+ * a second install holds "job" in the detail, the ID of the job that runs.
+ * The removal of a copy into whose folder an install runs gets this code
+ * with no detail. The status is 409.
  */
 export const CodeEngineInstallRunning = "engine_install_running";
 /**
@@ -2493,9 +2495,9 @@ export const CodeEngineInstallEnded = "engine_install_ended";
  */
 export const CodeEngineFeedFailed = "engine_feed_failed";
 /**
- * CodeEngineCopyDefault: the copy is a copy that Spork installed and the
- * default copy, so its removal, which deletes its folder, is refused.
- * The status is 409.
+ * CodeEngineCopyDefault: the copy is a copy that Spork installed, and it is
+ * the default copy and can run, so its removal, which deletes its folder,
+ * is refused. The status is 409.
  */
 export const CodeEngineCopyDefault = "engine_copy_default";
 /**
@@ -2663,7 +2665,8 @@ export interface EngineInstallation {
   problems: EngineProblem[];
   /**
    * Default is true for the default copy of its engine: a start of a model
-   * of the engine tries it first.
+   * of the engine tries it first. When no copy can run, it is the first
+   * copy, so a default copy can be one that cannot run.
    */
   default: boolean;
   /**
