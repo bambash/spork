@@ -66,6 +66,7 @@ func (r *installRun) update(ctx context.Context, engineArg string, in io.Reader)
 		return err
 	}
 	if job != nil {
+		r.noteNewerRelease(ctx, *job)
 		return r.attach(ctx, *job)
 	}
 	all, err := r.fetchReleases(ctx)
@@ -92,6 +93,26 @@ func (r *installRun) update(ctx context.Context, engineArg string, in io.Reader)
 		return r.reportNewest(all, rel)
 	}
 	return r.install(ctx, all, rel, in)
+}
+
+// noteNewerRelease says that the install that the command joins is not of the
+// newest release that Spork knows. It reads the list of the last check. Latest
+// skips pre-releases, so the line is said only for a joined install that the
+// list holds as a release that is not a pre-release. A list that cannot be
+// read adds nothing, and the command still joins.
+func (r *installRun) noteNewerRelease(ctx context.Context, job apitypes.EngineInstall) {
+	all, err := engineCall(ctx, func(c context.Context) (apitypes.EngineReleases, error) {
+		return r.api.EngineReleases(c, r.e.ID, false)
+	})
+	if err != nil || all.Latest == "" || trimV(all.Latest) == trimV(job.Version) {
+		return
+	}
+	joined := releaseOf(all, trimV(job.Version))
+	if joined == nil || joined.Prerelease {
+		return
+	}
+	fmt.Fprintf(r.stderr, "The newest release that Spork knows is %s. After this install, run spork engines update %s again.\n",
+		plain(all.Latest), plain(r.e.ID))
 }
 
 // updateInstalled decides for a newest release that Spork has a copy of. The

@@ -127,13 +127,13 @@ func newFitCmd(deps *fitDeps) *cobra.Command {
 			"The command loads nothing and unloads nothing. Spork must be running.\n\n" +
 			"MODEL is matched as in spork load. To check a recipe, pass --recipe NAME or MODEL:NAME.\n\n" +
 			"Exit codes:\n" +
-			"  0  the model fits, streams from disk, or is tight; --all has its list\n" +
+			"  0  the model fits, streams from disk, or is tight, unless the engine does not support it; --all has its list\n" +
 			"  1  an error, or Spork has no verdict\n" +
 			"  3  Spork is not running\n" +
 			"  4  Spork did not answer in time\n" +
 			"  5  no model fits the name, or more than one does\n" +
-			"  6  Spork refused the request, such as for an unknown recipe\n" +
-			"  8  the model will not fit",
+			"  6  Spork refused the request, such as for an unknown recipe, or a model the engine does not support\n" +
+			"  8  the model will not fit, unless the engine does not support it",
 		Args:              usageArgs(0, 1),
 		ValidArgsFunction: completeModels(deps.serve, libraryRefs),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -394,6 +394,7 @@ type fitDocument struct {
 	Settings    []fitSettingRow      `json:"settings"`
 	Loaded      *fitLoadedDoc        `json:"loaded"`
 	Unloads     bool                 `json:"unloads"`
+	Unsupported bool                 `json:"unsupported"`
 }
 
 // optString returns a pointer to s, or nil when s is empty.
@@ -538,10 +539,19 @@ func runFit(ctx context.Context, deps *fitDeps, arg string, o fitOptions, stdout
 			Label:       optString(label),
 			Unavailable: unavailableOpt(answer.Unavailable),
 			Basis:       basisOpt(answer.Basis),
+			Unsupported: m.Unsupported != nil,
 		}
 		if err := writeJSON(stdout, doc); err != nil {
 			return err
 		}
+	}
+	// The engine cannot load this model, whatever the memory says. A load
+	// refuses it with the same code (D1635).
+	if show.unsupported != "" {
+		if !o.json && label != "" {
+			writeFit(stdout, show)
+		}
+		return serveError{exit: exitRefused, code: apitypes.CodeModelNotSupported, message: plain(show.unsupported)}
 	}
 	if label == "" {
 		return noVerdictError(answer, deps.system)
@@ -649,7 +659,9 @@ func writeFit(w io.Writer, s fitShow) {
 		if v.Label == apitypes.FitLabelWillNotFit {
 			if s.unloads {
 				fmt.Fprintln(w, "Spork refuses to replace the loaded model with this one. To try the load, unload the loaded model first.")
-			} else {
+			} else if s.unsupported == "" {
+				// A model that the engine does not support does not load beside
+				// the model, so the sentence that says it can be loaded is left out.
 				fmt.Fprintln(w, fitSays(sys, "besideLoad"))
 			}
 		}
@@ -661,9 +673,6 @@ func writeFit(w io.Writer, s fitShow) {
 	}
 	if s.answer.Basis != nil {
 		fmt.Fprintln(w, fitText(fitBasisLines, string(*s.answer.Basis), sys, fitLines["unknown.line"]))
-	}
-	if s.unsupported != "" {
-		fmt.Fprintf(w, "%s [%s]\n", plain(s.unsupported), apitypes.CodeModelNotSupported)
 	}
 	if s.loaded != nil {
 		for _, line := range loadedLines(s) {
@@ -880,6 +889,7 @@ type fitListRow struct {
 	Label       *string `json:"label"`
 	Unavailable *string `json:"unavailable"`
 	Reason      *string `json:"reason"`
+	Unsupported bool    `json:"unsupported"`
 }
 
 // fitListDoc is the JSON of --all.
@@ -918,7 +928,7 @@ func writeFitAllJSON(w io.Writer, models []apitypes.Model, list apitypes.FitList
 	}
 	for _, p := range listEntries(models, list) {
 		row := fitListRow{Model: p.model.ID, ModelName: p.model.Name, Engine: p.model.Engine, SizeBytes: p.model.SizeBytes,
-			Unavailable: unavailableOpt(p.entry.Unavailable)}
+			Unavailable: unavailableOpt(p.entry.Unavailable), Unsupported: p.model.Unsupported != nil}
 		if p.entry.Label != nil {
 			if _, ok := fitLabelWords[string(*p.entry.Label)]; ok {
 				row.Label = optString(string(*p.entry.Label))
@@ -960,6 +970,11 @@ func writeFitAll(w io.Writer, system string, models []apitypes.Model, list apity
 		seen[key] = true
 		fmt.Fprintf(w, "Not known for %s: %s\n", plain(p.model.Engine),
 			fitText(fitUnavailableLines, string(*p.entry.Unavailable), system, fitLines["unknown.line"]))
+	}
+	for _, p := range pairs {
+		if text := unsupportedMessage(p.model); text != "" {
+			fmt.Fprintf(w, "%s: %s [%s]\n", displayRef(modelRef{ID: p.model.ID, Name: p.model.Name}), plain(text), apitypes.CodeModelNotSupported)
+		}
 	}
 }
 

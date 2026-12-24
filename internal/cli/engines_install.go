@@ -72,7 +72,7 @@ func newEnginesInstallCmd(deps *enginesDeps) *cobra.Command {
 			"terminal it needs --yes. --yes never accepts a repository that is not accepted.\n" +
 			"Ctrl+C ends the wait, and the install goes on. Cancel it with spork engines cancel.",
 		Args:              installArgs(),
-		ValidArgsFunction: completeEngines(deps),
+		ValidArgsFunction: completeInstall(deps),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			version := ""
 			if len(args) == 2 {
@@ -85,6 +85,49 @@ func newEnginesInstallCmd(deps *enginesDeps) *cobra.Command {
 	cmd.Flags().BoolVar(&o.noWait, "no-wait", false, "start the install and return at once")
 	cmd.Flags().BoolVar(&o.json, "json", false, "print the install as one JSON document")
 	return cmd
+}
+
+// completeInstall returns the ValidArgsFunction of spork engines install. It
+// offers the engine IDs, then the versions that Spork can install and has no
+// copy of. It reads the list of the last check and never asks the publisher.
+func completeInstall(deps *enginesDeps) func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
+	engines := completeEngines(deps)
+	return func(cmd *cobra.Command, args []string, word string) ([]string, cobra.ShellCompDirective) {
+		const directive = cobra.ShellCompDirectiveNoFileComp
+		if len(args) != 1 {
+			return engines(cmd, args, word)
+		}
+		ctx := commandContext(cmd)
+		list, ok := completionEngines(ctx, deps)
+		if !ok {
+			return nil, directive
+		}
+		e, ok := findEngine(list, args[0])
+		if !ok {
+			return nil, directive
+		}
+		api, err := openEngines(deps)
+		if err != nil {
+			return nil, directive
+		}
+		defer api.Close()
+		cctx, cancel := context.WithTimeout(ctx, completeLimit)
+		defer cancel()
+		all, err := api.EngineReleases(cctx, e.ID, false)
+		if err != nil {
+			return nil, directive
+		}
+		var entries []string
+		for _, rel := range all.Releases {
+			if !rel.Installable || rel.Installed {
+				continue
+			}
+			if entry, ok := completionEntry(modelRef{ID: rel.Version}); ok {
+				entries = append(entries, entry)
+			}
+		}
+		return entries, directive
+	}
 }
 
 // newEnginesCancelCmd returns spork engines cancel ENGINE.

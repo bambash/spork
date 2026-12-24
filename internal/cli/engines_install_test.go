@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/spf13/cobra"
+
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/api/client"
 	"github.com/bambash/spork/internal/config"
@@ -724,5 +726,55 @@ func TestInstallPrintsNoControlCharacter(t *testing.T) {
 		wantExit(t, code, exitRefused, &out, &errOut)
 		assertNoControlText(t, errOut.String())
 		wantContains(t, "the refusal", errOut.String(), `ggml-org/llama.cpp\u001b[2J`)
+	})
+}
+
+// TestInstallCompletesTheVersions checks that the second word of spork engines
+// install offers the versions that Spork can install and has no copy of, and
+// that the completion never asks the publisher (D1635).
+func TestInstallCompletesTheVersions(t *testing.T) {
+	directive := cobra.ShellCompDirectiveNoFileComp
+	complete := func(f *fakeEngines, args ...string) ([]string, cobra.ShellCompDirective) {
+		cmd := newEnginesInstallCmd(fakeEnginesDeps(f))
+		return cmd.ValidArgsFunction(cmd, args, "")
+	}
+
+	t.Run("the versions that can be installed", func(t *testing.T) {
+		f := &fakeEngines{engines: inventedEngines(), releases: map[string]apitypes.EngineReleases{"basalt": fixedReleases()}}
+		entries, got := complete(f, "basalt")
+		if got != directive {
+			t.Errorf("directive = %d, want %d", got, directive)
+		}
+		if strings.Join(entries, "|") != "0.11.0" {
+			t.Errorf("entries = %q, want only 0.11.0", entries)
+		}
+		for _, refresh := range f.refreshes {
+			if refresh {
+				t.Errorf("the completion asked the publisher: refreshes = %v", f.refreshes)
+				break
+			}
+		}
+	})
+	t.Run("nothing for a third word, an unknown engine, or no daemon", func(t *testing.T) {
+		f := &fakeEngines{engines: inventedEngines(), releases: map[string]apitypes.EngineReleases{"basalt": fixedReleases()}}
+		if entries, _ := complete(f, "basalt", "0.11.0"); len(entries) != 0 {
+			t.Errorf("entries for a third word = %q", entries)
+		}
+		if entries, _ := complete(f, "nope"); len(entries) != 0 {
+			t.Errorf("entries for an unknown engine = %q", entries)
+		}
+		deps := fakeEnginesDeps(f)
+		deps.api = func(config.Layout) (enginesAPI, error) { return nil, client.ErrNotRunning }
+		cmd := newEnginesInstallCmd(deps)
+		if entries, _ := cmd.ValidArgsFunction(cmd, []string{"basalt"}, ""); len(entries) != 0 {
+			t.Errorf("entries without a daemon = %q", entries)
+		}
+	})
+	t.Run("the engine IDs for the first word", func(t *testing.T) {
+		f := &fakeEngines{engines: inventedEngines()}
+		entries, _ := complete(f)
+		if strings.Join(entries, "|") != "basalt\tBasalt|llamacpp\tllama.cpp|vllm\tvLLM" {
+			t.Errorf("entries = %q, want the engine IDs", entries)
+		}
 	})
 }

@@ -510,3 +510,54 @@ func TestUpdatePrintsNoControlCharacter(t *testing.T) {
 		assertNoControlText(t, errOut.String())
 	})
 }
+
+// TestUpdateSaysWhenItJoinsAnOlderInstall proves that update, when it joins an
+// install of another version than the newest release that Spork knows, says
+// so on standard error and sends no request (D1635).
+func TestUpdateSaysWhenItJoinsAnOlderInstall(t *testing.T) {
+	tests := []struct {
+		name, latest string
+		wantLine     bool
+	}{
+		{name: "a newer release is known", latest: "0.12.0", wantLine: true},
+		{name: "the install is of the newest release", latest: "0.11.0", wantLine: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			all := listingOf(verifiedRelease("0.11.0"))
+			all.Latest = tt.latest
+			f := newUpdateFake(all, nil)
+			job := installJob("j-0a1b2c3d4e5f", "basalt", "0.11.0", apitypes.EngineInstallRunning)
+			job.MakeDefault = true
+			f.installs = map[string][]apitypes.EngineInstall{"basalt": {job}}
+			var out, errOut bytes.Buffer
+			code := runWith(t, updateDeps(f, nil), strings.NewReader(""), &out, &errOut, "update", "basalt", "--no-wait")
+			wantExit(t, code, ExitOK, &out, &errOut)
+			want := "The newest release that Spork knows is 0.12.0. After this install, run spork engines update basalt again."
+			if got := strings.Contains(errOut.String(), want); got != tt.wantLine {
+				t.Errorf("stderr holds the line = %v, want %v:\n%s", got, tt.wantLine, errOut.String())
+			}
+			if len(f.posts) != 0 {
+				t.Errorf("joining an install sent %d requests", len(f.posts))
+			}
+		})
+	}
+}
+
+// TestUpdateSaysNothingForAJoinedPrerelease proves that update does not say a
+// newest release is known when the install it joins is a pre-release that the
+// list of the newest releases skips.
+func TestUpdateSaysNothingForAJoinedPrerelease(t *testing.T) {
+	all := listingOf(verifiedRelease("0.11.0"), apitypes.EngineRelease{Version: "0.12.0-rc.1", Prerelease: true, Installable: true})
+	all.Latest = "0.11.0"
+	f := newUpdateFake(all, nil)
+	job := installJob("j-0a1b2c3d4e5f", "basalt", "0.12.0-rc.1", apitypes.EngineInstallRunning)
+	job.MakeDefault = true
+	f.installs = map[string][]apitypes.EngineInstall{"basalt": {job}}
+	var out, errOut bytes.Buffer
+	code := runWith(t, updateDeps(f, nil), strings.NewReader(""), &out, &errOut, "update", "basalt", "--no-wait")
+	wantExit(t, code, ExitOK, &out, &errOut)
+	if strings.Contains(errOut.String(), "The newest release that Spork knows") {
+		t.Errorf("stderr names a newest release for a pre-release install:\n%s", errOut.String())
+	}
+}
