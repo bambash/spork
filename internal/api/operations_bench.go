@@ -20,7 +20,9 @@ var benchOperations = map[string]operation{
 		note: "The benchmark runs on the model that is loaded, and loads no model. It sends requests to the " +
 			"engine of that model for minutes, and saves the run. The answer comes at once, with the " +
 			"run in the state running. A second run cannot start while one measures: that gets 409 bench_busy. " +
-			"With no model loaded, the answer is 409 no_model_loaded, and nothing starts.",
+			"With no model loaded, the answer is 409 no_model_loaded, and nothing starts. " +
+			"A saved run beyond the number in keep of the list is removed when a new run is saved: the " +
+			"oldest run goes first.",
 		needs:   []string{benchFeature},
 		answers: map[int]any{http.StatusAccepted: apitypes.BenchRun{}},
 		errors: map[int][]string{

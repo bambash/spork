@@ -24,8 +24,10 @@ var integrationOperations = map[string]operation{
 	},
 	"POST /api/v1/integrations/{id}/preview": {
 		id: "integrationPreview", summary: "Preview the change to the settings file of a coding tool.",
-		note: "The preview changes no file. It shows the change as a diff with the API key masked, and a token " +
-			"for the apply. The token works once, until expires_at. " + localSessionRule,
+		note: "The preview changes no file. Only the API key that the apply will write is masked in the diff. " +
+			"The other lines of the diff come from the file as it is, so they can hold a key or another secret " +
+			"that the file already holds. The answer holds a token for the apply. The token works once, until " +
+			"expires_at. " + localSessionRule,
 		needs:     []string{integrationsFeature},
 		localOnly: true,
 		answers:   map[int]any{http.StatusOK: apitypes.IntegrationPreview{}},
@@ -40,7 +42,11 @@ var integrationOperations = map[string]operation{
 		id: "integrationApply", summary: "Write the change of the last preview to the settings file of a coding tool.",
 		note: "The apply copies the settings file beside itself, then writes the new file in one step. " +
 			"For a tool that keeps its key in the file, the apply also creates an API key in the gateway and " +
-			"writes that key into the file. The answer holds no key. The token must be the one of the last " +
+			"writes that key into the file. The answer holds no key. A second apply, when the file changed after " +
+			"the first, revokes the key of the first apply, so a program that still uses that key stops working. " +
+			"When the gateway holds no key yet, the key of this apply is the first one, and from then on every " +
+			"program that calls the gateway needs a key. " +
+			"The token must be the one of the last " +
 			"preview, and the file and the inputs must not have changed since it. Otherwise the answer is " +
 			"400 integration_token_invalid, and nothing is written. In demo mode the answer is 409 " +
 			"integration_read_only, and nothing is written. " + localSessionRule,
@@ -75,6 +81,7 @@ var integrationOperations = map[string]operation{
 	"POST /api/v1/integrations/{id}/test": {
 		id: "integrationTest", summary: "Send one short request through the gateway, as the coding tool would.",
 		note: "The test sends one request to the gateway with the settings in the file, and changes no file. " +
+			"When the model in the file is not loaded, the test sends no request and says so in the message. " +
 			"A tool that reads its key from the environment gets a key for that one request when the gateway " +
 			"holds keys, and Spork revokes the key after the request. A request that fails is an answer with " +
 			"ok set to false, not an error. The answer holds no key. " + localSessionRule,

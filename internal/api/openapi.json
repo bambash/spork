@@ -9447,7 +9447,7 @@
         ]
       },
       "post": {
-        "description": "The benchmark runs on the model that is loaded, and loads no model. It sends requests to the engine of that model for minutes, and saves the run. The answer comes at once, with the run in the state running. A second run cannot start while one measures: that gets 409 bench_busy. With no model loaded, the answer is 409 no_model_loaded, and nothing starts.",
+        "description": "The benchmark runs on the model that is loaded, and loads no model. It sends requests to the engine of that model for minutes, and saves the run. The answer comes at once, with the run in the state running. A second run cannot start while one measures: that gets 409 bench_busy. With no model loaded, the answer is 409 no_model_loaded, and nothing starts. A saved run beyond the number in keep of the list is removed when a new run is saved: the oldest run goes first.",
         "operationId": "benchStart",
         "responses": {
           "202": {
@@ -11759,7 +11759,7 @@
     },
     "/api/v1/doctor/fixes/{id}/apply": {
       "post": {
-        "description": "The apply changes a setting of this machine, such as a setting of Windows. It needs the token of the last preview of the fix, and the answer holds the value before and after the change. Spork keeps the value from before the change, so the undo can put it back. A session that uses plain HTTP from another machine cannot call this route. The admin token, a session of this machine, and a session over HTTPS can. A session that uses plain HTTP from another machine cannot call this route. The admin token, a session of this machine, and a session over HTTPS can.",
+        "description": "The apply changes the access rights of a folder of this machine, or of the files that inherit them. Today the fixes make the Spork home directory private, so only the owner's account can open it. The preview lists the exact change, and the apply needs the token of that preview. The answer holds the value before and after the change. Spork keeps the value from before the change, so the undo can put it back. A session that uses plain HTTP from another machine cannot call this route. The admin token, a session of this machine, and a session over HTTPS can. A session that uses plain HTTP from another machine cannot call this route. The admin token, a session of this machine, and a session over HTTPS can.",
         "operationId": "doctorFixApply",
         "parameters": [
           {
@@ -12250,7 +12250,7 @@
     },
     "/api/v1/doctor/fixes/{id}/undo": {
       "post": {
-        "description": "The undo changes a setting of this machine back to the value that Spork kept before the fix. A session that uses plain HTTP from another machine cannot call this route. The admin token, a session of this machine, and a session over HTTPS can. A session that uses plain HTTP from another machine cannot call this route. The admin token, a session of this machine, and a session over HTTPS can.",
+        "description": "The undo changes a setting of this machine back to the value that Spork kept before the fix. When something else changed the value since the apply, the answer is 409 fix_refused, the setting stays, and Spork forgets the fix. A second undo of that fix then gets 409 fix_not_applied. A session that uses plain HTTP from another machine cannot call this route. The admin token, a session of this machine, and a session over HTTPS can. A session that uses plain HTTP from another machine cannot call this route. The admin token, a session of this machine, and a session over HTTPS can.",
         "operationId": "doctorFixUndo",
         "parameters": [
           {
@@ -17859,7 +17859,7 @@
     },
     "/api/v1/integrations/{id}/apply": {
       "post": {
-        "description": "The apply copies the settings file beside itself, then writes the new file in one step. For a tool that keeps its key in the file, the apply also creates an API key in the gateway and writes that key into the file. The answer holds no key. The token must be the one of the last preview, and the file and the inputs must not have changed since it. Otherwise the answer is 400 integration_token_invalid, and nothing is written. In demo mode the answer is 409 integration_read_only, and nothing is written. A session that uses plain HTTP from another machine cannot call this route. The admin token, a session of this machine, and a session over HTTPS can. A session that uses plain HTTP from another machine cannot call this route. The admin token, a session of this machine, and a session over HTTPS can.",
+        "description": "The apply copies the settings file beside itself, then writes the new file in one step. For a tool that keeps its key in the file, the apply also creates an API key in the gateway and writes that key into the file. The answer holds no key. A second apply, when the file changed after the first, revokes the key of the first apply, so a program that still uses that key stops working. When the gateway holds no key yet, the key of this apply is the first one, and from then on every program that calls the gateway needs a key. The token must be the one of the last preview, and the file and the inputs must not have changed since it. Otherwise the answer is 400 integration_token_invalid, and nothing is written. In demo mode the answer is 409 integration_read_only, and nothing is written. A session that uses plain HTTP from another machine cannot call this route. The admin token, a session of this machine, and a session over HTTPS can. A session that uses plain HTTP from another machine cannot call this route. The admin token, a session of this machine, and a session over HTTPS can.",
         "operationId": "integrationApply",
         "parameters": [
           {
@@ -18156,7 +18156,7 @@
     },
     "/api/v1/integrations/{id}/preview": {
       "post": {
-        "description": "The preview changes no file. It shows the change as a diff with the API key masked, and a token for the apply. The token works once, until expires_at. A session that uses plain HTTP from another machine cannot call this route. The admin token, a session of this machine, and a session over HTTPS can. A session that uses plain HTTP from another machine cannot call this route. The admin token, a session of this machine, and a session over HTTPS can.",
+        "description": "The preview changes no file. Only the API key that the apply will write is masked in the diff. The other lines of the diff come from the file as it is, so they can hold a key or another secret that the file already holds. The answer holds a token for the apply. The token works once, until expires_at. A session that uses plain HTTP from another machine cannot call this route. The admin token, a session of this machine, and a session over HTTPS can. A session that uses plain HTTP from another machine cannot call this route. The admin token, a session of this machine, and a session over HTTPS can.",
         "operationId": "integrationPreview",
         "parameters": [
           {
@@ -18354,7 +18354,7 @@
     },
     "/api/v1/integrations/{id}/test": {
       "post": {
-        "description": "The test sends one request to the gateway with the settings in the file, and changes no file. A tool that reads its key from the environment gets a key for that one request when the gateway holds keys, and Spork revokes the key after the request. A request that fails is an answer with ok set to false, not an error. The answer holds no key. A session that uses plain HTTP from another machine cannot call this route. The admin token, a session of this machine, and a session over HTTPS can. A session that uses plain HTTP from another machine cannot call this route. The admin token, a session of this machine, and a session over HTTPS can.",
+        "description": "The test sends one request to the gateway with the settings in the file, and changes no file. When the model in the file is not loaded, the test sends no request and says so in the message. A tool that reads its key from the environment gets a key for that one request when the gateway holds keys, and Spork revokes the key after the request. A request that fails is an answer with ok set to false, not an error. The answer holds no key. A session that uses plain HTTP from another machine cannot call this route. The admin token, a session of this machine, and a session over HTTPS can. A session that uses plain HTTP from another machine cannot call this route. The admin token, a session of this machine, and a session over HTTPS can.",
         "operationId": "integrationTest",
         "parameters": [
           {
@@ -18887,7 +18887,7 @@
     },
     "/api/v1/library/{id}/delete": {
       "post": {
-        "description": "The delete removes the files of the model from the models folder for good. Spork keeps no copy. The token must be the one of the last preview of the model. When the files differ from the preview, the answer is 409 model_delete_stale, and nothing is removed. A model that is loaded or that a download uses when the delete starts gets 409 model_in_use, and nothing is removed. When a delete stops part way, the answer is 500 model_delete_incomplete, and the field remaining in its detail lists the paths that are still on the disk.",
+        "description": "The delete removes the files of the model from the models folder for good. Spork keeps no copy. When the preview names a download, the delete removes the whole download, with the models in other_models of the preview. The token comes from a preview of the model with the same files. Spork makes the tokens again at each start, so a token from before a restart gets 409 model_delete_stale. When the files differ from the preview, the answer is 409 model_delete_stale, and nothing is removed. A model that is loaded, or whose engine has not ended yet, gets 409 model_in_use. A model that a download writes to gets 409 model_downloading. In both cases nothing is removed. When a delete stops part way, the answer is 500 model_delete_incomplete, and the field remaining in its detail lists the paths that are still on the disk.",
         "operationId": "modelDelete",
         "parameters": [
           {

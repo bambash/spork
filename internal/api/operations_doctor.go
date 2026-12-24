@@ -35,9 +35,11 @@ var doctorOperations = map[string]operation{
 	},
 	"POST /api/v1/doctor/fixes/{id}/apply": {
 		id: "doctorFixApply", summary: "Apply a fix of the doctor to this machine.",
-		note: "The apply changes a setting of this machine, such as a setting of Windows. It needs the token of " +
-			"the last preview of the fix, and the answer holds the value before and after the change. " +
-			"Spork keeps the value from before the change, so the undo can put it back. " + localSessionRule,
+		note: "The apply changes the access rights of a folder of this machine, or of the files that inherit " +
+			"them. Today the fixes make the Spork home directory private, so only the owner's account can open it. " +
+			"The preview lists the exact change, and the apply needs the token of that preview. The answer holds " +
+			"the value before and after the change. Spork keeps the value from before the change, so the undo can " +
+			"put it back. " + localSessionRule,
 		needs:     []string{doctorFeature},
 		localOnly: true,
 		body:      apitypes.DoctorFixApplyRequest{},
@@ -51,6 +53,8 @@ var doctorOperations = map[string]operation{
 	"POST /api/v1/doctor/fixes/{id}/undo": {
 		id: "doctorFixUndo", summary: "Undo an applied fix of the doctor.",
 		note: "The undo changes a setting of this machine back to the value that Spork kept before the fix. " +
+			"When something else changed the value since the apply, the answer is 409 fix_refused, the setting " +
+			"stays, and Spork forgets the fix. A second undo of that fix then gets 409 fix_not_applied. " +
 			localSessionRule,
 		needs:     []string{doctorFeature},
 		localOnly: true,
