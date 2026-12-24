@@ -37,23 +37,26 @@ export function LaunchDetails({ instance }: LaunchDetailsProps) {
   const t = useT();
   const changed = Object.entries(instance.settings).sort(([a], [b]) => a.localeCompare(b));
   const leftOut = instance.left_out;
-  if (changed.length === 0 && instance.command_line === "" && leftOut.length === 0) {
+  const recipe = instance.recipe ?? "";
+  if (changed.length === 0 && recipe === "" && instance.command_line === "" && leftOut.length === 0) {
     return null;
   }
+  // The recipe comes first: it names the settings that follow it.
+  const items = [
+    ...(recipe === "" ? [] : [{ label: t("serve.launch.recipe"), value: recipe }]),
+    ...changed.map(([key, value]) => ({
+      // The instance keeps no setting metadata: a known key gets its plain label, and any other keeps its name.
+      label: labelOf(t, key),
+      value: sourcedText(t, value, "", instance.setting_sources[key]),
+    })),
+  ];
   return (
     <div className={styles.launch}>
       <h3 className={styles.title}>{t("serve.launch.title")}</h3>
-      {changed.length === 0 ? (
+      {items.length === 0 ? (
         <p className={styles.quiet}>{t("serve.launch.defaults")}</p>
       ) : (
-        <LeaderList
-          items={changed.map(([key, value]) => ({
-            // The instance keeps no setting metadata: a known key gets its plain label, and any other keeps its name.
-            label: labelOf(t, key),
-            value: sourcedText(t, value, "", instance.setting_sources[key]),
-          }))}
-          unknownText={t("reading.none")}
-        />
+        <LeaderList items={items} unknownText={t("reading.none")} />
       )}
       {leftOut.length > 0 ? (
         <Notice kind="caution" title={t("serve.launch.leftOut")}>

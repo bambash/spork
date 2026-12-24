@@ -15,6 +15,7 @@ import {
   SettingJSON,
   SettingSourceDefaultContext,
   SettingSourceProposal,
+  SettingSourceRecipe,
   SettingSourceRequest,
   SettingSourceSaved,
   type ModelSettingsResponse,
@@ -385,11 +386,59 @@ export function plannedValues(settings: ModelSettingsResponse, options: StartOpt
   return out;
 }
 
+/** The launch settings that a recipe saves from the fields, with where each comes from. */
+export interface RecipeDraft {
+  /** The settings of the recipe, by option name. */
+  readonly options: StartOptions;
+  /** The same settings in the order of the settings of the model, each with its source. */
+  readonly planned: PlannedValue[];
+  /** The fields whose text is no number. A recipe is not saved while one is left. */
+  readonly notNumbers: readonly string[];
+}
+
+/**
+ * Returns the launch settings that a recipe saves from the fields. Every field
+ * the person changed keeps its value. A field the person did not change takes
+ * the proposed value of the model, when Spork proposes one, so a recipe keeps
+ * the proposal as a start with the settings of the form would. Each value of the
+ * recipe then comes from the form, the proposal, or the saved settings.
+ */
+export function recipeOf(settings: ModelSettingsResponse, draft: Draft): RecipeDraft {
+  const baseline = initialDraft(settings.settings, savedOptions(settings), settings.context_key);
+  const fields: Draft = { ...draft };
+  const proposed = new Set<string>();
+  for (const entry of shownProposal(settings)) {
+    const setting = settings.settings.find((candidate) => candidate.key === entry.key);
+    if (setting !== undefined && draft[entry.key] === baseline[entry.key]) {
+      fields[entry.key] = draftOf(setting, entry.value);
+      proposed.add(entry.key);
+    }
+  }
+  const { options, notNumbers } = optionsOf(settings.settings, fields, settings.context_key);
+  const planned: PlannedValue[] = [];
+  for (const setting of settings.settings) {
+    const value = options[setting.key];
+    if (value === undefined) {
+      continue;
+    }
+    let source = SettingSourceSaved;
+    if (proposed.has(setting.key)) {
+      source = SettingSourceProposal;
+    } else if (draft[setting.key] !== baseline[setting.key]) {
+      source = SOURCE_FORM;
+    }
+    planned.push({ key: setting.key, value, source });
+  }
+  return { options, planned, notNumbers };
+}
+
 /** Returns where a value of a load comes from, for people, or null for a source that the workbench does not know. */
 export function sourceLabel(t: Translate, source: string): string | null {
   switch (source) {
     case SettingSourceRequest:
       return t("serve.launch.source.request");
+    case SettingSourceRecipe:
+      return t("serve.launch.source.recipe");
     case SettingSourceSaved:
       return t("serve.launch.source.saved");
     case SettingSourceDefaultContext:

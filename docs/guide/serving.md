@@ -195,6 +195,19 @@ letter or a digit. No other model can have the same name, and a draft model take
 From version 0.7.0, a recipe is a named set of launch settings for one model. A request chooses it
 with a colon and the name of the recipe after the model name.
 
+To save a recipe in the workbench:
+
+1. Open **Models**, and open the settings of the model.
+1. Open **Advanced settings**.
+1. Change the settings. The box under **Save as a recipe** lists every setting that the recipe holds.
+1. Open **Recipes**.
+1. Type a name in **Recipe name**.
+1. Select **Save as a recipe**.
+1. Select **Copy** to copy the name for requests, such as `example-model-7b:long`.
+
+The recipe keeps the values that Spork proposes for this machine, such as the RAM cap. Select
+**Load** in a recipe row to load the model with it.
+
 | Request `model` | Result |
 |---|---|
 | `example-model-7b` | The model as it is loaded. When it is not loaded, Spork loads it with its saved settings. |

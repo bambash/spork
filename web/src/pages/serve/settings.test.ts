@@ -22,6 +22,7 @@ import {
   loadSummary,
   optionsOf,
   placeholderOf,
+  recipeOf,
   plannedValues,
   proposalHint,
   sameDraft,
@@ -342,5 +343,40 @@ describe("loadSummary", () => {
   test("gives no context length when the plan holds none", () => {
     const none: ModelSettingsResponse = { ...fakeModelSettings, effective: [], context_key: "" };
     expect(loadSummary(plain, none, false, {})).toBe("Spork loads this model with the default settings of Fake engine.");
+  });
+});
+
+describe("recipeOf", () => {
+  // The demo model with one proposed value, the load time, which the person did not change.
+  const proposed: ModelSettingsResponse = {
+    ...fakeModelSettings,
+    proposal: {
+      status: ProposalProposed, reason: "", ignored: false, applies: true,
+      values: [
+        { key: "load-time", value: 0.5, rule: ProposalRuleResidentBudget30, note: "FN-46", verified: true,
+          reason: "A sample reason.", replaces: 2, replaces_source: ReplacesDefault },
+      ],
+    },
+  };
+
+  test("saves the changed field and the proposed value of a field that the person did not change", () => {
+    const draft = { ...initialDraft(proposed.settings, {}, proposed.context_key), context: "4096" };
+    const recipe = recipeOf(proposed, draft);
+    expect(recipe.options).toEqual({ context: 4096, "load-time": 0.5 });
+    expect(recipe.planned).toEqual([
+      { key: "context", value: 4096, source: "form" },
+      { key: "load-time", value: 0.5, source: SettingSourceProposal },
+    ]);
+    expect(recipe.notNumbers).toEqual([]);
+  });
+
+  test("keeps the value that the person typed over the proposed value", () => {
+    const draft = { ...initialDraft(proposed.settings, {}, proposed.context_key), "load-time": "1.5" };
+    expect(recipeOf(proposed, draft).options).toEqual({ "load-time": 1.5 });
+  });
+
+  test("names the fields that hold text which is no number, and saves nothing for them", () => {
+    const draft = { ...initialDraft(proposed.settings, {}, proposed.context_key), context: "many" };
+    expect(recipeOf(proposed, draft).notNumbers).toEqual(["context"]);
   });
 });

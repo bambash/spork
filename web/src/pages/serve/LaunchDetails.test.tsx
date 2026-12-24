@@ -65,3 +65,12 @@ describe("LaunchDetails", () => {
     expect(screen.getByText(`warp-drive: ${message}`)).toBeInTheDocument();
   });
 });
+
+describe("LaunchDetails with a recipe", () => {
+  test("names the recipe of the load, also when no setting differs from the defaults", () => {
+    renderDetails({ settings: {}, recipe: "long", command_line: "" });
+    expect(screen.getByText("Recipe")).toBeInTheDocument();
+    expect(screen.getByText("long")).toBeInTheDocument();
+    expect(screen.queryByText("The engine runs with its default settings.")).not.toBeInTheDocument();
+  });
+});

@@ -41,6 +41,7 @@ import {
   type ModelSettingsResponse,
   type ModelsResponse,
   type ProposalRequest,
+  type RecipeRequest,
   type StartInstanceRequest,
 } from "../../api/types.gen";
 import { FIT_LIST_KEY, FIT_MODEL_KEY } from "./fit";
@@ -276,6 +277,49 @@ export function useClearModelSettings(): UseMutationResult<ModelSettingsResponse
       void queryClient.invalidateQueries({ queryKey: [...queryKeys.modelFacts, answer.model] });
       invalidateFit(queryClient, answer.model);
     },
+  });
+}
+
+/** The variables of a save or a delete of a recipe of a model. */
+export interface RecipeChange {
+  readonly model: string;
+  readonly name: string;
+}
+
+/** The variables of a save of a recipe: its name and its launch settings. */
+export interface SaveRecipeRequest extends RecipeChange {
+  readonly options: StartOptions;
+}
+
+/**
+ * PUT /api/v1/models/{id}/recipes/{name}. The answer replaces the settings of the model in the cache.
+ * A recipe changes no label, so no verdict of the fit goes out of date.
+ */
+export function useSaveRecipe(): UseMutationResult<ModelSettingsResponse, unknown, SaveRecipeRequest> {
+  const client = useApiClient();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ model, name, options }: SaveRecipeRequest) =>
+      client.request<ModelSettingsResponse>(
+        "PUT",
+        `/models/${encodeURIComponent(model)}/recipes/${encodeURIComponent(name)}`,
+        { body: { options } satisfies RecipeRequest },
+      ),
+    onSuccess: (answer) => queryClient.setQueryData([...queryKeys.modelSettings, answer.model], answer),
+  });
+}
+
+/** DELETE /api/v1/models/{id}/recipes/{name}. The answer replaces the settings of the model in the cache. */
+export function useDeleteRecipe(): UseMutationResult<ModelSettingsResponse, unknown, RecipeChange> {
+  const client = useApiClient();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ model, name }: RecipeChange) =>
+      client.request<ModelSettingsResponse>(
+        "DELETE",
+        `/models/${encodeURIComponent(model)}/recipes/${encodeURIComponent(name)}`,
+      ),
+    onSuccess: (answer) => queryClient.setQueryData([...queryKeys.modelSettings, answer.model], answer),
   });
 }
 
