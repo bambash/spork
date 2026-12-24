@@ -194,4 +194,7 @@ var fitLines = map[string]fitWord{
 	"trail.context":     {key: "serve.fit.trail.context", text: "Context checked: {tokens} tokens"},
 	"trail.largest":     {key: "serve.fit.trail.largest", text: "Longest context with {type}: {tokens} tokens"},
 	"trail.largestNone": {key: "serve.fit.trail.largestNone", text: "Longest context with {type}: none"},
+	"trail.tightAbove":  {key: "serve.fit.trail.tightAbove", text: "Tight above {size}"},
+	"trail.termSource":  {key: "serve.fit.trail.termSource", text: "{term}, {source}"},
+	"launch.defaults":   {key: "serve.launch.defaults", text: "The engine runs with its default settings."},
 }

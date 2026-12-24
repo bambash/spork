@@ -20,13 +20,11 @@ var fitTableLine = regexp.MustCompile(`(?m)^  "([^"]+)":\s*("(?:[^"\\]|\\.)*"),$
 // command line does not use them, so the coverage test skips them. Remove a
 // key when the command gets its text.
 var fitTableUnused = map[string]bool{
-	"serve.fit.checking":         true,
-	"serve.fit.trail.title":      true,
-	"serve.fit.trail.intro":      true,
-	"serve.fit.trail.sum":        true,
-	"serve.fit.trail.tightAbove": true,
-	"serve.fit.trail.unknown":    true,
-	"serve.fit.trail.termSource": true,
+	"serve.fit.checking":      true,
+	"serve.fit.trail.title":   true,
+	"serve.fit.trail.intro":   true,
+	"serve.fit.trail.sum":     true,
+	"serve.fit.trail.unknown": true,
 }
 
 // readFitTable returns the entries of the workbench table and the entries of
