@@ -162,13 +162,18 @@ func frameEngineError(res *http.Response) (coded bool, err error) {
 	path := res.Request.URL.Path
 	end := eventPrefix(path) + compact.String() + "\n\n"
 	if path == responsesRoute {
-		// The rule of an error event in a stream decides the record. The
-		// events below have another form, so the rule is applied here.
+		// The rule of an error event in a stream decides the record, and its
+		// message: an error of the engine that is not plain gets the text of
+		// Spork, as on the other routes. The events below have another form,
+		// so the rule is applied here, and the body they hold is the filtered one.
+		body := compact.Bytes()
 		if res.StatusCode >= http.StatusInternalServerError {
-			_, coded = codeEngineEvents([]byte(end))
+			var out []byte
+			out, coded = codeEngineEvents([]byte(end))
+			body = bytes.TrimSpace(bytes.TrimPrefix(out, []byte("data: ")))
 		}
 		// The engine sent no event before, so the first number is 0.
-		end = responsesEngineError(res.StatusCode, compact.Bytes()).events(0)
+		end = responsesEngineError(res.StatusCode, body).events(0)
 	}
 	res.Body = io.NopCloser(strings.NewReader(end))
 	res.ContentLength = -1

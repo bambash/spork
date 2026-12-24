@@ -184,28 +184,41 @@ func TestNextSequence(t *testing.T) {
 	}
 }
 
-// TestTheResponsesEndPassesTheWriterUnchanged: the two events of a failed
-// stream pass the writer byte for byte, for a failure and for a wrong request,
-// and with either code. The record is set by forward, which
+// TestTheResponsesEndPassesTheWriterUnchanged: the two events that
+// responsesError builds pass the writer byte for byte, for a failure and for a
+// wrong request, with the code null and with a code. The texts are written by
+// hand, so a change of the builder, such as a code that gets omitempty, fails
+// here. The record is set by forward, which
 // TestAnEngineErrorAfterALoadEndsAResponsesStream covers.
 func TestTheResponsesEndPassesTheWriterUnchanged(t *testing.T) {
-	const message = "a message"
+	const msg = "a message"
+	// The events of a failure with the code null. A wrong request differs only in its type.
+	nullCode := "event: error\n" +
+		`data: {"type":"error","sequence_number":0,"code":null,"message":"a message","param":null,"error":{"type":"server_error","code":null,"message":"a message","param":null}}` + "\n\n" +
+		"event: response.failed\n" +
+		`data: {"type":"response.failed","sequence_number":1,"response":{"object":"response","status":"failed","error":{"code":"server_error","message":"a message"}}}` + "\n\n"
+	serverCode := "event: error\n" +
+		`data: {"type":"error","sequence_number":0,"code":"server_error","message":"a message","param":null,"error":{"type":"server_error","code":"server_error","message":"a message","param":null}}` + "\n\n" +
+		"event: response.failed\n" +
+		`data: {"type":"response.failed","sequence_number":1,"response":{"object":"response","status":"failed","error":{"code":"server_error","message":"a message"}}}` + "\n\n"
+	wrongNullCode := strings.Replace(nullCode, `"type":"server_error","code":null`, `"type":"invalid_request_error","code":null`, 1)
+	wrongServerCode := strings.Replace(serverCode, `"type":"server_error","code":"server_error"`, `"type":"invalid_request_error","code":"server_error"`, 1)
+
 	tests := []struct {
 		name   string
 		status int
-		code   string
+		typ    string
+		code   *string
+		want   string
 	}{
-		{"a failure with the code null", 500, "null"},
-		{"a failure with the code server_error", 500, `"server_error"`},
-		{"a wrong request with the code null", 400, "null"},
-		{"a wrong request with the code server_error", 400, `"server_error"`},
+		{"a failure with the code null", http.StatusInternalServerError, "server_error", nil, nullCode},
+		{"a failure with the code server_error", http.StatusInternalServerError, "server_error", textPointer("server_error"), serverCode},
+		{"a wrong request with the code null", http.StatusBadRequest, "invalid_request_error", nil, wrongNullCode},
+		{"a wrong request with the code server_error", http.StatusBadRequest, "invalid_request_error", textPointer("server_error"), wrongServerCode},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			events := "event: error\ndata: {\"type\":\"error\",\"sequence_number\":0,\"code\":" + tt.code +
-				",\"message\":\"" + message + "\",\"param\":null,\"error\":{\"type\":\"server_error\",\"code\":" + tt.code +
-				",\"message\":\"" + message + "\",\"param\":null}}\n\n" +
-				"event: response.failed\ndata: {\"type\":\"response.failed\",\"sequence_number\":1,\"response\":{\"object\":\"response\",\"status\":\"failed\",\"error\":{\"code\":\"server_error\",\"message\":\"" + message + "\"}}}\n\n"
+			events := responsesError{Type: tt.typ, Code: tt.code, Message: msg}.events(0)
 			rec := httptest.NewRecorder()
 			rec.Header().Set("Content-Type", "text/event-stream")
 			ew := &eventWriter{ResponseWriter: rec, responses: true, isEnd: endMarkerOf(responsesRoute)}
@@ -213,8 +226,8 @@ func TestTheResponsesEndPassesTheWriterUnchanged(t *testing.T) {
 			if _, err := ew.Write([]byte(events)); err != nil {
 				t.Fatalf("write: %v", err)
 			}
-			if got := rec.Body.String(); got != events {
-				t.Errorf("the writer changed the events:\n got: %q\nwant: %q", got, events)
+			if got := rec.Body.String(); got != tt.want {
+				t.Errorf("the writer changed the events:\n got: %q\nwant: %q", got, tt.want)
 			}
 		})
 	}

@@ -219,6 +219,7 @@ A stream of `/v1/responses` ends with two events of the gateway in these cases:
 
 - The engine answers with an error after a load on demand.
 - The load on demand fails.
+- Spork cannot reach the engine after the load.
 - Spork stops before the reply ends.
 
 There are two events because some clients act only on the first one, and others only on the second one.

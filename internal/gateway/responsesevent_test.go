@@ -56,6 +56,11 @@ func checkResponsesEnd(t *testing.T, body, want string) {
 	}
 }
 
+// engineFixedText is the message that Spork gives for an error of the engine
+// whose text is not plain (D1516). The other routes send it too.
+const engineFixedText = "The engine failed while it answered this request. Send the request again. " +
+	"If the engine had stopped, the new request waits for the model to load again."
+
 // TestAnEngineErrorAfterALoadEndsAResponsesStream: an engine error that a
 // stream of /v1/responses gets after a load on demand ends the stream with
 // the events of the Responses API. The record keeps the status and the code
@@ -71,6 +76,8 @@ func TestAnEngineErrorAfterALoadEndsAResponsesStream(t *testing.T) {
 		// The record: its status, and its code, "" for none.
 		recordStatus int
 		recordCode   string
+		// noPath says that the path of the engine's message is in no byte of the reply.
+		noPath bool
 	}{
 		{
 			name: "a failure with a code", contentType: "application/json", status: http.StatusInternalServerError,
@@ -126,6 +133,33 @@ func TestAnEngineErrorAfterALoadEndsAResponsesStream(t *testing.T) {
 			errorCode: `"server_error"`, failedCode: "server_error", errorType: "server_error", message: unreachableText,
 			recordStatus: http.StatusBadGateway, recordCode: "upstream_unreachable",
 		},
+		{
+			// The message is not plain, so Spork gives its own text, as the chat route does.
+			name: "a pause with a path in its message", contentType: "application/json", status: http.StatusServiceUnavailable, retryAfter: true,
+			body:      `{"error":{"message":"cannot open /srv/example/model.bin","type":"server_error"}}`,
+			errorCode: `"server_error"`, failedCode: "server_error", errorType: "server_error", message: engineFixedText,
+			recordStatus: http.StatusServiceUnavailable, recordCode: "engine_error", noPath: true,
+		},
+		{
+			name: "a plain text error with a path in its message", contentType: "text/plain", status: http.StatusInternalServerError,
+			body:      `{"error":{"message":"cannot open /srv/example/model.bin","type":"server_error"}}`,
+			errorCode: `"server_error"`, failedCode: "server_error", errorType: "server_error", message: engineFixedText,
+			recordStatus: http.StatusInternalServerError, recordCode: "engine_error", noPath: true,
+		},
+		{
+			// The engine gave a code, so its message passes unchanged, as on the chat route.
+			name: "a failure with a code and a path in its message", contentType: "application/json", status: http.StatusInternalServerError,
+			body:      `{"error":{"message":"cannot open /srv/example/model.bin","type":"server_error","code":"server_error"}}`,
+			errorCode: `"server_error"`, failedCode: "server_error", errorType: "server_error", message: "cannot open /srv/example/model.bin",
+			recordStatus: http.StatusInternalServerError, recordCode: "engine_error",
+		},
+		{
+			// A wrong request keeps its message, as on the chat route.
+			name: "a wrong request with a path in its message", contentType: "application/json", status: http.StatusBadRequest,
+			body:      `{"error":{"message":"cannot open /srv/example/model.bin","type":"invalid_request_error"}}`,
+			errorCode: "null", failedCode: "server_error", errorType: "invalid_request_error", message: "cannot open /srv/example/model.bin",
+			recordStatus: http.StatusBadRequest,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -151,6 +185,9 @@ func TestAnEngineErrorAfterALoadEndsAResponsesStream(t *testing.T) {
 				t.Fatalf("status %d, want 200 for a stream: %s", resp.StatusCode, body)
 			}
 			checkResponsesEnd(t, body, responsesEnd(0, tt.errorCode, tt.failedCode, tt.errorType, tt.message, ""))
+			if tt.noPath && strings.Contains(body, "/srv/") {
+				t.Errorf("the reply holds the path of the engine: %q", body)
+			}
 			gatewaytest.Eventually(t, "the record of the request", func() bool { return len(obs.all()) == 1 })
 			got := obs.all()[0]
 			if got.Status != tt.recordStatus || got.Code != tt.recordCode {
