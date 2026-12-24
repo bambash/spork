@@ -320,3 +320,52 @@ func TestALaterFailedStopOfARestoredRecord(t *testing.T) {
 		wantNoProcessText(t, h.get(id), pid)
 	})
 }
+
+// TestALaterFailedStopNamesARecordedChild: the first process of a record has
+// ended, and a recorded child still runs and cannot be stopped. The failure
+// names the child with the current cause, and never the first process.
+func TestALaterFailedStopNamesARecordedChild(t *testing.T) {
+	const id, pid = "i-earlier22", 51001
+	const reason = "The pretend engine failed."
+	cause := errors.New("the pretend system refuses to end the child")
+	layout := newLayout(t)
+	child := childID(52001)
+	record := recordWithTree(t, layout, apitypes.InstanceFailed, child)
+	finishRecord(&record, true)
+	// The old note names the first process, which has ended.
+	record.Instance.Failure.Message = reason + " " + stopFailedMessage(pid, errors.New("an earlier cause"))
+	writeState(t, layout, record)
+	h := newHarnessIn(t, layout, adoptIDs(child), func(d *Deps) {
+		d.Procs.(*fakeProcs).stopErrOf[child] = cause
+	})
+
+	// wantChildText checks that the failure and the field name the child and
+	// the cause, and that neither names the first process.
+	wantChildText := func(t *testing.T, got apitypes.Instance) {
+		t.Helper()
+		if got.Failure == nil || got.StopUnconfirmed == nil {
+			t.Fatalf("failure = %+v, field = %+v; want both", got.Failure, got.StopUnconfirmed)
+		}
+		if got.Failure.Code != apitypes.FailureEngineExited {
+			t.Errorf("failure code = %s, want %s", got.Failure.Code, apitypes.FailureEngineExited)
+		}
+		if want := reason + " " + stopFailedMessage(child.PID, cause); got.Failure.Message != want {
+			t.Errorf("failure message = %q, want %q", got.Failure.Message, want)
+		}
+		if field := got.StopUnconfirmed.Message; !strings.Contains(field, strconv.Itoa(child.PID)) || !strings.Contains(field, cause.Error()) {
+			t.Errorf("field = %q, want the child %d and the cause", field, child.PID)
+		}
+		for _, text := range []string{got.Failure.Message, got.StopUnconfirmed.Message} {
+			if strings.Contains(text, strconv.Itoa(pid)) {
+				t.Errorf("text %q names the first process %d, which has ended", text, pid)
+			}
+		}
+	}
+
+	// The daemon starts: confirmRestored fails to end the child.
+	wantChildText(t, h.get(id))
+
+	// A later unload: retryStop fails to end the child again.
+	wantFailedStop(t, h, id, cause)
+	wantChildText(t, h.get(id))
+}
