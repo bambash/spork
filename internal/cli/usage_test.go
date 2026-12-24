@@ -927,3 +927,58 @@ func TestUsageAgainstDemoDaemon(t *testing.T) {
 		t.Errorf("requests shows %q, want the key and the status 200", list.stdout)
 	}
 }
+
+// TestUsageByKeyStopsAtTheKeptDays checks that a span which starts before the
+// kept days counts only the kept days, for both values of --by. The request log
+// still holds an older request, and it is in no total. The start is the first
+// kept day, at midnight UTC.
+func TestUsageByKeyStopsAtTheKeptDays(t *testing.T) {
+	newFake := func() *fakeUsage {
+		return &fakeUsage{
+			logs: []apitypes.UsageRequestsResponse{{Capacity: 500, Requests: []apitypes.UsageRequest{
+				okRequest(utcAt(3, 13, 10, 0), "sourdough-7b", "ci-runner", 100, 10, 0.25, 0.75),
+				okRequest(utcAt(2, 12, 0, 0), "sourdough-7b", "ci-runner", 700, 70, 0.25, 0.75),
+			}}},
+			histories: []apitypes.UsageHistoryResponse{{Enabled: true, RetentionDays: 1, Hours: []apitypes.UsageHour{
+				{Hour: utcAt(3, 13, 0, 0), Model: "sourdough-7b", Requests: 1, PromptTokens: 100, OutputTokens: 10,
+					DecodeRequests: 1, DecodeTokens: 9, DecodeSeconds: 0.5},
+			}}},
+			keys: usageKeys(),
+		}
+	}
+	const note = "Spork keeps the usage history for 1 days. The totals hold no request from before that."
+	kept := utcAt(3, 0, 0, 0).Format(time.RFC3339)
+
+	byKey := runUsageCLI(t, usageTestDeps(newFake()), "--by", "key", "--since", "7d", "--json")
+	byKey.wantCode(t, ExitOK)
+	byModel := runUsageCLI(t, usageTestDeps(newFake()), "--by", "model", "--since", "7d", "--json")
+	byModel.wantCode(t, ExitOK)
+	var k, m map[string]any
+	if err := json.Unmarshal([]byte(byKey.stdout), &k); err != nil {
+		t.Fatalf("decode: %v\n%s", err, byKey.stdout)
+	}
+	if err := json.Unmarshal([]byte(byModel.stdout), &m); err != nil {
+		t.Fatalf("decode: %v\n%s", err, byModel.stdout)
+	}
+	if k["from"] != kept || m["from"] != kept {
+		t.Errorf("from = %v by key and %v by model, want %s", k["from"], m["from"], kept)
+	}
+	total := k["total"].(map[string]any)
+	if total["requests"] != float64(1) || total["prompt_tokens"] != float64(100) || total["output_tokens"] != float64(10) {
+		t.Errorf("total by key = %v, want the one kept request", total)
+	}
+	if !reflect.DeepEqual(k["total"], m["total"]) {
+		t.Errorf("total by key = %v, by model = %v; want equal", k["total"], m["total"])
+	}
+	if !strings.Contains(byKey.stderr, note) {
+		t.Errorf("stderr = %q, want the note", byKey.stderr)
+	}
+
+	text := runUsageCLI(t, usageTestDeps(newFake()), "--by", "key", "--since", "7d")
+	text.wantCode(t, ExitOK)
+	if !strings.Contains(text.stdout, "Since "+localStamp(utcAt(3, 0, 0, 0))+", in whole hours.") {
+		t.Errorf("stdout = %q, want the span line from the first kept day", text.stdout)
+	}
+	lines := strings.Split(strings.TrimSuffix(text.stdout, "\n"), "\n")
+	cellsInOrder(t, lines[len(lines)-2], "TOTAL", "1", "0", "100", "10")
+}

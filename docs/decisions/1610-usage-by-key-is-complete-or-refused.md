@@ -12,6 +12,9 @@ when there is one.
 `spork usage` uses the rules of the Usage page: whole hours, and a reply speed that is the sum of the
 decode tokens divided by the sum of the decode seconds.
 
+A span that starts before the first day that the history keeps starts at that day, at midnight UTC, for
+both values of `--by`. The requests before that day are in no total.
+
 ## Why
 
 The usage history counts every request and holds no key. The request log names the key, and it holds

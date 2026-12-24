@@ -235,7 +235,7 @@ func runUsage(ctx context.Context, deps *usageDeps, by string, since time.Durati
 	from := to.Add(-since).Truncate(time.Hour)
 
 	if by == usageByKey {
-		log, capacity, history, short, err := readUsageByKey(ctx, api, from, to)
+		log, capacity, history, short, start, err := readUsageByKey(ctx, api, from, to)
 		if err != nil {
 			return err
 		}
@@ -243,7 +243,7 @@ func runUsage(ctx context.Context, deps *usageDeps, by string, since time.Durati
 			return usageHistoryOff()
 		}
 		if short != nil {
-			return usageShortError(from, to, capacity, log, *short)
+			return usageShortError(start, to, capacity, log, *short)
 		}
 		if err := retentionNote(stderr, from, to, history.RetentionDays); err != nil {
 			return err
@@ -254,14 +254,14 @@ func runUsage(ctx context.Context, deps *usageDeps, by string, since time.Durati
 		}
 		uncounted := usageUncounted(history.Hours)
 		if asJSON {
-			return writeJSON(stdout, usageKeysDoc{By: by, From: from.UTC(), To: to, Total: total,
+			return writeJSON(stdout, usageKeysDoc{By: by, From: start.UTC(), To: to, Total: total,
 				UncountedRequests: uncounted, Keys: keys})
 		}
 		lines := make([]usageLine, 0, len(keys))
 		for _, k := range keys {
 			lines = append(lines, usageLine{label: usageKeyText(k.KeyName, k.KeyID), sums: k.usageSums})
 		}
-		return writeUsageText(stdout, "KEY", lines, total, from, uncounted)
+		return writeUsageText(stdout, "KEY", lines, total, start, uncounted)
 	}
 
 	history, err := bounded(ctx, func(c context.Context) (apitypes.UsageHistoryResponse, error) {
@@ -276,17 +276,19 @@ func runUsage(ctx context.Context, deps *usageDeps, by string, since time.Durati
 	if err := retentionNote(stderr, from, to, history.RetentionDays); err != nil {
 		return err
 	}
+	start := clampStart(from, to, history.RetentionDays)
+	history.Hours = hoursFrom(history.Hours, start)
 	models, total := usageModelRows(history.Hours)
 	uncounted := usageUncounted(history.Hours)
 	if asJSON {
-		return writeJSON(stdout, usageModelsDoc{By: by, From: from.UTC(), To: to, Total: total,
+		return writeJSON(stdout, usageModelsDoc{By: by, From: start.UTC(), To: to, Total: total,
 			UncountedRequests: uncounted, Models: models})
 	}
 	lines := make([]usageLine, 0, len(models))
 	for _, m := range models {
 		lines = append(lines, usageLine{label: plain(m.Model), sums: m.usageSums})
 	}
-	return writeUsageText(stdout, "MODEL", lines, total, from, uncounted)
+	return writeUsageText(stdout, "MODEL", lines, total, start, uncounted)
 }
 
 // usageHistoryOff is the refusal of a daemon whose usage history is off.
@@ -301,13 +303,43 @@ func retentionNote(stderr io.Writer, from, to time.Time, days int) error {
 	if days < 1 {
 		return nil
 	}
-	kept := to.AddDate(0, 0, -days)
-	oldest := time.Date(kept.Year(), kept.Month(), kept.Day(), 0, 0, 0, 0, time.UTC)
-	if !from.Before(oldest) {
+	if !from.Before(keptStart(to, days)) {
 		return nil
 	}
 	_, err := fmt.Fprintf(stderr, "Spork keeps the usage history for %d days. The totals hold no request from before that.\n", days)
 	return err
+}
+
+// keptStart is the first day that the history keeps, at midnight UTC. The
+// daemon deletes the days before the day of now minus the retention, by the
+// UTC day, so this is the same edge.
+func keptStart(to time.Time, days int) time.Time {
+	kept := to.UTC().AddDate(0, 0, -days)
+	return time.Date(kept.Year(), kept.Month(), kept.Day(), 0, 0, 0, 0, time.UTC)
+}
+
+// clampStart moves the start of a span to the first kept day, when the span
+// starts before it. The requests before that day are in no total, and the
+// note on standard error says so.
+func clampStart(from, to time.Time, days int) time.Time {
+	if days < 1 {
+		return from
+	}
+	if k := keptStart(to, days); from.Before(k) {
+		return k
+	}
+	return from
+}
+
+// hoursFrom keeps the hours that start at or after start.
+func hoursFrom(hours []apitypes.UsageHour, start time.Time) []apitypes.UsageHour {
+	out := make([]apitypes.UsageHour, 0, len(hours))
+	for _, h := range hours {
+		if !h.Hour.Before(start) {
+			out = append(out, h)
+		}
+	}
+	return out
 }
 
 // usageModelRows adds up the hours by model, and the whole span. The rows are
@@ -403,32 +435,30 @@ func usageUncounted(hours []apitypes.UsageHour) int64 {
 // request. The log is read first: a request that ends between the two reads
 // then makes the log look short, and never complete. The reads are made again
 // for that case. short is the last hour of which the log lacks a request.
+// start is the start of the span that the totals cover: from, or the first kept
+// day when from is earlier. The log and the hours are kept from start on.
 func readUsageByKey(ctx context.Context, api usageAPI, from, to time.Time) (
-	[]apitypes.UsageRequest, int, apitypes.UsageHistoryResponse, *time.Time, error) {
-	var (
-		log      []apitypes.UsageRequest
-		capacity int
-		history  apitypes.UsageHistoryResponse
-		short    *time.Time
-	)
+	log []apitypes.UsageRequest, capacity int, history apitypes.UsageHistoryResponse, short *time.Time, start time.Time, err error) {
 	for range usageReadTries {
 		answer, err := bounded(ctx, api.UsageRequests)
 		if err != nil {
-			return nil, 0, apitypes.UsageHistoryResponse{}, nil, apiError(err)
+			return nil, 0, apitypes.UsageHistoryResponse{}, nil, from, apiError(err)
 		}
 		history, err = bounded(ctx, func(c context.Context) (apitypes.UsageHistoryResponse, error) {
 			return api.UsageHistory(c, from, to)
 		})
 		if err != nil {
-			return nil, 0, apitypes.UsageHistoryResponse{}, nil, apiError(err)
+			return nil, 0, apitypes.UsageHistoryResponse{}, nil, from, apiError(err)
 		}
-		log, capacity = usageInSpan(answer.Requests, from, to), answer.Capacity
+		start = clampStart(from, to, history.RetentionDays)
+		history.Hours = hoursFrom(history.Hours, start)
+		log, capacity = usageInSpan(answer.Requests, start, to), answer.Capacity
 		short = shortHour(log, history.Hours)
 		if !history.Enabled || short == nil {
 			break
 		}
 	}
-	return log, capacity, history, short, nil
+	return log, capacity, history, short, start, nil
 }
 
 // usageInSpan keeps the requests that the history route counts for the span:

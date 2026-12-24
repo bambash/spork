@@ -14,8 +14,8 @@ A usage record holds the name of a key and not its ID. Two keys can have one nam
 creates a key with the same name for each start and revokes it at the end. A wrong ID can make a
 person revoke the wrong key.
 
-One case stays: when two keys had one name and one of them was revoked, the requests of both show the
-ID of the key that is left.
+One case stays: when two keys had one name and one of them was revoked, the requests that are newer than
+the key that is left show the ID of that key, whichever of the two keys sent them.
 
 ## Rejected
 

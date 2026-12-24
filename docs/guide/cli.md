@@ -436,12 +436,14 @@ TIME                 KEY                       MODEL         PROMPT TOKENS  OUTP
 
 - The numbers are the ones of the **Usage** page for the same span. **Today** on that page starts at midnight, and `--since` counts back from now.
 - `--since` takes a time such as `30m`, `24h`, or `7d`. Spork keeps totals for each hour, so the span starts at a whole hour.
+- When the span starts before the days that `history.retention_days` keeps, the span starts at the first kept day, at midnight UTC.
 - `MODEL` is the served name of the model.
 - `ERRORS` counts the requests with a status of 400 or higher.
 - `REPLY SPEED` is the output tokens after the first token of each streamed reply, divided by the time that they took. `-` means that no reply has a speed.
 - `KEY` is the name of the API key and its ID. No command prints the value of a key, a prompt, or a reply.
 - `-` in `KEY` means a request without a key, such as a chat in the workbench.
 - Spork records the name of a key, and not its ID. A name without an ID means that the key was revoked, that two keys have the name, or that the key is newer than the request. Keys with the same name share one row.
+- When a revoked key and a current key had the same name, a row can show the ID of the current key for the requests of the revoked key.
 - `--by key` reads the request log, which holds the last 500 requests since Spork started. When the log lacks a request of the span, the command prints no totals and ends with 1 and `[usage_log_short]`. The message names a shorter span when one is complete.
 - When the setting `history.enabled` is off, `spork usage` ends with 1 and `[usage_history_off]`. `spork usage requests` still works.
 - With `--json`, `spork usage` prints `by`, `from`, `to`, `total`, `uncounted_requests`, and the list `models` or `keys`. `uncounted_requests` counts the replies without token counts, whose tokens are in no total.
