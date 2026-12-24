@@ -168,7 +168,8 @@ func (a *Adapter) Schema(caps engine.Capabilities) engine.Schema {
 		},
 		{
 			Key: optFail, Type: engine.TypeChoice, Group: engine.GroupAdvanced, Choices: choices,
-			Help: "The failure to inject. load: the load fails. crash: the engine crashes after it became ready. " +
+			Help: "The failure to inject. load: the load fails. load-ram: the load fails because the free RAM ran out. " +
+				"crash: the engine crashes after it became ready. " +
 				"refuse: the engine refuses its settings and does not start. " +
 				"slow: the load takes ten times as long and the engine writes ten times as slowly. " +
 				"stop: the model loads, and its unload is not confirmed until the third try. " +
@@ -443,5 +444,10 @@ func (a *Adapter) ClassifyExit(code int, logTail string) engine.ExitClass {
 	if code == ExitRefused || code == ExitUsage {
 		return engine.ExitRefusedSetting
 	}
-	return engine.ClassifyExit(code, logTail)
+	class := engine.ClassifyExit(code, logTail)
+	// The shared rules do not know this line, because it belongs to Basalt.
+	if class == engine.ExitUnknown && strings.Contains(logTail, ramFailureMark) {
+		return engine.ExitOutOfMemory
+	}
+	return class
 }

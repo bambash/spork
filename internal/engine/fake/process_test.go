@@ -387,6 +387,11 @@ func TestRunEndsWithTheInjectedFailure(t *testing.T) {
 			wantCode: ExitFailed, wantLog: "out of memory", wantClass: engine.ExitOutOfMemory,
 		},
 		{
+			name:     "a load that runs out of RAM",
+			change:   func(c *ProcessConfig) { c.Fail = string(FailLoadRAM); c.LoadTime = 0.1 },
+			wantCode: ExitFailed, wantLog: "RAM ran out loading", wantClass: engine.ExitOutOfMemory,
+		},
+		{
 			name: "a crash after ready",
 			change: func(c *ProcessConfig) {
 				c.Fail = string(FailCrash)
