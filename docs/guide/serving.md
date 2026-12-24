@@ -211,6 +211,7 @@ About the settings of a recipe:
   When the list shows the full context, a load with the recipe adds it.
 - To keep the proposed value in a changed form, select **Use the proposed settings** first.
 - To load the model with a recipe, select **Load** in the row of the recipe.
+- To load the model with a recipe in the terminal, run `spork load MODEL --recipe NAME`.
 
 | Request `model` | Result |
 |---|---|

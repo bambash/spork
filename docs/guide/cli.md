@@ -38,18 +38,18 @@ The commands, in the order that `spork --help` lists them:
 | `spork keys list` | List the API keys: ID, name, scope, creation time, and last use. If Spork cannot read `state\keys-used.json`, it prints a warning, and the last use shows `never`. |
 | `spork keys revoke ID` | Revoke an API key. Requests with it are refused at once. |
 | `spork launch TOOL [--model MODEL] [-- ARGS...]` | Start a coding agent with the model that Spork serves. `TOOL` is `claude-code`, `codex`, `opencode`, `pi`, `openclaw`, or `hermes`. |
-| `spork load MODEL [--pin] [--no-wait] [--json] [--replace] [--replace-pinned]` | Load a model and wait until Spork serves it. `--pin` keeps the model loaded. `--no-wait` returns at once. `--replace` unloads the loaded model first, after its replies end. `--replace-pinned` does the same for a pinned model. |
+| `spork load MODEL [--recipe NAME] [--pin] [--no-wait] [--json] [--replace] [--replace-pinned]` | Load a model and wait until Spork serves it. `--recipe` loads the model with a recipe. `--pin` keeps the model loaded. `--no-wait` returns at once. `--replace` unloads the loaded model first, after its replies end. `--replace-pinned` does the same for a pinned model. |
 | `spork logs MODEL [-n LINES] [-f] [--json]` | Print the last lines of the engine log of the newest instance of a model. `-f` keeps printing the new lines until the instance ends. |
 | `spork models list [--json]` | List the installed models: the ID, the name, the size, the engine, the memory fit, and the state. Spork must be running. |
 | `spork models rm MODEL [--yes]` | Delete a model of the main models folder, after a preview. Spork must be running. |
 | `spork open` | Open the workbench in the default browser, signed in. Starts Spork first when it is not running. |
 | `spork password clear` | Clear the workbench password. Sign-in from other devices is then off. |
 | `spork password set [--stdin]` | Set the workbench password for sign-in from other devices. It asks twice and shows nothing. |
-| `spork ps [--all] [--json]` | List the models that Spork runs: the state, the time since ready, and whether the model is pinned. `--all` adds the instances that ended. An instance whose unload Spork cannot confirm is listed without `--all`. |
+| `spork ps [--all] [--json]` | List the models that Spork runs: the state, the time since ready, the recipe, and whether the model is pinned. `--all` adds the instances that ended. An instance whose unload Spork cannot confirm is listed without `--all`. |
 | `spork pull [MODEL] [--choice CHOICE] [--yes] [--no-wait] [--json]` | Download a model into the main models folder, and wait until it is installed. `MODEL` is a name of the catalog, or a Hugging Face repository as `owner/name`. Without `MODEL`, in a terminal, the command lists the recommended models and asks for a number. Spork must be running. |
 | `spork report [--run ID]... [--json]` | Print a device report of this machine and its benchmark results, in Markdown. A result from another machine is marked. Spork must be running. Spork sends the report nowhere. |
 | `spork restart [--wait DURATION \| --now]` | Stop Spork and start it again in the background. Loaded models keep running. |
-| `spork run MODEL [PROMPT...]` | Chat with a model from the terminal. The command loads the model first when it is not loaded. Without a prompt, in a terminal, it starts a session. |
+| `spork run MODEL [--recipe NAME] [PROMPT...]` | Chat with a model from the terminal. The command loads the model first when it is not loaded. Without a prompt, in a terminal, it starts a session. |
 | `spork serve [--demo] [--control-port PORT] [--gateway-port PORT]` | Run Spork in the terminal, with its log on the screen. Ctrl+C stops it. |
 | `spork start` | Start Spork in the background and wait until it answers. |
 | `spork status [--json]` | Show whether Spork runs, its addresses, its version, its uptime, and a newer release of Spork that the daemon knows of. In network mode, it lists each `https://` address under **Network**, and the fingerprint of the authority under **Certificate**. With `--json`, the keys `newer_version` and `newer_url` hold that release, or are empty. |
@@ -89,6 +89,12 @@ spork unload --all
 - `load` refuses a model whose architecture the engine does not know, with `[model_not_supported]`. Update the engine. To try the load, pass `--ignore-unsupported`.
 - `load` refuses while another model is loaded. Run `spork unload` first, or pass `--replace`.
 - `--replace` and `--replace-pinned` apply to `spork load` only. `spork run` has no replace flag.
+- `--recipe NAME` loads the model with that recipe. `MODEL:NAME` does the same for `load` and `run`. When you name a recipe in both ways, the command exits with 2.
+- `load` and `run` without a recipe take the model as it is loaded, with any recipe.
+- When the model is loaded with other settings than the recipe, `load --recipe` and `run --recipe` refuse with `[busy]`. `load` takes `--replace` to load the model again with the recipe. With `run`, unload the model first, or run `spork load MODEL --recipe NAME --replace`.
+- A recipe that the model does not have ends the command with 6 and `[recipe_not_found]`. The message lists the saved recipes, and Spork loads and unloads nothing.
+- For `run`, put `--recipe NAME` before `MODEL` or directly after it. Any later word is part of the prompt.
+- When another client loads the model with other settings during a chat, the next turn asks for the recipe again. With load on demand on, Spork loads the recipe and unloads the other settings. With load on demand off, the turn fails.
 - `unload` names only the model that you pass. A prefix of a loaded model stops nothing when the library holds the name exactly.
 - For a model that has no instance, `logs` prints one line on standard error and exits with 5. The line ends with `[no_instance]`, and standard output stays empty, also with `--json`.
 - `logs` prints the lines of the engine. It writes them nowhere else.
@@ -158,6 +164,8 @@ between two reads than Spork keeps.
 MODEL         SERVED AS     ENGINE  STATE  UP   PINNED  INSTANCE
 sourdough-7b  sourdough-7b  Basalt  ready  12m  yes     i-k3v9x2ab
 ```
+
+When a listed model has a recipe, the table has a `RECIPE` column. With `--json`, each entry has the key `recipe`, which is `null` for a load without a recipe.
 
 After a restart, Spork can fail to read the key file of a loaded model. The state is then `starting`, and a line under the table says why:
 
@@ -368,6 +376,8 @@ To keep completion, add the same line to your profile: the file that `$PROFILE` 
 - `pull` completes the IDs of the catalog that have a download source.
 - The downloads commands complete the IDs of the downloads that the action fits.
 - `engines default`, `engines check`, and `engines rm` complete the engine IDs, then the versions of the copies. `engines install` completes the engine IDs, then the versions that Spork can install. `engines update` and `engines cancel` complete the engine IDs only.
+- `load --recipe` completes the recipes of the model that you named.
+- `run` does not complete a recipe name after MODEL, because cobra gives no flag completion there. `MODEL:` is not completed, because bash splits words at a colon.
 
 ## Flags
 
@@ -390,7 +400,7 @@ To keep completion, add the same line to your profile: the file that `$PROFILE` 
 | `--no-wait` | `load`, `pull`, `unload`, `engines install`, `engines update` | Return at once, without waiting for the model to load, stop, download, or install. |
 | `--now` | `stop`, `restart` | Stop at once and cut the replies in flight. |
 | `--pin` | `load` | Pin the model, so that Spork does not unload it by itself. |
-| `--recipe NAME` | `fit` | Check the fit with this recipe of the model. |
+| `--recipe NAME` | `fit`, `load`, `run` | `fit`: check the fit with this recipe of the model. `load`, `run`: load the model with this recipe. |
 | `--remove-files` | `downloads cancel` | Also remove the files that arrived. The flag is the consent: the command asks nothing. |
 | `--run ID` | `report` | Put the saved benchmark with this ID in the report. Repeat it for more, up to 10. Without it, the report holds the newest finished benchmark. |
 | `--scope SCOPE` | `keys create` | `inference`, the default, or `inference+models` to also list the models and load one on demand. |
@@ -411,7 +421,7 @@ To keep completion, add the same line to your profile: the file that `$PROFILE` 
 | 3 | Spork is not running. From `status`, `stop`, `open`, `restart`, `report`, `load`, `unload`, `ps`, `logs`, `run`, `fit`, `models list`, `models rm`, `downloads`, `pull`, `engines list`, `engines default`, `engines check`, `engines rm`, `engines install`, `engines update`, and `engines cancel`. |
 | 4 | Spork did not answer in time. Spork may still finish an action that it received. Check the state before you run the command again. From `status`, `stop`, `open`, `restart`, `report`, `load`, `unload`, `ps`, `logs`, `run`, `fit`, `models list`, `models rm`, `downloads`, `pull`, `engines list`, `engines default`, `engines check`, `engines rm`, `engines install`, `engines update`, and `engines cancel`. |
 | 5 | No model, download, engine, or engine copy fits the name, or more than one does. No release fits the `VERSION` of `engines install`, and `engines cancel` with no install that runs also ends with 5. From `load`, `unload`, `logs`, `run`, `fit`, `downloads`, `pull`, `engines default`, `engines check`, `engines rm`, `engines install`, `engines update`, and `engines cancel`. |
-| 6 | Spork refused the request, such as when another model is loaded, or a download or an engine change is refused. From `load`, `unload`, `logs`, `run`, `fit`, `downloads`, `pull`, `engines default`, `engines rm`, `engines install`, `engines update`, and `engines cancel`. `engines cancel` ends with 6 and `[engine_install_ended]` when the install has ended already. `fit` also ends with 6 for a model that the engine does not support. |
+| 6 | Spork refused the request, such as when another model is loaded, or a download or an engine change is refused, or the model does not have the recipe (`[recipe_not_found]`). From `load`, `unload`, `logs`, `run`, `fit`, `downloads`, `pull`, `engines default`, `engines rm`, `engines install`, `engines update`, and `engines cancel`. `engines cancel` ends with 6 and `[engine_install_ended]` when the install has ended already. `fit` also ends with 6 for a model that the engine does not support. |
 | 7 | The load failed, the model was unloaded before the wait ended, the wait ran out of time, or a reply failed. A download that failed, was paused, or was canceled before the wait of `pull` ended also ends with 7. So does a download that Spork no longer lists (`[download_missing]`), and a finished download whose model the model list does not show (`[model_not_listed]`). From `load`, `unload`, `run`, `pull`, `engines install`, `engines update`, and `engines check`. An engine install that fails or is cancelled ends with 7, and so does a copy that cannot run in `engines check`. |
 | 8 | The model will not fit. From `fit` with a `MODEL`. A model that the engine does not support ends with 6. |
 | 130 | `spork serve` ended at once at a second Ctrl+C. |

@@ -94,6 +94,7 @@ type fleetAPI interface {
 	FleetPolicy(ctx context.Context) (apitypes.FleetPolicy, error)
 	SetFleetPolicy(ctx context.Context, p apitypes.FleetPolicy) (apitypes.FleetPolicy, error)
 	InstanceLog(ctx context.Context, id string, lines int) ([]string, error)
+	ModelSettings(ctx context.Context, model string) (apitypes.ModelSettingsResponse, error)
 	Close()
 }
 
@@ -177,19 +178,21 @@ func notifyInterrupts() (<-chan struct{}, func()) {
 // psEntry is one instance as the JSON of the serve commands shows it. It is
 // the CLI's own shape, so a new field of apitypes.Instance does not change it.
 type psEntry struct {
-	Instance   string     `json:"instance"`
-	Model      string     `json:"model"`
-	ModelName  string     `json:"model_name"`
-	ServedName string     `json:"served_name"`
-	Engine     string     `json:"engine"`
-	State      string     `json:"state"`
-	Progress   *float64   `json:"progress"` // 0 to 1, or null
-	Port       int        `json:"port"`
-	StartedAt  time.Time  `json:"started_at"`
-	ReadyAt    *time.Time `json:"ready_at"` // null until ready
-	Pinned     bool       `json:"pinned"`
-	InFlight   int        `json:"in_flight"`
-	Failure    *psFailure `json:"failure"` // null unless the instance failed
+	Instance   string `json:"instance"`
+	Model      string `json:"model"`
+	ModelName  string `json:"model_name"`
+	ServedName string `json:"served_name"`
+	// Recipe is the recipe that the model was loaded with, or null.
+	Recipe    *string    `json:"recipe"`
+	Engine    string     `json:"engine"`
+	State     string     `json:"state"`
+	Progress  *float64   `json:"progress"` // 0 to 1, or null
+	Port      int        `json:"port"`
+	StartedAt time.Time  `json:"started_at"`
+	ReadyAt   *time.Time `json:"ready_at"` // null until ready
+	Pinned    bool       `json:"pinned"`
+	InFlight  int        `json:"in_flight"`
+	Failure   *psFailure `json:"failure"` // null unless the instance failed
 	// ReplacedUnload is how far the unload of the model that this load
 	// replaces is: not_started, started, or done. It is left out for a load
 	// that replaces none.
@@ -218,6 +221,7 @@ func entryOf(in apitypes.Instance, pinned bool) psEntry {
 		Model:      in.Model,
 		ModelName:  in.ModelName,
 		ServedName: in.ServedName,
+		Recipe:     optString(in.Recipe),
 		Engine:     in.EngineName,
 		State:      string(in.State),
 		Progress:   in.Progress,
@@ -505,6 +509,23 @@ func findActive(fleet []apitypes.Instance, model string) (apitypes.Instance, boo
 	return found, ok
 }
 
+// findLoad returns the instance that a load of the model with the recipe
+// attaches to. A load with no recipe takes the model as it is loaded. A load
+// with one takes only an instance with that recipe (D1606). So a queued swap
+// to the recipe is found while the model is still loaded with other settings.
+func findLoad(fleet []apitypes.Instance, model, recipe string) (apitypes.Instance, bool) {
+	if recipe == "" {
+		return findActive(fleet, model)
+	}
+	var same []apitypes.Instance
+	for _, in := range fleet {
+		if in.Recipe == recipe {
+			same = append(same, in)
+		}
+	}
+	return findActive(same, model)
+}
+
 // isEnded reports whether an instance has ended.
 func isEnded(in apitypes.Instance) bool {
 	return in.State == apitypes.InstanceStopped || in.State == apitypes.InstanceFailed
@@ -666,7 +687,8 @@ func newLoadCmd(deps *serveDeps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "load MODEL",
 		Short: "Load a model and wait until Spork serves it",
-		Long: "Load a model. " + modelArgHelp + " A draft model for speculative decoding fits only\n" +
+		Long: "Load a model. " + modelArgHelp + " To load it with a recipe, pass --recipe NAME or MODEL:NAME.\n" +
+			"A draft model for speculative decoding fits only\n" +
 			"by its ID, and Spork refuses to load it alone. The command waits until the model is\n" +
 			"ready, and shows the progress on standard error. Spork loads one model at a\n" +
 			"time: pass --replace to unload the loaded model first, after its replies end.\n\n" +
@@ -678,6 +700,9 @@ func newLoadCmd(deps *serveDeps) *cobra.Command {
 		Args:              usageArgs(1, 1),
 		ValidArgsFunction: completeModels(deps, libraryRefs),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if cmd.Flags().Changed("recipe") && o.recipe == "" {
+				return usageError{errors.New("--recipe needs a name")}
+			}
 			if o.replacePinned && !o.replace {
 				return usageError{errors.New("--replace-pinned needs --replace")}
 			}
@@ -690,6 +715,8 @@ func newLoadCmd(deps *serveDeps) *cobra.Command {
 	cmd.Flags().BoolVar(&o.ignoreUnsupported, "ignore-unsupported", false, "load the model also when the engine does not know its architecture")
 	cmd.Flags().BoolVar(&o.replace, "replace", false, "unload the loaded model first, after its replies end")
 	cmd.Flags().BoolVar(&o.replacePinned, "replace-pinned", false, "as --replace, also when the loaded model is pinned")
+	cmd.Flags().StringVar(&o.recipe, "recipe", "", "load the model with this recipe of it")
+	_ = cmd.RegisterFlagCompletionFunc("recipe", completeRecipes(deps, 0))
 	o.offerReplace = true
 	return cmd
 }
@@ -706,6 +733,8 @@ type loadOptions struct {
 	// offerReplace is set by newLoadCmd only. The refusals then name the flag
 	// --replace, which spork run does not have.
 	offerReplace bool
+	// recipe is the name of the recipe that the load uses, or empty.
+	recipe string
 }
 
 // newUnloadCmd builds spork unload.
@@ -775,7 +804,8 @@ func newPsCmd(deps *serveDeps) *cobra.Command {
 		Use:   "ps",
 		Short: "List the loaded models and their state",
 		Long: "List the instances of the models that Spork runs: the model, its state, how long\n" +
-			"it has been up, and whether it is pinned. --all adds the instances that ended.",
+			"it has been up, and whether it is pinned. --all adds the instances that ended.\n" +
+			"A RECIPE column shows when a model was loaded with a recipe.",
 		Args: usageArgs(0, 0),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runPs(commandContext(cmd), deps, all, asJSON, cmd.OutOrStdout())
@@ -1232,13 +1262,15 @@ func interruptedWait(deps *serveDeps, api fleetAPI, last apitypes.Instance, sent
 }
 
 // replaceTarget returns the ID of the instance that a load with --replace
-// replaces: an instance that has not ended and has another model. A ready
+// replaces: an instance that has not ended and has another model. The same
+// model is replaced only by a load with another recipe (D1606). A ready
 // instance is preferred. It returns "" when none is loaded, and then the
 // load is a plain start.
-func replaceTarget(fleet []apitypes.Instance, model string) string {
+func replaceTarget(fleet []apitypes.Instance, model, recipe string) string {
 	id := ""
 	for _, in := range fleet {
-		if isEnded(in) || in.Model == model {
+		// The same model is replaced only by a load with another recipe.
+		if isEnded(in) || (in.Model == model && (recipe == "" || in.Recipe == recipe)) {
 			continue
 		}
 		if id == "" || in.State == apitypes.InstanceReady {
@@ -1254,8 +1286,9 @@ func replaceTarget(fleet []apitypes.Instance, model string) string {
 // busyRefusal is the refusal of a start while another instance runs. It names
 // the model that is loaded, when the daemon gives its instance. A queued
 // instance is a load that waits. With offerReplace the refusal names the flag
-// that replaces the loaded model.
-func busyRefusal(ctx context.Context, api fleetAPI, ce *client.Error, offerReplace bool) error {
+// that replaces the loaded model. A load with a recipe that finds the same
+// model loaded with other settings names that difference (D1606).
+func busyRefusal(ctx context.Context, api fleetAPI, ce *client.Error, model modelRef, o loadOptions) error {
 	id, _ := ce.Detail["instance"].(string)
 	// The refusal names an unconfirmed unload by its reason. The loaded model
 	// text would be false: no model is loaded, and Spork loads none until the
@@ -1280,8 +1313,16 @@ func busyRefusal(ctx context.Context, api fleetAPI, ce *client.Error, offerRepla
 						message: fmt.Sprintf("Spork waits to load %s. Cancel it with spork unload %s.", displayName(in), plain(in.Model))}
 				}
 				next := fmt.Sprintf("Unload it first with spork unload %s.", plain(in.Model))
-				if offerReplace {
+				if o.offerReplace {
 					next = fmt.Sprintf("Unload it first with spork unload %s, or pass --replace.", plain(in.Model))
+				}
+				if o.recipe != "" && in.Model == model.ID {
+					has := "without a recipe"
+					if in.Recipe != "" {
+						has = fmt.Sprintf("with the recipe %q", in.Recipe)
+					}
+					return serveError{exit: exitRefused, code: plain(ce.Code),
+						message: fmt.Sprintf("%s is loaded %s. %s", displayName(in), has, next)}
 				}
 				return serveError{exit: exitRefused, code: plain(ce.Code),
 					message: fmt.Sprintf("Another model is loaded: %s. %s", displayName(in), next)}
@@ -1320,10 +1361,11 @@ func runLoad(ctx context.Context, deps *serveDeps, arg string, o loadOptions, st
 	}
 	defer api.Close()
 
-	model, err := chooseModel(ctx, api, arg)
+	model, recipe, err := chooseModel(ctx, api, arg, o.recipe)
 	if err != nil {
 		return err
 	}
+	o.recipe = recipe
 	return loadModel(ctx, deps, api, model, o, stdout, stderr)
 }
 
@@ -1340,7 +1382,7 @@ func loadModel(ctx context.Context, deps *serveDeps, api fleetAPI, model modelRe
 	if err != nil {
 		return apiError(err)
 	}
-	cur, attached := findActive(fleet, model.ID)
+	cur, attached := findLoad(fleet, model.ID, o.recipe)
 	if attached && cur.State == apitypes.InstanceReady {
 		fmt.Fprintf(result, "%s is already loaded.\n", plain(model.Name))
 	}
@@ -1349,9 +1391,9 @@ func loadModel(ctx context.Context, deps *serveDeps, api fleetAPI, model modelRe
 	// its own wait only.
 	sentReplace := false
 	if !attached {
-		req := apitypes.StartInstanceRequest{Model: model.ID, IgnoreUnsupported: o.ignoreUnsupported}
+		req := apitypes.StartInstanceRequest{Model: model.ID, IgnoreUnsupported: o.ignoreUnsupported, Recipe: o.recipe}
 		if o.replace || o.replacePinned {
-			req.Replace = replaceTarget(fleet, model.ID)
+			req.Replace = replaceTarget(fleet, model.ID, o.recipe)
 			req.ReplacePinned = o.replacePinned
 		}
 		sentReplace = req.Replace != ""
@@ -1360,8 +1402,11 @@ func loadModel(ctx context.Context, deps *serveDeps, api fleetAPI, model modelRe
 		})
 		if err != nil {
 			var ce *client.Error
+			if o.recipe != "" && errors.As(err, &ce) && ce.Code == apitypes.CodeRecipeNotFound {
+				return missingRecipe(ctx, api, model, o.recipe, err)
+			}
 			if errors.As(err, &ce) && ce.Code == apitypes.CodeBusy {
-				return busyRefusal(ctx, api, ce, o.offerReplace)
+				return busyRefusal(ctx, api, ce, model, o)
 			}
 			if errors.As(err, &ce) && ce.Code == apitypes.CodeModelPinned {
 				return pinnedRefusal(ctx, api, ce)
@@ -1391,6 +1436,8 @@ func loadModel(ctx context.Context, deps *serveDeps, api fleetAPI, model modelRe
 	case o.noWait:
 		if heldReason(final) != "" {
 			fmt.Fprintf(result, "%s is not ready yet. %s\n", displayName(final), heldReason(final))
+		} else if o.recipe != "" {
+			fmt.Fprintf(result, "Spork is loading %s with the recipe %q. See it with spork ps.\n", displayName(final), o.recipe)
 		} else {
 			fmt.Fprintf(result, "Spork is loading %s. See it with spork ps.\n", displayName(final))
 		}
@@ -1416,6 +1463,9 @@ func loadModel(ctx context.Context, deps *serveDeps, api fleetAPI, model modelRe
 		return waitErr
 	}
 	line := fmt.Sprintf("%s is ready. Clients call it as %s.", displayName(final), plain(final.ServedName))
+	if o.recipe != "" {
+		line = fmt.Sprintf("%s is ready with the recipe %q. Clients call it as %s.", displayName(final), o.recipe, plain(final.ServedName))
+	}
 	if final.LoadSeconds != nil {
 		line += fmt.Sprintf(" It loaded in %.1f s.", *final.LoadSeconds)
 	}
@@ -1424,6 +1474,19 @@ func loadModel(ctx context.Context, deps *serveDeps, api fleetAPI, model modelRe
 		fmt.Fprintln(result, "Pinned: Spork does not unload it by itself.")
 	}
 	return nil
+}
+
+// missingRecipe is the refusal of a load with a recipe that the model does
+// not have. It lists the recipes of the model. When they cannot be read, the
+// refusal of the daemon stays.
+func missingRecipe(ctx context.Context, api fleetAPI, model modelRef, recipe string, refused error) error {
+	s, err := bounded(ctx, func(c context.Context) (apitypes.ModelSettingsResponse, error) {
+		return api.ModelSettings(c, model.ID)
+	})
+	if err != nil {
+		return apiError(refused)
+	}
+	return unknownRecipe(displayRef(model), recipe, s.Recipes)
 }
 
 // resolveModel matches MODEL against the models that Spork knows, and the
@@ -1755,7 +1818,15 @@ func runPs(ctx context.Context, deps *serveDeps, all, asJSON bool, stdout io.Wri
 	}
 	now := deps.now()
 	tw := newTable(stdout)
-	fmt.Fprintln(tw, "MODEL\tSERVED AS\tENGINE\tSTATE\tUP\tPINNED\tINSTANCE")
+	// The RECIPE column shows only when a listed model has a recipe.
+	withRecipe := slices.ContainsFunc(rows, func(in apitypes.Instance) bool { return in.Recipe != "" })
+	recipeCell := func(text string) string {
+		if !withRecipe {
+			return ""
+		}
+		return "\t" + text
+	}
+	fmt.Fprintln(tw, "MODEL\tSERVED AS"+recipeCell("RECIPE")+"\tENGINE\tSTATE\tUP\tPINNED\tINSTANCE")
 	for _, in := range rows {
 		pinned, known := pinnedOf(in.Model)
 		pin := "-"
@@ -1766,7 +1837,7 @@ func runPs(ctx context.Context, deps *serveDeps, all, asJSON bool, stdout io.Wri
 			pin = "yes"
 		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			plain(in.Model), plain(in.ServedName), plain(in.EngineName), stateText(in), upText(in, now), pin, plain(in.ID))
+			plain(in.Model), plain(in.ServedName)+recipeCell(orDash(in.Recipe)), plain(in.EngineName), stateText(in), upText(in, now), pin, plain(in.ID))
 	}
 	if err := tw.Flush(); err != nil {
 		return err

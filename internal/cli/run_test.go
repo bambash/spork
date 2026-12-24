@@ -1018,3 +1018,98 @@ func TestRunSharedNameSendsNothing(t *testing.T) {
 		t.Errorf("chats = %d, want none", n)
 	}
 }
+
+// TestRecipeAfterModel checks which words after MODEL are the recipe flag. Only
+// the first word counts (D1606).
+func TestRecipeAfterModel(t *testing.T) {
+	tests := []struct {
+		name       string
+		words      []string
+		wantRecipe string
+		wantRest   []string
+		wantGiven  bool
+	}{
+		{"flag and name", []string{"--recipe", "long", "hi"}, "long", []string{"hi"}, true},
+		{"flag with equals", []string{"--recipe=long", "hi"}, "long", []string{"hi"}, true},
+		{"flag alone", []string{"--recipe"}, "", nil, true},
+		{"flag after the prompt", []string{"hi", "--recipe", "long"}, "", []string{"hi", "--recipe", "long"}, false},
+		{"no words", nil, "", nil, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			recipe, rest, given := recipeAfterModel(tt.words)
+			if recipe != tt.wantRecipe || given != tt.wantGiven || !slices.Equal(rest, tt.wantRest) {
+				t.Errorf("recipeAfterModel(%q) = %q, %q, %v; want %q, %q, %v",
+					tt.words, recipe, rest, given, tt.wantRecipe, tt.wantRest, tt.wantGiven)
+			}
+		})
+	}
+}
+
+// TestRunSendsTheRecipe checks that a chat with the recipe loads the model with
+// it, names the model and the recipe in the request, and sends only the prompt.
+func TestRunSendsTheRecipe(t *testing.T) {
+	ready := readyInst("i-1", "demo-mirepoix-9b")
+	ready.Recipe = "long"
+	f := &fakeFleet{models: demoModels(),
+		startAnswer: fleetInst("i-1", "demo-mirepoix-9b", apitypes.InstanceStarting),
+		steps:       []fleetStep{{}, {insts: []apitypes.Instance{ready}}}}
+	c := &fakeChat{fakeFleet: f, body: scripted(textEvent("hi back") + done)}
+	got := runWithInput(t, newRunCmd(chatDeps(c, nil)), strings.NewReader(""), "demo-mirepoix-9b", "--recipe", "long", "hi")
+	got.wantCode(t, ExitOK)
+	if started, _, _ := f.calls(); len(started) != 1 || started[0].Recipe != "long" {
+		t.Errorf("starts = %+v, want one start with the recipe", started)
+	}
+	sent := c.sent()
+	if len(sent) != 1 {
+		t.Fatalf("chats = %d, want one", len(sent))
+	}
+	if sent[0].Model != "demo-mirepoix-9b:long" {
+		t.Errorf("chat model = %q, want demo-mirepoix-9b:long", sent[0].Model)
+	}
+	if msgs := messagesOf(sent[0]); len(msgs) == 0 || msgs[len(msgs)-1] != "user: hi" {
+		t.Errorf("messages = %q, want the prompt hi last", msgs)
+	}
+}
+
+// TestRunWithoutARecipeSendsTheServedName checks that a chat with no recipe
+// names the served name, as before.
+func TestRunWithoutARecipeSendsTheServedName(t *testing.T) {
+	f := readyFleet("demo-mirepoix-9b")
+	c := &fakeChat{fakeFleet: f, body: scripted(textEvent("hi back") + done)}
+	got := runWithInput(t, newRunCmd(chatDeps(c, nil)), strings.NewReader(""), "demo-mirepoix-9b", "hi")
+	got.wantCode(t, ExitOK)
+	sent := c.sent()
+	if len(sent) != 1 || sent[0].Model != "mirepoix-9b" {
+		t.Errorf("chat = %+v, want the served name mirepoix-9b", sent)
+	}
+}
+
+// TestRunRecipeNamedTwice checks that a recipe named in two places, or the
+// flag with no name, is a wrong use that sends nothing.
+func TestRunRecipeNamedTwice(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"flag before and after", []string{"--recipe", "long", "demo-mirepoix-9b", "--recipe", "long", "hi"}, "name the recipe once"},
+		{"flag and colon", []string{"--recipe", "long", "demo-mirepoix-9b:long", "hi"}, "name the recipe once"},
+		{"empty flag", []string{"demo-mirepoix-9b", "--recipe", ""}, "--recipe needs a name"},
+		{"flag alone", []string{"demo-mirepoix-9b", "--recipe"}, "--recipe needs a name"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := readyFleet("demo-mirepoix-9b")
+			c := &fakeChat{fakeFleet: f, body: scripted(textEvent("hi back") + done)}
+			got := runWithInput(t, newRunCmd(chatDeps(c, nil)), strings.NewReader(""), tt.args...)
+			got.wantCode(t, ExitUsage)
+			if !strings.Contains(got.stderr, tt.want) {
+				t.Errorf("stderr = %q, want %q", got.stderr, tt.want)
+			}
+			if n := len(c.sent()); n != 0 {
+				t.Errorf("chats = %d, want none", n)
+			}
+		})
+	}
+}

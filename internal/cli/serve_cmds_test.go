@@ -149,6 +149,19 @@ type fakeFleet struct {
 	logCalls  int
 	logCounts []int
 	logErr    error
+
+	// settings answer ModelSettings; settingsErr replaces the answer.
+	settings      apitypes.ModelSettingsResponse
+	settingsErr   error
+	settingsCalls int
+}
+
+// ModelSettings answers the settings that the fake holds.
+func (f *fakeFleet) ModelSettings(context.Context, string) (apitypes.ModelSettingsResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.settingsCalls++
+	return f.settings, f.settingsErr
 }
 
 func (f *fakeFleet) InstanceLog(_ context.Context, _ string, lines int) ([]string, error) {
@@ -690,7 +703,7 @@ func TestLoadNoWait(t *testing.T) {
 
 // psKeys are the keys of one instance in the JSON of the serve commands.
 var psKeys = []string{"instance", "model", "model_name", "served_name", "engine", "state", "progress",
-	"port", "started_at", "ready_at", "pinned", "in_flight", "failure"}
+	"port", "started_at", "ready_at", "pinned", "in_flight", "failure", "recipe"}
 
 // wantKeys checks that the object holds exactly the keys.
 func wantKeys(t *testing.T, obj map[string]any, keys []string) {
@@ -2423,4 +2436,305 @@ func TestMatchLibraryMakesNoCallWhenTheLibraryMatches(t *testing.T) {
 	if err != nil || reads != 0 {
 		t.Errorf("error = %v, reads = %d; want no error and no read", err, reads)
 	}
+}
+
+// recipesOf returns the saved recipes of a demo model, for a settings answer.
+func recipesOf(names ...string) []apitypes.LaunchRecipe {
+	var out []apitypes.LaunchRecipe
+	for _, n := range names {
+		out = append(out, apitypes.LaunchRecipe{Name: n, Options: map[string]any{"max-context": 32768}})
+	}
+	return out
+}
+
+// TestLoadSendsTheRecipe checks that each form of a recipe name starts the
+// model with that recipe, and no other option.
+func TestLoadSendsTheRecipe(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+	}{
+		{"flag", []string{"demo-mirepoix-9b", "--recipe", "long"}},
+		{"colon", []string{"demo-mirepoix-9b:long"}},
+		{"display name and colon", []string{"Mirepoix 9B:long"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := &fakeFleet{models: demoModels(),
+				startAnswer: fleetInst("i-1", "demo-mirepoix-9b", apitypes.InstanceStarting)}
+			args := append(append([]string(nil), tt.args...), "--no-wait")
+			got := runCmd(t, newLoadCmd(fakeServeDeps(f)), args...)
+			got.wantCode(t, ExitOK)
+			started, _, _ := f.calls()
+			if len(started) != 1 {
+				t.Fatalf("starts = %+v, want one", started)
+			}
+			if s := started[0]; s.Model != "demo-mirepoix-9b" || s.Recipe != "long" || s.Replace != "" || len(s.Options) != 0 {
+				t.Errorf("start = %+v, want the model with the recipe and no options", s)
+			}
+			if !strings.Contains(got.stdout, `Spork is loading Mirepoix 9B with the recipe "long". See it with spork ps.`) {
+				t.Errorf("stdout = %q", got.stdout)
+			}
+		})
+	}
+}
+
+// TestLoadWithoutARecipeSendsNone checks that a load with no recipe sends no
+// recipe, and keeps its text.
+func TestLoadWithoutARecipeSendsNone(t *testing.T) {
+	f := &fakeFleet{models: demoModels(),
+		startAnswer: fleetInst("i-1", "demo-mirepoix-9b", apitypes.InstanceStarting)}
+	got := runCmd(t, newLoadCmd(fakeServeDeps(f)), "demo-mirepoix-9b", "--no-wait")
+	got.wantCode(t, ExitOK)
+	started, _, _ := f.calls()
+	if len(started) != 1 || started[0].Recipe != "" {
+		t.Errorf("starts = %+v, want one start with no recipe", started)
+	}
+	if got.stdout != "Spork is loading Mirepoix 9B. See it with spork ps.\n" {
+		t.Errorf("stdout = %q", got.stdout)
+	}
+}
+
+// TestLoadRecipeNamedTwice checks that a recipe named in two places, or an
+// empty name, is a wrong use that starts nothing.
+func TestLoadRecipeNamedTwice(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"flag and colon", []string{"demo-mirepoix-9b:long", "--recipe", "long"}, "name the recipe once"},
+		{"the same name twice", []string{"demo-mirepoix-9b:long", "--recipe", "long", "--no-wait"}, "name the recipe once"},
+		{"empty flag", []string{"demo-mirepoix-9b", "--recipe", ""}, "--recipe needs a name"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := &fakeFleet{models: demoModels()}
+			got := runCmd(t, newLoadCmd(fakeServeDeps(f)), tt.args...)
+			got.wantCode(t, ExitUsage)
+			if !strings.Contains(got.stderr, tt.want) {
+				t.Errorf("stderr = %q, want %q", got.stderr, tt.want)
+			}
+			if started, _, _ := f.calls(); len(started) != 0 {
+				t.Errorf("starts = %+v, want none", started)
+			}
+		})
+	}
+}
+
+// TestLoadUnknownRecipe checks that a recipe the model does not have ends the
+// command with its code, lists the saved recipes, and stops nothing.
+func TestLoadUnknownRecipe(t *testing.T) {
+	f := &fakeFleet{models: demoModels(),
+		startErr: &client.Error{Status: http.StatusNotFound, Code: apitypes.CodeRecipeNotFound,
+			Message: "The model has no such recipe."},
+		steps:    []fleetStep{{insts: []apitypes.Instance{readyInst("i-1", "demo-mirepoix-9b")}}},
+		settings: apitypes.ModelSettingsResponse{Recipes: recipesOf("long", "short")}}
+	got := runCmd(t, newLoadCmd(fakeServeDeps(f)), "demo-mirepoix-9b", "--recipe", "nope", "--replace")
+	got.wantCode(t, exitRefused)
+	for _, want := range []string{`Mirepoix 9B has no recipe "nope".`, "Saved recipes:", "  long", "  short", "[recipe_not_found]"} {
+		if !strings.Contains(got.stderr, want) {
+			t.Errorf("stderr = %q, want %q", got.stderr, want)
+		}
+	}
+	if _, stopped, _ := f.calls(); len(stopped) != 0 {
+		t.Errorf("stops = %v, want none", stopped)
+	}
+}
+
+// TestLoadUnknownRecipeWithoutSettings checks that when the settings cannot be
+// read, the refusal of the daemon stays.
+func TestLoadUnknownRecipeWithoutSettings(t *testing.T) {
+	f := &fakeFleet{models: demoModels(),
+		startErr: &client.Error{Status: http.StatusNotFound, Code: apitypes.CodeRecipeNotFound,
+			Message: "The model has no such recipe."},
+		settingsErr: errors.New("no answer")}
+	got := runCmd(t, newLoadCmd(fakeServeDeps(f)), "demo-mirepoix-9b", "--recipe", "nope")
+	got.wantCode(t, exitRefused)
+	if !strings.Contains(got.stderr, "The model has no such recipe.") || !strings.Contains(got.stderr, "[recipe_not_found]") {
+		t.Errorf("stderr = %q, want the refusal of the daemon", got.stderr)
+	}
+	if strings.Contains(got.stderr, "Saved recipes") {
+		t.Errorf("stderr = %q, want no list of recipes", got.stderr)
+	}
+}
+
+// TestLoadRecipeOfALoadedModel checks that a model loaded without the recipe is
+// not taken for it: a start is sent, and the daemon's busy answer gives the new
+// text. The command does not say that the model is already loaded.
+func TestLoadRecipeOfALoadedModel(t *testing.T) {
+	f := &fakeFleet{models: demoModels(),
+		startErr: &client.Error{Status: http.StatusConflict, Code: apitypes.CodeBusy,
+			Message: "Another instance runs.", Detail: map[string]any{"instance": "i-1"}},
+		steps: []fleetStep{{insts: []apitypes.Instance{readyInst("i-1", "demo-mirepoix-9b")}}}}
+	got := runCmd(t, newLoadCmd(fakeServeDeps(f)), "demo-mirepoix-9b", "--recipe", "long")
+	got.wantCode(t, exitRefused)
+	want := "Mirepoix 9B is loaded without a recipe. Unload it first with spork unload demo-mirepoix-9b, or pass --replace. [busy]"
+	if !strings.Contains(got.stderr, want) {
+		t.Errorf("stderr = %q, want %q", got.stderr, want)
+	}
+	if strings.Contains(got.stdout+got.stderr, "already loaded") {
+		t.Errorf("output says the model is already loaded: stdout %q, stderr %q", got.stdout, got.stderr)
+	}
+	if started, _, _ := f.calls(); len(started) != 1 || started[0].Recipe != "long" {
+		t.Errorf("starts = %+v, want one start with the recipe", started)
+	}
+}
+
+// TestLoadRecipeReplacesTheSameModel checks that --replace replaces the
+// instance of the same model when the recipe differs.
+func TestLoadRecipeReplacesTheSameModel(t *testing.T) {
+	f := &fakeFleet{models: demoModels(),
+		startAnswer: fleetInst("i-2", "demo-mirepoix-9b", apitypes.InstanceStarting),
+		steps:       []fleetStep{{insts: []apitypes.Instance{readyInst("i-1", "demo-mirepoix-9b")}}}}
+	got := runCmd(t, newLoadCmd(fakeServeDeps(f)), "demo-mirepoix-9b", "--recipe", "long", "--replace", "--no-wait")
+	got.wantCode(t, ExitOK)
+	started, _, _ := f.calls()
+	if len(started) != 1 || started[0].Replace != "i-1" || started[0].Recipe != "long" {
+		t.Errorf("starts = %+v, want one replacing i-1 with the recipe", started)
+	}
+}
+
+// TestLoadRecipeAttachesToTheQueuedSwap checks that a load with the recipe
+// attaches to the queued swap to it, while the model is still loaded without
+// it. No second start is sent.
+func TestLoadRecipeAttachesToTheQueuedSwap(t *testing.T) {
+	queued := fleetInst("i-2", "demo-mirepoix-9b", apitypes.InstanceQueued)
+	queued.Recipe = "long"
+	f := &fakeFleet{models: demoModels(),
+		steps: []fleetStep{{insts: []apitypes.Instance{readyInst("i-1", "demo-mirepoix-9b"), queued}}}}
+	got := runCmd(t, newLoadCmd(fakeServeDeps(f)), "demo-mirepoix-9b", "--recipe", "long", "--no-wait")
+	got.wantCode(t, ExitOK)
+	if started, _, _ := f.calls(); len(started) != 0 {
+		t.Errorf("starts = %+v, want none", started)
+	}
+}
+
+// TestLoadSameRecipeIsLoaded checks that a model that is ready with the recipe
+// starts nothing.
+func TestLoadSameRecipeIsLoaded(t *testing.T) {
+	ready := readyInst("i-1", "demo-mirepoix-9b")
+	ready.Recipe = "long"
+	f := &fakeFleet{models: demoModels(), steps: []fleetStep{{insts: []apitypes.Instance{ready}}}}
+	got := runCmd(t, newLoadCmd(fakeServeDeps(f)), "demo-mirepoix-9b", "--recipe", "long")
+	got.wantCode(t, ExitOK)
+	if started, _, _ := f.calls(); len(started) != 0 {
+		t.Errorf("starts = %+v, want none", started)
+	}
+	if !strings.Contains(got.stdout, `Mirepoix 9B is ready with the recipe "long". Clients call it as mirepoix-9b.`) {
+		t.Errorf("stdout = %q", got.stdout)
+	}
+}
+
+// TestPsShowsTheRecipe checks that the RECIPE column shows when a listed model
+// has a recipe, and that a row without one shows a dash.
+func TestPsShowsTheRecipe(t *testing.T) {
+	withRecipe := readyInst("i-1", "demo-mirepoix-9b")
+	withRecipe.Recipe = "long"
+	f := &fakeFleet{models: demoModels(),
+		steps: []fleetStep{{insts: []apitypes.Instance{withRecipe, readyInst("i-2", "demo-brioche-27b")}}}}
+	got := runCmd(t, newPsCmd(fakeServeDeps(f)))
+	got.wantCode(t, ExitOK)
+	lines := strings.Split(strings.TrimSpace(got.stdout), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("stdout = %q, want a header and two rows", got.stdout)
+	}
+	if h := strings.Fields(lines[0]); len(h) < 3 || h[1] != "SERVED" || h[3] != "RECIPE" {
+		t.Errorf("header = %q, want SERVED AS then RECIPE", lines[0])
+	}
+	if row := strings.Fields(lines[1]); len(row) < 4 || row[2] != "long" {
+		t.Errorf("row = %q, want the recipe long", lines[1])
+	}
+	if row := strings.Fields(lines[2]); len(row) < 4 || row[2] != "-" {
+		t.Errorf("row = %q, want a dash for the recipe", lines[2])
+	}
+}
+
+// TestPsHasNoRecipeColumnWithoutARecipe checks that the column is left out
+// when no listed model has a recipe.
+func TestPsHasNoRecipeColumnWithoutARecipe(t *testing.T) {
+	f := &fakeFleet{models: demoModels(),
+		steps: []fleetStep{{insts: []apitypes.Instance{readyInst("i-1", "demo-mirepoix-9b")}}}}
+	got := runCmd(t, newPsCmd(fakeServeDeps(f)))
+	got.wantCode(t, ExitOK)
+	if strings.Contains(got.stdout, "RECIPE") {
+		t.Errorf("stdout = %q, want no RECIPE column", got.stdout)
+	}
+}
+
+// TestPsJSONRecipe checks that --json holds the recipe as its own key, which is
+// null for a load without one.
+func TestPsJSONRecipe(t *testing.T) {
+	withRecipe := readyInst("i-1", "demo-mirepoix-9b")
+	withRecipe.Recipe = "long"
+	f := &fakeFleet{models: demoModels(),
+		steps: []fleetStep{{insts: []apitypes.Instance{withRecipe, readyInst("i-2", "demo-brioche-27b")}}}}
+	got := runCmd(t, newPsCmd(fakeServeDeps(f)), "--json")
+	got.wantCode(t, ExitOK)
+	var obj struct {
+		Instances []map[string]any `json:"instances"`
+	}
+	if err := json.Unmarshal([]byte(got.stdout), &obj); err != nil || len(obj.Instances) != 2 {
+		t.Fatalf("stdout = %q, err %v", got.stdout, err)
+	}
+	if v := obj.Instances[0]["recipe"]; v != "long" {
+		t.Errorf("recipe = %v, want long", v)
+	}
+	v, ok := obj.Instances[1]["recipe"]
+	if !ok || v != nil {
+		t.Errorf("recipe = %v (present %v), want null", v, ok)
+	}
+}
+
+// TestLoadRecipeAgainstDemoDaemon runs the recipe path against a demo daemon:
+// the recipe is saved, a load with it starts, an unknown recipe with --replace
+// stops nothing, and a chat with the recipe is answered.
+func TestLoadRecipeAgainstDemoDaemon(t *testing.T) {
+	d := startTestDaemon(t)
+	setModelOptions(t, d, "demo-mirepoix-9b", map[string]any{"load-time": 0.1})
+	c, err := client.New(d.layout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	req := apitypes.RecipeRequest{Options: map[string]any{"load-time": 0.1}}
+	if err := c.Do(context.Background(), http.MethodPut, "/api/v1/models/demo-mirepoix-9b/recipes/long", req, nil); err != nil {
+		t.Fatalf("save the recipe: %v", err)
+	}
+
+	got := runCmd(t, newLoadCmd(fastDeps()), "demo-mirepoix-9b", "--recipe", "long")
+	got.wantCode(t, ExitOK)
+	ps := runCmd(t, newPsCmd(fastDeps()), "--json")
+	ps.wantCode(t, ExitOK)
+	var obj struct {
+		Instances []struct {
+			Instance string  `json:"instance"`
+			State    string  `json:"state"`
+			Recipe   *string `json:"recipe"`
+		} `json:"instances"`
+	}
+	if err := json.Unmarshal([]byte(ps.stdout), &obj); err != nil || len(obj.Instances) != 1 {
+		t.Fatalf("ps --json = %q, err %v", ps.stdout, err)
+	}
+	first := obj.Instances[0]
+	if first.Recipe == nil || *first.Recipe != "long" || first.State != "ready" {
+		t.Fatalf("instance = %+v, want ready with the recipe long", first)
+	}
+
+	bad := runCmd(t, newLoadCmd(fastDeps()), "demo-mirepoix-9b", "--recipe", "nope", "--replace")
+	bad.wantCode(t, exitRefused)
+	if !strings.Contains(bad.stderr, "[recipe_not_found]") {
+		t.Errorf("stderr = %q, want recipe_not_found", bad.stderr)
+	}
+	ps = runCmd(t, newPsCmd(fastDeps()), "--json")
+	ps.wantCode(t, ExitOK)
+	if err := json.Unmarshal([]byte(ps.stdout), &obj); err != nil || len(obj.Instances) != 1 ||
+		obj.Instances[0].Instance != first.Instance || obj.Instances[0].State != "ready" {
+		t.Errorf("after the refusal, ps --json = %q, want the same ready instance", ps.stdout)
+	}
+
+	rd := defaultRunDeps()
+	rd.serveDeps = fastDeps()
+	chat := runWithInput(t, newRunCmd(rd), strings.NewReader(""), "demo-mirepoix-9b:long", "hello")
+	chat.wantCode(t, ExitOK)
 }
