@@ -229,7 +229,9 @@ describe("the notes under the library", () => {
     await waitFor(() => expect(daemon.modelReads).toBeGreaterThan(modelsBefore));
     expect(screen.queryByRole("button", { name: /not listed/ })).not.toBeInTheDocument();
 
-    await vi.advanceTimersByTimeAsync(NOTES_POLL_MS * 3);
+    // One interval is enough to prove that nothing polls. Three would pass the
+    // 35 s silence of the event stream, which then reads every query again.
+    await vi.advanceTimersByTimeAsync(NOTES_POLL_MS);
     expect(daemon.notesReads).toBe(2);
   });
 
@@ -255,7 +257,7 @@ describe("the notes under the library", () => {
     const daemon = notesDaemon({ unlisted_count: 1, unlisted: [item({})], counts: { link: 1 } });
     await renderModels(daemon);
     await screen.findByRole("button", { name: "1 item in the model folders is not listed" });
-    await vi.advanceTimersByTimeAsync(NOTES_POLL_MS * 3);
+    await vi.advanceTimersByTimeAsync(NOTES_POLL_MS);
     expect(daemon.notesReads).toBe(1);
   });
 });
