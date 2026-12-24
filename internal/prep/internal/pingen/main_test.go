@@ -77,6 +77,21 @@ func TestPinFlagRefuses(t *testing.T) {
 	}
 }
 
+// TestCheckNoArgs checks that a value without its flag is refused, and that the error
+// names the value. The arguments of the command are never passed to a process here.
+func TestCheckNoArgs(t *testing.T) {
+	if err := checkNoArgs(nil); err != nil {
+		t.Errorf("no arguments: %v", err)
+	}
+	err := checkNoArgs([]string{"B=" + strings.Repeat("b", 40)})
+	if err == nil {
+		t.Fatal("a value without -pin was accepted")
+	}
+	if !strings.Contains(err.Error(), `"B=`) {
+		t.Errorf("the error %q does not name the argument", err)
+	}
+}
+
 // TestPinRequestsString checks that the first line of the output names the requests as the
 // command line has them.
 func TestPinRequestsString(t *testing.T) {

@@ -207,11 +207,10 @@ func TestBuildArgsMuseGlimmer(t *testing.T) {
 // the converter of each Basalt version that the recipe lists. Every flag that a recipe
 // passes must be named there, and the section of each family must be there.
 func TestRecipeFlagsAreInTheConverterUsage(t *testing.T) {
-	// A text that the section of each family has, in the recording. The section of the
-	// Muse Glimmer family is named by its converter file, so no model name is in the test.
+	// The heading of the section of each family, as the recording has it.
 	headings := map[string]string{
 		"checkpoint-qwen35":      "From a dense qwen35 NVFP4 checkpoint",
-		"checkpoint-museglimmer": "tools/convert/checkpoint_museglimmer.py",
+		"checkpoint-museglimmer": "From Meta's Muse Glimmer 1.5 NVFP4 release",
 	}
 	for _, r := range Recipes() {
 		src := Source{Kind: r.Source, Path: absIn(t, "model"), Architecture: r.Architectures[0]}

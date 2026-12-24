@@ -2,9 +2,12 @@
 //
 // The pins name each converter file of Basalt at the commit of the signed release
 // file of that version: its repository path, its size and its SHA-256. A maintainer
-// runs the command from the repository root and keeps the output:
+// runs the command from the repository root. It writes to a temporary file first, and
+// moves that file onto pins.go only when the run succeeded, so a failed run does not
+// empty pins.go:
 //
-//	go run ./internal/prep/internal/pingen -pin 0.10.0=<commit> -pin 0.11.0=<commit> > internal/prep/pins.go
+//	go run ./internal/prep/internal/pingen -pin 0.10.0=<commit> -pin 0.11.0=<commit> > "$TMP/pins.go" \
+//	  && cp "$TMP/pins.go" internal/prep/pins.go
 //
 // The command reads only public HTTPS addresses. It sends no token and no header
 // that names a machine or a user. It downloads each file only to hash it; it keeps
@@ -135,10 +138,23 @@ func (p *pinRequests) Set(s string) error {
 	return nil
 }
 
+// checkNoArgs refuses an argument that is not a flag. The flag package stops at the first
+// such argument, so a second -pin written without the flag would otherwise be ignored.
+func checkNoArgs(args []string) error {
+	if len(args) > 0 {
+		return fmt.Errorf("argument %q is not a flag: give each version as -pin VERSION=COMMIT", args[0])
+	}
+	return nil
+}
+
 func main() {
 	var reqs pinRequests
 	flag.Var(&reqs, "pin", "VERSION=COMMIT of a signed release file; repeat it for each version")
 	flag.Parse()
+	if err := checkNoArgs(flag.Args()); err != nil {
+		fmt.Fprintln(os.Stderr, "pingen:", err)
+		os.Exit(1)
+	}
 	if len(reqs) == 0 {
 		fmt.Fprintln(os.Stderr, "pingen: give at least one -pin VERSION=COMMIT")
 		os.Exit(1)
