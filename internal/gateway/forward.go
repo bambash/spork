@@ -180,7 +180,7 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, c *call, route
 	out.ContentLength = body.size
 	out.TransferEncoding = nil
 
-	ew := &eventWriter{ResponseWriter: w, isEnd: endMarkerOf(route)}
+	ew := &eventWriter{ResponseWriter: w, isEnd: endMarkerOf(route), responses: route == responsesRoute}
 	// A server timeout must not cut a stream that is still running.
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
 	aborted := g.serveUpstream(ew, out)
