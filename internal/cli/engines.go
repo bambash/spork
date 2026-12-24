@@ -86,6 +86,7 @@ func newEnginesCmd(deps *enginesDeps) *cobra.Command {
 	cmd.AddCommand(newEnginesRmCmd(deps))
 	cmd.AddCommand(newEnginesInstallCmd(deps))
 	cmd.AddCommand(newEnginesCancelCmd(deps))
+	cmd.AddCommand(newEnginesUpdateCmd(deps))
 	return cmd
 }
 
@@ -432,8 +433,8 @@ func releaseLines(e apitypes.Engine, rel apitypes.EngineReleases) []string {
 	latest := releaseOf(rel, rel.Latest)
 	switch {
 	case latest != nil && latest.Newer:
-		lines = append(lines, fmt.Sprintf("%s %s is available. The default copy is %s.",
-			name, plain(rel.Latest), versionText(rel.DefaultVersion)))
+		lines = append(lines, fmt.Sprintf("%s %s is available. The default copy is %s. Install it with spork engines update %s.",
+			name, plain(rel.Latest), versionText(rel.DefaultVersion), plain(e.ID)))
 	case latest != nil && !latest.Installed && rel.DefaultVersion == "":
 		lines = append(lines, fmt.Sprintf("%s %s can be installed.", name, plain(rel.Latest)))
 	}
