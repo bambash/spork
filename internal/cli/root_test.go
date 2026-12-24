@@ -96,7 +96,7 @@ func TestHelpListsTheRecipesCommands(t *testing.T) {
 	}{
 		{name: "the top help", args: []string{"--help"}, words: []string{"\n  recipes "}},
 		{name: "the help of recipes", args: []string{"recipes", "--help"},
-			words: []string{"\n  list ", "\n  show ", "\n  rm "}},
+			words: []string{"\n  list ", "\n  show ", "\n  set ", "\n  rm "}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

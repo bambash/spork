@@ -25,6 +25,35 @@ type fakeRecipes struct {
 	asked     []string
 	deletes   []string
 	deleteErr error
+	saves     []savedRecipe
+	saveErr   error
+}
+
+// savedRecipe is one save that the fake received.
+type savedRecipe struct {
+	model, name string
+	options     map[string]any
+}
+
+// SaveRecipe records the save. It answers with the settings of the fake and
+// the saved recipe in them, sorted by name, or with saveErr.
+func (f *fakeRecipes) SaveRecipe(_ context.Context, model, name string, options map[string]any) (apitypes.ModelSettingsResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.saves = append(f.saves, savedRecipe{model: model, name: name, options: options})
+	if f.saveErr != nil {
+		return apitypes.ModelSettingsResponse{}, f.saveErr
+	}
+	out := f.settings
+	out.Recipes = nil
+	for _, r := range f.settings.Recipes {
+		if r.Name != name {
+			out.Recipes = append(out.Recipes, r)
+		}
+	}
+	out.Recipes = append(out.Recipes, apitypes.LaunchRecipe{Name: name, Options: options})
+	slices.SortFunc(out.Recipes, func(a, b apitypes.LaunchRecipe) int { return strings.Compare(a.Name, b.Name) })
+	return out, nil
 }
 
 // ModelSettings records the model ID that the command asks for.
@@ -102,7 +131,7 @@ func TestRecipesListEmpty(t *testing.T) {
 	f.settings.Recipes = nil
 	r := runRecipes(t, recipesDepsFor(f, false), "", "list", "sourdough-7b")
 	r.wantCode(t, ExitOK)
-	if want := "Sourdough 7B has no recipes.\n"; r.stdout != want {
+	if want := "Sourdough 7B has no recipes. Save one with spork recipes set.\n"; r.stdout != want {
 		t.Errorf("stdout = %q, want %q", r.stdout, want)
 	}
 }
@@ -138,7 +167,7 @@ func TestRecipesListJSON(t *testing.T) {
 func TestRecipesListPrintsNoValue(t *testing.T) {
 	var logs bytes.Buffer
 	prev := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	t.Cleanup(func() { slog.SetDefault(prev) })
 
 	listed := runRecipes(t, recipesDepsFor(sourdoughRecipes(), false), "", "list", "sourdough-7b")

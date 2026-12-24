@@ -207,11 +207,21 @@ To save a recipe in the workbench:
 
 About the settings of a recipe:
 
-- The recipe holds the settings that **Settings for this load** lists, without the full context of the model.
+- A recipe that you save in the workbench holds the settings that **Settings for this load** lists, without the full context of the model.
   When the list shows the full context, a load with the recipe adds it.
 - To keep the proposed value in a changed form, select **Use the proposed settings** first.
 - To load the model with a recipe, select **Load** in the row of the recipe.
 - To load the model with a recipe in the terminal, run `spork load MODEL --recipe NAME`.
+
+To save a recipe in the terminal, run this command:
+
+```
+spork recipes set MODEL long --from-current max-context=32768
+```
+
+- `--from-current` keeps the settings that a load uses now, such as the RAM cap.
+- With `--from-current`, the recipe also holds the context size in use. Here the pair `max-context=32768` replaces it.
+- [Manage recipes from the terminal](cli.md#manage-recipes-from-the-terminal) lists the other commands.
 
 | Request `model` | Result |
 |---|---|
@@ -226,7 +236,7 @@ Put every setting that the model needs into the recipe.
 On an RTX Spark, the recipe needs the RAM cap `resident-budget-gib`. A recipe without it starts the
 model with no RAM cap ([the API](../api.md) names the cap).
 
-To save a recipe, send `PUT /api/v1/models/{id}/recipes/{name}` with the body below. The name is 1
+To save a recipe with the API, send `PUT /api/v1/models/{id}/recipes/{name}` with the body below. The name is 1
 to 32 lower case letters, digits, dots or dashes.
 
 Replace `basalt-example-7b-4f2a9c1d` with the ID of your model. The ID has no slash.
