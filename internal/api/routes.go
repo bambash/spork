@@ -20,6 +20,9 @@ import (
 //
 // A GET route must not change anything. A client may send a GET request
 // twice, and an old browser lets any page send one to an open route.
+//
+// Each route also needs a record in operations_*.go. The server does not start
+// without it.
 func (s *Server) routes() {
 	s.route("GET /api/v1/ping", open, s.handlePing)
 	s.route("GET /api/v1/meta", session, s.handleMeta)
@@ -147,6 +150,8 @@ func (s *Server) routes() {
 
 	s.route("GET /api/v1/setup", session, s.handleSetup)
 	s.route("PUT /api/v1/setup", session, s.handleSetupPut)
+
+	requireRecords(s.access)
 }
 
 // access says who may call a route.

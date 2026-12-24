@@ -58,7 +58,7 @@ go vet ./...
 go test ./...                                # add -race on Linux
 GOOS=windows GOARCH=arm64 go vet ./...       # type-check the Windows files from Linux
 cd web && npm ci && npm run check && npm test && npm run build
-go generate ./internal/api/...               # regenerate web/src/api/types.gen.ts
+go generate ./internal/api/...               # regenerate web/src/api/types.gen.ts and internal/api/openapi.json
 python3 tools/notices.py all --check         # licences and NOTICE; needs npm ci and go mod download
 powershell -ExecutionPolicy Bypass -File tools/preflight.ps1   # Windows-only tests, on an RTX Spark
 bash tools/preflight.sh                      # Linux hardware tests, on Linux x86-64 with an RTX GPU
@@ -92,6 +92,7 @@ from the `Jenkinsfile` with the same script. Its result does not gate a merge.
 - Time, randomness and the process table go through small interfaces so tests control
   them.
 - Format with `gofmt`. `golangci-lint` must pass.
+- A route that you add or change in `internal/api/routes.go` needs its record in `internal/api/operations_*.go`. Then run `go generate ./internal/api/...` and commit `internal/api/openapi.json`, and `web/src/api/types.gen.ts` when it changed. After a merge of `main`, regenerate the file and do not merge it by hand.
 
 ### Web
 
