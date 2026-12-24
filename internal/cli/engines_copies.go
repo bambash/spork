@@ -361,10 +361,9 @@ func runEnginesRm(ctx context.Context, deps *enginesDeps, engineArg, version str
 	if err != nil {
 		return err
 	}
-	name, ver := plain(engineName(e)), versionText(c.Version)
+	name := plain(engineName(e))
 	if !c.Adopted && c.Default && canRun(c) {
-		return serveError{exit: exitRefused, code: apitypes.CodeEngineCopyDefault,
-			message: fmt.Sprintf("Spork installed this copy and it is the default. Make another copy the default first, with spork engines default %s VERSION.", plain(e.ID))}
+		return serveError{exit: exitRefused, code: apitypes.CodeEngineCopyDefault, message: defaultRefusal(e, c)}
 	}
 	if err := writeRemovePreview(stdout, e, c); err != nil {
 		return err
@@ -379,8 +378,37 @@ func runEnginesRm(ctx context.Context, deps *enginesDeps, engineArg, version str
 	if err != nil {
 		return copyError(err)
 	}
-	_, err = fmt.Fprintf(stdout, "Removed %s %s from Spork.\n", name, ver)
+	_, err = fmt.Fprintf(stdout, "%s\n", removedText(name, c))
 	return err
+}
+
+// defaultRefusal is the refusal of the removal of a copy that Spork installed
+// and that is the default and can run. The words say what to do, which
+// depends on whether another copy can run.
+func defaultRefusal(e apitypes.Engine, c apitypes.EngineInstallation) string {
+	if otherCanRun(e, c) {
+		return fmt.Sprintf("Spork installed this copy and it is the default. Make another copy the default first, with spork engines default %s VERSION.", plain(e.ID))
+	}
+	return "Spork does not remove the only copy that can run. To remove it, install or add another copy, and make that copy the default first."
+}
+
+// removedText says that a copy left Spork. A copy with no version is named as
+// the preview names it, so that no placeholder shows.
+func removedText(name string, c apitypes.EngineInstallation) string {
+	if c.Version == "" {
+		return fmt.Sprintf("Removed this copy of %s from Spork.", name)
+	}
+	return fmt.Sprintf("Removed %s %s from Spork.", name, plain(c.Version))
+}
+
+// otherCanRun reports whether a copy other than c can run.
+func otherCanRun(e apitypes.Engine, c apitypes.EngineInstallation) bool {
+	for _, other := range e.Installations {
+		if other.ID != c.ID && canRun(other) {
+			return true
+		}
+	}
+	return false
 }
 
 // writeRemovePreview prints what a removal does to the copy. The words are
@@ -401,7 +429,7 @@ func writeRemovePreview(w io.Writer, e apitypes.Engine, c apitypes.EngineInstall
 	if !c.Adopted {
 		if len(e.Installations) == 1 {
 			name := plain(engineName(e))
-			text += fmt.Sprintf(" It is the only copy of %s that Spork knows. To use %s again, install a release or add the folder of a copy.", name, name)
+			text += fmt.Sprintf(" It is the only copy of %s that Spork knows. To use %s again, install a release or add the folder of a copy. To install the same version again, remove the copy first.", name, name)
 		} else {
 			text += " The other copies stay."
 		}

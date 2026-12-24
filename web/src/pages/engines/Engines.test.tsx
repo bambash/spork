@@ -864,7 +864,19 @@ describe("the copies of an engine", () => {
     await user.click(await screen.findByRole("button", { name: "Remove the copy in /engines/basalt/0.10.0 from Spork" }));
     const dialog = await screen.findByRole("alertdialog", { name: "Remove this copy of Basalt from Spork?" });
     expect(within(dialog).getByText(/^Spork installed this copy, so it also deletes its folder/)).toBeInTheDocument();
-    expect(within(dialog).queryByText(/version/)).toBeNull();
+    expect(within(dialog).queryByText(/, version /)).toBeNull();
+  });
+
+  test("says what to do for a default copy that can run beside a broken copy", async () => {
+    const daemon = copiesDaemon();
+    daemon.engines = [{ ...basalt, installations: [{ ...copyMain, adopted: false }, { ...copyOld, adopted: false }] }];
+    await renderEngines(daemon);
+    await screen.findByRole("list", { name: "Copies of Basalt" });
+    expect(screen.queryByRole("button", { name: "Remove the copy in /engines/basalt from Spork" })).toBeNull();
+    expect(
+      screen.getByText("Spork does not remove the only copy that can run. To remove it, install or add another copy, and make that copy the default first."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Make another copy the default first/)).toBeNull();
   });
 
   test.each(["ok", "degraded"] as const)("says what to do for the only copy that can run, with the health %s", async (health) => {

@@ -72,10 +72,11 @@ To remove a copy, open **Details and sources** and select **Remove from Spork** 
 
 - A copy that you added leaves Spork. Its files stay on the disk.
 - A copy that Spork installed leaves Spork, and Spork deletes its folder.
-- The default copy that Spork installed has no **Remove from Spork** button while it can run. Make
-  another copy the default first.
+- The default copy that Spork installed has no **Remove from Spork** button while it can run. If
+  another copy can run, make it the default first. Otherwise, install or add another copy, and make
+  that copy the default first.
 - A copy that cannot run can be removed, also when it is the only one. To use the engine again,
-  install a release or add a folder.
+  install a release or add a folder. To install the same version again, remove its copy first.
 
 ## Install and update Basalt
 

@@ -6,7 +6,7 @@ Date: 2026-12-23
 
 Adds to D46. Spork refuses the removal of a copy that it installed only while that copy is the
 default and can run. A default copy that cannot run can be removed, also when it is the only copy of
-the engine. The engine then has no default copy.
+the engine. When it was the only copy, the engine then has no default copy.
 
 The daemon holds the rule. The workbench and `spork engines rm` read the health and the default mark
 of the engine list to say it earlier. When the list is old, the answer of the daemon counts.
