@@ -216,7 +216,7 @@ func unknownRecipe(name, recipe string, recipes []apitypes.LaunchRecipe) error {
 		var b strings.Builder
 		b.WriteString("\nSaved recipes:")
 		for _, r := range recipes {
-			b.WriteString("\n  " + r.Name)
+			b.WriteString("\n  " + plain(r.Name))
 		}
 		detail = b.String()
 	}
@@ -239,13 +239,17 @@ func fitCallError(err error, recipe, name string) error {
 
 // untilSettled asks until the answer is no longer settling, or until
 // fitSettlingAsks asks have been made. It says once on stderr that it waits.
-// A Ctrl+C or a context that ends ends the wait with errWaitInterrupted.
+// ask bounds each of its own calls. The context ends at a Ctrl+C, and then the
+// wait ends with interruptedFit.
 func untilSettled[T any](ctx context.Context, deps *fitDeps, stderr io.Writer, ask func(context.Context) (T, error), settling func(T) bool) (T, error) {
 	var got T
 	for n := 1; ; n++ {
 		var err error
-		got, err = bounded(ctx, ask)
+		got, err = ask(ctx)
 		if err != nil {
+			if ctx.Err() != nil {
+				return got, interruptedFit()
+			}
 			return got, err
 		}
 		if !settling(got) || n >= fitSettlingAsks {
@@ -255,9 +259,22 @@ func untilSettled[T any](ctx context.Context, deps *fitDeps, stderr io.Writer, a
 			fmt.Fprintln(stderr, "Waiting for a memory reading.")
 		}
 		if err := deps.sleep(ctx, fitSettlingWait); err != nil {
-			return got, errWaitInterrupted
+			return got, interruptedFit()
 		}
 	}
+}
+
+// interruptedFit is the end of a wait for a memory reading that a Ctrl+C
+// stopped. The command has changed nothing, so it says so.
+func interruptedFit() error {
+	return serveError{exit: exitInterrupted, code: codeInterrupted,
+		message: "Stopped waiting for a memory reading. Spork changed nothing."}
+}
+
+// waitContext returns the context of a wait that a Ctrl+C ends, and the
+// function that releases the interrupt.
+func waitContext(ctx context.Context, deps *fitDeps) (context.Context, func()) {
+	return untilInterrupt(ctx, deps.serve.interrupts)
 }
 
 // answerSettling reports whether a fit answer waits for a memory reading.
@@ -449,8 +466,12 @@ func runFit(ctx context.Context, deps *fitDeps, arg string, o fitOptions, stdout
 		options = r.Options
 	}
 
-	answer, err := untilSettled(ctx, deps, stderr, func(c context.Context) (apitypes.FitAnswer, error) {
-		a, err := api.Fit(c, ref.ID, options)
+	wctx, release := waitContext(ctx, deps)
+	defer release()
+	answer, err := untilSettled(wctx, deps, stderr, func(c context.Context) (apitypes.FitAnswer, error) {
+		a, err := bounded(c, func(cc context.Context) (apitypes.FitAnswer, error) {
+			return api.Fit(cc, ref.ID, options)
+		})
 		if err != nil {
 			return a, fitCallError(err, recipe, name)
 		}
@@ -700,9 +721,9 @@ func stepText(sys string, shown apitypes.FitShown) string {
 func longestLines(sys string, entries []apitypes.FitContext, detail bool) []string {
 	var out []string
 	for _, e := range entries {
-		name := e.KType
+		name := plain(e.KType)
 		if e.KType != e.VType {
-			name = e.KType + " / " + e.VType
+			name = plain(e.KType) + " / " + plain(e.VType)
 		}
 		if e.Tokens == nil {
 			if detail {
@@ -721,6 +742,10 @@ func loadedLines(s fitShow) []string {
 	in := *s.loaded
 	loaded := displayName(in)
 	var out []string
+	if s.answer.Verdict != nil && s.answer.Verdict.Label == apitypes.FitLabelWillNotFit && s.unloads {
+		// Spork refuses this replacement (checkReplaceFit), so the loaded model stays.
+		return append(out, fmt.Sprintf("Loaded now: %s.", loaded))
+	}
 	switch {
 	case s.unloads && in.Model != s.modelID:
 		out = append(out, fmt.Sprintf("Loaded now: %s. A load of %s unloads it first.", loaded, s.name))
@@ -820,7 +845,9 @@ func runFitAll(ctx context.Context, deps *fitDeps, o fitOptions, stdout, stderr 
 		return apiError(err)
 	}
 	shown := fitModelsOf(models)
-	list, err := untilSettled(ctx, deps, stderr, func(c context.Context) (apitypes.FitListResponse, error) {
+	wctx, release := waitContext(ctx, deps)
+	defer release()
+	list, err := untilSettled(wctx, deps, stderr, func(c context.Context) (apitypes.FitListResponse, error) {
 		l, err := readFitList(c, api, shown)
 		if err != nil {
 			return l, apiError(err)

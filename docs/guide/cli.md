@@ -203,10 +203,12 @@ max-context  32768  full context of the model
 - The labels are the ones of the **Models** page. [Check the memory fit](serving.md#check-the-memory-fit) explains them.
 - `MODEL:NAME` checks the recipe `NAME`, as `--recipe NAME` does.
 - `fit` completes the model IDs of the library, as `load` does.
-- While a model is loaded, Spork uses the memory readings from before that load. The command names the model that a load unloads first.
+- While a model is loaded, Spork uses the memory readings from before that load. The command names the loaded model that a load would unload.
+- A model that will not fit is refused as a replacement, so the loaded model stays. The command then says only which model is loaded.
 - `--details` adds the parts of each limit and the source of each number: measured, engine rule, from the settings, or estimate.
 - After a start or an unload, Spork needs a new memory reading. The command waits for it for up to 15 seconds.
 - With `--json`, `label` is `fits`, `streams_from_disk`, `tight`, `will_not_fit`, or `null`. Sizes are in bytes.
+- With `--json`, `unloads` is `true` when a load would have to unload the loaded model. For a model that will not fit, Spork refuses that load, so the loaded model stays.
 - A model that will not fit ends the command with 8. **Tight** ends it with 0. With `--all`, read the labels.
 - When Spork has no verdict, the command ends with 1, and the message ends with the code of the reason.
 

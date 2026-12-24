@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -97,11 +98,14 @@ func fitTestDeps(t *testing.T, f *fakeFit) *fitDeps {
 	t.Helper()
 	layout := config.Layout{Home: t.TempDir()}
 	return &fitDeps{
-		serve: &serveDeps{layout: func() (config.Layout, error) { return layout, nil }},
-		api:   func(config.Layout) (fitAPI, error) { return f, nil },
+		api: func(config.Layout) (fitAPI, error) { return f, nil },
 		sleep: func(context.Context, time.Duration) error {
 			f.sleeps++
 			return nil
+		},
+		serve: &serveDeps{
+			layout:     func() (config.Layout, error) { return layout, nil },
+			interrupts: func() (<-chan struct{}, func()) { return make(chan struct{}), func() {} },
 		},
 		system: "windows",
 	}
@@ -301,11 +305,18 @@ func TestFitNamesTheModelThatASwapUnloads(t *testing.T) {
 func TestFitWontFitInASwap(t *testing.T) {
 	f := &fakeFit{models: fitTestLibrary(),
 		fleet:   []apitypes.Instance{{ID: "i-1", Model: "demo-b", ModelName: "Demo B", State: apitypes.InstanceReady}},
+		policy:  apitypes.FleetPolicy{Pinned: []string{"demo-b"}},
 		answers: []apitypes.FitAnswer{fitTestAnswer("demo-a", apitypes.FitLabelWillNotFit)}}
 	r := runFitTest(t, fitTestDeps(t, f), "demo-a")
 	r.wantCode(t, exitWontFit)
 	if !strings.Contains(r.stdout, "Spork refuses to replace the loaded model with this one.") {
 		t.Errorf("stdout lacks the refusal:\n%s", r.stdout)
+	}
+	if strings.Contains(r.stdout, "unloads it first") {
+		t.Errorf("stdout says that a refused load unloads the model:\n%s", r.stdout)
+	}
+	if !strings.Contains(r.stdout, "Loaded now: Demo B.\n") || strings.Contains(r.stdout, "pinned") {
+		t.Errorf("stdout must name the loaded model and nothing more about it:\n%s", r.stdout)
 	}
 	if strings.Contains(r.stdout, "You can still load it.") {
 		t.Errorf("stdout says the model can still be loaded:\n%s", r.stdout)
@@ -460,6 +471,28 @@ func TestFitEscapesNames(t *testing.T) {
 	r.wantCode(t, 0)
 	if strings.Contains(r.stdout, "\x1b") || !strings.Contains(r.stdout, `\u001b[31m`) {
 		t.Errorf("stdout = %q, want the escape written as text", r.stdout)
+	}
+
+	// The recipe name, the cache type names and the unknown-recipe list come
+	// from the daemon too.
+	const esc = "long\x1b[0m"
+	answer := fitTestAnswer("demo-a", apitypes.FitLabelFits)
+	tokens := int64(4096)
+	answer.Verdict.LargestContext = []apitypes.FitContext{{KType: "q8\x1b[2J", VType: "q8", Tokens: &tokens}}
+	f = &fakeFit{models: models, answers: []apitypes.FitAnswer{answer},
+		settings: apitypes.ModelSettingsResponse{Recipes: []apitypes.LaunchRecipe{{Name: esc, Options: map[string]any{}}}}}
+	r = runFitTest(t, fitTestDeps(t, f), "demo-a", "--recipe", esc, "--details")
+	r.wantCode(t, 0)
+	if strings.Contains(r.stdout, "\x1b") || !strings.Contains(r.stdout, `\u001b[0m`) || !strings.Contains(r.stdout, `\u001b[2J`) {
+		t.Errorf("stdout = %q, want the recipe and the cache type written as text", r.stdout)
+	}
+
+	f = &fakeFit{models: models, answers: []apitypes.FitAnswer{answer},
+		settings: apitypes.ModelSettingsResponse{Recipes: []apitypes.LaunchRecipe{{Name: esc, Options: map[string]any{}}}}}
+	r = runFitTest(t, fitTestDeps(t, f), "demo-a", "--recipe", "short")
+	r.wantCode(t, exitRefused)
+	if strings.Contains(r.stderr, "\x1b") || !strings.Contains(r.stderr, `\u001b[0m`) {
+		t.Errorf("stderr = %q, want the recipe list written as text", r.stderr)
 	}
 }
 
@@ -652,5 +685,98 @@ func TestFitPrintsTheGuideExample(t *testing.T) {
 	}, "\n")
 	if r.stdout != want {
 		t.Errorf("stdout =\n%s\nwant\n%s", r.stdout, want)
+	}
+}
+
+// TestFitSameRecipeLoaded checks that a check with the recipe that is already
+// loaded names the loaded model, and that the load would not unload it.
+func TestFitSameRecipeLoaded(t *testing.T) {
+	f := &fakeFit{models: fitTestLibrary(),
+		fleet:    []apitypes.Instance{{ID: "i-1", Model: "demo-a", ModelName: "Demo A", Recipe: "long", State: apitypes.InstanceReady}},
+		settings: apitypes.ModelSettingsResponse{Recipes: []apitypes.LaunchRecipe{{Name: "long", Options: map[string]any{"max-context": float64(16384)}}}},
+		answers:  []apitypes.FitAnswer{fitTestAnswer("demo-a", apitypes.FitLabelFits)}}
+	r := runFitTest(t, fitTestDeps(t, f), "demo-a", "--recipe", "long")
+	r.wantCode(t, 0)
+	if !strings.Contains(r.stdout, "Demo A, recipe long: Fits") || !strings.Contains(r.stdout, "Demo A is loaded now.") {
+		t.Errorf("stdout:\n%s", r.stdout)
+	}
+	if strings.Contains(r.stdout, "unloads") {
+		t.Errorf("stdout says a load unloads the model that is already loaded:\n%s", r.stdout)
+	}
+	j := runFitTest(t, fitTestDeps(t, f), "demo-a", "--recipe", "long", "--json")
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(j.stdout), &doc); err != nil {
+		t.Fatalf("stdout is not JSON: %v", err)
+	}
+	if doc["unloads"] != false {
+		t.Errorf("unloads = %v, want false", doc["unloads"])
+	}
+}
+
+// TestFitPolicyUnreadLeavesPinNull checks that a policy that cannot be read
+// leaves the pin of the loaded model unknown: null in JSON, and no line about
+// a pin in the words.
+func TestFitPolicyUnreadLeavesPinNull(t *testing.T) {
+	f := &fakeFit{models: fitTestLibrary(),
+		fleet:     []apitypes.Instance{{ID: "i-1", Model: "demo-b", ModelName: "Demo B", State: apitypes.InstanceReady}},
+		policyErr: errors.New("the policy is not there"),
+		answers:   []apitypes.FitAnswer{fitTestAnswer("demo-a", apitypes.FitLabelFits)}}
+	r := runFitTest(t, fitTestDeps(t, f), "demo-a")
+	r.wantCode(t, 0)
+	if strings.Contains(r.stdout, "pinned") {
+		t.Errorf("stdout says something about a pin:\n%s", r.stdout)
+	}
+	j := runFitTest(t, fitTestDeps(t, f), "demo-a", "--json")
+	var doc struct {
+		Loaded map[string]any `json:"loaded"`
+	}
+	if err := json.Unmarshal([]byte(j.stdout), &doc); err != nil {
+		t.Fatalf("stdout is not JSON: %v", err)
+	}
+	if v, ok := doc.Loaded["pinned"]; !ok || v != nil {
+		t.Errorf("loaded.pinned = %v, want null", v)
+	}
+}
+
+// TestFitWontFitJSONPrintsAndExitsEight checks that a model that will not fit
+// prints its document with --json, and ends with 8 and nothing on stderr.
+func TestFitWontFitJSONPrintsAndExitsEight(t *testing.T) {
+	f := &fakeFit{models: fitTestLibrary(), answers: []apitypes.FitAnswer{fitTestAnswer("demo-a", apitypes.FitLabelWillNotFit)}}
+	r := runFitTest(t, fitTestDeps(t, f), "demo-a", "--json")
+	r.wantCode(t, exitWontFit)
+	if r.stderr != "" {
+		t.Errorf("stderr = %q, want none", r.stderr)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(r.stdout), &doc); err != nil {
+		t.Fatalf("stdout is not JSON: %v\n%s", err, r.stdout)
+	}
+	if doc["label"] != "will_not_fit" {
+		t.Errorf("label = %v, want will_not_fit", doc["label"])
+	}
+}
+
+// TestFitCtrlCWhileWaitingForAReading checks that a Ctrl+C during the wait for
+// a memory reading ends the command with the code and the words of the other
+// waits, and that the command asks no more.
+func TestFitCtrlCWhileWaitingForAReading(t *testing.T) {
+	f := &fakeFit{models: fitTestLibrary(), answers: []apitypes.FitAnswer{fitTestSettling("demo-a")}}
+	deps := fitTestDeps(t, f)
+	ch := make(chan struct{})
+	deps.serve.interrupts = func() (<-chan struct{}, func()) { return ch, func() {} }
+	var once sync.Once
+	deps.sleep = func(ctx context.Context, _ time.Duration) error {
+		f.sleeps++
+		once.Do(func() { close(ch) })
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	r := runFitTest(t, deps, "demo-a")
+	r.wantCode(t, exitInterrupted)
+	if !strings.Contains(r.stderr, "Stopped waiting for a memory reading.") || !strings.Contains(r.stderr, "["+codeInterrupted+"]") {
+		t.Errorf("stderr = %q, want the words of an interrupted wait", r.stderr)
+	}
+	if f.fitCalls != 1 {
+		t.Errorf("asks = %d, want 1", f.fitCalls)
 	}
 }
