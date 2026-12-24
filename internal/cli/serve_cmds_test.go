@@ -2376,6 +2376,7 @@ func TestModelHelpNamesEveryName(t *testing.T) {
 
 		"recipes list": newRecipesListCmd(&recipesDeps{serveDeps: deps}),
 		"recipes show": newRecipesShowCmd(&recipesDeps{serveDeps: deps}),
+		"recipes set":  newRecipesSetCmd(&recipesDeps{serveDeps: deps}),
 		"recipes rm":   newRecipesRmCmd(&recipesDeps{serveDeps: deps}),
 	}
 	for name, cmd := range cmds {

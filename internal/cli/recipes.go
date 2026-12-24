@@ -23,6 +23,7 @@ type recipesAPI interface {
 	Models(ctx context.Context) ([]apitypes.Model, error)
 	Fleet(ctx context.Context) ([]apitypes.Instance, error)
 	ModelSettings(ctx context.Context, model string) (apitypes.ModelSettingsResponse, error)
+	SaveRecipe(ctx context.Context, model, name string, options map[string]any) (apitypes.ModelSettingsResponse, error)
 	DeleteRecipe(ctx context.Context, model, name string) (apitypes.ModelSettingsResponse, error)
 	Close()
 }
@@ -63,6 +64,7 @@ func newRecipesCmd(deps *recipesDeps) *cobra.Command {
 	}
 	cmd.AddCommand(newRecipesListCmd(deps))
 	cmd.AddCommand(newRecipesShowCmd(deps))
+	cmd.AddCommand(newRecipesSetCmd(deps))
 	cmd.AddCommand(newRecipesRmCmd(deps))
 	return cmd
 }
@@ -219,7 +221,7 @@ func runRecipesList(ctx context.Context, deps *recipesDeps, arg string, asJSON b
 		return writeJSON(stdout, doc)
 	}
 	if len(s.Recipes) == 0 {
-		_, err := fmt.Fprintf(stdout, "%s has no recipes.\n", displayRef(ref))
+		_, err := fmt.Fprintf(stdout, "%s has no recipes. Save one with spork recipes set.\n", displayRef(ref))
 		return err
 	}
 	tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
@@ -245,7 +247,13 @@ func runRecipesShow(ctx context.Context, deps *recipesDeps, arg, name string, as
 	if asJSON {
 		return writeJSON(stdout, recipeDocOf(ref, r))
 	}
-	tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
+	return printRecipeValues(stdout, r)
+}
+
+// printRecipeValues prints the launch settings of a recipe as a table, with
+// their values.
+func printRecipeValues(w io.Writer, r apitypes.LaunchRecipe) error {
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "SETTING\tVALUE")
 	for _, k := range optionNames(r.Options) {
 		fmt.Fprintf(tw, "%s\t%s\n", plain(k), valueText(r.Options[k]))

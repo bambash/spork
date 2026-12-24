@@ -205,6 +205,15 @@ To save a recipe in the workbench:
 1. Select **Save as a recipe**.
 1. In the row of the recipe, select **Copy** to copy the name for requests, such as `example-model-7b:long`.
 
+To save a recipe in the terminal, run this command:
+
+```
+spork recipes set MODEL long --from-current max-context=32768
+```
+
+- `--from-current` keeps the settings that a load uses now, such as the RAM cap.
+- [Manage recipes from the terminal](cli.md#manage-recipes-from-the-terminal) lists the other commands.
+
 About the settings of a recipe:
 
 - The recipe holds the settings that **Settings for this load** lists, without the full context of the model.
@@ -226,7 +235,7 @@ Put every setting that the model needs into the recipe.
 On an RTX Spark, the recipe needs the RAM cap `resident-budget-gib`. A recipe without it starts the
 model with no RAM cap ([the API](../api.md) names the cap).
 
-To save a recipe, send `PUT /api/v1/models/{id}/recipes/{name}` with the body below. The name is 1
+To save a recipe with the API, send `PUT /api/v1/models/{id}/recipes/{name}` with the body below. The name is 1
 to 32 lower case letters, digits, dots or dashes.
 
 Replace `basalt-example-7b-4f2a9c1d` with the ID of your model. The ID has no slash.
