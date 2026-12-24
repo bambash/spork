@@ -339,31 +339,137 @@ same address and port.
 | `request_timeout` | 408 | The body did not arrive within 30 seconds. The answer closes the connection. The chat route has the limits of the gateway. |
 
 Every route needs `Authorization: Bearer` with the admin token or the credential of a workbench session, except
-where the table says otherwise. The wire types are in
+where the table below says otherwise. The wire types are in
 [`internal/api/apitypes`](../internal/api/apitypes) and in the generated
 [`web/src/api/types.gen.ts`](../web/src/api/types.gen.ts). The routes are in
 [`internal/api/routes.go`](../internal/api/routes.go).
 
-| Area | Routes |
-|---|---|
-| Daemon | `GET /api/v1/ping` (no token), `GET /api/v1/meta`, `GET /api/v1/events`, `POST /api/v1/daemon/stop` |
-| Sign-in | `POST /api/v1/auth/nonce` (admin token only), `POST /api/v1/auth/session` (no token: the one-time code is the secret), `POST /api/v1/auth/logout`, `POST /api/v1/auth/password` (no token: the password is the secret), `PUT`, and `DELETE /api/v1/auth/password` |
-| Machine | `GET /api/v1/machine`, `GET /api/v1/vitals`, `GET /api/v1/vitals/history` |
-| Models | `GET /api/v1/models`, `GET`, `PUT`, and `DELETE /api/v1/models/{id}/settings`, `PUT` and `DELETE /api/v1/models/{id}/recipes/{name}`, `GET`, `PUT`, and `DELETE /api/v1/models/{id}/facts` |
-| Library | `POST /api/v1/library/{id}/delete/preview`, `POST /api/v1/library/{id}/delete`, `GET /api/v1/library/storage`, `GET /api/v1/library/notes` |
-| Engines | `GET /api/v1/engines`, `POST /api/v1/engines/{engine}/default`, `POST /api/v1/engines/{engine}/installations/{id}/check`, `DELETE /api/v1/engines/{engine}/installations/{id}`, `GET /api/v1/engines/{engine}/releases`, `GET` and `POST /api/v1/engines/{engine}/installs`, `DELETE /api/v1/engines/{engine}/installs/{job}`, `GET` and `PUT /api/v1/engines/{engine}/repository` |
-| Fleet | `GET /api/v1/fleet`, `POST /api/v1/fleet/instances`, `DELETE /api/v1/fleet/instances/{id}`, `GET /api/v1/fleet/instances/{id}/log`, `GET` and `PUT /api/v1/fleet/policy` |
-| Chat | `POST /api/v1/chat/completions` (errors in the shape of the OpenAI API; the body can have up to 64 MiB, and every other route takes 1 MiB); the conversations: `GET`, `POST`, and `DELETE /api/v1/chats`, and `GET`, `PUT`, and `DELETE /api/v1/chats/{id}` (see [the errors of the conversation routes](#errors-of-the-conversation-routes)) |
-| Gateway | `GET` and `PUT /api/v1/settings/gateway`, `GET` and `POST /api/v1/gateway/keys`, `DELETE /api/v1/gateway/keys/{id}` |
-| Settings | `GET` and `PUT /api/v1/settings/models`, `GET` and `PUT /api/v1/settings/engines`, `GET` and `PUT /api/v1/settings/control`, `GET` and `PUT /api/v1/settings/updates`, `GET` and `PUT /api/v1/settings/chat` |
-| Doctor | `GET /api/v1/doctor`, `POST /api/v1/doctor/fixes/{id}/preview`, `POST /api/v1/doctor/fixes/{id}/apply`, `POST /api/v1/doctor/fixes/{id}/undo` |
-| Usage | `GET /api/v1/usage/requests`, `GET /api/v1/usage/history`, `POST /api/v1/usage/clear` |
-| Bench | `GET` and `POST /api/v1/bench`, `GET /api/v1/bench/{id}`, `POST /api/v1/bench/{id}/cancel`, `POST /api/v1/bench/report` |
-| Hugging Face | `GET /api/v1/hub/search`, `GET /api/v1/hub/repo`, `GET /api/v1/hub/card`, `GET` and `POST /api/v1/hub/downloads`, `POST /api/v1/hub/downloads/{id}/pause`, `.../resume`, `.../retry`, and `.../cancel` |
-| Catalog | `GET /api/v1/catalog`, `GET /api/v1/catalog/fit`, `GET /api/v1/catalog/fit/{id}` |
-| Integrations | `GET /api/v1/integrations`, `POST /api/v1/integrations/{id}/preview`, `.../apply`, `.../undo`, and `.../test` |
-| Notifications | `GET /api/v1/notifications`, `POST /api/v1/notifications/read`, `POST /api/v1/notifications/{id}/read`, `DELETE /api/v1/notifications`, `DELETE /api/v1/notifications/{id}` |
-| Setup | `GET` and `PUT /api/v1/setup`, the choices of the first-run setup only |
+The **Access** column says who can call a route:
+
+- **None**: The route needs no credential.
+- **Session**: The route takes the admin token or the credential of a workbench session.
+- **Session, HTTPS**: The same as **Session**. A session of another device must use HTTPS.
+- **Admin token**: The route takes the admin token only.
+
+| Area | Method | Path | Access |
+|---|---|---|---|
+| Daemon | `POST` | `/api/v1/daemon/stop` | Session |
+| Daemon | `GET` | `/api/v1/events` | Session |
+| Daemon | `GET` | `/api/v1/meta` | Session |
+| Daemon | `GET` | `/api/v1/ping` | None |
+| Sign-in | `POST` | `/api/v1/auth/logout` | Session |
+| Sign-in | `POST` | `/api/v1/auth/nonce` | Admin token |
+| Sign-in | `DELETE` | `/api/v1/auth/password` | Session, HTTPS |
+| Sign-in | `POST` | `/api/v1/auth/password` | None |
+| Sign-in | `PUT` | `/api/v1/auth/password` | Session, HTTPS |
+| Sign-in | `POST` | `/api/v1/auth/session` | None |
+| Machine | `GET` | `/api/v1/machine` | Session |
+| Machine | `GET` | `/api/v1/vitals` | Session |
+| Machine | `GET` | `/api/v1/vitals/history` | Session |
+| Models | `GET` | `/api/v1/models` | Session |
+| Models | `GET` | `/api/v1/models/fit` | Session |
+| Models | `DELETE` | `/api/v1/models/{id}/facts` | Session |
+| Models | `GET` | `/api/v1/models/{id}/facts` | Session |
+| Models | `PUT` | `/api/v1/models/{id}/facts` | Session |
+| Models | `POST` | `/api/v1/models/{id}/fit` | Session |
+| Models | `DELETE` | `/api/v1/models/{id}/recipes/{name}` | Session |
+| Models | `PUT` | `/api/v1/models/{id}/recipes/{name}` | Session |
+| Models | `DELETE` | `/api/v1/models/{id}/settings` | Session |
+| Models | `GET` | `/api/v1/models/{id}/settings` | Session |
+| Models | `PUT` | `/api/v1/models/{id}/settings` | Session |
+| Models | `PUT` | `/api/v1/models/{id}/settings/proposal` | Session |
+| Library | `GET` | `/api/v1/library/notes` | Session |
+| Library | `GET` | `/api/v1/library/storage` | Session |
+| Library | `POST` | `/api/v1/library/{id}/delete` | Session |
+| Library | `POST` | `/api/v1/library/{id}/delete/preview` | Session |
+| Model preparation | `GET` | `/api/v1/prep` | Session |
+| Model preparation | `GET` | `/api/v1/prep/jobs` | Session |
+| Model preparation | `POST` | `/api/v1/prep/jobs` | Session |
+| Model preparation | `POST` | `/api/v1/prep/jobs/{id}/cancel` | Session |
+| Model preparation | `POST` | `/api/v1/prep/plan` | Session |
+| Engines | `GET` | `/api/v1/engines` | Session |
+| Engines | `POST` | `/api/v1/engines/{engine}/default` | Session |
+| Engines | `DELETE` | `/api/v1/engines/{engine}/installations/{id}` | Session, HTTPS |
+| Engines | `POST` | `/api/v1/engines/{engine}/installations/{id}/check` | Session |
+| Engines | `GET` | `/api/v1/engines/{engine}/installs` | Session |
+| Engines | `POST` | `/api/v1/engines/{engine}/installs` | Session, HTTPS |
+| Engines | `DELETE` | `/api/v1/engines/{engine}/installs/{job}` | Session, HTTPS |
+| Engines | `GET` | `/api/v1/engines/{engine}/releases` | Session |
+| Engines | `GET` | `/api/v1/engines/{engine}/repository` | Session |
+| Engines | `PUT` | `/api/v1/engines/{engine}/repository` | Session, HTTPS |
+| Fleet | `GET` | `/api/v1/fleet` | Session |
+| Fleet | `POST` | `/api/v1/fleet/instances` | Session |
+| Fleet | `DELETE` | `/api/v1/fleet/instances/{id}` | Session |
+| Fleet | `GET` | `/api/v1/fleet/instances/{id}/log` | Session |
+| Fleet | `GET` | `/api/v1/fleet/policy` | Session |
+| Fleet | `PUT` | `/api/v1/fleet/policy` | Session |
+| Chat | `POST` | `/api/v1/chat/completions` | Session |
+| Chat | `DELETE` | `/api/v1/chats` | Session |
+| Chat | `GET` | `/api/v1/chats` | Session |
+| Chat | `POST` | `/api/v1/chats` | Session |
+| Chat | `DELETE` | `/api/v1/chats/{id}` | Session |
+| Chat | `GET` | `/api/v1/chats/{id}` | Session |
+| Chat | `PUT` | `/api/v1/chats/{id}` | Session |
+| Gateway | `GET` | `/api/v1/gateway/keys` | Session |
+| Gateway | `POST` | `/api/v1/gateway/keys` | Session, HTTPS |
+| Gateway | `DELETE` | `/api/v1/gateway/keys/{id}` | Session, HTTPS |
+| Gateway | `GET` | `/api/v1/settings/gateway` | Session |
+| Gateway | `PUT` | `/api/v1/settings/gateway` | Session, HTTPS |
+| Settings | `GET` | `/api/v1/settings/chat` | Session |
+| Settings | `PUT` | `/api/v1/settings/chat` | Session |
+| Settings | `GET` | `/api/v1/settings/control` | Session |
+| Settings | `PUT` | `/api/v1/settings/control` | Session, HTTPS |
+| Settings | `GET` | `/api/v1/settings/engines` | Session |
+| Settings | `PUT` | `/api/v1/settings/engines` | Session, HTTPS |
+| Settings | `GET` | `/api/v1/settings/models` | Session |
+| Settings | `PUT` | `/api/v1/settings/models` | Session |
+| Settings | `GET` | `/api/v1/settings/updates` | Session |
+| Settings | `PUT` | `/api/v1/settings/updates` | Session |
+| Doctor | `GET` | `/api/v1/doctor` | Session |
+| Doctor | `POST` | `/api/v1/doctor/fixes/{id}/apply` | Session, HTTPS |
+| Doctor | `POST` | `/api/v1/doctor/fixes/{id}/preview` | Session, HTTPS |
+| Doctor | `POST` | `/api/v1/doctor/fixes/{id}/undo` | Session, HTTPS |
+| Usage | `POST` | `/api/v1/usage/clear` | Session |
+| Usage | `GET` | `/api/v1/usage/history` | Session |
+| Usage | `GET` | `/api/v1/usage/requests` | Session |
+| Bench | `GET` | `/api/v1/bench` | Session |
+| Bench | `POST` | `/api/v1/bench` | Session |
+| Bench | `POST` | `/api/v1/bench/report` | Session |
+| Bench | `GET` | `/api/v1/bench/{id}` | Session |
+| Bench | `POST` | `/api/v1/bench/{id}/cancel` | Session |
+| Hugging Face | `GET` | `/api/v1/hub/card` | Session |
+| Hugging Face | `GET` | `/api/v1/hub/downloads` | Session |
+| Hugging Face | `POST` | `/api/v1/hub/downloads` | Session |
+| Hugging Face | `POST` | `/api/v1/hub/downloads/{id}/cancel` | Session |
+| Hugging Face | `POST` | `/api/v1/hub/downloads/{id}/pause` | Session |
+| Hugging Face | `POST` | `/api/v1/hub/downloads/{id}/resume` | Session |
+| Hugging Face | `POST` | `/api/v1/hub/downloads/{id}/retry` | Session |
+| Hugging Face | `GET` | `/api/v1/hub/repo` | Session |
+| Hugging Face | `GET` | `/api/v1/hub/search` | Session |
+| Catalog | `GET` | `/api/v1/catalog` | Session |
+| Catalog | `GET` | `/api/v1/catalog/fit` | Session |
+| Catalog | `GET` | `/api/v1/catalog/fit/{id}` | Session |
+| Integrations | `GET` | `/api/v1/integrations` | Session |
+| Integrations | `POST` | `/api/v1/integrations/{id}/apply` | Session, HTTPS |
+| Integrations | `POST` | `/api/v1/integrations/{id}/preview` | Session, HTTPS |
+| Integrations | `POST` | `/api/v1/integrations/{id}/test` | Session, HTTPS |
+| Integrations | `POST` | `/api/v1/integrations/{id}/undo` | Session, HTTPS |
+| Notifications | `DELETE` | `/api/v1/notifications` | Session |
+| Notifications | `GET` | `/api/v1/notifications` | Session |
+| Notifications | `POST` | `/api/v1/notifications/read` | Session |
+| Notifications | `DELETE` | `/api/v1/notifications/{id}` | Session |
+| Notifications | `POST` | `/api/v1/notifications/{id}/read` | Session |
+| Setup | `GET` | `/api/v1/setup` | Session |
+| Setup | `PUT` | `/api/v1/setup` | Session |
+
+Notes on these routes:
+
+- The one-time code is the secret of `POST /api/v1/auth/session`, and the password is the secret of
+  `POST /api/v1/auth/password`.
+- `POST /api/v1/chat/completions` gives its errors in the shape of the OpenAI API. Its body can have up to
+  64 MiB, and the body of every other route up to 1 MiB.
+- The conversation routes have [their own errors](#errors-of-the-conversation-routes).
+- `/api/v1/setup` holds the choices of the first-run setup only.
 
 A route of a service that this daemon does not have answers 503 with the code `not_available`.
 
@@ -491,7 +597,8 @@ After a restart of the daemon, an instance can have the state `starting` with a 
 ### The description of the control API
 
 [`internal/api/openapi.json`](../internal/api/openapi.json) describes every route of the control API in
-OpenAPI 3.1, with the types, the permission and the error codes of each route. It is generated from the Go code.
+OpenAPI 3.1, with the types, the permission and the error codes of each route. It is generated from the Go code,
+and CI compares the table of the routes on this page with it.
 The gateway API is not part of it.
 
 ### Fields of the workbench address
