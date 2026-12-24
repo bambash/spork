@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -18,7 +17,8 @@ import (
 // reportAPI is what the report command asks of the daemon. *client.Client
 // has these methods.
 type reportAPI interface {
-	Do(ctx context.Context, method, path string, in, out any) error
+	BenchList(ctx context.Context) (apitypes.BenchListResponse, error)
+	BenchReport(ctx context.Context, req apitypes.BenchReportRequest) (apitypes.BenchReport, error)
 	Close()
 }
 
@@ -103,8 +103,8 @@ func runReport(ctx context.Context, deps *reportDeps, runs []string, asJSON bool
 		runs = []string{}
 	}
 	if len(runs) == 0 {
-		var list apitypes.BenchListResponse
-		if err := api.Do(ctx, http.MethodGet, "/api/v1/bench", nil, &list); err != nil {
+		list, err := api.BenchList(ctx)
+		if err != nil {
 			return reportCallError(err)
 		}
 		for _, r := range list.Results {
@@ -115,9 +115,8 @@ func runReport(ctx context.Context, deps *reportDeps, runs []string, asJSON bool
 		}
 	}
 
-	var report apitypes.BenchReport
-	req := apitypes.BenchReportRequest{Runs: runs}
-	if err := api.Do(ctx, http.MethodPost, "/api/v1/bench/report", req, &report); err != nil {
+	report, err := api.BenchReport(ctx, apitypes.BenchReportRequest{Runs: runs})
+	if err != nil {
 		return reportCallError(err)
 	}
 	if asJSON {

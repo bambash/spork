@@ -335,7 +335,7 @@ type fakeClient struct {
 	stopWaits  []time.Duration
 	// stopEngines holds the engines flag of each call of StopDaemon.
 	stopEngines []bool
-	// calls holds each request of Do as "METHOD path", and "stop" for
+	// calls holds "GET /api/v1/fleet" for each Fleet, and "stop" for
 	// StopDaemon, in order.
 	calls []string
 	// notes is the answer of Notifications, and notesErr its error.
@@ -374,15 +374,13 @@ func (f *fakeClient) Notifications(ctx context.Context) (apitypes.NotificationLi
 	return f.notes, f.notesErr
 }
 
-func (f *fakeClient) Do(_ context.Context, method, path string, _, out any) error {
-	f.calls = append(f.calls, method+" "+path)
-	if res, ok := out.(*apitypes.FleetResponse); ok && method == http.MethodGet && path == "/api/v1/fleet" {
-		if f.onFleet != nil {
-			f.onFleet(f)
-		}
-		*res = f.fleet
+// Fleet answers the instances that the test sets.
+func (f *fakeClient) Fleet(context.Context) ([]apitypes.Instance, error) {
+	f.calls = append(f.calls, "GET /api/v1/fleet")
+	if f.onFleet != nil {
+		f.onFleet(f)
 	}
-	return nil
+	return f.fleet.Instances, nil
 }
 
 // TestStopWithEnginesAsksTheDaemonToUnloadAfterTheWait checks that the

@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
-	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -40,7 +38,9 @@ const confirmWord = "delete"
 // modelsAPI is what the models command asks of the daemon. *client.Client
 // has these methods.
 type modelsAPI interface {
-	Do(ctx context.Context, method, path string, in, out any) error
+	Models(ctx context.Context) ([]apitypes.Model, error)
+	ModelDeletePreview(ctx context.Context, id string) (apitypes.ModelDeletePreview, error)
+	DeleteModel(ctx context.Context, id string, req apitypes.ModelDeleteRequest) (apitypes.ModelDeleteResult, error)
 	Close()
 }
 
@@ -149,23 +149,16 @@ func runModelsRm(ctx context.Context, deps *modelsDeps, arg string, yes bool, in
 	}
 	defer api.Close()
 
-	list, err := bounded(ctx, func(c context.Context) (apitypes.ModelsResponse, error) {
-		var out apitypes.ModelsResponse
-		err := api.Do(c, http.MethodGet, "/api/v1/models", nil, &out)
-		return out, err
-	})
+	list, err := bounded(ctx, api.Models)
 	if err != nil {
 		return rmError(err)
 	}
-	model, err := findModel(list.Models, arg)
+	model, err := findModel(list, arg)
 	if err != nil {
 		return err
 	}
-	route := "/api/v1/library/" + url.PathEscape(model.ID) + "/delete"
 	preview, err := bounded(ctx, func(c context.Context) (apitypes.ModelDeletePreview, error) {
-		var out apitypes.ModelDeletePreview
-		err := api.Do(c, http.MethodPost, route+"/preview", nil, &out)
-		return out, err
+		return api.ModelDeletePreview(c, model.ID)
 	})
 	if err != nil {
 		return rmError(err)
@@ -189,8 +182,8 @@ func runModelsRm(ctx context.Context, deps *modelsDeps, arg string, yes bool, in
 	// not cut. A delete that runs out of it may still finish.
 	dctx, cancel := context.WithTimeout(ctx, modelDeleteTimeout)
 	defer cancel()
-	var res apitypes.ModelDeleteResult
-	if err := api.Do(dctx, http.MethodPost, route, apitypes.ModelDeleteRequest{Token: preview.Token}, &res); err != nil {
+	res, err := api.DeleteModel(dctx, model.ID, apitypes.ModelDeleteRequest{Token: preview.Token})
+	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
 			return serveError{exit: exitNoAnswer, code: codeNoAnswer,
 				message: "Spork did not answer in time. The delete may still run. See spork models list."}

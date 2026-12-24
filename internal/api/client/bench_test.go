@@ -1,12 +1,14 @@
 package client_test
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net/http"
 	"sync"
 	"testing"
 
+	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/api/client"
 )
 
@@ -182,5 +184,37 @@ func TestBenchListReadsANullListAsEmpty(t *testing.T) {
 	}
 	if list.Running != nil {
 		t.Errorf("running = %+v, want none", list.Running)
+	}
+}
+
+// TestBenchReport checks the path, the body of the runs and the answer. An
+// empty list of runs is sent as an empty list, not as null.
+func TestBenchReport(t *testing.T) {
+	tests := []struct {
+		name string
+		runs []string
+		body string
+	}{
+		{name: "one run", runs: []string{"b-1"}, body: `{"runs":["b-1"]}`},
+		{name: "no runs", runs: []string{}, body: `{"runs":[]}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var got apitypes.BenchReport
+			sent, err := sentBy(t, http.StatusOK,
+				`{"markdown":"Example.","form_url":"https://example.invalid/form","form_complete":true}`,
+				func(ctx context.Context, c *client.Client) error {
+					var err error
+					got, err = c.BenchReport(ctx, apitypes.BenchReportRequest{Runs: tt.runs})
+					return err
+				})
+			if err != nil {
+				t.Fatalf("BenchReport: %v", err)
+			}
+			wantOneRequest(t, sent, http.MethodPost, "/api/v1/bench/report", tt.body)
+			if got.Markdown != "Example." || !got.FormComplete {
+				t.Errorf("report = %+v", got)
+			}
+		})
 	}
 }
