@@ -19,8 +19,8 @@ export interface CatalogFitState {
   readonly checking: boolean;
   /** A read of the list or of the engines is under way. The label reads Checking… meanwhile. */
   readonly reading: boolean;
-  /** The key of the instances that are active. A change asks for new numbers. */
-  readonly loaded: string;
+  /** The key of the labels, from fitKey. A change asks for new numbers. */
+  readonly key: string;
   /** The read of the list failed. The section stays and says that the fit is not known. */
   readonly failed: boolean;
   /** When the list was read, in milliseconds. Numbers from before it belong to an earlier list. */
@@ -79,7 +79,7 @@ export function CardFit({
   const entry = list?.models.find((item) => item.model === variant.id);
   const label = entry?.label ?? null;
   const reason = entry?.unavailable ?? null;
-  const answer = useCatalogFitAnswer(variant.id, open && label !== null, fit?.loaded ?? "");
+  const answer = useCatalogFitAnswer(variant.id, open && label !== null, fit?.key ?? "");
   // The numbers that the section keeps during a read. The state is set in the render, as Disclosure does.
   const [held, setHeld] = useState<FitAnswer | undefined>(undefined);
   // When the list was read that the open section last showed with its numbers at rest.

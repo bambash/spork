@@ -20,7 +20,7 @@ import { attentionFindings, useDoctorReport } from "../doctor/report";
 import { sizeText } from "../../ui/format";
 import { Notice } from "../../ui/Notice";
 import { Spinner } from "../../ui/Spinner";
-import { loadedKey } from "../discover/catalogFit";
+import { fitKey } from "../discover/catalogFit";
 import { isNotAvailable } from "../serve/fleet";
 import { messageOf } from "../serve/messages";
 import { ConnectStep } from "./steps/ConnectStep";
@@ -322,7 +322,7 @@ function CurrentStep({
           freeBytes={facts.freeBytes}
           gpuBytes={facts.gpuBytes}
           features={features}
-          loaded={loadedKey(facts.instances)}
+          labelsKey={fitKey(facts.instances, facts.engines)}
         />
       );
     case "load":

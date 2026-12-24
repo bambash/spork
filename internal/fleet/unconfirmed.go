@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"runtime"
 	"strings"
 
 	"github.com/bambash/spork/internal/api/apitypes"
@@ -32,10 +31,20 @@ func (in *instance) setRetrying(on bool) {
 	}
 }
 
-// unconfirmedText returns the message for a stop that failed with cause. It
-// reads the process table, so the caller must not hold the mutex.
-func (m *Manager) unconfirmedText(in *instance, cause error) string {
-	return maskText(in.Key, unconfirmedMessage(runtime.GOOS, cause, m.runningLeft(in)))
+// setStopNote puts the note about a later stop that failed into the failure of
+// the instance. A failure with the code stop_failed is only that note. Any
+// other failure keeps its code and its own reason, and the note takes the place
+// of the earlier one. An instance without a failure gets none. The caller holds
+// the mutex, or is the only goroutine that knows the instance.
+func (in *instance) setStopNote(note string) {
+	failure := in.snap.Failure
+	switch {
+	case failure == nil:
+	case failure.Code == apitypes.FailureStopFailed:
+		failure.Message = note
+	default:
+		failure.Message = joinSentences(withoutStopNote(failure.Message), note)
+	}
 }
 
 // runningLeft returns the processes that run now of an instance: the engine
