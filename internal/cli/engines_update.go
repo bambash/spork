@@ -59,8 +59,7 @@ func runEngineUpdate(ctx context.Context, deps *enginesDeps, engineArg string, o
 
 // update decides from the newest release what the command does. Only the install
 // and the change of the default send a request that changes a copy. A release
-// that is not newer than the default copy, or that is installed already and is
-// the default, changes nothing.
+// that is not newer than the default copy changes nothing.
 func (r *installRun) update(ctx context.Context, engineArg string, in io.Reader) error {
 	job, err := r.start(ctx, engineArg, "")
 	if err != nil {
@@ -73,64 +72,135 @@ func (r *installRun) update(ctx context.Context, engineArg string, in io.Reader)
 	if err != nil {
 		return err
 	}
+	if all.CheckError != "" {
+		fmt.Fprintf(r.stderr, "Spork could not refresh the releases of %s. It acts on the list of the last check.\n", plain(engineName(r.e)))
+		fmt.Fprintln(r.stderr, plain(all.CheckError))
+	}
 	rel, err := pickRelease(r.e, all, "")
 	if err != nil {
 		return err
 	}
+	if rel.Installed {
+		return r.updateInstalled(ctx, all, rel)
+	}
 	switch {
-	case rel.Installed && all.DefaultVersion == rel.Version:
-		fmt.Fprintf(r.result, "%s %s is the newest release, and it is the default.\n", plain(engineName(r.e)), plain(rel.Version))
-		return r.reportPlain(outcomeUpToDate, rel.Version, nil)
-	case rel.Installed:
-		return r.makeInstalledDefault(ctx, rel)
 	case all.DefaultVersion == "":
 		return r.install(ctx, all, rel, in)
 	case !all.DefaultComparable:
-		return releaseRefused(codeEngineNotComparable, fmt.Sprintf(
-			"Spork cannot tell whether %s %s is newer than the default copy %s. Install it with spork engines install %s, then make it the default.",
-			plain(engineName(r.e)), plain(rel.Version), plain(all.DefaultVersion), plain(r.e.ID)))
+		return r.notComparable(all, rel, "install")
 	case !rel.Newer:
-		fmt.Fprintf(r.result, "The default copy %s is not older than the newest release, %s. Nothing was installed.\n",
-			plain(all.DefaultVersion), plain(rel.Version))
-		return r.reportPlain(outcomeUpToDate, rel.Version, nil)
+		return r.reportNewest(all, rel)
 	}
 	return r.install(ctx, all, rel, in)
 }
 
-// makeInstalledDefault makes the copy of an installed release the default. It
-// names the copy that Spork installed when two copies have the version, and it
-// changes nothing when that leaves more than one, or when the copy cannot run.
-func (r *installRun) makeInstalledDefault(ctx context.Context, rel apitypes.EngineRelease) error {
-	c, err := r.installedCopy(rel.Version)
+// updateInstalled decides for a newest release that Spork has a copy of. The
+// default is checked first, and the comparison with the default copy comes
+// before any change of the default, so that an older release never replaces a
+// newer default.
+func (r *installRun) updateInstalled(ctx context.Context, all apitypes.EngineReleases, rel apitypes.EngineRelease) error {
+	hits := copiesOfVersion(r.e, rel.Version)
+	def, isDefaultCopy := defaultOf(hits)
+	name, ver, id := plain(engineName(r.e)), plain(rel.Version), plain(r.e.ID)
+	if isDefaultCopy && !canRun(def) {
+		return releaseRefused(apitypes.CodeEngineCopyBroken, fmt.Sprintf(
+			"%s %s is the default, and it cannot run, so Spork cannot say that it is up to date. "+
+				"Check it with spork engines check %s %s. Make another working copy the default with spork engines default %s VERSION.",
+			name, ver, id, ver, id))
+	}
+	if isDefaultCopy || all.DefaultVersion == rel.Version {
+		fmt.Fprintf(r.result, "%s %s is the newest release, and it is the default.\n", name, ver)
+		return r.reportPlain(outcomeUpToDate, rel.Version, nil)
+	}
+	if all.DefaultVersion != "" {
+		if !all.DefaultComparable {
+			return r.notComparable(all, rel, "default")
+		}
+		if !rel.Newer {
+			return r.reportNewest(all, rel)
+		}
+	}
+	c, err := chooseCopy(r.e, hits, rel.Version)
 	if err != nil {
 		return err
 	}
-	name, ver, id := plain(engineName(r.e)), plain(rel.Version), plain(r.e.ID)
 	if !canRun(c) {
 		return releaseRefused(apitypes.CodeEngineCopyBroken, fmt.Sprintf(
-			"%s %s cannot run, so Spork did not make it the default. Check it with spork engines check %s %s.", name, ver, id, ver))
+			"%s %s cannot run, so Spork did not make it the default. Check it with spork engines check %s %s. "+
+				"To install the release again, remove this copy with spork engines rm %s %s, then run spork engines update %s.",
+			name, ver, id, ver, id, ver, id))
 	}
-	err = engineDo(ctx, func(cctx context.Context) error {
+	return r.makeDefault(ctx, c, rel)
+}
+
+// notComparable refuses an update when Spork cannot tell whether the newest
+// release is newer than the default copy. The text names the command that the
+// person can run: install for a release that Spork has no copy of, and default
+// for a release that is installed already, because install refuses an installed
+// version.
+func (r *installRun) notComparable(all apitypes.EngineReleases, rel apitypes.EngineRelease, next string) error {
+	name, ver, id := plain(engineName(r.e)), plain(rel.Version), plain(r.e.ID)
+	message := fmt.Sprintf("Spork cannot tell whether %s %s is newer than the default copy %s. Install it with spork engines install %s, then make it the default.",
+		name, ver, plain(all.DefaultVersion), id)
+	if next == "default" {
+		message = fmt.Sprintf("Spork cannot tell whether %s %s is newer than the default copy %s. Make it the default with spork engines default %s %s, if you know that it is newer.",
+			name, ver, plain(all.DefaultVersion), id, ver)
+	}
+	return releaseRefused(codeEngineNotComparable, message)
+}
+
+// reportNewest says that the default copy is not older than the newest release.
+// Nothing changes, and the outcome is up_to_date.
+func (r *installRun) reportNewest(all apitypes.EngineReleases, rel apitypes.EngineRelease) error {
+	fmt.Fprintf(r.result, "The default copy is %s, and the newest release is %s. Nothing was changed.\n",
+		plain(all.DefaultVersion), plain(rel.Version))
+	return r.reportPlain(outcomeUpToDate, rel.Version, nil)
+}
+
+// makeDefault makes the copy the default, after the check of its health.
+func (r *installRun) makeDefault(ctx context.Context, c apitypes.EngineInstallation, rel apitypes.EngineRelease) error {
+	err := engineDo(ctx, func(cctx context.Context) error {
 		return r.api.SetDefaultEngineCopy(cctx, r.e.ID, c.ID)
 	})
 	if err != nil {
 		return copyError(err)
 	}
-	fmt.Fprintf(r.result, "%s %s was installed already. It is the default now.\n", name, ver)
+	fmt.Fprintf(r.result, "%s %s was installed already. It is the default now.\n", plain(engineName(r.e)), plain(rel.Version))
 	fmt.Fprintln(r.result, "A model that runs keeps its engine until it is loaded again.")
 	return r.reportPlain(outcomeDefaultChanged, rel.Version, nil)
 }
 
-// installedCopy returns the copy that makes the default of an installed release.
-// Two copies with the version leave the one that Spork installed. Any other
-// count is an error that names the copies, and nothing changes.
-func (r *installRun) installedCopy(version string) (apitypes.EngineInstallation, error) {
+// copiesOfVersion returns the copies of the engine that a version names. A copy
+// is one when its version text is the version, or when Spork installed it and
+// its folder ends with the version. The rule is the one of findCopy: a copy can
+// report another version text than its release tag.
+func copiesOfVersion(e apitypes.Engine, version string) []apitypes.EngineInstallation {
+	want := trimV(version)
 	var hits []apitypes.EngineInstallation
-	for _, c := range r.e.Installations {
-		if trimV(c.Version) == trimV(version) {
+	for _, c := range e.Installations {
+		byVersion := want != "" && trimV(c.Version) == want
+		byFolder := !c.Adopted && want != "" && trimV(lastFolderPart(c.Folder)) == want
+		if byVersion || byFolder {
 			hits = append(hits, c)
 		}
 	}
+	return hits
+}
+
+// defaultOf returns the copy of the hits that is the default, if one is.
+func defaultOf(hits []apitypes.EngineInstallation) (apitypes.EngineInstallation, bool) {
+	for _, c := range hits {
+		if c.Default {
+			return c, true
+		}
+	}
+	return apitypes.EngineInstallation{}, false
+}
+
+// chooseCopy returns the one copy that makes the default of an installed
+// release. Two copies with the version leave the one that Spork installed. Any
+// other count is an error that names the copies, and nothing changes.
+func chooseCopy(e apitypes.Engine, hits []apitypes.EngineInstallation, version string) (apitypes.EngineInstallation, error) {
 	chosen := hits
 	if len(hits) > 1 {
 		chosen = nil
@@ -142,7 +212,7 @@ func (r *installRun) installedCopy(version string) (apitypes.EngineInstallation,
 	}
 	switch {
 	case len(hits) == 0:
-		return apitypes.EngineInstallation{}, copyNotFound(r.e, version)
+		return apitypes.EngineInstallation{}, copyNotFound(e, version)
 	case len(chosen) == 1:
 		return chosen[0], nil
 	}
@@ -152,7 +222,7 @@ func (r *installRun) installedCopy(version string) (apitypes.EngineInstallation,
 	}
 	return apitypes.EngineInstallation{}, serveError{exit: exitNotFound, code: codeEngineCopyAmbiguous,
 		message: fmt.Sprintf("%d copies of %s have the version %s. Make one the default with spork engines default %s ID.",
-			len(hits), plain(engineName(r.e)), plain(version), plain(r.e.ID)),
+			len(hits), plain(engineName(e)), plain(version), plain(e.ID)),
 		detail: b.String()}
 }
 

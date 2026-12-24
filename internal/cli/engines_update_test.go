@@ -48,16 +48,17 @@ func newUpdateFake(all apitypes.EngineReleases, copies []apitypes.EngineInstalla
 	return f
 }
 
-// copyOf returns an invented copy of Basalt that is ok, or the health that it is given.
+// copyOf returns an invented copy of Basalt in the folder of its version.
 func copyOf(id, version string, adopted, isDefault bool, health string) apitypes.EngineInstallation {
 	return apitypes.EngineInstallation{ID: id, Folder: "/engines/basalt/" + version, Version: version,
 		Adopted: adopted, Default: isDefault, Health: health}
 }
 
-// installedRelease is a release that Spork has a copy of.
-func installedRelease(version string) apitypes.EngineRelease {
+// installedRelease is a release that Spork has a copy of. newer says whether it
+// is newer than the default copy, as the daemon computes it.
+func installedRelease(version string, newer bool) apitypes.EngineRelease {
 	rel := verifiedRelease(version)
-	rel.Installed, rel.Newer = true, false
+	rel.Installed, rel.Newer = true, newer
 	return rel
 }
 
@@ -89,7 +90,7 @@ func TestUpdateDecidesByTheNewestRelease(t *testing.T) {
 		{
 			name: "the newest release is installed and is the default",
 			all: func() apitypes.EngineReleases {
-				a := listingOf(installedRelease("0.11.0"))
+				a := listingOf(installedRelease("0.11.0", false))
 				a.DefaultVersion = "0.11.0"
 				return a
 			},
@@ -99,7 +100,7 @@ func TestUpdateDecidesByTheNewestRelease(t *testing.T) {
 		{
 			name: "the newest release is installed and is not the default",
 			all: func() apitypes.EngineReleases {
-				return listingOf(installedRelease("0.11.0"))
+				return listingOf(installedRelease("0.11.0", true))
 			},
 			copies: []apitypes.EngineInstallation{
 				copyOf("c-1a2b3c", "0.10.0", false, true, ok),
@@ -111,7 +112,7 @@ func TestUpdateDecidesByTheNewestRelease(t *testing.T) {
 		{
 			name: "two copies of the newest release: the one that Spork installed",
 			all: func() apitypes.EngineReleases {
-				return listingOf(installedRelease("0.11.0"))
+				return listingOf(installedRelease("0.11.0", true))
 			},
 			copies: []apitypes.EngineInstallation{
 				copyOf("c-1a2b3c", "0.10.0", false, true, ok),
@@ -124,7 +125,7 @@ func TestUpdateDecidesByTheNewestRelease(t *testing.T) {
 		{
 			name: "two copies of the newest release that Spork did not install",
 			all: func() apitypes.EngineReleases {
-				return listingOf(installedRelease("0.11.0"))
+				return listingOf(installedRelease("0.11.0", true))
 			},
 			copies: []apitypes.EngineInstallation{
 				copyOf("c-1a2b3c", "0.10.0", false, true, ok),
@@ -136,13 +137,105 @@ func TestUpdateDecidesByTheNewestRelease(t *testing.T) {
 		{
 			name: "the copy of the newest release cannot run",
 			all: func() apitypes.EngineReleases {
-				return listingOf(installedRelease("0.11.0"))
+				return listingOf(installedRelease("0.11.0", true))
 			},
 			copies: []apitypes.EngineInstallation{
 				copyOf("c-1a2b3c", "0.10.0", false, true, ok),
 				copyOf("c-2b3c4d", "0.11.0", false, false, apitypes.EngineHealthBroken),
 			},
 			wantExit: exitRefused, wantCode: apitypes.CodeEngineCopyBroken,
+			wantOut: "spork engines rm basalt 0.11.0",
+		},
+		{
+			name: "the default copy is the newest release and cannot run",
+			all: func() apitypes.EngineReleases {
+				a := listingOf(installedRelease("0.11.0", false))
+				a.DefaultVersion = "0.11.0"
+				return a
+			},
+			copies:   []apitypes.EngineInstallation{copyOf("c-2b3c4d", "0.11.0", false, true, apitypes.EngineHealthBroken)},
+			wantExit: exitRefused, wantCode: apitypes.CodeEngineCopyBroken,
+		},
+		{
+			name: "the newest release is installed and is older than the default copy",
+			all: func() apitypes.EngineReleases {
+				a := listingOf(installedRelease("0.11.0", false))
+				a.DefaultVersion = "0.12.0"
+				return a
+			},
+			copies: []apitypes.EngineInstallation{
+				copyOf("c-1a2b3c", "0.12.0", false, true, ok),
+				copyOf("c-2b3c4d", "0.11.0", false, false, ok),
+			},
+			wantExit: ExitOK, wantOut: "The default copy is 0.12.0, and the newest release is 0.11.0. Nothing was changed.",
+		},
+		{
+			name: "the newest release is installed and is older than a pre-release default",
+			all: func() apitypes.EngineReleases {
+				a := listingOf(installedRelease("0.11.0", false))
+				a.DefaultVersion = "0.12.0-rc1"
+				return a
+			},
+			copies: []apitypes.EngineInstallation{
+				copyOf("c-1a2b3c", "0.12.0-rc1", false, true, ok),
+				copyOf("c-2b3c4d", "0.11.0", false, false, ok),
+			},
+			wantExit: ExitOK, wantOut: "The default copy is 0.12.0-rc1, and the newest release is 0.11.0. Nothing was changed.",
+		},
+		{
+			name: "the newest release is installed and an added copy newer than it is the default",
+			all: func() apitypes.EngineReleases {
+				a := listingOf(installedRelease("0.11.0", false))
+				a.DefaultVersion = "0.12.0"
+				return a
+			},
+			copies: []apitypes.EngineInstallation{
+				copyOf("c-1a2b3c", "0.12.0", true, true, ok),
+				copyOf("c-2b3c4d", "0.11.0", false, false, ok),
+			},
+			wantExit: ExitOK, wantOut: "The default copy is 0.12.0, and the newest release is 0.11.0. Nothing was changed.",
+		},
+		{
+			name: "the newest release is installed and the default copy cannot be compared",
+			all: func() apitypes.EngineReleases {
+				a := listingOf(installedRelease("0.11.0", false))
+				a.DefaultComparable = false
+				return a
+			},
+			copies: []apitypes.EngineInstallation{
+				copyOf("c-1a2b3c", "0.10.0", false, true, ok),
+				copyOf("c-2b3c4d", "0.11.0", false, false, ok),
+			},
+			wantExit: exitRefused, wantCode: codeEngineNotComparable,
+			wantOut: "spork engines default basalt 0.11.0",
+		},
+		{
+			name: "the newest release is installed under another version text than its tag",
+			all: func() apitypes.EngineReleases {
+				a := listingOf(installedRelease("2.5.0", true))
+				a.DefaultVersion = "0.10.0"
+				a.Latest = "2.5.0"
+				return a
+			},
+			copies: []apitypes.EngineInstallation{
+				copyOf("c-1a2b3c", "0.10.0", false, true, ok),
+				{ID: "c-5e6f7a", Folder: "/engines/basalt/2.5.0", Version: "2.5.0-a1b2c3d4", Health: ok},
+			},
+			wantExit: ExitOK, wantDefaults: []string{"c-5e6f7a"},
+			wantOut: "Basalt 2.5.0 was installed already. It is the default now.",
+		},
+		{
+			name: "the newest release is the default under another version text than its tag",
+			all: func() apitypes.EngineReleases {
+				a := listingOf(installedRelease("2.5.0", false))
+				a.DefaultVersion = "2.5.0-a1b2c3d4"
+				a.Latest = "2.5.0"
+				return a
+			},
+			copies: []apitypes.EngineInstallation{
+				{ID: "c-5e6f7a", Folder: "/engines/basalt/2.5.0", Version: "2.5.0-a1b2c3d4", Default: true, Health: ok},
+			},
+			wantExit: ExitOK, wantOut: "Basalt 2.5.0 is the newest release, and it is the default.",
 		},
 		{
 			name: "no default copy: the newest release is installed with make_default",
@@ -163,6 +256,7 @@ func TestUpdateDecidesByTheNewestRelease(t *testing.T) {
 				return a
 			},
 			wantExit: exitRefused, wantCode: codeEngineNotComparable,
+			wantOut: "spork engines install basalt",
 		},
 		{
 			name: "the newest release is not newer than the default copy",
@@ -173,7 +267,7 @@ func TestUpdateDecidesByTheNewestRelease(t *testing.T) {
 				a.DefaultVersion = "0.12.0"
 				return a
 			},
-			wantExit: ExitOK, wantOut: "The default copy 0.12.0 is not older than the newest release, 0.11.0. Nothing was installed.",
+			wantExit: ExitOK, wantOut: "The default copy is 0.12.0, and the newest release is 0.11.0. Nothing was changed.",
 		},
 		{
 			name: "a newer release is installed with make_default",
@@ -295,7 +389,7 @@ func TestUpdateRefusesARunningInstallThatDoesNotMakeTheDefault(t *testing.T) {
 // standard output for an outcome without a job, with a null install.
 func TestUpdateJSONNamesTheOutcome(t *testing.T) {
 	ok := apitypes.EngineHealthOK
-	f := newUpdateFake(listingOf(installedRelease("0.11.0")), []apitypes.EngineInstallation{
+	f := newUpdateFake(listingOf(installedRelease("0.11.0", true)), []apitypes.EngineInstallation{
 		copyOf("c-1a2b3c", "0.10.0", false, true, ok),
 		copyOf("c-2b3c4d", "0.11.0", false, false, ok),
 	})
@@ -327,4 +421,91 @@ func TestUpdateRefusesAnUnknownEngine(t *testing.T) {
 	if len(f.posts) != 0 || len(f.defaults) != 0 {
 		t.Errorf("an unknown engine sent requests: posts %d, defaults %v", len(f.posts), f.defaults)
 	}
+}
+
+// TestUpdateSaysWhenTheReleasesCouldNotBeRefreshed proves that a failed check
+// is said on standard error, and that update acts on the list of the last check.
+func TestUpdateSaysWhenTheReleasesCouldNotBeRefreshed(t *testing.T) {
+	all := listingOf(verifiedRelease("0.11.0"))
+	all.CheckError = "Spork could not check just now, so this is the list of the last check: no network."
+	f := newUpdateFake(all, nil)
+	var out, errOut bytes.Buffer
+	code := runWith(t, updateDeps(f, nil), strings.NewReader(""), &out, &errOut, "update", "basalt", "--yes", "--no-wait")
+	wantExit(t, code, ExitOK, &out, &errOut)
+	wantContains(t, "stderr", errOut.String(),
+		"Spork could not refresh the releases of Basalt. It acts on the list of the last check.",
+		"no network.")
+	if len(f.posts) != 1 {
+		t.Errorf("update of the list of the last check sent %d requests, want 1", len(f.posts))
+	}
+}
+
+// TestUpdateEndsWhenTheInstallEnds proves that a wait that reaches the end of the
+// install prints the end, with its exit code.
+func TestUpdateEndsWhenTheInstallEnds(t *testing.T) {
+	f := newUpdateFake(listingOf(verifiedRelease("0.11.0")), nil)
+	job := doneJob("0.11.0")
+	job.MadeDefault = true
+	f.looks = []installLook{{jobs: []apitypes.EngineInstall{job}}}
+	var out, errOut bytes.Buffer
+	code := runWith(t, updateDeps(f, nil), strings.NewReader(""), &out, &errOut, "update", "basalt", "--yes")
+	wantExit(t, code, ExitOK, &out, &errOut)
+	wantContains(t, "stdout", out.String(), "Basalt 0.11.0 is installed, and it is the default now.")
+	if len(f.posts) != 1 || !f.posts[0].MakeDefault {
+		t.Errorf("requests = %+v, want one with make_default", f.posts)
+	}
+}
+
+// TestUpdateInterruptCancelsNothing proves that Ctrl+C ends the wait only: exit
+// 130, no DELETE, and the text names spork engines cancel.
+func TestUpdateInterruptCancelsNothing(t *testing.T) {
+	f := newUpdateFake(listingOf(verifiedRelease("0.11.0")), nil)
+	f.looks = []installLook{{jobs: []apitypes.EngineInstall{installJob("j-0a1b2c3d4e5f", "basalt", "0.11.0", apitypes.EngineInstallRunning)}}}
+	deps := updateDeps(f, nil)
+	interrupt := make(chan struct{})
+	close(interrupt)
+	deps.interrupts = func() (<-chan struct{}, func()) { return interrupt, func() {} }
+	var out, errOut bytes.Buffer
+	code := runWith(t, deps, strings.NewReader(""), &out, &errOut, "update", "basalt", "--yes")
+	wantExit(t, code, exitInterrupted, &out, &errOut)
+	if len(f.deletes) != 0 {
+		t.Errorf("Ctrl+C sent %d DELETE requests", len(f.deletes))
+	}
+	wantContains(t, "stderr", errOut.String(), "spork engines cancel basalt")
+}
+
+// TestUpdatePrintsNoControlCharacter proves that a version or a folder with a
+// control character reaches the output without it.
+func TestUpdatePrintsNoControlCharacter(t *testing.T) {
+	ok := apitypes.EngineHealthOK
+	t.Run("the version of the release and of the copy", func(t *testing.T) {
+		version := "2.5.0\x1b[2J"
+		all := listingOf(installedRelease(version, true))
+		all.DefaultVersion = "0.10.0"
+		all.Latest = version
+		f := newUpdateFake(all, []apitypes.EngineInstallation{
+			copyOf("c-1a2b3c", "0.10.0", false, true, ok),
+			{ID: "c-5e6f7a", Folder: "/engines/basalt/2.5.0", Version: version, Health: ok},
+		})
+		var out, errOut bytes.Buffer
+		code := runWith(t, updateDeps(f, nil), strings.NewReader(""), &out, &errOut, "update", "basalt", "--yes")
+		wantExit(t, code, ExitOK, &out, &errOut)
+		assertNoControlText(t, out.String())
+		assertNoControlText(t, errOut.String())
+	})
+	t.Run("the folder of two copies", func(t *testing.T) {
+		folder := "/engines/basalt/2.5.0\x07"
+		all := listingOf(installedRelease("2.5.0", true))
+		all.DefaultVersion = "0.10.0"
+		all.Latest = "2.5.0"
+		f := newUpdateFake(all, []apitypes.EngineInstallation{
+			copyOf("c-1a2b3c", "0.10.0", false, true, ok),
+			{ID: "c-5e6f7a", Folder: folder, Version: "2.5.0", Adopted: true, Health: ok},
+			{ID: "c-6f7a8b", Folder: folder, Version: "2.5.0", Adopted: true, Health: ok},
+		})
+		var out, errOut bytes.Buffer
+		code := runWith(t, updateDeps(f, nil), strings.NewReader(""), &out, &errOut, "update", "basalt", "--yes")
+		wantExit(t, code, exitNotFound, &out, &errOut)
+		assertNoControlText(t, errOut.String())
+	})
 }

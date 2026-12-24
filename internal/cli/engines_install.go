@@ -50,8 +50,9 @@ type installOptions struct{ yes, noWait, json, makeDefault bool }
 // job as the daemon sent it, or null when no job started.
 type installOutput struct {
 	// Outcome is installed, started, failed, cancelled, interrupted,
-	// daemon_stopped or unknown. unknown: a read of the install failed, and the
-	// install may still run.
+	// daemon_stopped, unknown, up_to_date or default_changed. unknown: a read of
+	// the install failed, and the install may still run. up_to_date and
+	// default_changed come from update, and have no install job.
 	Outcome string `json:"outcome"`
 	Version string `json:"version"`
 	// Install is the job as the daemon sent it.
@@ -288,21 +289,21 @@ func (r *installRun) release(ctx context.Context, version string) (apitypes.Engi
 	if err != nil {
 		return apitypes.EngineReleases{}, apitypes.EngineRelease{}, err
 	}
+	if all.CheckError != "" {
+		fmt.Fprintln(r.stderr, plain(all.CheckError))
+	}
 	rel, err := pickRelease(r.e, all, version)
 	return all, rel, err
 }
 
 // fetchReleases reads the releases with a fresh check. A check that failed
-// still leaves the older list, and its error goes to standard error.
+// still leaves the older list, and the caller says so.
 func (r *installRun) fetchReleases(ctx context.Context) (apitypes.EngineReleases, error) {
 	all, err := engineCall(ctx, func(c context.Context) (apitypes.EngineReleases, error) {
 		return r.api.EngineReleases(c, r.e.ID, true)
 	})
 	if err != nil {
 		return apitypes.EngineReleases{}, engineError(err)
-	}
-	if all.CheckError != "" {
-		fmt.Fprintln(r.stderr, plain(all.CheckError))
 	}
 	return all, nil
 }
