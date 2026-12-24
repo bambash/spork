@@ -64,6 +64,10 @@ type SMI struct {
 	at time.Time
 	// err is why lines is empty, or the last line that could not be read.
 	err error
+	// facts holds the name and the memory size of the GPU of the last lines.
+	// They do not change while the tool is silent, so Latest gives them
+	// beside its error (D1560-2). No other field is ever set.
+	facts GPU
 }
 
 // NewSMI returns the GPUSource that runs the nvidia-smi of this machine.
@@ -149,29 +153,32 @@ func (s *SMI) consume(r io.Reader) error {
 	return scanner.Err()
 }
 
-// fail empties the lines and keeps the reason.
+// fail empties the lines and keeps the reason. A missing tool also drops the
+// kept facts of the GPU, because there is no GPU to keep them for.
 func (s *SMI) fail(err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.lines = map[int]gpuLine{}
 	s.err = err
+	if errors.Is(err, ErrToolMissing) {
+		s.facts = GPU{}
+	}
 }
 
 // Latest returns the numbers of the GPU from the last lines of the tool.
 // The error is errNotYet before the first line, the reason of the last
 // failure while the tool gives no line, an error when the last line is
 // older than staleAfter, and an error when no line reports a memory size.
+// With an error that comes from a silent or ended tool, the GPU holds its
+// name and its memory size from the last lines, and nothing else.
 func (s *SMI) Latest(now time.Time) (GPU, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if len(s.lines) == 0 {
 		if s.err != nil {
-			return GPU{}, s.err
+			return staticFacts(s.facts), s.err
 		}
 		return GPU{}, errNotYet
-	}
-	if now.Sub(s.at) > staleAfter {
-		return GPU{}, fmt.Errorf("the NVIDIA tool has printed no line for %s", now.Sub(s.at).Round(time.Second))
 	}
 	lines := make([]gpuLine, 0, len(s.lines))
 	for _, line := range s.lines {
@@ -179,9 +186,38 @@ func (s *SMI) Latest(now time.Time) (GPU, error) {
 	}
 	line, ok := chooseGPU(lines)
 	if !ok {
+		s.facts = GPU{}
 		return GPU{}, errors.New("the NVIDIA tool lists no device that reports a memory size")
 	}
-	return line.wire(), nil
+	s.facts = staticFacts(line.wire())
+	if now.Sub(s.at) > staleAfter {
+		return staticFacts(s.facts), fmt.Errorf("the NVIDIA tool has printed no line for %s", now.Sub(s.at).Round(time.Second))
+	}
+	return copyLive(line.wire()), nil
+}
+
+// staticFacts returns the facts of a GPU that do not change while the machine
+// runs: its name and its memory size. The size is a copy.
+func staticFacts(gpu GPU) GPU {
+	facts := GPU{Name: gpu.Name}
+	facts.MemoryTotalBytes = copyBytes(gpu.MemoryTotalBytes)
+	return facts
+}
+
+// copyLive returns the numbers of a GPU with its memory size copied, so that
+// a sample never shares that pointer with the lines that the tool keeps.
+func copyLive(gpu GPU) GPU {
+	gpu.MemoryTotalBytes = copyBytes(gpu.MemoryTotalBytes)
+	return gpu
+}
+
+// copyBytes returns a copy of a size, or nil.
+func copyBytes(size *int64) *int64 {
+	if size == nil {
+		return nil
+	}
+	value := *size
+	return &value
 }
 
 // startTool starts nvidia-smi with the one command of this package. The

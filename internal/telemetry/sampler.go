@@ -125,9 +125,9 @@ func (s *Sampler) take() Sample {
 	}
 	if gpu := s.readers.GPU; gpu != nil {
 		reading, err := gpu.Latest(now)
-		if s.note("gpu", err) {
-			sample.GPU = reading
-		}
+		s.note("gpu", err)
+		// With an error, the reading holds the static facts at most.
+		sample.GPU = reading
 	}
 	if read := s.readers.Memory; read != nil {
 		status, err := read()

@@ -411,3 +411,25 @@ func TestMemoryOfTakesTheSmallerLimit(t *testing.T) {
 		})
 	}
 }
+
+func TestALateGPUKeepsItsSizeInTheSample(t *testing.T) {
+	var logs bytes.Buffer
+	gpu := &fakeGPU{
+		gpu: GPU{Name: "Example GPU", MemoryTotalBytes: ptr(int64(96 << 30))},
+		err: errors.New("example silence"),
+	}
+	s := New(Options{Readers: Readers{GPU: gpu}, Clock: newFakeClock(), Logger: slog.New(slog.NewTextHandler(&logs, nil))})
+	for range 3 {
+		got := s.take()
+		if got.GPU.Name != "Example GPU" || got.GPU.MemoryTotalBytes == nil || *got.GPU.MemoryTotalBytes != 96<<30 {
+			t.Fatalf("GPU = %+v, want the name and the memory size", got.GPU)
+		}
+		if got.GPU.MemoryUsedBytes != nil || got.GPU.UtilizationPercent != nil ||
+			got.GPU.TemperatureCelsius != nil || got.GPU.PowerWatts != nil {
+			t.Errorf("GPU = %+v, want every live value null", got.GPU)
+		}
+	}
+	if n := strings.Count(logs.String(), "example silence"); n != 1 {
+		t.Errorf("the failure is in the log %d times, want 1: %s", n, logs.String())
+	}
+}

@@ -32,8 +32,8 @@ type Vitals struct {
 // The GPU is the device with the largest memory size, as in the machine
 // profile.
 type VitalsGPU struct {
-	// Name is the name of the GPU. It is empty when Spork has no numbers of
-	// the GPU.
+	// Name is the name of the GPU. It is empty when Spork has not read the GPU
+	// yet, or when there is none.
 	Name string `json:"name"`
 	// UtilizationPercent is the part of the last sample period in which
 	// the GPU ran work, from 0 to 100.
@@ -41,7 +41,8 @@ type VitalsGPU struct {
 	// MemoryUsedBytes is the memory of the GPU in use.
 	MemoryUsedBytes *int64 `json:"memory_used_bytes" tstype:"number | null,required"`
 	// MemoryTotalBytes is the memory of the GPU. On an RTX Spark it is the
-	// share that the firmware gives to the GPU.
+	// share that the firmware gives to the GPU. It stays while the NVIDIA
+	// tool is silent, and the other numbers are then null.
 	MemoryTotalBytes *int64 `json:"memory_total_bytes" tstype:"number | null,required"`
 	// TemperatureCelsius is the temperature of the GPU in degrees Celsius.
 	TemperatureCelsius *float64 `json:"temperature_celsius" tstype:"number | null,required"`

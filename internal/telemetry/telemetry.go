@@ -5,7 +5,8 @@
 //
 // The sampler reads through Readers, so its tests give recorded values and
 // run on any system. A reader that fails is logged once. Its values are null
-// in the samples until it works again, and never zero.
+// in the samples until it works again, and never zero. The name and the
+// memory size of the GPU stay, because they do not change (D1560-2).
 //
 // The numbers of the GPU come from one nvidia-smi that runs as long as the
 // sampler and prints a line for each device every two seconds. A start of
@@ -78,7 +79,8 @@ type GPUSource interface {
 	// returns.
 	Run(ctx context.Context)
 	// Latest returns the numbers of the GPU as they are at now, or the
-	// reason why it has none.
+	// reason why it has none. With an error, the GPU holds its name and its
+	// memory size when they are known, and nothing else.
 	Latest(now time.Time) (GPU, error)
 }
 

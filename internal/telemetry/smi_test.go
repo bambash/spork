@@ -216,3 +216,107 @@ func TestToolEnvHoldsOnlyTwoVariables(t *testing.T) {
 		t.Errorf("toolEnv of nothing = %#v, want an empty list that is not nil", empty)
 	}
 }
+
+func TestSMIKeepsTheStaticFactsWhileTheToolIsSilent(t *testing.T) {
+	smi := newSMIWith(nil)
+	smi.now = func() time.Time { return smiTime }
+	if err := smi.consume(strings.NewReader(recordedLoop)); err != nil {
+		t.Fatal(err)
+	}
+	gpu, err := smi.Latest(smiTime.Add(staleAfter + time.Second))
+	if err == nil {
+		t.Fatal("Latest of an old line gave no error")
+	}
+	if gpu.Name != "Example GPU" || gpu.MemoryTotalBytes == nil || *gpu.MemoryTotalBytes != 98304<<20 {
+		t.Errorf("Latest = %+v, want the name and the memory size of the GPU", gpu)
+	}
+	if gpu.MemoryUsedBytes != nil || gpu.UtilizationPercent != nil || gpu.TemperatureCelsius != nil || gpu.PowerWatts != nil {
+		t.Errorf("Latest = %+v, want every live value null", gpu)
+	}
+}
+
+func TestSMIKeepsTheStaticFactsAfterTheToolEnds(t *testing.T) {
+	smi := newSMIWith(nil)
+	smi.now = func() time.Time { return smiTime }
+	if err := smi.consume(strings.NewReader(recordedLoop)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := smi.Latest(smiTime.Add(Interval)); err != nil {
+		t.Fatalf("Latest of a fresh line: %v", err)
+	}
+	smi.fail(errors.New("the NVIDIA tool ended"))
+	gpu, err := smi.Latest(smiTime.Add(Interval))
+	if err == nil {
+		t.Fatal("Latest after the end of the tool gave no error")
+	}
+	if gpu.Name != "Example GPU" || gpu.MemoryTotalBytes == nil || *gpu.MemoryTotalBytes != 98304<<20 {
+		t.Errorf("Latest = %+v, want the name and the memory size of the GPU", gpu)
+	}
+	if gpu.MemoryUsedBytes != nil || gpu.UtilizationPercent != nil || gpu.TemperatureCelsius != nil || gpu.PowerWatts != nil {
+		t.Errorf("Latest = %+v, want every live value null", gpu)
+	}
+}
+
+func TestSMIFactsAreACopy(t *testing.T) {
+	smi := newSMIWith(nil)
+	smi.now = func() time.Time { return smiTime }
+	if err := smi.consume(strings.NewReader(recordedLoop)); err != nil {
+		t.Fatal(err)
+	}
+	first, err := smi.Latest(smiTime.Add(Interval))
+	if err != nil {
+		t.Fatal(err)
+	}
+	*first.MemoryTotalBytes = 1
+	silent, _ := smi.Latest(smiTime.Add(staleAfter + time.Second))
+	*silent.MemoryTotalBytes = 2
+	again, _ := smi.Latest(smiTime.Add(staleAfter + time.Second))
+	if again.MemoryTotalBytes == nil || *again.MemoryTotalBytes != 98304<<20 {
+		t.Errorf("the kept size = %v, want the size of the line; a sample changed the kept one", again.MemoryTotalBytes)
+	}
+}
+
+func TestSMIDropsTheFactsWithoutATool(t *testing.T) {
+	smi := newSMIWith(nil)
+	smi.now = func() time.Time { return smiTime }
+	if err := smi.consume(strings.NewReader(recordedLoop)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := smi.Latest(smiTime.Add(Interval)); err != nil {
+		t.Fatal(err)
+	}
+	smi.fail(ErrToolMissing)
+	gpu, err := smi.Latest(smiTime.Add(Interval))
+	if !errors.Is(err, ErrToolMissing) {
+		t.Errorf("Latest = %v, want ErrToolMissing", err)
+	}
+	if gpu.Name != "" || gpu.MemoryTotalBytes != nil {
+		t.Errorf("Latest = %+v, want no facts without a tool", gpu)
+	}
+}
+
+func TestSMIDropsTheFactsWithoutAGPU(t *testing.T) {
+	smi := newSMIWith(nil)
+	smi.now = func() time.Time { return smiTime }
+	if err := smi.consume(strings.NewReader(recordedLoop)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := smi.Latest(smiTime.Add(Interval)); err != nil {
+		t.Fatal(err)
+	}
+	smi.fail(errors.New("the NVIDIA tool ended"))
+	if err := smi.consume(strings.NewReader("0, , , , , , Example NPU\n")); err != nil {
+		t.Fatal(err)
+	}
+	gpu, err := smi.Latest(smiTime.Add(Interval))
+	if err == nil {
+		t.Fatal("Latest of a list without a GPU gave no error")
+	}
+	if gpu.Name != "" || gpu.MemoryTotalBytes != nil {
+		t.Errorf("Latest = %+v, want no facts for a list without a GPU", gpu)
+	}
+	smi.fail(errors.New("the NVIDIA tool ended"))
+	if gpu, _ := smi.Latest(smiTime.Add(Interval)); gpu.Name != "" || gpu.MemoryTotalBytes != nil {
+		t.Errorf("Latest after the list = %+v, want the facts still dropped", gpu)
+	}
+}

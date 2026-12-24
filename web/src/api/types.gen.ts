@@ -8889,8 +8889,8 @@ export interface Vitals {
  */
 export interface VitalsGPU {
   /**
-   * Name is the name of the GPU. It is empty when Spork has no numbers of
-   * the GPU.
+   * Name is the name of the GPU. It is empty when Spork has not read the GPU
+   * yet, or when there is none.
    */
   name: string;
   /**
@@ -8904,7 +8904,8 @@ export interface VitalsGPU {
   memory_used_bytes: number | null;
   /**
    * MemoryTotalBytes is the memory of the GPU. On an RTX Spark it is the
-   * share that the firmware gives to the GPU.
+   * share that the firmware gives to the GPU. It stays while the NVIDIA
+   * tool is silent, and the other numbers are then null.
    */
   memory_total_bytes: number | null;
   /**
