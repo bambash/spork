@@ -13,6 +13,7 @@
 *.basalt binary
 
 web/src/api/types.gen.ts linguist-generated=true
+web/src/api/routes.gen.ts linguist-generated=true
 internal/api/openapi.json linguist-generated=true
 web/package-lock.json linguist-generated=true
 go.sum linguist-generated=true
