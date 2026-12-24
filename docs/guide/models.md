@@ -219,6 +219,8 @@ Keep these limits in mind:
 - A conversion can take hours. Keep the laptop plugged in and awake until it ends.
 - During the conversion, the job view shows the time since the start. The conversion can take
   several minutes at a time with no visible progress.
+- A notification tells you when a conversion ends or fails, or when Spork stopped unexpectedly during it.
+  A conversion that you cancel raises none.
 
 ### Files that a checkpoint needs
 

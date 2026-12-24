@@ -17,6 +17,7 @@ import {
   NotifyKindLoadFailed,
   NotifyKindPrepFailed,
   NotifyKindPrepFinished,
+  NotifyKindPrepInterrupted,
   NotifyKindSporkUpdate,
   NotifyKindWorkbenchHTTPS,
   NotifyKindWorkbenchHTTPSReplaced,
@@ -70,6 +71,10 @@ export const kindWords: Readonly<Record<string, KindWords>> = {
         : params["message"]
           ? "notify.prepFailed.body.message"
           : "notify.prepFailed.body",
+  },
+  [NotifyKindPrepInterrupted]: {
+    title: "notify.prepInterrupted.title",
+    body: () => "notify.prepInterrupted.body",
   },
   [NotifyKindEngineUpdate]: {
     title: "notify.engineUpdate.title",
@@ -143,8 +148,9 @@ export function targetPath(entry: NotificationEntry): string | null {
     }
     return `${path}?${query.toString()}`;
   }
-  // The reason of a failed conversion is in the Prep section, which is closed until a person opens it.
-  if (entry.kind === NotifyKindPrepFailed) {
+  // The reason of a failed conversion, and the state of an interrupted one, is in the Prep section.
+  // That section is closed until a person opens it.
+  if (entry.kind === NotifyKindPrepFailed || entry.kind === NotifyKindPrepInterrupted) {
     return `${path}#prep`;
   }
   return path;

@@ -65,6 +65,13 @@ describe("textOf", () => {
       title: "The prep of Example-27B-NVFP4 failed",
       body: "The conversion made no pack that passed verification, so Spork did not add one to the library.",
     },
+    {
+      name: "a conversion that stopped when Spork stopped",
+      kind: "prep_interrupted",
+      params: { source: "Example-27B-NVFP4" },
+      title: "The prep of Example-27B-NVFP4 stopped when Spork stopped",
+      body: "The source files did not change. Start prep again on the Models page.",
+    },
   ])("writes the words of $name from its parameters", ({ kind, params, title, body }) => {
     const text = textOf(t, fakeNotification({ kind, params }));
     expect(text).toEqual({ title, body, known: true });
@@ -97,6 +104,7 @@ describe("targetPath", () => {
     { kind: "download_failed", target: "discover", path: "/models/discover" },
     { kind: "prep_finished", target: "models", path: "/models" },
     { kind: "prep_failed", target: "models", path: "/models#prep" },
+    { kind: "prep_interrupted", target: "models", path: "/models#prep" },
   ])("leads $kind to its page", ({ kind, target, path }) => {
     expect(targetPath(fakeNotification({ kind, target }))).toBe(path);
   });

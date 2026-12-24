@@ -456,7 +456,8 @@ func (s *Service) readAgainLocked() {
 }
 
 // settleAll settles the entries of the state st, then keeps st as the state
-// and saves it. The caller holds s.mu.
+// and saves it. It sends the last event of the job that was running. The caller
+// holds s.mu.
 func (s *Service) settleAll(ctx context.Context, st stateFile) error {
 	dir := s.opts.ModelsDir()
 	names := map[string]bool{}
@@ -483,7 +484,14 @@ func (s *Service) settleAll(ctx context.Context, st stateFile) error {
 	s.logUnnamed(dir, names)
 	s.st = st
 	s.setLingeringLocked()
-	return saveState(s.file, st)
+	err := saveState(s.file, st)
+	// The job that ran when the daemon stopped ends here, so its last event goes
+	// out now. settle has just written its record, which is the newest one. The
+	// jobs that ended before send nothing.
+	if running != nil && len(st.History) > 0 && s.opts.Events != nil {
+		s.opts.Events.Publish(apitypes.TopicPrepJobFinished, jobFromRecord(st.History[len(st.History)-1]))
+	}
+	return err
 }
 
 // settle acts on one entry of the state. It returns true when the entry must

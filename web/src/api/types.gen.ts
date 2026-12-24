@@ -7359,6 +7359,11 @@ export const NotifyKindPrepFinished = "prep_finished";
  */
 export const NotifyKindPrepFailed = "prep_failed";
 /**
+ * NotifyKindPrepInterrupted: Spork stopped during a conversion without
+ * ending it, for example after a power loss. Parameters: source.
+ */
+export const NotifyKindPrepInterrupted = "prep_interrupted";
+/**
  * NotifySeverityInfo: something ended well. Its popup leaves by itself.
  */
 export const NotifySeverityInfo = "info";

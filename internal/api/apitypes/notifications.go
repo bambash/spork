@@ -40,6 +40,9 @@ const (
 	// NotifyKindPrepFailed: a conversion failed. Parameters: source, code,
 	// message.
 	NotifyKindPrepFailed = "prep_failed"
+	// NotifyKindPrepInterrupted: Spork stopped during a conversion without
+	// ending it, for example after a power loss. Parameters: source.
+	NotifyKindPrepInterrupted = "prep_interrupted"
 )
 
 // The severities of a notification.
