@@ -632,19 +632,6 @@
         ],
         "type": "object"
       },
-      "ChatFaultBody": {
-        "description": "ChatFaultBody is the body of an error answer of the chat route in the shape of the OpenAI API. An engine may also send it as one event in the middle of a stream.",
-        "properties": {
-          "error": {
-            "$ref": "#/components/schemas/ChatFault",
-            "description": "Error is the error."
-          }
-        },
-        "required": [
-          "error"
-        ],
-        "type": "object"
-      },
       "ChatMessage": {
         "description": "ChatMessage is one message of a conversation, in the shape of the OpenAI chat API.",
         "properties": {
@@ -749,7 +736,6 @@
           }
         },
         "required": [
-          "model",
           "messages"
         ],
         "type": "object"
@@ -1984,6 +1970,28 @@
         "required": [
           "id",
           "name"
+        ],
+        "type": "object"
+      },
+      "GatewayError": {
+        "description": "An error in the shape of the OpenAI API, from the gateway or from an engine. Other fields can be there: the gateway sends param, and for a failed load failure_class, failure_code and failed_at. An engine can send its own type and code, or none.",
+        "properties": {
+          "error": {
+            "description": "The error.",
+            "properties": {
+              "message": {
+                "description": "The text for people.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "message"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "error"
         ],
         "type": "object"
       },
@@ -6764,7 +6772,7 @@
     },
     "/api/v1/chat/completions": {
       "post": {
-        "description": "The gateway passes every field of the body to the engine, not only the fields listed here. A stream ends with the event \"[DONE]\". The body can be up to 64 MiB. An error of the gateway or of an engine has the shape of the OpenAI API, ChatFaultBody, and not the error body of this API.",
+        "description": "The request goes through the gateway, as a client of the gateway's API does. Without a model field, the request goes to the one loaded model. With more than one model loaded it gets 400 invalid_request, and with none loaded it gets 503 no_model_running. A request that names a model which is not loaded loads it when load on demand is on, as it is by default, and the model's engine is on the list of on-demand engines, which is basalt by default. The loaded model stops first, once no request for it is in flight. A model of another engine gets 409 model_not_on_demand, and nothing starts or stops. A request without stream waits for a set time for the load, then gets 503 model_loading with Retry-After. A load that fails gets 503 model_load_failed, with failure_class, failure_code and failed_at. A 503 model_busy means that the loaded model is in use or is being swapped: send the request again. A stream waits for the load and sends comment lines while it waits. A stream that succeeds ends with the event \"[DONE]\". A stream whose load fails has status 200, and its last event is an error in the shape of ChatFaultBody, with no \"[DONE]\" after it. Without stream, the answer is one JSON object. The gateway passes every other field of the body to the engine. The body can be up to 64 MiB. An error of the gateway or of an engine has the shape of the OpenAI API, with an error object that holds a message, and not the error body of this API.",
         "operationId": "chatCompletions",
         "requestBody": {
           "content": {
@@ -6789,40 +6797,122 @@
                   "type": "string"
                 },
                 "x-spork-event-schema": {
-                  "$ref": "#/components/schemas/ChatChunk"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ChatChunk"
+                    },
+                    {
+                      "$ref": "#/components/schemas/GatewayError"
+                    }
+                  ]
                 }
               }
             },
             "description": "OK"
           },
           "401": {
-            "$ref": "#/components/responses/Unauthorized"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/ErrorBody"
+                        },
+                        {
+                          "properties": {
+                            "error": {
+                              "properties": {
+                                "code": {
+                                  "enum": [
+                                    "unauthorized"
+                                  ]
+                                }
+                              },
+                              "type": "object"
+                            }
+                          },
+                          "type": "object"
+                        }
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/GatewayError"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unauthorized"
           },
           "403": {
-            "$ref": "#/components/responses/Refused"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/ErrorBody"
+                        },
+                        {
+                          "properties": {
+                            "error": {
+                              "properties": {
+                                "code": {
+                                  "enum": [
+                                    "forbidden_host",
+                                    "forbidden_origin",
+                                    "https_required"
+                                  ]
+                                }
+                              },
+                              "type": "object"
+                            }
+                          },
+                          "type": "object"
+                        }
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/GatewayError"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Forbidden"
           },
           "415": {
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
+                  "anyOf": [
                     {
-                      "$ref": "#/components/schemas/ErrorBody"
-                    },
-                    {
-                      "properties": {
-                        "error": {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/ErrorBody"
+                        },
+                        {
                           "properties": {
-                            "code": {
-                              "enum": [
-                                "unsupported_media_type"
-                              ]
+                            "error": {
+                              "properties": {
+                                "code": {
+                                  "enum": [
+                                    "unsupported_media_type"
+                                  ]
+                                }
+                              },
+                              "type": "object"
                             }
                           },
                           "type": "object"
                         }
-                      },
-                      "type": "object"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/GatewayError"
                     }
                   ]
                 }
@@ -6831,31 +6921,71 @@
             "description": "Unsupported Media Type"
           },
           "500": {
-            "$ref": "#/components/responses/InternalError"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/ErrorBody"
+                        },
+                        {
+                          "properties": {
+                            "error": {
+                              "properties": {
+                                "code": {
+                                  "enum": [
+                                    "internal_error"
+                                  ]
+                                }
+                              },
+                              "type": "object"
+                            }
+                          },
+                          "type": "object"
+                        }
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/GatewayError"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Internal Server Error"
           },
           "503": {
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
+                  "anyOf": [
                     {
-                      "$ref": "#/components/schemas/ErrorBody"
-                    },
-                    {
-                      "properties": {
-                        "error": {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/ErrorBody"
+                        },
+                        {
                           "properties": {
-                            "code": {
-                              "enum": [
-                                "not_available",
-                                "state_unreadable"
-                              ]
+                            "error": {
+                              "properties": {
+                                "code": {
+                                  "enum": [
+                                    "not_available",
+                                    "state_unreadable"
+                                  ]
+                                }
+                              },
+                              "type": "object"
                             }
                           },
                           "type": "object"
                         }
-                      },
-                      "type": "object"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/GatewayError"
                     }
                   ]
                 }
@@ -6867,7 +6997,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ChatFaultBody"
+                  "$ref": "#/components/schemas/GatewayError"
                 }
               }
             },
@@ -6882,7 +7012,7 @@
             "adminToken": []
           }
         ],
-        "summary": "Send a chat completion to a loaded model.",
+        "summary": "Send a chat completion through the gateway. It can load the model first.",
         "x-spork-features": [
           "chat"
         ]
@@ -7266,7 +7396,7 @@
     },
     "/api/v1/fleet/instances": {
       "post": {
-        "description": "The answer comes when the engine process runs, with the instance in the state starting. The load goes on after that, and each change arrives as an event. Without options, the start uses the saved settings of the model. With replace, the answer has the state queued until the replaced instance has ended its replies and unloaded. A 409 answer names the code: busy when another instance starts, loads, serves or stops; model_pinned when the loaded model is pinned and would have to stop; prep_job_running when a preparation job runs; model_wont_fit when the model does not fit, so the loaded model stays. A 422 answer names the code: engine_unknown when this Spork has no engine for the model, and launch_refused when the engine refuses the launch.",
+        "description": "The answer comes when the engine process runs, with the instance in the state starting. The load goes on after that, and each change arrives as an event. Without options, the start uses the saved settings of the model. With replace and a loaded model, the answer has the state queued: Spork waits for the replies of the loaded model to end, unloads it, and then loads this one. With replace and no loaded model, replace changes nothing and the answer has the state starting. A 409 answer names the code: busy when another instance starts, loads, serves or stops; model_pinned when the loaded model is pinned and would have to stop; prep_job_running when a preparation job runs; model_wont_fit when the model does not fit, so the loaded model stays. A 422 answer names the code: engine_unknown when this Spork has no engine for the model, and launch_refused when the engine refuses the launch.",
         "operationId": "instanceStart",
         "requestBody": {
           "content": {

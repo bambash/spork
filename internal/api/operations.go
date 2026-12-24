@@ -35,10 +35,10 @@ type operation struct {
 	// codes are derived.
 	errors map[int][]string
 	stream *Stream
-	// otherErrors is a zero value of the body of the errors that the route
-	// answers in its own shape, which no code of the description names. The
-	// description gives them the status "default".
-	otherErrors any
+	// gatewayErrors says that the gateway answers the errors of the route, in
+	// the shape of the OpenAI API as well as in the shape of this API. The
+	// description allows both shapes on every error status.
+	gatewayErrors bool
 	// bodyByGateway says that the gateway reads the body, not the control
 	// API. The control API then gives no code of its own for a bad body.
 	bodyByGateway bool
@@ -75,9 +75,9 @@ type Operation struct {
 	Stream       *Stream
 	// Errors holds every code that the route can answer, by status, sorted.
 	Errors map[int][]string
-	// OtherErrors is a zero value of the body of the errors that carry no
-	// code of the description, or nil.
-	OtherErrors any
+	// GatewayErrors says that the errors of the route may be in the shape of
+	// the OpenAI API, as well as in the shape of this API.
+	GatewayErrors bool
 }
 
 // records holds the record of each route, by pattern. Each operations_*.go
@@ -200,21 +200,21 @@ func join(pattern string, who access, rec operation) Operation {
 		errs[status] = slices.Compact(codes)
 	}
 	return Operation{
-		Method:       method,
-		Path:         path,
-		ID:           rec.id,
-		Summary:      rec.summary,
-		Note:         rec.note,
-		Access:       accessName(who),
-		LocalOnly:    rec.localOnly,
-		Needs:        rec.needs,
-		Query:        rec.query,
-		Body:         rec.body,
-		BodyOptional: rec.bodyOptional,
-		Answers:      rec.answers,
-		Stream:       rec.stream,
-		Errors:       errs,
-		OtherErrors:  rec.otherErrors,
+		Method:        method,
+		Path:          path,
+		ID:            rec.id,
+		Summary:       rec.summary,
+		Note:          rec.note,
+		Access:        accessName(who),
+		LocalOnly:     rec.localOnly,
+		Needs:         rec.needs,
+		Query:         rec.query,
+		Body:          rec.body,
+		BodyOptional:  rec.bodyOptional,
+		Answers:       rec.answers,
+		Stream:        rec.stream,
+		Errors:        errs,
+		GatewayErrors: rec.gatewayErrors,
 	}
 }
 

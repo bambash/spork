@@ -126,20 +126,40 @@ func TestALogoutBodyDoesNotRequireAll(t *testing.T) {
 	}
 }
 
-// TestTheChatRouteAnswersItsGatewayErrorsByDefault holds the chat route to the
-// shape of the errors of the gateway, which no code of the description names.
-func TestTheChatRouteAnswersItsGatewayErrorsByDefault(t *testing.T) {
+// TestTheChatRouteAnswersItsGatewayErrors holds the chat route to the shape of
+// the gateway: the default answer, every listed error status (503 included),
+// and the error event of a stream.
+func TestTheChatRouteAnswersItsGatewayErrors(t *testing.T) {
 	doc := decodeDocument(t, mustBuild(t))
+	schemas := asObject(t, asObject(t, doc["components"])["schemas"])
+	gateway := asObject(t, schemas["GatewayError"])
+	if required, _ := gateway["required"].([]any); len(required) != 1 || required[0] != "error" {
+		t.Errorf("GatewayError requires %v, want error", required)
+	}
 	paths := asObject(t, doc["paths"])
 	post := asObject(t, asObject(t, paths["/api/v1/chat/completions"])["post"])
 	responses := asObject(t, post["responses"])
-	fault := asObject(t, asObject(t, asObject(t, asObject(t, responses["default"])["content"])["application/json"])["schema"])
-	if fault["$ref"] != "#/components/schemas/ChatFaultBody" {
-		t.Errorf("the default answer of chat is %v, want ChatFaultBody", fault)
+	ref := func(v any) string { return asObject(t, v)["$ref"].(string) }
+	if got := ref(asObject(t, asObject(t, asObject(t, responses["default"])["content"])["application/json"])["schema"]); got != "#/components/schemas/GatewayError" {
+		t.Errorf("the default answer of chat is %s, want GatewayError", got)
+	}
+	for _, status := range []string{"500", "503"} {
+		schema := asObject(t, asObject(t, asObject(t, responses[status])["content"])["application/json"])["schema"]
+		anyOf, _ := asObject(t, schema)["anyOf"].([]any)
+		found := false
+		for _, alt := range anyOf {
+			if asObject(t, alt)["$ref"] == "#/components/schemas/GatewayError" {
+				found = true
+			}
+		}
+		if len(anyOf) != 2 || !found {
+			t.Errorf("the status %s of chat is %v, want the control body or the gateway body", status, schema)
+		}
 	}
 	stream := asObject(t, asObject(t, asObject(t, responses["200"])["content"])["text/event-stream"])
-	if event := asObject(t, stream["x-spork-event-schema"]); event["$ref"] != "#/components/schemas/ChatChunk" {
-		t.Errorf("the stream of chat has the events %v, want ChatChunk", event)
+	events, _ := asObject(t, stream["x-spork-event-schema"])["anyOf"].([]any)
+	if len(events) != 2 || ref(events[0]) != "#/components/schemas/ChatChunk" || ref(events[1]) != "#/components/schemas/GatewayError" {
+		t.Errorf("the stream of chat has the events %v, want ChatChunk or the gateway error", events)
 	}
 }
 

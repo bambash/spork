@@ -20,8 +20,9 @@ var fleetOperations = map[string]operation{
 		id: "instanceStart", summary: "Start an engine for a model.",
 		note: "The answer comes when the engine process runs, with the instance in the state starting. " +
 			"The load goes on after that, and each change arrives as an event. Without options, the start " +
-			"uses the saved settings of the model. With replace, the answer has the state queued until the " +
-			"replaced instance has ended its replies and unloaded. " +
+			"uses the saved settings of the model. With replace and a loaded model, the answer has the state " +
+			"queued: Spork waits for the replies of the loaded model to end, unloads it, and then loads this one. " +
+			"With replace and no loaded model, replace changes nothing and the answer has the state starting. " +
 			"A 409 answer names the code: busy when another instance starts, loads, serves or stops; " +
 			"model_pinned when the loaded model is pinned and would have to stop; prep_job_running when a " +
 			"preparation job runs; model_wont_fit when the model does not fit, so the loaded model stays. " +
@@ -79,16 +80,29 @@ var fleetOperations = map[string]operation{
 		errors:  map[int][]string{http.StatusBadRequest: {apitypes.CodeInvalidRequest}},
 	},
 	"POST /api/v1/chat/completions": {
-		id: "chatCompletions", summary: "Send a chat completion to a loaded model.",
-		note: "The gateway passes every field of the body to the engine, not only the fields listed here. " +
-			"A stream ends with the event \"[DONE]\". The body can be up to 64 MiB. " +
-			"An error of the gateway or of an engine has the shape of the OpenAI API, ChatFaultBody, " +
-			"and not the error body of this API.",
+		id: "chatCompletions", summary: "Send a chat completion through the gateway. It can load the model first.",
+		note: "The request goes through the gateway, as a client of the gateway's API does. " +
+			"Without a model field, the request goes to the one loaded model. With more than one model loaded it " +
+			"gets 400 invalid_request, and with none loaded it gets 503 no_model_running. " +
+			"A request that names a model which is not loaded loads it when load on demand is on, as it is by " +
+			"default, and the model's engine is on the list of on-demand engines, which is basalt by default. " +
+			"The loaded model stops first, once no request for it is in flight. A model of another engine gets " +
+			"409 model_not_on_demand, and nothing starts or stops. " +
+			"A request without stream waits for a set time for the load, then gets 503 model_loading with " +
+			"Retry-After. A load that fails gets 503 model_load_failed, with failure_class, failure_code and " +
+			"failed_at. A 503 model_busy means that the loaded model is in use or is being swapped: send the request again. " +
+			"A stream waits for the load and sends comment lines while it waits. " +
+			"A stream that succeeds ends with the event \"[DONE]\". A stream whose load fails has status 200, " +
+			"and its last event is an error in the shape of ChatFaultBody, with no \"[DONE]\" after it. " +
+			"Without stream, the answer is one JSON object. " +
+			"The gateway passes every other field of the body to the engine. The body can be up to 64 MiB. " +
+			"An error of the gateway or of an engine has the shape of the OpenAI API, with an error object that " +
+			"holds a message, and not the error body of this API.",
 		needs:         []string{"chat"},
 		body:          apitypes.ChatRequest{},
 		bodyByGateway: true,
 		answers:       map[int]any{http.StatusOK: nil},
 		stream:        &Stream{Event: apitypes.ChatChunk{}, AlsoJSON: true},
-		otherErrors:   apitypes.ChatFaultBody{},
+		gatewayErrors: true,
 	},
 }
