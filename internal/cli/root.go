@@ -91,6 +91,7 @@ func NewRoot(stdout, stderr io.Writer) *cobra.Command {
 	root.AddCommand(newKeysCmd())
 	root.AddCommand(newPasswordCmd(nil))
 	root.AddCommand(newCertCmd(nil))
+	root.AddCommand(newBenchCmd(nil))
 	root.AddCommand(newReportCmd(nil))
 	root.AddCommand(newModelsCmd(nil))
 	root.AddCommand(newRecipesCmd(nil))

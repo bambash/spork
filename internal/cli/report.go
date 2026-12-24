@@ -67,7 +67,8 @@ func newReportCmd(deps *reportDeps) *cobra.Command {
 			"the system, Spork, the engines, the benchmark results, and the Doctor findings.\n" +
 			"Spork must be running. Spork sends the report nowhere: read it, then paste it\n" +
 			"into the Device report form on GitHub.\n\n" +
-			"Without --run, the report holds the newest finished benchmark." + exitCodesHelp,
+			"Without --run, the report holds the newest finished benchmark. Run a benchmark with\n" +
+			"spork bench MODEL, and list the saved ones with spork bench list." + exitCodesHelp,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()

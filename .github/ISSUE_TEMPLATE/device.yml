@@ -7,7 +7,7 @@ body:
       value: |
         Spork is tested on one RTX Spark laptop and on one WSL2 machine with an RTX 5080. A report from another device shows what works there and what does not. A report where everything works helps as much as a report of a problem.
 
-        Spork can write most of this form for you. Run `spork report`, or open the **Bench** page and click **Make the report**. On the **Bench** page, **Open the device report form** opens this form with the fields filled in.
+        Spork can write most of this form for you. Run `spork bench MODEL` for a benchmark, then `spork report`. Or open the **Bench** page and click **Make the report**. On the **Bench** page, **Open the device report form** opens this form with the fields filled in.
 
         Never paste a token, an API key or a password. Read everything that you paste, and replace each private path, user name or host name.
   - type: input
@@ -67,7 +67,7 @@ body:
     id: speeds
     attributes:
       label: Benchmark results
-      description: One line for each model that you measured on the Bench page. Give the engine and its version, the model and its quantisation, the speed in tokens per second, and the time that the load took. The report of `spork report` holds this table.
+      description: One line for each model that you measured on the Bench page or with `spork bench`. Give the engine and its version, the model and its quantisation, the speed in tokens per second, and the time that the load took. The report of `spork report` holds this table.
       placeholder: "Basalt 0.10.0, example-model-7b NVFP4: 110 tokens per second in conversation, loads in 15 seconds"
   - type: textarea
     id: failed
