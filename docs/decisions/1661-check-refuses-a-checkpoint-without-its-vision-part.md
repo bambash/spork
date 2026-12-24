@@ -9,8 +9,8 @@ Adds to D1643-2. The pinned rule of the Qwen3.5 recipe needs a `vision_config` o
 
 The rule also checks the keys of `vision_config` and of `preprocessor_config.json` that the
 converter reads. A value passes when Python takes it as the converter reads it. Spork does not
-judge a string where the converter wants a number, a file that it cannot read, or a file above
-4 MiB. Such a checkpoint passes.
+judge a string where the converter wants a number. It also does not judge a
+`preprocessor_config.json` that it cannot read or that is above 4 MiB. Such a checkpoint passes.
 
 ## Why
 

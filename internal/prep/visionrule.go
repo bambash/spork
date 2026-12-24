@@ -164,8 +164,9 @@ func checkPreprocessor(dir string, rule VisionRule) (string, map[string]any) {
 	refuse := func(key string) (string, map[string]any) {
 		return apitypes.CodePrepSourcePreprocessorInvalid, map[string]any{"file": rule.Preprocessor, "key": key}
 	}
-	// Any text that does not start an object fails in the converter: as JSON, or when it
-	// reads the first key.
+	// The converter reads the file as UTF-8 text and parses the text (checkpoint_qwen35.py,
+	// line 587), so a byte-order mark or another encoding fails there too. Any text that
+	// does not start an object fails in the converter: as JSON, or when it reads the first key.
 	if !bytes.HasPrefix(bytes.TrimLeft(data, " \t\r\n"), []byte("{")) {
 		return refuse("")
 	}

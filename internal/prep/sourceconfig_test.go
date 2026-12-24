@@ -318,7 +318,6 @@ func TestCheckConfigZeroRuleChecksNothing(t *testing.T) {
 	}
 }
 
-// mustRecipe returns the recipe with the ID, and fails the test when there is none.
 // TestParseVisionObjectIsNilUnlessAnObject checks that Vision holds an object, and that an
 // empty object is not nil, because the vision rule tells the two apart.
 func TestParseVisionObjectIsNilUnlessAnObject(t *testing.T) {
@@ -346,6 +345,7 @@ func TestParseVisionObjectIsNilUnlessAnObject(t *testing.T) {
 	}
 }
 
+// mustRecipe returns the recipe with the ID, and fails the test when there is none.
 func mustRecipe(t *testing.T, id string) Recipe {
 	t.Helper()
 	r, ok := RecipeByID(id)

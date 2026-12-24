@@ -43,6 +43,16 @@ func preprocessorFolder(t *testing.T, text string) string {
 	return dir
 }
 
+// utf16LE returns the text in UTF-16 little endian, without a byte-order mark. The text is ASCII.
+func utf16LE(text string) string {
+	var b strings.Builder
+	for i := 0; i < len(text); i++ {
+		b.WriteByte(text[i])
+		b.WriteByte(0)
+	}
+	return b.String()
+}
+
 // TestCheckVisionConfig checks that each part of the vision rule refuses a vision_config
 // that the converter does not take, and names the key of the part.
 func TestCheckVisionConfig(t *testing.T) {
@@ -146,6 +156,11 @@ func TestCheckPreprocessor(t *testing.T) {
 		{name: "a null in image_mean", text: `{"image_mean":[null],"image_std":[0.5]}`, key: "image_mean"},
 		{name: "a missing image_std", text: `{"image_mean":[0.5]}`, key: "image_std"},
 		{name: "a null in image_std", text: `{"image_mean":[0.5],"image_std":[null]}`, key: "image_std"},
+		// The converter reads the file as UTF-8 text and parses it (checkpoint_qwen35.py, line 587),
+		// so these encodings fail in the converter, and the refusal is kept.
+		{name: "a UTF-8 byte-order mark before the object", text: "\xEF\xBB\xBF" + goodPreprocessor, key: ""},
+		{name: "UTF-16 little endian with its mark", text: "\xFF\xFE" + utf16LE(goodPreprocessor), key: ""},
+		{name: "UTF-16 little endian without a mark", text: utf16LE(goodPreprocessor), key: ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

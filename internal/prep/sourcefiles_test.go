@@ -357,14 +357,15 @@ func TestPlanChecksThePreprocessorOnlyWhenTheConfigHasAVisionPart(t *testing.T) 
 	shards := []string{"model-00001-of-00001.safetensors", "tokenizer.json", "tokenizer_config.json"}
 	plain := qwen35Config(48, "qwen3_5_text", "", quantModelOptMixed)
 	tests := []struct {
-		name   string
-		config string
-		names  []string
-		refuse bool
+		name    string
+		config  string
+		names   []string
+		refuse  bool
+		blocker string // the blocker that stops the plan before the file check
 	}{
 		{name: "a vision part with the file", config: withVision(plain), names: append([]string{"preprocessor_config.json"}, shards...)},
-		{name: "no vision part", config: plain, names: shards},
-		{name: "a null vision part", config: strings.TrimSuffix(plain, "}") + `,"vision_config":null}`, names: shards},
+		{name: "no vision part", config: plain, names: shards, blocker: apitypes.CodePrepSourceVisionMissing},
+		{name: "a null vision part", config: strings.TrimSuffix(plain, "}") + `,"vision_config":null}`, names: shards, blocker: apitypes.CodePrepSourceVisionMissing},
 		{name: "a vision part and a directory with the name", config: withVision(plain), names: append([]string{"preprocessor_config.json/"}, shards...), refuse: true},
 		{name: "a vision part and the file in a folder", config: withVision(plain), names: append([]string{"vision/preprocessor_config.json"}, shards...), refuse: true},
 	}
@@ -375,6 +376,10 @@ func TestPlanChecksThePreprocessorOnlyWhenTheConfigHasAVisionPart(t *testing.T) 
 			plan, err := h.svc.Plan(context.Background(), req)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if tt.blocker != "" {
+				onlyBlocker(t, plan, tt.blocker)
+				return
 			}
 			detail, refused := fileBlockerOf(plan)
 			if !tt.refuse {
