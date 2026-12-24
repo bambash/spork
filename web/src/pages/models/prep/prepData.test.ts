@@ -20,8 +20,11 @@ import {
   CodePrepSourceFileMissing,
   CodePrepSourceNotFound,
   CodePrepSourceNotNVFP4,
+  CodePrepSourcePreprocessorInvalid,
   CodePrepSourceShapeUnsupported,
   CodePrepSourceUnreadable,
+  CodePrepSourceVisionMissing,
+  CodePrepSourceVisionUnsupported,
   PrepFailureConverter,
   PrepFailureConverterDownload,
   PrepFailureConverterMissing,
@@ -305,6 +308,30 @@ describe("blockerText", () => {
       blockerText(t, { code: CodePrepSourceFileMissing, detail: { file: "preprocessor_config.json", need: PrepNeedFile } }),
     ).toBe(
       "The checkpoint folder has no preprocessor_config.json. The converter needs it for the vision part of the model. Get the file from the repository of the model, put it in the folder, then select Check again.",
+    );
+  });
+
+  test("says that the checkpoint has no vision part", () => {
+    expect(blockerText(t, { code: CodePrepSourceVisionMissing, detail: {} })).toBe(
+      "config.json has no vision_config, and the converter always needs the vision part, so use a checkpoint that keeps it.",
+    );
+  });
+
+  test("names the key of vision_config that the converter does not take", () => {
+    expect(blockerText(t, { code: CodePrepSourceVisionUnsupported, detail: { key: "hidden_act" } })).toBe(
+      "vision_config.hidden_act in config.json is missing or has a value that the converter does not take, so compare vision_config with config.json of the base model.",
+    );
+  });
+
+  test("names the key of preprocessor_config.json that the converter cannot use", () => {
+    expect(blockerText(t, { code: CodePrepSourcePreprocessorInvalid, detail: { file: "preprocessor_config.json", key: "image_mean" } })).toBe(
+      "preprocessor_config.json has no image_mean that the converter can use, so get the file from the base model, put it in the folder, then select Check again.",
+    );
+  });
+
+  test("says that preprocessor_config.json is not a JSON object when the key is empty", () => {
+    expect(blockerText(t, { code: CodePrepSourcePreprocessorInvalid, detail: { file: "preprocessor_config.json", key: "" } })).toBe(
+      "preprocessor_config.json is not a JSON object, so get the file from the base model, put it in the folder, then select Check again.",
     );
   });
 });

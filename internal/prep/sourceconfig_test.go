@@ -318,6 +318,33 @@ func TestCheckConfigZeroRuleChecksNothing(t *testing.T) {
 	}
 }
 
+// TestParseVisionObjectIsNilUnlessAnObject checks that Vision holds an object, and that an
+// empty object is not nil, because the vision rule tells the two apart.
+func TestParseVisionObjectIsNilUnlessAnObject(t *testing.T) {
+	const base = `{"model_type":"qwen3_5_text"`
+	tests := []struct {
+		name    string
+		tail    string
+		wantNil bool
+	}{
+		{name: "absent", tail: `}`, wantNil: true},
+		{name: "null", tail: `,"vision_config":null}`, wantNil: true},
+		{name: "a string", tail: `,"vision_config":"x"}`, wantNil: true},
+		{name: "an empty object", tail: `,"vision_config":{}}`, wantNil: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, err := parseCheckpointConfig([]byte(base + tt.tail))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (cfg.Vision == nil) != tt.wantNil {
+				t.Errorf("Vision = %v, want nil: %t", cfg.Vision, tt.wantNil)
+			}
+		})
+	}
+}
+
 // mustRecipe returns the recipe with the ID, and fails the test when there is none.
 func mustRecipe(t *testing.T, id string) Recipe {
 	t.Helper()

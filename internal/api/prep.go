@@ -50,7 +50,10 @@ func prepStatus(code string) (int, bool) {
 		apitypes.CodePrepSourceNotNVFP4,
 		apitypes.CodePrepSourceShapeUnsupported,
 		apitypes.CodePrepSourceFileMissing,
-		apitypes.CodePrepSourceDraftHeadUnused:
+		apitypes.CodePrepSourceDraftHeadUnused,
+		apitypes.CodePrepSourceVisionMissing,
+		apitypes.CodePrepSourceVisionUnsupported,
+		apitypes.CodePrepSourcePreprocessorInvalid:
 		return http.StatusConflict, true
 	}
 	return 0, false

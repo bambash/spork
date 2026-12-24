@@ -153,6 +153,9 @@ type PinnedRule struct {
 	// that is no numbered shard holds such a tensor, a numbered shard must hold one too.
 	// The converter skips these tensors in any other file, and then stops.
 	DraftHead string
+	// Vision is what the converter needs for the vision part. A checkpoint without a vision
+	// part is refused when it is set (D1661).
+	Vision VisionRule
 }
 
 // appliesTo reports whether the rule was read for the Basalt version.
@@ -321,11 +324,14 @@ var recipeTable = []Recipe{
 		// mmproj reads preprocessor_config.json after the gguf section
 		// (checkpoint_qwen35.py, line 587). Checkpoint keeps only the tensors of the
 		// shards in its order (checkpoint_file.py), and _check_complete always needs
-		// mtp.* tensors (checkpoint_qwen35.py, lines 224 to 238).
+		// mtp.* tensors (checkpoint_qwen35.py, lines 224 to 238). mmproj runs for every
+		// checkpoint of the recipe, and no option skips it (checkpoint_qwen35.py, lines 582
+		// to 626 and 862).
 		Pinned: PinnedRule{
 			Versions:   []string{"0.10.0"},
 			WithVision: []string{"preprocessor_config.json"},
 			DraftHead:  "mtp.",
+			Vision:     qwen35Vision(),
 		},
 		GGUFArchitectures: []string{"qwen35"},
 	},
@@ -366,6 +372,7 @@ func (r Recipe) clone() Recipe {
 	r.Files.Tokenizer = cloneLayouts(r.Files.Tokenizer)
 	r.Pinned.Versions = slices.Clone(r.Pinned.Versions)
 	r.Pinned.WithVision = slices.Clone(r.Pinned.WithVision)
+	r.Pinned.Vision = r.Pinned.Vision.clone()
 	return r
 }
 
