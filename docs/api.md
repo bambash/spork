@@ -169,6 +169,7 @@ When the load fails:
 - A stream has its status 200 already. Its last event holds the error with the code
   `model_load_failed`: a `data:` line in the OpenAI API, and an `event: error` in the Anthropic API.
   No `[DONE]` follows, so read the events of a stream, not its status alone, to find a failure.
+- On `/v1/responses`, the stream ends with an `error` event and a `response.failed` event. See **Errors**.
 - Another request gets the status 503 with the same error.
 - Each request that waits for the same load gets the same error.
 - If the load replaced a model, Spork loads that model again, and that model does not answer the request.
@@ -185,7 +186,7 @@ supports it sends `prompt_progress` chunks before the first token. Spork does no
 
 When Spork stops while a reply runs, it waits for the time of `spork stop --wait`, and then cuts the
 reply. A cut stream ends with one last event that holds an error with the code `gateway_stopping`:
-a `data:` line in the OpenAI API, and an `event: error` in the Anthropic API.
+a `data:` line in the OpenAI API, and an `event: error` in the Anthropic API. On `/v1/responses`, it ends with an `error` event and a `response.failed` event, as **Errors** shows.
 
 ### Errors
 
@@ -214,10 +215,37 @@ An error with no code gets `engine_error`, as on the other routes.
 Basalt sends the same code when it refuses a request after the stream has started. Read the message
 before you send the request again.
 
-After a load on demand, or when Spork stops during a reply, a stream of this route can end with a
-`data:` event that holds the error, not with `response.failed`.
+A stream of `/v1/responses` ends with two events of the gateway in these cases:
 
-After a load on demand, a stream gets an error of the engine as its last event.
+- The engine answers with an error after a load on demand.
+- The load on demand fails.
+- Spork stops before the reply ends.
+
+There are two events because some clients act only on the first one, and others only on the second one.
+
+The first event is `error`:
+
+```json
+{"type": "error", "sequence_number": 0, "code": "server_error", "message": "...", "param": null,
+ "error": {"type": "server_error", "code": "server_error", "message": "...", "param": null}}
+```
+
+The second event is `response.failed`. Its `response` has no other fields:
+
+```json
+{"type": "response.failed", "sequence_number": 1,
+ "response": {"object": "response", "status": "failed", "error": {"code": "server_error", "message": "..."}}}
+```
+
+| Field | Value |
+|---|---|
+| `sequence_number` | The numbers after the last event of the engine. They are `0` and `1` when the engine sent no event. |
+| `code` of `error` | The code of the engine when it sent one. Otherwise `server_error` for a failure, and `null` for a refused request. |
+| `code` of `response.failed` | `rate_limit_exceeded` or `invalid_prompt` when the engine sent that code. Otherwise `server_error`, also for a refused request. |
+
+In both events, `server_error` takes the place of `engine_error` and of the codes in the table below. The log and the request log of Spork keep those codes.
+
+On the other routes, a stream gets an error of the engine as its last event after a load on demand.
 
 OpenAI paths:
 
@@ -482,7 +510,7 @@ when the list is empty.
 | Field | Meaning |
 |---|---|
 | `status` | The status of the reply. A reply that broke off has `502`. A stream in which the engine failed has `500`, although the client got the status `200`. |
-| `code` | The code of the gateway for a request that failed, such as `engine_error`. The field is empty for a request with no such code. The code `reply_aborted` means that the reply broke off. A failed request of `/v1/responses` has `engine_error` here, although the reply keeps the code of the engine. |
+| `code` | The code of the gateway for a request that failed, such as `engine_error`. The field is empty for a request with no such code. The code `reply_aborted` means that the reply broke off. On `/v1/responses`, the reply can hold another code, such as `server_error`. |
 
 ### Fields of the usage history
 

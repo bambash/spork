@@ -125,8 +125,12 @@ func watchEnd(res *http.Response) error {
 			// The status is noted before the body is read: a client that
 			// leaves during that read still had an error of the engine.
 			f.call.failed = res.StatusCode
-			if err := frameEngineError(res); err != nil {
+			coded, err := frameEngineError(res)
+			if err != nil {
 				return err
+			}
+			if coded {
+				f.call.code = codeEngineError
 			}
 		}
 		res.Body = &endBody{ReadCloser: res.Body, f: f}
@@ -139,24 +143,38 @@ const maxEngineError = 64 << 10
 
 // frameEngineError turns the JSON error of an engine into one event. The head
 // of the stream is sent, so the client reads events and skips plain JSON.
-func frameEngineError(res *http.Response) error {
+// coded reports that the error is a failure of the engine that has no code. It
+// is set on the Responses API only: on the other routes eventWriter finds that
+// failure.
+func frameEngineError(res *http.Response) (coded bool, err error) {
 	data, err := io.ReadAll(io.LimitReader(res.Body, maxEngineError+1))
 	_ = res.Body.Close()
 	if err != nil {
-		return errors.New("read the error of the engine")
+		return false, errors.New("read the error of the engine")
 	}
 	if len(data) > maxEngineError {
-		return errors.New("the error of the engine is too large")
+		return false, errors.New("the error of the engine is too large")
 	}
 	var compact bytes.Buffer
 	if err := json.Compact(&compact, data); err != nil {
-		return errors.New("the error of the engine is not JSON")
+		return false, errors.New("the error of the engine is not JSON")
 	}
-	res.Body = io.NopCloser(strings.NewReader(eventPrefix(res.Request.URL.Path) + compact.String() + "\n\n"))
+	path := res.Request.URL.Path
+	end := eventPrefix(path) + compact.String() + "\n\n"
+	if path == responsesRoute {
+		// The rule of an error event in a stream decides the record. The
+		// events below have another form, so the rule is applied here.
+		if res.StatusCode >= http.StatusInternalServerError {
+			_, coded = codeEngineEvents([]byte(end))
+		}
+		// The engine sent no event before, so the first number is 0.
+		end = responsesEngineError(res.StatusCode, compact.Bytes()).events(0)
+	}
+	res.Body = io.NopCloser(strings.NewReader(end))
 	res.ContentLength = -1
 	res.Header.Del("Content-Length")
 	res.Header.Set("Content-Type", "text/event-stream")
-	return nil
+	return coded, nil
 }
 
 // eventWriter passes a reply on to the client. For an event stream it holds
@@ -190,6 +208,9 @@ type eventWriter struct {
 	// responses says that the stream is one of the Responses API. Its events
 	// are also read for a failure of the engine (D1585-2).
 	responses bool
+	// sequence is the sequence number of the next event of a stream of the
+	// Responses API.
+	sequence int64
 }
 
 // WriteHeader notes the head and sends it.
@@ -225,6 +246,11 @@ func (e *eventWriter) Write(b []byte) (int, error) {
 	whole := e.held[:end]
 	if e.isEnd != nil {
 		e.complete = e.isEnd(lastEventOf(whole))
+	}
+	// The test of e.complete skips the last event, which holds the whole
+	// response and can be large. No event follows it.
+	if e.responses && !e.complete {
+		e.sequence = nextSequence(whole, e.sequence)
 	}
 	// An error event of a status from 400 to 499 is a wrong request, not a
 	// failure of the engine, so it gets no code.
@@ -353,7 +379,7 @@ func (g *Gateway) endCut(ew *eventWriter, r *http.Request, c *call, route string
 	case !ew.wrote && !started:
 		writeProblem(ew.ResponseWriter, r, cutReply)
 	case stream && !ew.split:
-		writeStreamProblem(ew.ResponseWriter, r, cutReply)
+		writeStreamProblemAt(ew.ResponseWriter, r, cutReply, nil, ew.sequence)
 	default:
 		panic(http.ErrAbortHandler)
 	}

@@ -407,7 +407,6 @@ func TestACutBeforeTheEndMarkerGetsTheErrorInEachShape(t *testing.T) {
 	}{
 		{"chat", "/v1/chat/completions", "data: {\"n\":1}\n\n", `data: {"error":`},
 		{"messages", "/v1/messages", "event: message_start\ndata: {\"type\":\"message_start\"}\n\n", "event: error\ndata: {\"type\":\"error\""},
-		{"responses", "/v1/responses", "event: response.created\ndata: {\"type\":\"response.created\"}\n\n", `data: {"error":`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

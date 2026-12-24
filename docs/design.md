@@ -529,7 +529,7 @@ reads a good state file. When the file cannot be moved, the daemon does not star
   cuts ends as its API ends an error: a stream gets a last event with an error object
   after its last whole event (a `data:` line in the OpenAI APIs, `event: error` in the
   Anthropic API, both with the code `gateway_stopping`); a reply of which no byte was sent
-  gets 503 with the code; any other reply loses its connection. The gateway holds the
+  gets 503 with the code; any other reply loses its connection. On `/v1/responses` the stream gets the events `error` and `response.failed` instead, both with the code `server_error` (D1696). The gateway holds the
   bytes of a stream event until its blank line, so the last event never splits an event
   of the engine. An event longer than 1 MiB passes as it arrives, and a cut then ends that
   stream without the last event. The log line of a cut request names the instance, the
