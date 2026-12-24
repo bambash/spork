@@ -1991,7 +1991,7 @@ export const table = {
   "notify.openList": "Open the list",
   "notify.announce": "{title}. {body}",
   "notify.empty.title": "No notifications",
-  "notify.empty.body": "Spork tells you here when a load fails, a download ends or Spork or an engine has a newer release.",
+  "notify.empty.body": "Spork tells you here when a load fails, a download or a conversion ends, or Spork or an engine has a newer release.",
   "notify.loading": "Reading the notifications",
   "notify.readFailed": "Spork could not read the notifications. Reload the page to try again.",
   "notify.age.now": "Just now",
@@ -2007,6 +2007,12 @@ export const table = {
   "notify.downloadFinished.body": "The model is in the library now.",
   "notify.downloadFailed.title": "Download failed: {repo}",
   "notify.downloadFailed.body": "The Discover tab of the Models page has the reason. Retry goes on from where it stopped.",
+  "notify.prepFinished.title": "Prep finished: {output}",
+  "notify.prepFinished.body": "The pack is in the library now.",
+  "notify.prepFailed.title": "The prep of {source} failed",
+  "notify.prepFailed.body": "The Prep section of the Models page has the details.",
+  "notify.prepFailed.body.message": "Reason: {message}",
+  "notify.prepFailed.body.verify": "The pack did not pass verification, so Spork did not add it to the library.",
   "notify.list.failed": "Spork could not change the notifications. Try again.",
 
   // The releases of an engine and its installs, on the Engines tab.

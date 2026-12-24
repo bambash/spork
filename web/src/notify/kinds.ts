@@ -15,11 +15,14 @@ import {
   NotifyKindEngineUpdateFailed,
   NotifyKindHTTPSFailed,
   NotifyKindLoadFailed,
+  NotifyKindPrepFailed,
+  NotifyKindPrepFinished,
   NotifyKindSporkUpdate,
   NotifyKindWorkbenchHTTPS,
   NotifyKindWorkbenchHTTPSReplaced,
   NotifyTargetEngines,
   NotifyTargetServe,
+  PrepFailureVerify,
   type NotificationEntry,
 } from "../api/types.gen";
 import { routeById } from "../app/routes";
@@ -54,6 +57,19 @@ export const kindWords: Readonly<Record<string, KindWords>> = {
   [NotifyKindDownloadFailed]: {
     title: "notify.downloadFailed.title",
     body: () => "notify.downloadFailed.body",
+  },
+  [NotifyKindPrepFinished]: {
+    title: "notify.prepFinished.title",
+    body: () => "notify.prepFinished.body",
+  },
+  [NotifyKindPrepFailed]: {
+    title: "notify.prepFailed.title",
+    body: (params) =>
+      params["code"] === PrepFailureVerify
+        ? "notify.prepFailed.body.verify"
+        : params["message"]
+          ? "notify.prepFailed.body.message"
+          : "notify.prepFailed.body",
   },
   [NotifyKindEngineUpdate]: {
     title: "notify.engineUpdate.title",

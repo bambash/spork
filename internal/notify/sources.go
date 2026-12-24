@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/events"
@@ -33,7 +35,8 @@ func downloadKey(kind, downloadID string) string {
 
 // FollowTopics returns the topics that Follow reads.
 func FollowTopics() []string {
-	return []string{apitypes.TopicFleetInstance, apitypes.TopicHubDownload, apitypes.TopicHubDownloadFinished}
+	return []string{apitypes.TopicFleetInstance, apitypes.TopicHubDownload, apitypes.TopicHubDownloadFinished,
+		apitypes.TopicPrepJobFinished}
 }
 
 // Follow notes each event of the subscription until the subscription ends.
@@ -52,6 +55,10 @@ func (c *Center) Follow(ctx context.Context, sub *events.Subscription) {
 				c.NoteDownload(ctx, data)
 			case apitypes.TopicHubDownloadFinished:
 				c.NoteDownloadFinished(ctx, data)
+			}
+		case apitypes.PrepJob:
+			if ev.Topic == apitypes.TopicPrepJobFinished {
+				c.NotePrepFinished(ctx, data)
 			}
 		}
 	}
@@ -136,4 +143,64 @@ func (c *Center) raiseLogged(ctx context.Context, n Notice) {
 	if _, _, err := c.Raise(ctx, n); err != nil {
 		c.log.WarnContext(ctx, "a notification was not raised", "kind", n.Kind, "error", err.Error())
 	}
+}
+
+// prepKey returns the key of the notification of a conversion. Every kind has
+// the same key, so a job raises one notification, also when a later start
+// settles it again (D1645).
+func prepKey(jobID string) string { return "prep_ended|" + jobID }
+
+// NotePrepFinished raises the notification of a conversion that ended:
+// prep_finished or prep_failed. A job that was cancelled raises nothing.
+// Nothing withdraws the notification.
+func (c *Center) NotePrepFinished(ctx context.Context, job apitypes.PrepJob) {
+	switch job.State {
+	case apitypes.PrepJobDone:
+		c.raiseLogged(ctx, Notice{
+			Kind:   apitypes.NotifyKindPrepFinished,
+			Key:    prepKey(job.ID),
+			Params: map[string]string{apitypes.NotifyParamOutput: Clip(job.OutputName)},
+		})
+	case apitypes.PrepJobFailed:
+		c.raiseLogged(ctx, Notice{
+			Kind: apitypes.NotifyKindPrepFailed,
+			Key:  prepKey(job.ID),
+			Params: map[string]string{
+				apitypes.NotifyParamSource:  prepSource(job),
+				apitypes.NotifyParamCode:    Clip(job.Code),
+				apitypes.NotifyParamMessage: prepReason(job),
+			},
+		})
+	}
+}
+
+// prepSource returns the name of the source of a job. The title of a GGUF
+// model comes from the file and can hold a path. The name of the pack cannot.
+func prepSource(job apitypes.PrepJob) string {
+	name := job.SourceTitle
+	if strings.TrimSpace(name) == "" || strings.ContainsAny(name, `/\`) {
+		name = job.OutputName
+	}
+	return Clip(name)
+}
+
+// prepReason returns the reason of a failed job, at most MaxParamBytes bytes.
+// The message of a failed check can quote a name from the pack, so that
+// failure gives no text, and the workbench words it from the code.
+func prepReason(job apitypes.PrepJob) string {
+	if job.Code == apitypes.PrepFailureVerify {
+		return ""
+	}
+	const more = "..."
+	s := strings.TrimSpace(job.Message)
+	if len(s) <= MaxParamBytes {
+		return Clip(s)
+	}
+	// Cut back to the start of a character, so that no byte of a character
+	// is left before the mark.
+	cut := MaxParamBytes - len(more)
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return strings.TrimRight(Clip(s[:cut]), " ") + more
 }

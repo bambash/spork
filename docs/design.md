@@ -1184,16 +1184,17 @@ and scripts are in the binary. It is the same in the native window and in a brow
 Design rules are in brand.md. The short form: labels on controls are literal; personality
 lives in headings, empty states and status lines; a plain-speech switch removes it.
 
-**Notifications.** A fact that the owner should act on, such as a load that failed or a
-download that ended, becomes a notification. A new one shows as a popup on the page that is
-open, and stays in the list of the notification button until it is dismissed. The daemon
+**Notifications.** A fact that the owner should act on, such as a load that failed, or a
+download or a conversion that ended, becomes a notification. A new one shows as a popup on the
+page that is open, and stays in the list of the notification button until it is dismissed. The daemon
 sends a kind and parameters, never words: the workbench writes the title, the text and the
 button of each kind from its string table, so every word follows brand.md and no text of
 the server becomes markup. A notification has a key that names its fact. The same fact
 raises one notification, and a dismissed key keeps it away for 30 days. A source withdraws
 a notification whose fact is no longer true. A parameter is a name of at most 200 bytes,
-never a path, a secret or a prompt. Spork shows no notification of the operating system and
-plays no sound.
+never a path, a secret or a prompt. The reason of a failed conversion is a parameter too. It
+holds no path of a folder, and it is cut to the same limit (D1645). Spork shows no notification
+of the operating system and plays no sound.
 
 **Conversations.** The Chat page keeps a conversation through `/api/v1/chats` (section 7.5). It makes the conversation when the first message is sent and saves it when a reply ends, in any way. The address holds the ID, and never a title or a text. The title is the first message, cut to 60 characters, until the person renames the conversation. A rename keeps the messages. The page sends one write at a time with the revision that it read. After a stale one it saves nothing until the person loads the conversation again. A refused save shows a notice, and the messages stay on the page. The browser stores no part of a conversation. With `chat.keep_history` off the page has no list and sends no write. The page shows no title. A screen reader still gets one. The button in the message box names the model that gets the next message. While the engine reads a long prompt, the place of the reply shows how much of it is read. The number is the engine's own. The page asks for it only when the instance says that its engine takes the field (`reports_prompt_progress`), and an engine that reports nothing leaves the plain waiting line. A screen reader hears the percentage every 5 seconds. A conversation can have instructions, a temperature and a longest reply. The page sends the instructions as the first message with the role `system`, and leaves out each value that is not set. A save without `settings` keeps the stored ones.
 

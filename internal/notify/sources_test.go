@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/events"
@@ -226,5 +227,224 @@ func TestAReadyInstanceWithoutAFaultRaisesNothing(t *testing.T) {
 	c.NoteInstance(t.Context(), readyWithFault("i-1", "gguf-tern-9b-0a1b2c3d", "Tern 9B", nil))
 	if n := len(c.List(t.Context()).Notifications); n != 0 {
 		t.Errorf("list has %d entries, want 0", n)
+	}
+}
+
+// endedPrep is a conversion job that has ended in the state of the argument.
+func endedPrep(id, state string) apitypes.PrepJob {
+	return apitypes.PrepJob{
+		ID: id, State: state, SourceTitle: "Example 27B", OutputName: "Example-27B-NVFP4",
+		OutputPath: "/data/models/Example-27B-NVFP4/model.bin",
+	}
+}
+
+func TestAFinishedPrepNamesThePack(t *testing.T) {
+	f := newFixture(t)
+	c := f.open()
+	c.NotePrepFinished(t.Context(), endedPrep("p-0123456789ab", apitypes.PrepJobDone))
+	list := c.List(t.Context()).Notifications
+	if len(list) != 1 {
+		t.Fatalf("list has %d entries, want 1", len(list))
+	}
+	e := list[0]
+	if e.Kind != apitypes.NotifyKindPrepFinished || e.Severity != apitypes.NotifySeverityInfo || e.Target != apitypes.NotifyTargetModels {
+		t.Errorf("entry = %+v, want prep_finished, info, models", e)
+	}
+	if len(e.Params) != 1 || e.Params[apitypes.NotifyParamOutput] != "Example-27B-NVFP4" {
+		t.Errorf("params = %v, want only output", e.Params)
+	}
+}
+
+func TestAFailedPrepCarriesItsReason(t *testing.T) {
+	f := newFixture(t)
+	c := f.open()
+	job := endedPrep("p-0123456789ab", apitypes.PrepJobFailed)
+	job.Code = apitypes.PrepFailureConverter
+	job.Message = "The converter stopped with an error."
+	c.NotePrepFinished(t.Context(), job)
+	list := c.List(t.Context()).Notifications
+	if len(list) != 1 {
+		t.Fatalf("list has %d entries, want 1", len(list))
+	}
+	e := list[0]
+	if e.Kind != apitypes.NotifyKindPrepFailed || e.Severity != apitypes.NotifySeverityProblem || e.Target != apitypes.NotifyTargetModels {
+		t.Errorf("entry = %+v, want prep_failed, problem, models", e)
+	}
+	want := map[string]string{
+		apitypes.NotifyParamSource:  "Example 27B",
+		apitypes.NotifyParamCode:    apitypes.PrepFailureConverter,
+		apitypes.NotifyParamMessage: "The converter stopped with an error.",
+	}
+	for name, value := range want {
+		if e.Params[name] != value {
+			t.Errorf("param %s = %q, want %q", name, e.Params[name], value)
+		}
+	}
+}
+
+func TestAFailedPrepHoldsNoPath(t *testing.T) {
+	const pack = "Example-27B-NVFP4"
+	tests := []struct {
+		name       string
+		mutate     func(*apitypes.PrepJob)
+		wantSource string
+		wantBanned string
+	}{
+		{name: "a title with a slash uses the pack name", wantSource: pack,
+			mutate: func(j *apitypes.PrepJob) { j.SourceTitle = "/data/x/" + pack }},
+		{name: "a title with a backslash uses the pack name", wantSource: pack,
+			mutate: func(j *apitypes.PrepJob) { j.SourceTitle = `D:\x\` + pack }},
+		{name: "a title with a repo name uses the pack name", wantSource: pack,
+			mutate: func(j *apitypes.PrepJob) { j.SourceTitle = "example-org/" + pack }},
+		{name: "a title that is blank uses the pack name", wantSource: pack,
+			mutate: func(j *apitypes.PrepJob) { j.SourceTitle = "  " }},
+		{name: "the detail and the log hold no path", wantSource: "Example 27B", wantBanned: "/data/x",
+			mutate: func(j *apitypes.PrepJob) {
+				j.Detail = "wrote /data/x/secret.bin"
+				j.LogTail = []string{"read /data/x/secret.bin"}
+				j.Code = apitypes.PrepFailureConverter
+				j.Message = "The converter stopped with an error."
+			}},
+		{name: "a failed check gives no message", wantSource: "Example 27B", wantBanned: "section",
+			mutate: func(j *apitypes.PrepJob) {
+				j.Code = apitypes.PrepFailureVerify
+				j.Message = "The section tensor.embed of the pack is wrong."
+			}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(t)
+			c := f.open()
+			job := endedPrep("p-0123456789ab", apitypes.PrepJobFailed)
+			job.Code = apitypes.PrepFailureConverter
+			job.Message = "The converter stopped with an error."
+			job.Detail = "wrote /data/x/secret.bin"
+			job.LogTail = []string{"read /data/x/secret.bin"}
+			tt.mutate(&job)
+			job.OutputPath = "/data/x/" + pack + "/model.bin"
+			c.NotePrepFinished(t.Context(), job)
+			list := c.List(t.Context()).Notifications
+			if len(list) != 1 {
+				t.Fatalf("list has %d entries, want 1", len(list))
+			}
+			params := list[0].Params
+			if params[apitypes.NotifyParamSource] != tt.wantSource {
+				t.Errorf("source = %q, want %q", params[apitypes.NotifyParamSource], tt.wantSource)
+			}
+			for name, value := range params {
+				if strings.Contains(value, "/data") || strings.Contains(value, `D:\`) || strings.Contains(value, "example-org") {
+					t.Errorf("param %s = %q holds a path", name, value)
+				}
+				if tt.wantBanned != "" && strings.Contains(value, tt.wantBanned) {
+					t.Errorf("param %s = %q holds %q", name, value, tt.wantBanned)
+				}
+			}
+			if params[apitypes.NotifyParamCode] == apitypes.PrepFailureVerify && params[apitypes.NotifyParamMessage] != "" {
+				t.Errorf("a failed check kept the message %q", params[apitypes.NotifyParamMessage])
+			}
+		})
+	}
+}
+
+func TestALongPrepReasonIsCut(t *testing.T) {
+	tests := []struct {
+		name    string
+		message string
+	}{
+		{name: "ascii", message: strings.Repeat("converter line ", 25)},
+		{name: "two byte characters", message: strings.Repeat("é", 300)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(t)
+			c := f.open()
+			job := endedPrep("p-0123456789ab", apitypes.PrepJobFailed)
+			job.Code = apitypes.PrepFailureConverter
+			job.Message = tt.message
+			c.NotePrepFinished(t.Context(), job)
+			list := c.List(t.Context()).Notifications
+			if len(list) != 1 {
+				t.Fatalf("list has %d entries, want 1", len(list))
+			}
+			got := list[0].Params[apitypes.NotifyParamMessage]
+			if len(got) > MaxParamBytes {
+				t.Errorf("message has %d bytes, want at most %d", len(got), MaxParamBytes)
+			}
+			if !strings.HasSuffix(got, "...") {
+				t.Errorf("message = %q, want it to end in ...", got)
+			}
+			if !utf8.ValidString(got) {
+				t.Errorf("message %q is not valid UTF-8", got)
+			}
+			if strings.Contains(got, " ...") && tt.name == "two byte characters" {
+				t.Errorf("message %q has a blank before the mark", got)
+			}
+		})
+	}
+}
+
+func TestACancelledPrepRaisesNothing(t *testing.T) {
+	f := newFixture(t)
+	c := f.open()
+	for _, state := range []string{apitypes.PrepJobCancelled, apitypes.PrepJobRunning, apitypes.PrepJobInterrupted} {
+		c.NotePrepFinished(t.Context(), endedPrep("p-0123456789ab", state))
+	}
+	if n := len(c.List(t.Context()).Notifications); n != 0 {
+		t.Errorf("list has %d entries, want 0", n)
+	}
+}
+
+func TestAPrepRaisesOneNotification(t *testing.T) {
+	f := newFixture(t)
+	c := f.open()
+	done := endedPrep("p-0123456789ab", apitypes.PrepJobDone)
+	c.NotePrepFinished(t.Context(), done)
+	c.NotePrepFinished(t.Context(), done)
+	failed := done
+	failed.State = apitypes.PrepJobFailed
+	failed.Code = apitypes.PrepFailureConverter
+	failed.Message = "The converter stopped with an error."
+	c.NotePrepFinished(t.Context(), failed)
+	list := c.List(t.Context()).Notifications
+	if len(list) != 1 {
+		t.Fatalf("list has %d entries after three notes of one job, want 1", len(list))
+	}
+	if _, err := c.Dismiss(t.Context(), list[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	c.NotePrepFinished(t.Context(), done)
+	if n := len(c.List(t.Context()).Notifications); n != 0 {
+		t.Errorf("list has %d entries after a dismissal, want 0", n)
+	}
+	reopened := f.open()
+	reopened.NotePrepFinished(t.Context(), done)
+	if n := len(reopened.List(t.Context()).Notifications); n != 0 {
+		t.Errorf("list has %d entries after a restart, want 0", n)
+	}
+}
+
+func TestFollowReadsAPrepThatEnded(t *testing.T) {
+	f := newFixture(t)
+	c := f.open()
+	hub := events.NewHub()
+	sub := hub.Subscribe(FollowTopics(), 8)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		c.Follow(t.Context(), sub)
+	}()
+	hub.Publish(apitypes.TopicPrepJobFinished, endedPrep("p-0123456789ab", apitypes.PrepJobDone))
+	deadline := time.Now().Add(5 * time.Second)
+	for len(c.List(t.Context()).Notifications) == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the hub event of a conversion raised no notification")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	sub.Close()
+	<-done
+	list := c.List(t.Context()).Notifications
+	if len(list) != 1 || list[0].Kind != apitypes.NotifyKindPrepFinished {
+		t.Errorf("list = %+v, want one prep_finished", list)
 	}
 }
