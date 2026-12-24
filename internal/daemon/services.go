@@ -187,6 +187,12 @@ func buildServices(ctx context.Context, w *wiring) error {
 	if err != nil {
 		return err
 	}
+	if w.library != nil {
+		// Registered before the fleet, so it ends after the fleet: the shutdowns
+		// run in reverse order, and the fleet resolves models until it is closed.
+		w.onShutdown("model library", w.library.close)
+		w.library.start()
+	}
 	w.onShutdown("fleet", fleetMgr.Close)
 	w.daemon.setUnloader(fleetMgr.StopAll)
 	w.daemon.setLoadCanceler(fleetMgr.CancelQueued)

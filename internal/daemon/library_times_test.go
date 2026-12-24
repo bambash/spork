@@ -71,17 +71,16 @@ func TestAScanThatEndedEarlyIsLogged(t *testing.T) {
 	l := newModelLibrary([]string{root}, testLogger(buf))
 	clock := time.Now().Add(time.Hour)
 	l.now = func() time.Time { return clock }
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	// The client leaves during the read, so the scan ends with no list.
-	l.readPack = func(_ context.Context, _ string) (*basaltpack.Info, error) {
+	// The library closes during the read, so the scan ends with no list. A client
+	// that leaves does not end a scan (D1678-2), so the library is the one that does.
+	l.readPack = func(ctx context.Context, _ string) (*basaltpack.Info, error) {
 		clock = clock.Add(3 * time.Second)
-		cancel()
+		l.end()
 		return nil, ctx.Err()
 	}
 
-	if _, err := l.List(ctx); err == nil {
-		t.Fatal("List after the client left = no error, want one")
+	if _, err := l.List(context.Background()); err == nil {
+		t.Fatal("List after the library closed = no error, want one")
 	}
 	lines := scanLines(buf)
 	if len(lines) != 1 {
