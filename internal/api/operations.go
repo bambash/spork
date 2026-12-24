@@ -98,8 +98,7 @@ func registeredRoutes() map[string]access {
 }
 
 // Operations returns every described route, sorted by path and then method.
-// A route without a record is left out. A test finds it, and the server
-// refuses to start with it once every route has a record.
+// A route without a record is left out. A test finds it.
 func Operations() []Operation {
 	var out []Operation
 	for pattern, who := range registeredRoutes() {

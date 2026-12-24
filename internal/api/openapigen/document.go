@@ -25,9 +25,11 @@ const infoDescription = "The control API of Spork. The API can change in any rel
 	"and 408, 413 or 415 on a route without a body. " +
 	"The server refuses a request field that the description does not name."
 
-// localOnlySentence is added to the description of a route that only a local
-// session can call.
-const localOnlySentence = "Only a session that signed in on this machine, or the admin token, can call this route."
+// localOnlySentence is added to the description of a route that refuses a
+// session of another machine over plain HTTP. It states the rule of
+// requireLocal in the api package.
+const localOnlySentence = "A session that uses plain HTTP from another machine cannot call this route. " +
+	"The admin token, a session of this machine, and a session over HTTPS can."
 
 // commonNames names the response component of each common status.
 var commonNames = map[int]string{

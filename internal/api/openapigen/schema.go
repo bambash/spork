@@ -90,8 +90,10 @@ func (b *builder) component(t reflect.Type) (map[string]any, error) {
 }
 
 // structOf returns the schema of a struct. The fields are required in the
-// order of the struct, unless they have omitempty. A field without a json tag
-// is an error, because the name of the JSON field is then a guess.
+// order of the struct, unless they have omitempty or the tag openapi:"optional".
+// A request can leave out an optional field, so the description does not
+// require it. A field without a json tag is an error, because the name of the
+// JSON field is then a guess.
 func (b *builder) structOf(t reflect.Type) (map[string]any, error) {
 	props := map[string]any{}
 	required := []string{}
@@ -114,12 +116,16 @@ func (b *builder) structOf(t reflect.Type) (map[string]any, error) {
 		if name == "" {
 			name = f.Name
 		}
+		optional, err := markedOptional(f)
+		if err != nil {
+			return nil, err
+		}
 		schema, err := b.fieldOf(t, f)
 		if err != nil {
 			return nil, err
 		}
 		props[name] = schema
-		if !slices.Contains(strings.Split(opts, ","), "omitempty") {
+		if !optional && !slices.Contains(strings.Split(opts, ","), "omitempty") {
 			required = append(required, name)
 		}
 	}
@@ -169,6 +175,20 @@ func (b *builder) fieldOf(owner reflect.Type, f reflect.StructField) (map[string
 		schema["description"] = d
 	}
 	return schema, nil
+}
+
+// markedOptional reports whether a field carries the tag openapi:"optional",
+// which says that a request can leave the field out. Any other value of the
+// tag is an error, so that a misspelled marker is not ignored.
+func markedOptional(f reflect.StructField) (bool, error) {
+	switch value := f.Tag.Get("openapi"); value {
+	case "":
+		return false, nil
+	case "optional":
+		return true, nil
+	default:
+		return false, fmt.Errorf("the field %s has the openapi tag %q, which has no rule", f.Name, value)
+	}
 }
 
 // tsType is the text of a tstype tag without its ",required" flag. The JSON

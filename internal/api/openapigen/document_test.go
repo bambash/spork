@@ -112,6 +112,20 @@ func TestReferencesResolve(t *testing.T) {
 	}
 }
 
+// TestALogoutBodyDoesNotRequireAll checks the body of POST /api/v1/auth/logout.
+// The route takes the body {} and answers 204, so the field all can be left out.
+func TestALogoutBodyDoesNotRequireAll(t *testing.T) {
+	doc := decodeDocument(t, mustBuild(t))
+	schemas := asObject(t, asObject(t, doc["components"])["schemas"])
+	logout := asObject(t, schemas["LogoutRequest"])
+	if _, ok := asObject(t, logout["properties"])["all"]; !ok {
+		t.Fatal("LogoutRequest has no property all")
+	}
+	if required, _ := logout["required"].([]any); len(required) != 0 {
+		t.Errorf("LogoutRequest requires %v, but the body {} is accepted", required)
+	}
+}
+
 func TestPathParametersAreDeclared(t *testing.T) {
 	doc := decodeDocument(t, mustBuild(t))
 	for path, item := range asObject(t, doc["paths"]) {

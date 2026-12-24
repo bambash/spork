@@ -1129,9 +1129,6 @@
             "type": "boolean"
           }
         },
-        "required": [
-          "all"
-        ],
         "type": "object"
       },
       "MachineFolderRole": {
@@ -2226,7 +2223,7 @@
     },
     "/api/v1/auth/password": {
       "delete": {
-        "description": "Sign-in with a password is then off, and every session of the network ends. Only a session that signed in on this machine, or the admin token, can call this route.",
+        "description": "Sign-in with a password is then off, and every session of the network ends. A session that uses plain HTTP from another machine cannot call this route. The admin token, a session of this machine, and a session over HTTPS can.",
         "operationId": "passwordClear",
         "responses": {
           "204": {

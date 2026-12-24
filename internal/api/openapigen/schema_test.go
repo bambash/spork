@@ -63,6 +63,17 @@ type sampleUntagged struct {
 	Name string
 }
 
+// sampleRequest has a field that a request can leave out, marked as optional.
+type sampleRequest struct {
+	Set  bool   `json:"set" openapi:"optional"`
+	Name string `json:"name"`
+}
+
+// sampleBadMark has an openapi tag with no rule.
+type sampleBadMark struct {
+	Flag bool `json:"flag" openapi:"maybe"`
+}
+
 // sampleEmbedding embeds another struct, which has no rule.
 type sampleEmbedding struct {
 	sampleBox
@@ -136,6 +147,11 @@ func TestSchemaRules(t *testing.T) {
 				"required":["at","labels","items"]}`,
 		},
 		{
+			name:  "a field that a request can leave out is not required",
+			value: sampleRequest{},
+			want:  `{"type":"object","properties":{"set":{"type":"boolean"},"name":{"type":"string"}},"required":["name"]}`,
+		},
+		{
 			name:  "a named string with typed constants is an enum",
 			value: sampleState(""),
 			notes: comments{values: map[string][]string{"sampleState": {"ready", "busy"}}},
@@ -181,6 +197,7 @@ func TestSchemaErrors(t *testing.T) {
 		{"a byte slice", sampleBytes{}, "Data"},
 		{"a field with no json tag", sampleUntagged{}, "Name"},
 		{"an embedded field", sampleEmbedding{}, "sampleEmbedding"},
+		{"an openapi tag with no rule", sampleBadMark{}, "Flag"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

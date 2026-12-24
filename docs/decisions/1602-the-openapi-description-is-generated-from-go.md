@@ -13,7 +13,8 @@ The file is checked in as JSON. The daemon does not serve it.
 `internal/api/routes.go` holds the method, the path, the access and the
 handler of each route. A record in `internal/api/operations_*.go` adds the
 types, the query parameters and the error codes. The two join by the pattern
-of the route. A route without a record is an error.
+of the route. A route without a record is an error. Until every route has a
+record, a route can be listed in `notDescribedYet` in `operations_test.go`.
 
 The generator is `internal/api/openapigen`. It uses the standard library only.
 
@@ -21,8 +22,13 @@ The generator is `internal/api/openapigen`. It uses the standard library only.
   its stable codes. The codes that the middleware gives are derived from the
   access and the body of the route, so no record repeats them.
 - **Permission.** Two bearer schemes exist: the admin token and the session of
-  a workbench. A route that only a local session can call carries
-  `x-spork-local-only`. A gateway key opens no route of this API.
+  a workbench. A route that carries `x-spork-local-only` refuses a session that
+  uses plain HTTP from another machine. The admin token, a session of this
+  machine and a session over HTTPS can call it. A gateway key opens no route of
+  this API.
+- **Required fields.** In an answer, a field without `omitempty` is required. A
+  field that a request can leave out has the tag `openapi:"optional"`, and the
+  description does not require it.
 - **Streams.** A stream is `text/event-stream` with a text schema. The extension
   `x-spork-event-schema` names the type of one event.
 - **Version.** `info.version` is `v1`, the version of the path. It does not
