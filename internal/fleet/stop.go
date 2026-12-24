@@ -197,18 +197,20 @@ func (m *Manager) retryStop(in *instance, done chan struct{}) {
 		// ended. Or proc stopped the tree, and no stop can check the group.
 		err = nil
 	}
+	pid := in.identity.PID
 	if err == nil && in.restored {
 		// The first process of a restored instance does not lead to the
 		// processes that it left. Only the record names them.
-		err = m.endTree(m.ctx, in).err
+		end := m.endTree(m.ctx, in)
+		pid, err = end.pid, end.err
 	}
 	if err == nil {
 		m.removeFiles(in)
 	}
-	// The text reads the process table, so it is built with no lock held.
-	text := ""
+	// The texts read the process table, so they are built with no lock held.
+	note, text := "", ""
 	if err != nil {
-		text = m.unconfirmedText(in, err)
+		note, text = m.stopFailure(in, pid, err)
 	}
 	// The result is in the instance and in the state file before done
 	// closes, so a caller of Stop reads it. The try is over in the instance
@@ -233,6 +235,7 @@ func (m *Manager) retryStop(in *instance, done chan struct{}) {
 	}
 	if err != nil {
 		in.setUnconfirmed(err, text)
+		in.setStopNote(note)
 		in.retrying = nil
 		m.queueLocked(in, now, true)
 		m.mu.Unlock()
