@@ -602,6 +602,9 @@ func loopbackPortFree(port int) bool {
 // unknown type included, in the order of the source. Each has its kind, never
 // empty. The result is never nil.
 func (m *Manager) Models(ctx context.Context) ([]apitypes.Model, error) {
+	// A facts file that was not read is tried again, as Advertised does. known
+	// returns from memory when the file was read, so a usual call reads nothing.
+	_ = m.facts.known()
 	list := m.models.List
 	if full, ok := m.models.(FullSource); ok {
 		list = full.ListAll
@@ -629,6 +632,10 @@ func (m *Manager) Models(ctx context.Context) ([]apitypes.Model, error) {
 		}
 		if !e.Kind.IsOther() {
 			model.ServedName = e.Ref.Name
+		}
+		// A draft takes no short name (D1064). A short name that a file holds for
+		// it is not stated, as the gateway does not use it.
+		if !e.Kind.IsOther() && !e.Kind.IsDraft() {
 			model.Alias = m.facts.get(e.Ref.ID).Alias
 		}
 		if u := unsupported[e.Ref.ID]; u != nil {

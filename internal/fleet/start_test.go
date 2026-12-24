@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 	"github.com/bambash/spork/internal/engine"
 	"github.com/bambash/spork/internal/engine/fake"
 	"github.com/bambash/spork/internal/proc"
+	"github.com/bambash/spork/internal/store"
 	"github.com/bambash/spork/internal/version"
 )
 
@@ -715,6 +717,7 @@ func TestModelsGiveThePath(t *testing.T) {
 // kind: an ordinary model states both, a draft states its served name only,
 // and a file of the kind ModelKindOther states neither.
 func TestModelsStateTheNames(t *testing.T) {
+	layout := newLayout(t)
 	ternPath := filepath.Join(t.TempDir(), "tern-9b.gguf")
 	finchPath := filepath.Join(t.TempDir(), "finch-draft.gguf")
 	otherPath := filepath.Join(t.TempDir(), "invented-stats.gguf")
@@ -739,8 +742,16 @@ func TestModelsStateTheNames(t *testing.T) {
 		Title: "invented-stats.gguf",
 		Kind:  KindOther,
 	}
-	h := newHarness(t, func(d *Deps) { d.Models = listAllModels{StaticModels: model, other: other} })
-	h.saveFacts("gguf-tern-9b-0a1b2c3d", OwnerFacts{Alias: "coder"})
+	// The facts file is written by hand, because SaveFacts refuses a short
+	// name for a draft. An older file could still hold one for a draft.
+	writeFactsJSON(t, layout.StateDir(), map[string]any{
+		"version": factsVersion,
+		"models": map[string]any{
+			"gguf-tern-9b-0a1b2c3d":     map[string]any{"facts": map[string]any{"alias": "coder"}, "changed": "2031-03-04T05:06:07Z"},
+			"gguf-finch-draft-5e6f7a8b": map[string]any{"facts": map[string]any{"alias": "finch-alias"}, "changed": "2031-03-04T05:06:07Z"},
+		},
+	})
+	h := newHarnessIn(t, layout, func(d *Deps) { d.Models = listAllModels{StaticModels: model, other: other} })
 
 	got, err := h.m.Models(t.Context())
 	if err != nil {
@@ -753,6 +764,43 @@ func TestModelsStateTheNames(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Models = %+v, want %+v", got, want)
+	}
+}
+
+// TestModelsStateTheAliasOnceTheFactsCanBeRead checks that a facts file that
+// cannot be read at the start is tried again by the next call of Models.
+func TestModelsStateTheAliasOnceTheFactsCanBeRead(t *testing.T) {
+	h := newHarness(t)
+	path := filepath.Join(h.layout.StateDir(), factsFile)
+	body := `{"version":1,"models":{"` + demoModel + `":{"facts":{"alias":"coder"},"changed":"2031-03-04T05:06:07Z"}}}`
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var held atomic.Bool
+	held.Store(true)
+	file := store.NewFile(path, store.FileOptions{Damaged: store.MoveDamagedAside, MaxBytes: factsMaxBytes, Now: tickingNow(), ReadFile: heldReader(&held)})
+	h.m.facts = openSavedFactsWith(file, tickingNow(), discardLog())
+
+	aliasOf := func() string {
+		t.Helper()
+		models, err := h.m.Models(t.Context())
+		if err != nil {
+			t.Fatalf("Models: %v", err)
+		}
+		for _, m := range models {
+			if m.ID == demoModel {
+				return m.Alias
+			}
+		}
+		t.Fatalf("Models lists no %s", demoModel)
+		return ""
+	}
+	if got := aliasOf(); got != "" {
+		t.Errorf("alias while the facts are unread = %q, want none", got)
+	}
+	held.Store(false)
+	if got := aliasOf(); got != "coder" {
+		t.Errorf("alias once read = %q, want coder", got)
 	}
 }
 

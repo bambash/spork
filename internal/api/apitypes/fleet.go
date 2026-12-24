@@ -414,8 +414,8 @@ type Model struct {
 	// the kind ModelKindOther.
 	ServedName string `json:"served_name,omitempty"`
 	// Alias is the short name that the owner set for the model. It is absent
-	// when there is none, and while the file with the short names cannot be
-	// read.
+	// when there is none, for a draft (which takes no short name), and while
+	// the file with the short names cannot be read.
 	Alias string `json:"alias,omitempty"`
 	// Engine is the ID of the engine that serves the model. It is empty for
 	// the kind ModelKindOther.
