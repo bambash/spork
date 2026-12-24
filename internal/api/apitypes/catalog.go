@@ -110,6 +110,10 @@ type CatalogMemory struct {
 	// keeps in the GPU memory, with its default settings. It is 0 when it is
 	// not known. The fit check then assumes that a part can stay in RAM.
 	GPUOnlyBytes int64 `json:"gpu_only_bytes"`
+	// LoadBytes is the size of the weights that the engine loads, when it is
+	// smaller than the files. It is 0 when it is not known. The fit check then
+	// uses the size of the files.
+	LoadBytes int64 `json:"load_bytes"`
 	// Provenance is the source of the facts.
 	Provenance CatalogProvenance `json:"provenance"`
 }

@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "version": 7,
+  "version": 8,
   "families": [
     {
       "id": "qwen4-35b-a3b",
@@ -145,7 +145,8 @@
           "memory": {
             "context_tokens": 262144, "layers": 48, "kv_layers": 12, "kv_heads": 2,
             "key_dim": 256, "value_dim": 256, "latent_dim": 0,
-            "provenance": { "field_note": "", "source": "Metadata of the pack at the pinned revision" }
+            "load_bytes": 72853382759,
+            "provenance": { "field_note": "", "source": "Metadata of the pack at the pinned revision; loaded size from the engine log of a load (FN-86)" }
           },
           "measurements": [
             {

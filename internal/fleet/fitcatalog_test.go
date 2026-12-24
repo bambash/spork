@@ -93,11 +93,13 @@ func checkOfficialLabels(t *testing.T, change func(*Deps), sample func(at time.T
 	if err != nil {
 		t.Fatalf("the embedded catalog: %v", err)
 	}
-	// The rule of the GPU-only weights gets the number of the catalog, so a
-	// machine with its own memory would take it. The RTX Spark labels do not change.
+	// The rules of the GPU-only weights and of the loaded size get the numbers of
+	// the catalog. A machine with its own memory takes the first; a machine whose
+	// GPU shares its memory takes the second (D1294-2).
 	withNumber := func(d *Deps) {
 		change(d)
 		d.GPUOnlyBytes = cat.GPUOnlyBytes
+		d.LoadBytes = cat.LoadBytes
 	}
 	h, samples := fitHarness(t, []engine.ID{engine.Basalt}, nil, keptCopy(t, engine.Basalt), withNumber)
 	*samples = append(*samples, sample(h.clock.Now()))
@@ -946,7 +948,7 @@ func TestFitCatalogRatesTheOfficialPacks(t *testing.T) {
 		"qwen4-35b-a3b-nvfp4":            "fits",
 		"qwen4-35b-a3b-mxfp8":            "fits",
 		"muse-glimmer-1.5-nvfp4":         "fits",
-		"qwen3.8-flash-next-nvfp4-dq6-k": "tight",
+		"qwen3.8-flash-next-nvfp4-dq6-k": "fits",
 		"mistral-5-nano-mxfp4":           "fits",
 	})
 	noReasonOnTheWire(t, list)
@@ -964,7 +966,7 @@ func TestFitCatalogRatesTheOfficialPacksAtThe80GBSplit(t *testing.T) {
 		"qwen4-35b-a3b-nvfp4":            "fits",
 		"qwen4-35b-a3b-mxfp8":            "fits",
 		"mistral-5-nano-mxfp4":           "fits",
-		"qwen3.8-flash-next-nvfp4-dq6-k": "streams_from_disk",
+		"qwen3.8-flash-next-nvfp4-dq6-k": "fits",
 	})
 	noReasonOnTheWire(t, list)
 }

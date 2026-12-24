@@ -694,9 +694,10 @@ func buildFleet(w *wiring) (*fleet.Manager, error) {
 	// changes.
 	cat, catErr := catalog.Embedded(catalog.Names{RepoID: hubclient.ValidRepoID, FilePath: hubclient.ValidFilePath})
 	w.catalog, w.catalogErr = cat, catErr
-	var gpuOnly func(fit.Model) int64
+	var gpuOnly, loadBytes func(fit.Model) int64
 	if cat != nil {
 		gpuOnly = cat.GPUOnlyBytes
+		loadBytes = cat.LoadBytes
 	}
 	mgr, err := fleet.New(fleet.Deps{
 		Engines:     registry,
@@ -719,6 +720,7 @@ func buildFleet(w *wiring) (*fleet.Manager, error) {
 		Samples:         w.vitalsHistory,
 		MachineKept:     w.keptMachine.Kept,
 		GPUOnlyBytes:    gpuOnly,
+		LoadBytes:       loadBytes,
 		HeldMemory:      heldMemory(w.demo, w.log),
 	})
 	if err != nil {

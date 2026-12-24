@@ -157,6 +157,9 @@ type Deps struct {
 	// GPUOnlyBytes returns the weights that the engine keeps in the GPU memory,
 	// or 0. Nil means not known.
 	GPUOnlyBytes func(fit.Model) int64
+	// LoadBytes returns the size of the weights that the engine loads, when the
+	// catalog holds a smaller one than the files, or 0. Nil means not known.
+	LoadBytes func(fit.Model) int64
 	// Hold keeps new gateway requests away from an instance until release is
 	// called. A load that replaces the instance calls it before it counts the
 	// requests in flight. It is called with no lock of the Manager held. Nil
@@ -350,6 +353,7 @@ type Manager struct {
 	fitSamples     func() []apitypes.Vitals
 	fitMachineKept func() (machine.Profile, bool)
 	fitGPUOnly     func(fit.Model) int64
+	fitLoadBytes   func(fit.Model) int64
 	fitEvaluate    func(fit.Input, fit.Coefficients) fit.Verdict
 	// fitGap, when it is set, runs in the gap of a start that works out its
 	// reading, with the lock released. Tests use it to ask the routes meanwhile.
@@ -568,6 +572,7 @@ func New(deps Deps) (*Manager, error) {
 	m.fitSamples = deps.Samples
 	m.fitMachineKept = deps.MachineKept
 	m.fitGPUOnly = deps.GPUOnlyBytes
+	m.fitLoadBytes = deps.LoadBytes
 	m.fitEvaluate = fit.Evaluate
 	// The watchers outlive every call that starts one, so no context of a
 	// caller covers them.
