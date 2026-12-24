@@ -206,6 +206,7 @@ func TestRecipesRm(t *testing.T) {
 		{name: "the word", args: []string{"rm", "sourdough-7b", "long"}, answer: "delete\n", wantDelete: true},
 		{name: "enter", args: []string{"rm", "sourdough-7b", "long"}, answer: "\n"},
 		{name: "another word", args: []string{"rm", "sourdough-7b", "long"}, answer: "remove\n"},
+		{name: "no answer at all", args: []string{"rm", "sourdough-7b", "long"}, answer: ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

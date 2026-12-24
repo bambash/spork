@@ -441,7 +441,7 @@ To keep completion, add the same line to your profile: the file that `$PROFILE` 
 | `--stdin` | `password set` | Read the password from one line of standard input, for a script. Without a terminal and without `--stdin`, the command ends with `[terminal_needed]`. |
 | `--undo ID` | `doctor` | Undo the fix with this ID: put back the value from before the fix. |
 | `--wait DURATION` | `stop`, `restart` | How long the replies in flight may run before Spork cuts them, such as `30s` or `5m`. The default is `2m`, the most is `1h`, and `0s` cuts them at once. |
-| `--yes` | `models rm`, `pull`, `engines rm`, `engines install`, `engines update` | Act without a question, for a script. `models rm`, `engines rm`, and `recipes rm` delete without a question. `pull`, `engines install`, and `engines update` answer yes. Each command still prints its preview, its size, or its notice. Without a terminal and without `--yes`, a command that must ask ends with `[confirm_needed]`: `models rm`, `engines rm`, `recipes rm`, `pull MODEL`, `engines install`, and `engines update`. |
+| `--yes` | `models rm`, `pull`, `recipes rm`, `engines rm`, `engines install`, `engines update` | Act without a question, for a script. `models rm`, `engines rm`, and `recipes rm` delete without a question. `pull`, `engines install`, and `engines update` answer yes. Each command still prints its preview, its size, or its notice. Without a terminal and without `--yes`, a command that must ask ends with `[confirm_needed]`: `models rm`, `engines rm`, `recipes rm`, `pull MODEL`, `engines install`, and `engines update`. |
 
 `--check`, `--fix`, and `--undo` exclude each other. `--wait` and `--now` exclude each other.
 
