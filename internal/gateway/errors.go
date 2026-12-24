@@ -138,10 +138,8 @@ type anthropicError struct {
 	} `json:"error"`
 }
 
-// problemBody returns the body of a problem in the shape of the API that the
-// path belongs to, with the fields of a failed load when f is not nil. The
-// message never holds a secret, a prompt or a part of the request.
-func problemBody(r *http.Request, p problem, f *LoadFailure) ([]byte, error) {
+// fieldsOf returns the fields of a failed load, or none when f is nil.
+func fieldsOf(f *LoadFailure) failureFields {
 	var extra failureFields
 	if f != nil {
 		extra.FailureClass, extra.FailureCode = f.Class, f.Code
@@ -149,6 +147,14 @@ func problemBody(r *http.Request, p problem, f *LoadFailure) ([]byte, error) {
 			extra.FailedAt = f.At.UTC().Format(time.RFC3339)
 		}
 	}
+	return extra
+}
+
+// problemBody returns the body of a problem in the shape of the API that the
+// path belongs to, with the fields of a failed load when f is not nil. The
+// message never holds a secret, a prompt or a part of the request.
+func problemBody(r *http.Request, p problem, f *LoadFailure) ([]byte, error) {
+	extra := fieldsOf(f)
 	var body any
 	if isAnthropic(r.URL.Path) {
 		var e anthropicError
@@ -230,21 +236,35 @@ func eventPrefix(path string) string {
 	return "data: "
 }
 
-// writeStreamProblem ends a stream whose head is sent with the problem as
-// its last event: a data line in the OpenAI API, and an event named error
-// in the Anthropic API.
+// writeStreamProblem ends a stream whose head is sent with the problem: a
+// data line in the OpenAI API, an event named error in the Anthropic API, and
+// the events error and response.failed on the route of the Responses API
+// (D1696).
 func writeStreamProblem(w http.ResponseWriter, r *http.Request, p problem) {
 	writeStreamProblemWith(w, r, p, nil)
 }
 
 // writeStreamProblemWith is writeStreamProblem with the fields of a failed
-// load when f is not nil.
+// load when f is not nil. The stream holds no event yet.
 func writeStreamProblemWith(w http.ResponseWriter, r *http.Request, p problem, f *LoadFailure) {
-	data, err := problemBody(r, p, f)
-	if err != nil {
-		return
+	writeStreamProblemAt(w, r, p, f, 0)
+}
+
+// writeStreamProblemAt is writeStreamProblemWith for a stream that may hold
+// events already. sequence is the number of the next event on the Responses
+// API. The other APIs have no such number.
+func writeStreamProblemAt(w http.ResponseWriter, r *http.Request, p problem, f *LoadFailure, sequence int64) {
+	var end string
+	if r.URL.Path == responsesRoute {
+		end = responsesProblem(p, fieldsOf(f)).events(sequence)
+	} else {
+		data, err := problemBody(r, p, f)
+		if err != nil {
+			return
+		}
+		end = eventPrefix(r.URL.Path) + string(data) + "\n\n"
 	}
-	_, _ = io.WriteString(w, eventPrefix(r.URL.Path)+string(data)+"\n\n")
+	_, _ = io.WriteString(w, end)
 	_ = http.NewResponseController(w).Flush()
 }
 

@@ -184,7 +184,9 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, c *call, route
 	// A server timeout must not cut a stream that is still running.
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
 	aborted := g.serveUpstream(ew, out)
-	if ew.failed {
+	// When an error took the place of the reply, the failure event on the
+	// Responses API is the gateway's own, and the record is complete already.
+	if ew.failed && (c.failed == 0 || !ew.responses) {
 		c.code = codeEngineError
 	}
 	cutBeforeEnd := cut.Load() && !f.ended.Load()
