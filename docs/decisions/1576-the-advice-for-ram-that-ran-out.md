@@ -12,7 +12,7 @@ The advice of `basalt_ram_tier` names a proposed value only as a condition.
 
 The engine measured the free RAM, so the cause is certain. The next step differs only when the engine names a budget.
 
-The engine also names `--resident-experts` and `--mmap-experts`, for every model. Only one model family takes these options, and another model refuses to start with them.
+The engine also names `--resident-experts` and `--mmap-experts`, for every model that keeps no resident copy. Only one model family takes these options, and another model refuses to start with them.
 
 Spork proposes a RAM budget at two memory splits of the RTX Spark. Everywhere else, "the proposed value" does not exist.
 
