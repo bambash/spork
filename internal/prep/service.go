@@ -1271,6 +1271,12 @@ func blockerMessage(code string) string {
 		return "The checkpoint folder lacks a file that the converter needs."
 	case apitypes.CodePrepSourceDraftHeadUnused:
 		return "The draft head of the checkpoint is in a weights file that the converter does not use."
+	case apitypes.CodePrepSourceVisionMissing:
+		return "The checkpoint has no vision part, and the converter needs one."
+	case apitypes.CodePrepSourceVisionUnsupported:
+		return "The converter does not take the vision_config of config.json."
+	case apitypes.CodePrepSourcePreprocessorInvalid:
+		return "The converter cannot use preprocessor_config.json of the checkpoint."
 	case apitypes.CodePrepModelLoaded:
 		return "Unload the models before you convert a model."
 	case apitypes.CodePrepRAMLow:

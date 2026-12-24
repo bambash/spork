@@ -22511,8 +22511,11 @@
                                 "prep_source_draft_head_unused",
                                 "prep_source_file_missing",
                                 "prep_source_not_nvfp4",
+                                "prep_source_preprocessor_invalid",
                                 "prep_source_shape_unsupported",
-                                "prep_source_unreadable"
+                                "prep_source_unreadable",
+                                "prep_source_vision_missing",
+                                "prep_source_vision_unsupported"
                               ]
                             }
                           },

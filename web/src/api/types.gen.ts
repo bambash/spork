@@ -8176,6 +8176,18 @@ export const CodePrepSourceFileMissing = "prep_source_file_missing";
  */
 export const CodePrepSourceDraftHeadUnused = "prep_source_draft_head_unused";
 /**
+ * CodePrepSourceVisionMissing means that config.json of the checkpoint has no vision_config object, and the converter needs one. It is a 409.
+ */
+export const CodePrepSourceVisionMissing = "prep_source_vision_missing";
+/**
+ * CodePrepSourceVisionUnsupported means that a key of vision_config is missing or has a value that the converter does not take. It is a 409 with the detail "key", the name of the key in vision_config.
+ */
+export const CodePrepSourceVisionUnsupported = "prep_source_vision_unsupported";
+/**
+ * CodePrepSourcePreprocessorInvalid means that the converter cannot use preprocessor_config.json of the checkpoint. It is a 409 with the details "file" and "key". The value of "key" is the key that is missing or wrong, or "" when the file is not a JSON object.
+ */
+export const CodePrepSourcePreprocessorInvalid = "prep_source_preprocessor_invalid";
+/**
  * PrepFileShardPattern is the "file" detail of a missing numbered shard. It names the pattern of the shards
  * that the converter reads, with N for each digit.
  */

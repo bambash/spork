@@ -26,8 +26,11 @@ import {
   CodePrepSourceFileMissing,
   CodePrepSourceNotFound,
   CodePrepSourceNotNVFP4,
+  CodePrepSourcePreprocessorInvalid,
   CodePrepSourceShapeUnsupported,
   CodePrepSourceUnreadable,
+  CodePrepSourceVisionMissing,
+  CodePrepSourceVisionUnsupported,
   PrepFailureConverter,
   PrepFailureConverterDownload,
   PrepFailureConverterMissing,
@@ -296,6 +299,17 @@ export function blockerText(
     }
     case CodePrepSourceDraftHeadUnused:
       return t("prep.blocker.prep_source_draft_head_unused", { file: detailText(t, detail["file"]) });
+    case CodePrepSourceVisionMissing:
+      return t("prep.blocker.prep_source_vision_missing");
+    case CodePrepSourceVisionUnsupported:
+      return t("prep.blocker.prep_source_vision_unsupported", { key: detailText(t, detail["key"]) });
+    case CodePrepSourcePreprocessorInvalid: {
+      const file = detailText(t, detail["file"]);
+      // An empty key says that the file is not a JSON object.
+      return detail["key"] === ""
+        ? t("prep.blocker.prep_source_preprocessor_invalid.json", { file })
+        : t("prep.blocker.prep_source_preprocessor_invalid.key", { file, key: detailText(t, detail["key"]) });
+    }
     case CodePrepSourceUnreadable:
       return t("prep.blocker.prep_source_unreadable", { file: detailText(t, detail["file"]) });
     case CodePrepNameReserved:

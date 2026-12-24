@@ -35,7 +35,7 @@ func folderHarness(t *testing.T, h *harness, architecture, recipeID, config stri
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		writeFile(t, path, "")
+		writeFile(t, path, fixtureText(name))
 		files = append(files, path)
 	}
 	src := Source{
@@ -170,6 +170,21 @@ func TestPlanChecksTheIndexOfADeepSeekCheckpoint(t *testing.T) {
 	})
 }
 
+// visionMembers is an invented vision_config that the converter takes, as JSON members.
+const visionMembers = `"model_type":"qwen3_5_vision","depth":2,"hidden_size":32,"intermediate_size":64,"num_heads":2,"out_hidden_size":64,"patch_size":16,"spatial_merge_size":2,"temporal_patch_size":2,"hidden_act":"gelu_pytorch_tanh"`
+
+// goodPreprocessor is an invented preprocessor_config.json that the converter takes.
+const goodPreprocessor = `{"image_mean":[0.5,0.5,0.5],"image_std":[0.5,0.5,0.5]}`
+
+// fixtureText returns the text of an invented file of a checkpoint folder. Each file is
+// empty, except the preprocessor file, which the converter takes.
+func fixtureText(name string) string {
+	if name == "preprocessor_config.json" {
+		return goodPreprocessor
+	}
+	return ""
+}
+
 // writeSourceFolder makes a folder with the names: each name is an empty file, and a name
 // that ends in "/" is a directory. It returns the folder.
 func writeSourceFolder(t *testing.T, names ...string) string {
@@ -186,7 +201,7 @@ func writeSourceFolder(t *testing.T, names ...string) string {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		writeFile(t, path, "")
+		writeFile(t, path, fixtureText(name))
 	}
 	return dir
 }
@@ -272,9 +287,21 @@ func checkSourceFiles(dir string, rule FileRule, fold bool) (string, map[string]
 	return checkFiles(f, rule)
 }
 
-// withVision adds a top-level vision_config object to an invented config.
+// withVision adds a top-level vision_config object to an invented config. The object holds
+// the members that the converter takes.
 func withVision(cfg string) string {
-	return strings.TrimSuffix(cfg, "}") + `,"vision_config":{}}`
+	return strings.TrimSuffix(cfg, "}") + `,"vision_config":{` + visionMembers + `}}`
+}
+
+// visionCheckpoint returns the config of a Qwen3.5 checkpoint with a vision part that the
+// converter takes.
+func visionCheckpoint(t *testing.T) checkpointConfig {
+	t.Helper()
+	cfg, err := parseCheckpointConfig([]byte(withVision(qwen35Config(48, "qwen3_5_text", "", quantModelOptMixed))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cfg
 }
 
 // fileBlockerOf returns the detail of the file blocker of the plan, and false when the plan
@@ -370,7 +397,7 @@ func TestPlanChecksThePreprocessorOnlyWhenTheConfigHasAVisionPart(t *testing.T) 
 func TestCheckSourceFollowsThePinnedVersion(t *testing.T) {
 	r := mustRecipe(t, "checkpoint-qwen35")
 	dir := writeSourceFolder(t, "model-00001-of-00001.safetensors", "tokenizer.json", "tokenizer_config.json")
-	vision := checkpointConfig{Vision: true}
+	vision := visionCheckpoint(t)
 	want := map[string]any{"file": "preprocessor_config.json", "need": apitypes.PrepNeedFile}
 
 	code, detail, err := checkSource(context.Background(), dir, r, vision, "0.10.0", false)
@@ -380,8 +407,11 @@ func TestCheckSourceFollowsThePinnedVersion(t *testing.T) {
 	if code, detail, err := checkSource(context.Background(), dir, r, vision, "0.11.0", false); code != "" || detail != nil || err != nil {
 		t.Errorf("0.11.0: checkSource = (%q, %v, %v), want a pass: its converter code was not read", code, detail, err)
 	}
-	if code, _, err := checkSource(context.Background(), dir, r, checkpointConfig{}, "0.10.0", false); code != "" || err != nil {
-		t.Errorf("no vision part: checkSource = (%q, %v), want a pass", code, err)
+	if code, detail, err := checkSource(context.Background(), dir, r, checkpointConfig{}, "0.10.0", false); code != apitypes.CodePrepSourceVisionMissing || detail != nil || err != nil {
+		t.Errorf("no vision part: checkSource = (%q, %v, %v), want the vision refusal", code, detail, err)
+	}
+	if code, detail, err := checkSource(context.Background(), dir, r, checkpointConfig{}, "0.11.0", false); code != "" || detail != nil || err != nil {
+		t.Errorf("no vision part at 0.11.0: checkSource = (%q, %v, %v), want a pass", code, detail, err)
 	}
 	if code, _, err := checkSource(context.Background(), filepath.Join(dir, "absent"), r, vision, "0.10.0", false); err == nil || code != "" {
 		t.Errorf("a missing folder: checkSource = (%q, %v), want an error and no refusal", code, err)
@@ -401,7 +431,7 @@ func TestPreprocessorLinkCountsOnlyWhenItLeadsToAFile(t *testing.T) {
 	}{
 		{name: "a link to a regular file counts", target: func(t *testing.T) string {
 			file := filepath.Join(t.TempDir(), "preprocessor.bin")
-			writeFile(t, file, "")
+			writeFile(t, file, goodPreprocessor)
 			return file
 		}},
 		{name: "a broken link is refused", target: func(t *testing.T) string {
@@ -418,7 +448,7 @@ func TestPreprocessorLinkCountsOnlyWhenItLeadsToAFile(t *testing.T) {
 			if err := os.Symlink(tt.target(t), link); err != nil {
 				t.Skipf("the system does not allow a symbolic link: %v", err)
 			}
-			code, detail, err := checkSource(context.Background(), dir, mustRecipe(t, "checkpoint-qwen35"), checkpointConfig{Vision: true}, "0.10.0", false)
+			code, detail, err := checkSource(context.Background(), dir, mustRecipe(t, "checkpoint-qwen35"), visionCheckpoint(t), "0.10.0", false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -441,7 +471,7 @@ func TestPreprocessorLinkCountsOnlyWhenItLeadsToAFile(t *testing.T) {
 // names is the first file of the folder.
 func draftHeadFolder(t *testing.T, h *harness, config string, headers map[string]string) apitypes.PrepRequest {
 	t.Helper()
-	names := []string{"tokenizer.json", "tokenizer_config.json"}
+	names := []string{"tokenizer.json", "tokenizer_config.json", "preprocessor_config.json"}
 	for name := range headers {
 		names = append(names, name)
 	}
@@ -454,7 +484,7 @@ func draftHeadFolder(t *testing.T, h *harness, config string, headers map[string
 // that the converter does not read is refused, with the name of that file.
 func TestPlanRefusesADraftHeadInAnotherFile(t *testing.T) {
 	h := newHarness(t, nil, nil)
-	req := draftHeadFolder(t, h, qwen35Config(48, "qwen3_5_text", "", quantModelOptMixed), map[string]string{
+	req := draftHeadFolder(t, h, withVision(qwen35Config(48, "qwen3_5_text", "", quantModelOptMixed)), map[string]string{
 		"model-00001-of-00001.safetensors": tensorHeader("lm_head.weight"),
 		"model-auxiliary.safetensors":      tensorHeader("mtp.norm.weight"),
 	})
@@ -472,7 +502,7 @@ func TestPlanRefusesADraftHeadInAnotherFile(t *testing.T) {
 // converter process runs.
 func TestStartRefusesADraftHeadInAnotherFile(t *testing.T) {
 	h := newHarness(t, nil, nil)
-	req := draftHeadFolder(t, h, qwen35Config(48, "qwen3_5_text", "", quantModelOptMixed), map[string]string{
+	req := draftHeadFolder(t, h, withVision(qwen35Config(48, "qwen3_5_text", "", quantModelOptMixed)), map[string]string{
 		"model-00001-of-00001.safetensors": tensorHeader("lm_head.weight"),
 		"model-auxiliary.safetensors":      tensorHeader("mtp.norm.weight"),
 	})
@@ -489,7 +519,7 @@ func TestStartRefusesADraftHeadInAnotherFile(t *testing.T) {
 // with its folder.
 func TestPlanRefusesADraftHeadInTheTensorsFolder(t *testing.T) {
 	h := newHarness(t, nil, nil)
-	req := draftHeadFolder(t, h, qwen35Config(48, "qwen3_5_text", "", quantModelOptMixed), map[string]string{
+	req := draftHeadFolder(t, h, withVision(qwen35Config(48, "qwen3_5_text", "", quantModelOptMixed)), map[string]string{
 		"model-00001-of-00001.safetensors":    tensorHeader("lm_head.weight"),
 		"tensors/model-auxiliary.safetensors": tensorHeader("mtp.norm.weight"),
 	})
@@ -506,7 +536,7 @@ func TestPlanRefusesADraftHeadInTheTensorsFolder(t *testing.T) {
 // TestDraftHeadPassesWhenNoRefusalIsRight checks the cases where a checkpoint converts, or
 // where the check cannot judge it, so no refusal is made.
 func TestDraftHeadPassesWhenNoRefusalIsRight(t *testing.T) {
-	plain := qwen35Config(48, "qwen3_5_text", "", quantModelOptMixed)
+	plain := withVision(qwen35Config(48, "qwen3_5_text", "", quantModelOptMixed))
 	tests := []struct {
 		name    string
 		config  string
@@ -556,7 +586,7 @@ func TestDraftHeadPassesWhenNoRefusalIsRight(t *testing.T) {
 // the mtp_num_hidden_layers of config.json: the converter needs the tensors in any case.
 func TestDraftHeadRefusalIgnoresTheMtpLayersOfTheConfig(t *testing.T) {
 	h := newHarness(t, nil, nil)
-	req := draftHeadFolder(t, h, qwen35Config(48, "qwen3_5_text", `,"mtp_num_hidden_layers":0`, quantModelOptMixed), map[string]string{
+	req := draftHeadFolder(t, h, withVision(qwen35Config(48, "qwen3_5_text", `,"mtp_num_hidden_layers":0`, quantModelOptMixed)), map[string]string{
 		"model-00001-of-00001.safetensors": tensorHeader("lm_head.weight"),
 		"model-auxiliary.safetensors":      tensorHeader("mtp.norm.weight"),
 	})
@@ -571,15 +601,15 @@ func TestDraftHeadRefusalIgnoresTheMtpLayersOfTheConfig(t *testing.T) {
 // Basalt version of the pinned rule, as the vision part does.
 func TestDraftHeadRulePassesAtTheVersionOfItsCode(t *testing.T) {
 	r := mustRecipe(t, "checkpoint-qwen35")
-	dir := writeSourceFolder(t, "model-00001-of-00001.safetensors", "model-auxiliary.safetensors", "tokenizer.json", "tokenizer_config.json")
+	dir := writeSourceFolder(t, "model-00001-of-00001.safetensors", "model-auxiliary.safetensors", "tokenizer.json", "tokenizer_config.json", "preprocessor_config.json")
 	writeWeights(t, dir, map[string]string{
 		"model-00001-of-00001.safetensors": tensorHeader("lm_head.weight"),
 		"model-auxiliary.safetensors":      tensorHeader("mtp.norm.weight"),
 	})
-	if code, detail, err := checkSource(context.Background(), dir, r, checkpointConfig{}, "0.10.0", false); code != apitypes.CodePrepSourceDraftHeadUnused || err != nil {
+	if code, detail, err := checkSource(context.Background(), dir, r, visionCheckpoint(t), "0.10.0", false); code != apitypes.CodePrepSourceDraftHeadUnused || err != nil {
 		t.Errorf("0.10.0: checkSource = (%q, %v, %v), want the draft-head refusal", code, detail, err)
 	}
-	if code, detail, err := checkSource(context.Background(), dir, r, checkpointConfig{}, "0.11.0", false); code != "" || detail != nil || err != nil {
+	if code, detail, err := checkSource(context.Background(), dir, r, visionCheckpoint(t), "0.11.0", false); code != "" || detail != nil || err != nil {
 		t.Errorf("0.11.0: checkSource = (%q, %v, %v), want a pass: its converter code was not read", code, detail, err)
 	}
 }
