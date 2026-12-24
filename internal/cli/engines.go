@@ -113,12 +113,20 @@ func engineCall[T any](ctx context.Context, call func(context.Context) (T, error
 	return call(cctx)
 }
 
+// noAnswerWords is the text of a call that ran out of its time. The other
+// commands of Spork word it the same way.
+func noAnswerWords() string {
+	return fmt.Sprintf("the Spork daemon did not answer within %d seconds, the time limit of this command. Try again",
+		int(engineCallTimeout/time.Second))
+}
+
 // engineError turns an error of an engine call into the error of the command.
 // A wait that ran out says that Spork did not answer in time.
 func engineError(err error) error {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return serveError{exit: exitNoAnswer, code: codeNoAnswer,
-			message: "Spork did not answer in time. See the state with spork engines list."}
+			message: fmt.Sprintf("The Spork daemon did not answer within %d seconds, the time limit of this command. Try again.",
+				int(engineCallTimeout/time.Second))}
 	}
 	return apiError(err)
 }
@@ -212,7 +220,12 @@ func quietRead(err error) bool {
 }
 
 // readFailure is the text of an error of a read, with its code when it has one.
+// A call that ran out of its time has the words of a command that did not get
+// an answer.
 func readFailure(err error) string {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, client.ErrNoAnswer) {
+		return noAnswerWords()
+	}
 	var ce *client.Error
 	if errors.As(err, &ce) && ce.Code != "" {
 		return fmt.Sprintf("%s [%s]", plain(ce.Message), plain(ce.Code))

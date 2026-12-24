@@ -369,13 +369,18 @@ func TestEnginesListEscapesTheTextOfACopy(t *testing.T) {
 	engines := inventedEngines()
 	engines[0].Installations[0].Version = "0.10.0\x1b[2J"
 	engines[0].Installations[0].Problems = []apitypes.EngineProblem{{Code: "x", Message: "bad\x1b]0;title\x07"}}
+	engines[0].Name = "Bas\x1b[2Jalt"
+	engines[0].Installations[0].Folder = "/engines/\x07bad/0.10.0"
+	engines[0].Installations[0].ID = "c-\x1bx"
 	f := &fakeEngines{engines: engines}
 	got := runCmd(t, newEnginesCmd(fakeEnginesDeps(f)), "list")
 	got.wantCode(t, ExitOK)
 	assertNoControlText(t, got.stdout)
 	assertNoControlText(t, got.stderr)
-	if !strings.Contains(got.stdout, `0.10.0\u001b[2J`) {
-		t.Errorf("the escape of the version is not shown as a plain escape:\n%s", got.stdout)
+	for _, want := range []string{`0.10.0\u001b[2J`, `Bas\u001b[2Jalt`, `/engines/\u0007bad/0.10.0`, `c-\u001bx`} {
+		if !strings.Contains(got.stdout, want) {
+			t.Errorf("the output has no plain escape %q:\n%s", want, got.stdout)
+		}
 	}
 }
 
@@ -486,6 +491,91 @@ func TestEnginesListWithoutAnAnswerInTime(t *testing.T) {
 	got.wantCode(t, exitNoAnswer)
 	if !strings.Contains(got.stderr, "[no_answer]") {
 		t.Errorf("stderr = %q, want [no_answer]", got.stderr)
+	}
+	if !strings.Contains(got.stderr, "did not answer within 60 seconds, the time limit of this command. Try again") {
+		t.Errorf("stderr = %q, want the words of the other commands", got.stderr)
+	}
+	if strings.Contains(got.stderr, "spork engines list") {
+		t.Errorf("stderr = %q, the time limit must not send the person to spork engines list", got.stderr)
+	}
+}
+
+// TestEnginesListReadFailures checks the failed reads of the installs and the
+// releases: a service that is missing prints nothing, a refusal prints one line
+// with its code, and a read that ran out of time has the words of the other
+// commands, not the words of Go.
+func TestEnginesListReadFailures(t *testing.T) {
+	timeoutWords := "did not answer within 60 seconds, the time limit of this command. Try again"
+	tests := []struct {
+		name         string
+		releaseErr   error
+		installsErr  error
+		wantStderr   string // a line that must be there, or "" for none
+		wantNoStderr bool   // true when standard error must stay empty
+	}{
+		{name: "installs not available", installsErr: &client.Error{Status: 503, Code: apitypes.CodeNotAvailable, Message: "No such service."}, wantNoStderr: true},
+		{name: "installs refused", installsErr: &client.Error{Status: 400, Code: apitypes.CodeEngineRepoInvalid, Message: "The repository is not valid."},
+			wantStderr: "Spork could not read the installs of Basalt: The repository is not valid. [engine_repo_invalid]"},
+		{name: "installs ran out of time", installsErr: context.DeadlineExceeded, wantStderr: "Spork could not read the installs of Basalt: the Spork daemon " + timeoutWords},
+		{name: "releases ran out of time", releaseErr: client.ErrNoAnswer, wantStderr: "Spork could not read the releases of Basalt: the Spork daemon " + timeoutWords},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			engines := []apitypes.Engine{{ID: "basalt", Name: "Basalt", State: apitypes.EngineStateWorking}}
+			f := &fakeEngines{engines: engines}
+			if tt.releaseErr != nil {
+				f.releaseErr = map[string]error{"basalt": tt.releaseErr}
+			}
+			if tt.installsErr != nil {
+				f.installsErr = map[string]error{"basalt": tt.installsErr}
+			}
+			got := runCmd(t, newEnginesCmd(fakeEnginesDeps(f)), "list")
+			got.wantCode(t, ExitOK)
+			if tt.wantNoStderr && got.stderr != "" {
+				t.Errorf("stderr = %q, want none", got.stderr)
+			}
+			if tt.wantStderr != "" && !containsLine(fieldLines(got.stderr), tt.wantStderr) {
+				t.Errorf("stderr = %q, want the line %q", got.stderr, tt.wantStderr)
+			}
+			if strings.Contains(got.stderr, "context deadline") {
+				t.Errorf("stderr = %q, names the Go error", got.stderr)
+			}
+		})
+	}
+}
+
+// TestEnginesListWithoutADaemonInARead checks that a read that finds no daemon
+// ends the list with exit 3, as the first read does.
+func TestEnginesListWithoutADaemonInARead(t *testing.T) {
+	tests := []struct {
+		name string
+		f    *fakeEngines
+	}{
+		{name: "releases", f: &fakeEngines{releaseErr: map[string]error{"basalt": client.ErrNotRunning}}},
+		{name: "installs", f: &fakeEngines{installsErr: map[string]error{"basalt": client.ErrNotRunning}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.f.engines = []apitypes.Engine{{ID: "basalt", Name: "Basalt", State: apitypes.EngineStateWorking}}
+			got := runCmd(t, newEnginesCmd(fakeEnginesDeps(tt.f)), "list")
+			got.wantCode(t, exitNotRunning)
+			if !strings.Contains(got.stderr, "[not_running]") {
+				t.Errorf("stderr = %q, want [not_running]", got.stderr)
+			}
+		})
+	}
+}
+
+// TestEnginesListShowsACheckError checks that the error of the last check of
+// the releases is shown as it is.
+func TestEnginesListShowsACheckError(t *testing.T) {
+	rel := fixedReleases()
+	rel.CheckError = "The last check failed: the publisher did not answer."
+	f := &fakeEngines{engines: inventedEngines(), releases: map[string]apitypes.EngineReleases{"basalt": rel}}
+	got := runCmd(t, newEnginesCmd(fakeEnginesDeps(f)), "list")
+	got.wantCode(t, ExitOK)
+	if !containsLine(fieldLines(got.stdout), "The last check failed: the publisher did not answer.") {
+		t.Errorf("output has no check error line:\n%s", got.stdout)
 	}
 }
 
