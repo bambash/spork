@@ -235,7 +235,7 @@ Sourdough 7B  ready  long    yes     2          41.3 tok/s
 
 - The memory numbers are the last sample of Spork, which takes one every 2 seconds. A `-` means that there is no reading.
 - `IN FLIGHT` counts the requests that the model answers now.
-- `LAST SPEED` is the speed of the last streamed reply since the load, in tokens per second. Spork has no speed for a reply that still runs.
+- `LAST SPEED` is the speed of the newest reply of the loaded model that has a speed, in tokens per second. A reply that is not a stream, a reply whose first token is a tool call, and a reply with fewer than two output tokens have none. `-` means that the request log holds no reply of the model with a speed since the model was ready.
 - During a model swap, the table can show two models: the one that waits or loads, and the one that unloads.
 - In a narrow terminal, the model table drops `PINNED`, `RECIPE`, `LAST SPEED`, and `IN FLIGHT`, in this order. The memory table drops `TOTAL`, and then `FREE`.
 - With `--once`, or when the output is not a terminal and `--json` is not set, the command prints one frame and ends. A pipe gets no control codes.

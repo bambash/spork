@@ -128,8 +128,16 @@ func runTop(ctx context.Context, deps *topDeps, once, asJSON bool, stdout, stder
 	}
 	term, err := deps.open(stdout)
 	if errors.Is(err, errNoLive) {
+		// The read comes first: a Ctrl+C during it ends the command with no text.
+		f, rerr := topReadOnce(ctx, deps, api)
+		if ctx.Err() != nil {
+			return exitOnly(exitInterrupted)
+		}
+		if rerr != nil {
+			return rerr
+		}
 		fmt.Fprintln(stderr, "This terminal cannot redraw a screen, so spork top printed one frame.")
-		return topOnce(ctx, deps, api, false, stdout)
+		return topPrintOnce(deps, f, false, stdout)
 	}
 	if err != nil {
 		return err
@@ -159,12 +167,27 @@ func runTop(ctx context.Context, deps *topDeps, once, asJSON bool, stdout, stder
 // topOnce prints one frame and returns. It reads the profile of the machine
 // for a short time, so the line about the shared memory can appear.
 func topOnce(ctx context.Context, deps *topDeps, api topAPI, asJSON bool, stdout io.Writer) error {
+	f, err := topReadOnce(ctx, deps, api)
+	if err != nil {
+		return err
+	}
+	return topPrintOnce(deps, f, asJSON, stdout)
+}
+
+// topReadOnce reads one frame. It waits a short time for the profile of the machine.
+func topReadOnce(ctx context.Context, deps *topDeps, api topAPI) (topFrame, error) {
 	r := newTopReader(ctx, api, deps.now, serveCallTimeout)
 	r.awaitMachine(ctx, deps.machineWait)
 	f, err := r.read(ctx)
 	if err != nil {
-		return topError(err, serveCallTimeout)
+		return topFrame{}, topError(err, serveCallTimeout)
 	}
+	return f, nil
+}
+
+// topPrintOnce prints a frame. On a terminal, each line is cut to the window, as
+// the live view cuts it. A pipe has no limit and keeps the full lines.
+func topPrintOnce(deps *topDeps, f topFrame, asJSON bool, stdout io.Writer) error {
 	if asJSON {
 		return writeJSONLine(stdout, f.doc)
 	}
@@ -175,7 +198,7 @@ func topOnce(ctx context.Context, deps *topDeps, api topAPI, asJSON bool, stdout
 		}
 	}
 	for _, line := range f.lines(width, topHead(f.at, "")) {
-		if _, err := fmt.Fprintln(stdout, line); err != nil {
+		if _, err := fmt.Fprintln(stdout, cutCells(line, width)); err != nil {
 			return err
 		}
 	}
@@ -379,8 +402,10 @@ func (r *topReader) lastSpeed(ctx context.Context, in apitypes.Instance) *float6
 	return r.speed
 }
 
-// speedIn returns the speed of the newest streamed reply of the instance. A
-// request counts by its end: a request that loaded the model began before the
+// speedIn returns the speed of the newest reply of the instance that has a
+// speed. A reply that has none is skipped: a reply that is not a stream, a reply
+// whose first token is a tool call, and a reply with fewer than two output tokens.
+// A request counts by its end: a request that loaded the model began before the
 // model was ready. Two models can share a served name, so a reply that ended
 // before this instance was ready is of another one.
 func speedIn(reqs []apitypes.UsageRequest, in apitypes.Instance) *float64 {

@@ -154,7 +154,7 @@ func (f topFrame) modelLines(width int) []string {
 	cols := []liveColumn{
 		{head: "MODEL"},
 		{head: "STATE"},
-		{head: "RECIPE", drop: 2, most: 16},
+		{head: "RECIPE", drop: 2, most: 12},
 		{head: "PINNED", drop: 1},
 		{head: "IN FLIGHT", drop: 4},
 		{head: "LAST SPEED", drop: 3},

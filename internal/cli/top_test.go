@@ -216,6 +216,21 @@ func TestTopFitsEightyColumns(t *testing.T) {
 			}
 		}
 	}
+	loadingLong := fleetInst("i-load", "demo-mirepoix-9b", apitypes.InstanceLoading)
+	loadingLong.ModelName = "Mirepoix Nine Billion Parameter Extended Name"
+	loadingLong.Recipe = "a-very-long-recipe-name-for-the-table"
+	loadingLong.Progress = progressOf(0.42)
+	g := newFakeTop(fleetStep{insts: []apitypes.Instance{loadingLong}})
+	g.policy = apitypes.FleetPolicy{Pinned: []string{"demo-mirepoix-9b"}}
+	longLines := readFrame(t, g).lines(79, topHead(frame.at, ""))
+	for _, line := range longLines {
+		if n := textCells(line); n > 79 {
+			t.Errorf("loading row: line %q is %d columns wide", line, n)
+		}
+	}
+	if !strings.Contains(strings.Join(longLines, "\n"), "PINNED") {
+		t.Errorf("loading row at 80 columns drops PINNED:\n%s", strings.Join(longLines, "\n"))
+	}
 	head := strings.Join(frame.lines(79, topHead(frame.at, "")), "\n")
 	for _, h := range []string{"PINNED", "RECIPE", "LAST SPEED", "IN FLIGHT", "TOTAL", "FREE"} {
 		if !strings.Contains(head, h) {
@@ -405,6 +420,11 @@ func TestTopSpeed(t *testing.T) {
 		s := speed
 		return apitypes.UsageRequest{At: at, Model: "mirepoix-9b", TotalSeconds: total, DecodeTokensPerSecond: &s}
 	}
+	// noSpeed is a streamed reply that has no speed, such as one whose first token is a tool call.
+	noSpeed := func(at time.Time) apitypes.UsageRequest {
+		first := 0.4
+		return apitypes.UsageRequest{At: at, Model: "mirepoix-9b", TotalSeconds: 2, FirstTokenSeconds: &first}
+	}
 	cases := []struct {
 		name  string
 		reqs  []apitypes.UsageRequest
@@ -417,6 +437,8 @@ func TestTopSpeed(t *testing.T) {
 			reply(ready.Add(-5*time.Second), 30, 12.5)}, speed: "12.5"},
 		{name: "a reply of an earlier load", reqs: []apitypes.UsageRequest{
 			reply(ready.Add(-100*time.Second), 10, 99)}, speed: "none"},
+		{name: "a newer reply without a speed is skipped", reqs: []apitypes.UsageRequest{
+			noSpeed(testNow.Add(-5 * time.Second)), reply(testNow.Add(-50*time.Second), 2, 41.3)}, speed: "41.3"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -570,17 +592,30 @@ func TestTopPrintsNoPrivateText(t *testing.T) {
 	loading.CommandLine = sentinel
 	loading.Settings = map[string]any{sentinel: sentinel}
 	loading.EngineFault = &apitypes.InstanceEngineFault{Message: sentinel}
+	loading.Port = 60609
+	loading.PID = 60610
 	ready := readyTop()
-	ready.Failure = &apitypes.InstanceFailure{Code: apitypes.FailureEngineExited, Message: sentinel}
-	f := newFakeTop(fleetStep{insts: []apitypes.Instance{loading, ready}})
+	ready.Failure = &apitypes.InstanceFailure{Code: apitypes.FailureEngineExited, Message: sentinel,
+		LogTail: []string{sentinel}}
+	// A starting model with a ready time: the view reads its Detail through heldReason.
+	starting := fleetInst("i-start", "demo-brioche-27b", apitypes.InstanceStarting)
+	when := testNow.Add(-time.Second)
+	starting.ReadyAt = &when
+	starting.Detail = sentinel
+	f := newFakeTop(fleetStep{insts: []apitypes.Instance{loading, starting, ready}})
 	f.usage = apitypes.UsageRequestsResponse{Requests: []apitypes.UsageRequest{
 		{At: testNow.Add(-20 * time.Second), Model: "mirepoix-9b", TotalSeconds: 2, KeyName: sentinel},
 	}}
 	for _, args := range [][]string{{"--once"}, {"--once", "--json"}} {
 		got := runCmd(t, newTopCmd(topDepsFor(f, false, 1)), args...)
 		got.wantCode(t, ExitOK)
-		if strings.Contains(got.stdout, sentinel) {
-			t.Errorf("%v: the output holds the private text:\n%s", args, got.stdout)
+		for _, private := range []string{sentinel, "60609", "60610"} {
+			if strings.Contains(got.stdout, private) {
+				t.Errorf("%v: the output holds the private text %q:\n%s", args, private, got.stdout)
+			}
+		}
+		if len(args) == 1 && !strings.Contains(got.stdout, "is not ready yet. See spork ps.") {
+			t.Errorf("the frame does not reach the line of a model that is not ready:\n%s", got.stdout)
 		}
 	}
 }
@@ -600,6 +635,40 @@ func TestTopEscapesNames(t *testing.T) {
 	js.wantCode(t, ExitOK)
 	if strings.Contains(js.stdout, "\x1b") || strings.Contains(js.stdout, "\u202e") {
 		t.Errorf("the JSON holds a raw control: %q", js.stdout)
+	}
+}
+
+func TestTopOnceCutsLinesToTheWindow(t *testing.T) {
+	const name = "Mirepoix Nine Billion Parameter Extended Name For The Table Long"
+	old := readyTop()
+	old.ID = "i-old"
+	old.ModelName = name
+	queued := fleetInst("i-new", "demo-brioche-27b", apitypes.InstanceQueued)
+	queued.Replaces = &apitypes.InstanceReplaces{Instance: "i-old", Model: old.Model, ModelName: name,
+		Unload: apitypes.ReplaceUnloadNotStarted}
+	f := newFakeTop(fleetStep{insts: []apitypes.Instance{queued, old}})
+	got := runCmd(t, newTopCmd(topDepsFor(f, true, 1)), "--once")
+	got.wantCode(t, ExitOK)
+	if !strings.Contains(got.stdout, "Waiting for 2 replies of") {
+		t.Fatalf("the queued line is missing:\n%s", got.stdout)
+	}
+	for _, line := range strings.Split(strings.TrimRight(got.stdout, "\n"), "\n") {
+		if n := textCells(line); n > 80 {
+			t.Errorf("line %q is %d cells on an 80-column terminal", line, n)
+		}
+	}
+}
+
+func TestTopCtrlCInTheFallback(t *testing.T) {
+	f := newTopCmdFake()
+	f.hung = make(chan struct{})
+	f.hungFrom = 0
+	deps := topDepsFor(f, true, 3)
+	deps.open = func(io.Writer) (liveTerminal, error) { return liveTerminal{}, errNoLive }
+	got := runCmd(t, newTopCmd(deps))
+	got.wantCode(t, exitInterrupted)
+	if got.stdout != "" || got.stderr != "" {
+		t.Errorf("stdout = %q, stderr = %q; want no text", got.stdout, got.stderr)
 	}
 }
 
