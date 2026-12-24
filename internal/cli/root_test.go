@@ -86,6 +86,33 @@ func TestHelpListsTheDownloadCommands(t *testing.T) {
 	}
 }
 
+// TestHelpListsTheRecipesCommands checks that spork recipes is a command of the
+// program, and that its help names each of its subcommands.
+func TestHelpListsTheRecipesCommands(t *testing.T) {
+	tests := []struct {
+		name  string
+		args  []string
+		words []string
+	}{
+		{name: "the top help", args: []string{"--help"}, words: []string{"\n  recipes "}},
+		{name: "the help of recipes", args: []string{"recipes", "--help"},
+			words: []string{"\n  list ", "\n  show ", "\n  rm "}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			code, out, _ := run(t, tc.args...)
+			if code != ExitOK {
+				t.Fatalf("exit code = %d, want %d", code, ExitOK)
+			}
+			for _, w := range tc.words {
+				if !strings.Contains(out, w) {
+					t.Errorf("help lacks %q:\n%s", w, out)
+				}
+			}
+		})
+	}
+}
+
 // TestHelpListsTheEngineCommands checks that spork engines is a command of the
 // program, and that its help names each of its subcommands.
 func TestHelpListsTheEngineCommands(t *testing.T) {

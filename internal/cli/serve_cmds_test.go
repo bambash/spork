@@ -2373,6 +2373,10 @@ func TestModelHelpNamesEveryName(t *testing.T) {
 		"logs":   newLogsCmd(deps),
 		"run":    newRunCmd(&runDeps{serveDeps: deps}),
 		"fit":    newFitCmd(&fitDeps{serve: deps}),
+
+		"recipes list": newRecipesListCmd(&recipesDeps{serveDeps: deps}),
+		"recipes show": newRecipesShowCmd(&recipesDeps{serveDeps: deps}),
+		"recipes rm":   newRecipesRmCmd(&recipesDeps{serveDeps: deps}),
 	}
 	for name, cmd := range cmds {
 		if !strings.Contains(cmd.Long, modelArgHelp) {
