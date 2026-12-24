@@ -320,3 +320,55 @@ func TestSMIDropsTheFactsWithoutAGPU(t *testing.T) {
 		t.Errorf("Latest after the list = %+v, want the facts still dropped", gpu)
 	}
 }
+
+func TestSMIKeptFactsAreACopy(t *testing.T) {
+	kept := func(t *testing.T) *SMI {
+		t.Helper()
+		smi := newSMIWith(nil)
+		smi.now = func() time.Time { return smiTime }
+		if err := smi.consume(strings.NewReader(recordedLoop)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := smi.Latest(smiTime.Add(Interval)); err != nil {
+			t.Fatalf("Latest of a fresh line: %v", err)
+		}
+		return smi
+	}
+	// check writes through the size of one result, then reads the kept size
+	// again: the second read must still hold the size of the line.
+	check := func(t *testing.T, path string, read func() (GPU, error)) {
+		t.Helper()
+		first, err := read()
+		if err == nil {
+			t.Fatalf("%s: Latest gave no error", path)
+		}
+		if first.MemoryTotalBytes == nil {
+			t.Fatalf("%s: the first result holds no size", path)
+		}
+		*first.MemoryTotalBytes = 1
+		second, _ := read()
+		if second.MemoryTotalBytes == nil || *second.MemoryTotalBytes != 98304<<20 {
+			t.Errorf("%s: the kept size = %v, want the size of the line; a result shared the kept pointer", path, second.MemoryTotalBytes)
+		}
+	}
+	t.Run("ended", func(t *testing.T) {
+		smi := kept(t)
+		smi.fail(errors.New("the NVIDIA tool ended"))
+		check(t, "ended", func() (GPU, error) { return smi.Latest(smiTime.Add(Interval)) })
+	})
+	t.Run("stale", func(t *testing.T) {
+		// A result of a silent tool must not share the kept size with the
+		// facts that a later read of an ended tool gives.
+		smi := kept(t)
+		stale, err := smi.Latest(smiTime.Add(staleAfter + time.Second))
+		if err == nil || stale.MemoryTotalBytes == nil {
+			t.Fatalf("stale: Latest = %+v, %v; want an error and a size", stale, err)
+		}
+		*stale.MemoryTotalBytes = 1
+		smi.fail(errors.New("the NVIDIA tool ended"))
+		later, _ := smi.Latest(smiTime.Add(staleAfter + time.Second))
+		if later.MemoryTotalBytes == nil || *later.MemoryTotalBytes != 98304<<20 {
+			t.Errorf("stale: the kept size = %v, want the size of the line; a stale result shared the kept pointer", later.MemoryTotalBytes)
+		}
+	})
+}
