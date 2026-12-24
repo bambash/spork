@@ -38,6 +38,8 @@ const maxWriterWait = 200 * time.Millisecond
 // time left. The wait is taken from wait and ends when ctx is done. When wait
 // is used up, the first "yes" stands and no second ask is made.
 func (l *modelLibrary) stillWritten(ctx context.Context, path string, wait *time.Duration) bool {
+	start := l.now()
+	defer func() { l.times.writer += l.now().Sub(start) }()
 	held, err := l.held(path)
 	if err != nil || !held {
 		return false

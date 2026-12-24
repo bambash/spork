@@ -78,6 +78,31 @@ func okCopy(dir string) engine.Installation {
 
 func noEnv(string) string { return "" }
 
+func TestFoundInstallsLogsTheTimeOfAFoundCopy(t *testing.T) {
+	d1 := t.TempDir()
+	p := &probeEngine{id: engine.Basalt, copies: map[string]engine.Installation{d1: okCopy(d1)}}
+	buf := &syncBuffer{}
+	f := newFoundInstalls([]engine.Engine{p}, []string{d1}, noEnv, testLogger(buf))
+
+	if _, _, err := f.Installation(context.Background(), engine.Basalt); err != nil {
+		t.Fatal(err)
+	}
+	var line string
+	for _, ln := range strings.Split(buf.String(), "\n") {
+		if strings.Contains(ln, "found a copy of the engine") {
+			line = ln
+		}
+	}
+	if line == "" {
+		t.Fatalf("the log has no line of the found copy:\n%s", buf.String())
+	}
+	for _, want := range []string{"probe=", "capabilities="} {
+		if !strings.Contains(line, want) {
+			t.Errorf("the line of the found copy lacks %q:\n%s", want, line)
+		}
+	}
+}
+
 func TestFoundInstallsTakesTheFirstCopyThatCanRun(t *testing.T) {
 	d1, d2, d3, d4 := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
 	broken := okCopy(d2)

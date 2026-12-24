@@ -91,6 +91,8 @@ type modelLibrary struct {
 	// problems holds the problem that the last scan logged, by folder, so
 	// a problem is logged once and not at every list.
 	problems map[string]string
+	// times holds where the time of the running scan goes. mu guards it.
+	times scanTimes
 }
 
 // candidate is a file or a folder that the scan may read as a model.
@@ -265,16 +267,25 @@ func (l *modelLibrary) ResolveAny(ctx context.Context, id string) (fleet.ModelEn
 
 // scan reads the model folders and returns the models that it found.
 func (l *modelLibrary) scan(ctx context.Context) (*fleet.StaticModels, error) {
+	begin := l.now()
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	locked := l.now()
+	l.times = scanTimes{wait: locked.Sub(begin)}
+	models, complete := 0, false
+	// The deferred log runs before the unlock above, so it reads times that no
+	// other scan writes.
+	defer func() { l.logTimes(ctx, l.times, l.now().Sub(begin), models, complete) }()
 
 	budget := l.limit
 	limitHit := false
 	problems := map[string]string{}
 	var found []candidate
 	var links []skipped
+	walkStart := l.now()
 	for _, root := range l.dirs {
 		if err := ctx.Err(); err != nil {
+			l.times.walk = l.now().Sub(walkStart)
 			return nil, fmt.Errorf("scan the model folders: %w", err)
 		}
 		files, subdirs, lk, full, err := readFolder(root, 1, &budget)
@@ -315,6 +326,7 @@ func (l *modelLibrary) scan(ctx context.Context) (*fleet.StaticModels, error) {
 			}
 		}
 	}
+	l.times.walk = l.now().Sub(walkStart)
 	// setBudget is the number of later-file names of GGUF split sets that this
 	// scan may stat. It is separate from the walk's budget, so a folder with
 	// more entries than the limit still serves the models that the walk
@@ -376,6 +388,7 @@ func (l *modelLibrary) scan(ctx context.Context) (*fleet.StaticModels, error) {
 		entry.Stamp = rec.stamp.text()
 		entries = append(entries, entry)
 	}
+	models = len(entries)
 	// This drops what is gone, so the cache never grows past one scan.
 	l.files = seen
 
@@ -386,6 +399,7 @@ func (l *modelLibrary) scan(ctx context.Context) (*fleet.StaticModels, error) {
 	if err != nil {
 		return nil, fmt.Errorf("scan the model folders: %w", err)
 	}
+	complete = true
 	return s, nil
 }
 
@@ -623,16 +637,21 @@ func sortedKeys(m map[string]string) []string {
 // allowance of later-file names of GGUF sets. ok is false when the path is no
 // longer what the scan found. The error is only a context error.
 func (l *modelLibrary) readOne(ctx context.Context, c candidate, setBudget *int, writerWait *time.Duration) (record, bool, error) {
+	stampStart := l.now()
 	st, ok := stampOf(c)
+	l.times.stamp += l.now().Sub(stampStart)
 	if !ok {
 		l.log.DebugContext(ctx, "a model file or folder is gone or has changed its kind, so it is skipped", "path", c.path)
 		return record{}, false, nil
 	}
 	prev, known := l.files[c.path]
 	if known && prev.format == c.format && prev.stamp.same(st) && !prev.partial && !prev.changing {
+		laterStart := l.now()
 		changed, complete := checkSet(slices.Concat(prev.others, prev.set), setBudget)
+		l.times.later += l.now().Sub(laterStart)
 		switch {
 		case !changed && complete:
+			l.times.reused++
 			return prev, true, nil
 		case !changed:
 			// The allowance ran out before every later file was checked.
@@ -645,6 +664,7 @@ func (l *modelLibrary) readOne(ctx context.Context, c candidate, setBudget *int,
 		// of it: the scan asks again at the next list.
 		rec = record{reason: apitypes.UnlistedChanging, changing: true}
 	} else {
+		readStart := l.now()
 		switch c.format {
 		case engine.FormatBasaltPack:
 			rec = l.packRecord(ctx, c.path)
@@ -655,6 +675,7 @@ func (l *modelLibrary) readOne(ctx context.Context, c candidate, setBudget *int,
 		default:
 			return record{}, false, nil
 		}
+		l.noteRead(c, rec, l.now().Sub(readStart))
 	}
 	if err := ctx.Err(); err != nil {
 		return record{}, false, err
