@@ -40,6 +40,13 @@ The place of the reply shows the current step. Your message stays in the message
 - The choice stays on the new model. To load it again, select **Send**, or select **Load again** when the page shows it.
 - After **Send again** or **Try again**, **Load again** sends that message again. The text in the box stays.
 
+## See how much of the prompt is read
+
+A long prompt takes time before the first word of the reply. During that time, the place of the reply shows how much of the prompt the engine has read, such as **Reading the prompt: 42% (12,000 of 28,000 tokens)**.
+
+- The numbers come from the engine. They move in steps, so they can stand still for a few seconds.
+- The page shows **Waiting for the reply** for an engine that does not report them, such as vLLM.
+
 ## Set the instructions and the limits
 
 1. Select **Settings** in the message box.
