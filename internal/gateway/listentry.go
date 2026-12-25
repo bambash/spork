@@ -42,6 +42,9 @@ func listEntry(m Model, id, state string, created int64) map[string]any {
 	if len(m.Recipes) > 0 {
 		entry["recipes"] = slices.Clone(m.Recipes)
 	}
+	if len(m.KnownFailures) > 0 {
+		entry["known_failures"] = slices.Clone(m.KnownFailures)
+	}
 	if m.Reasoning != nil {
 		entry["reasoning"] = *m.Reasoning
 		if *m.Reasoning {

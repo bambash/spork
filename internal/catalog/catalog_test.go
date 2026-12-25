@@ -343,6 +343,50 @@ func TestGPUOnlyBytesNeedsTheSameModel(t *testing.T) {
 	}
 }
 
+// TestKnownFailuresNeedTheSameModel checks that the known failures of a variant
+// are given only to a model with the same facts. A change of one field gives
+// none, and a change of the returned slice does not change the next answer.
+func TestKnownFailuresNeedTheSameModel(t *testing.T) {
+	c := validCatalog()
+	unified := knownFailure()
+	unified.MemoryKind = apitypes.MachineMemoryUnified
+	variantOf(&c).KnownFailures = []apitypes.CatalogKnownFailure{knownFailure(), unified}
+	cat, err := Parse(encode(t, c), testNames())
+	if err != nil {
+		t.Fatal(err)
+	}
+	same := fit.Model{
+		Format: "gguf", SizeBytes: 4_400_000_000, Quant: "Q4_K_M", ContextTokens: 32768,
+		Geometry: fit.Geometry{Layers: 32, KVLayers: 8, KVHeads: 8, KeyDim: 128, ValueDim: 128},
+	}
+	got := cat.KnownFailures(same)
+	if !reflect.DeepEqual(got, []apitypes.CatalogKnownFailure{knownFailure(), unified}) {
+		t.Fatalf("the same model gives %+v, want both failures", got)
+	}
+	got[0].EngineVersion = "changed"
+	if again := cat.KnownFailures(same); again[0].EngineVersion != "0.8.0" {
+		t.Errorf("a changed answer reaches the next one: %+v", again)
+	}
+	var none *Catalog
+	if got := none.KnownFailures(same); got != nil {
+		t.Errorf("a nil catalog gives %+v, want none", got)
+	}
+	changes := map[string]func(m *fit.Model){
+		"format":       func(m *fit.Model) { m.Format = "safetensors" },
+		"quantization": func(m *fit.Model) { m.Quant = "Q5_K_M" },
+		"size":         func(m *fit.Model) { m.SizeBytes++ },
+		"context":      func(m *fit.Model) { m.ContextTokens = 4096 },
+		"layers":       func(m *fit.Model) { m.Geometry.Layers = 33 },
+	}
+	for name, change := range changes {
+		m := same
+		change(&m)
+		if got := cat.KnownFailures(m); got != nil {
+			t.Errorf("a changed %s gives %+v, want none", name, got)
+		}
+	}
+}
+
 // TestLoadBytesNeedsTheSameModel checks that the loaded size of a variant is
 // given only to the model that has its facts, as GPUOnlyBytes is.
 func TestLoadBytesNeedsTheSameModel(t *testing.T) {

@@ -121,6 +121,7 @@ it adds `context_length`, `context_window`, `max_output_tokens`, `max_completion
 
 - `recipes` lists the names of the recipes of the model. It is absent when the model has none.
 - `recipe` is the recipe that the model is loaded with. It is absent for a load without one.
+- `known_failures` lists the codes of the failures that the catalog of Spork records for the model on the kind of GPU memory of this machine. It is absent when there is none. The code `long_prompt` means that the model answers short prompts and fails on a long one.
 
 The context keys describe the model as it is loaded, or its saved settings. They do not describe
 each recipe. A model that the list does not show gets no `recipes` and no `recipe` key.

@@ -110,6 +110,9 @@ type Advertised struct {
 	// Recipes are the names of the recipes of the model, sorted. It is empty
 	// when the model has none, or when the settings cannot be read.
 	Recipes []string
+	// KnownFailures are the known failures of the model on the kind of GPU
+	// memory of this machine. It is empty when Spork knows none.
+	KnownFailures []apitypes.CatalogKnownFailure
 }
 
 // reasoningLevels returns the reasoning levels that the owner can set, in
@@ -143,7 +146,7 @@ func (m *Manager) Advertised(ctx context.Context) ([]Advertised, error) {
 	for _, e := range entries {
 		out = append(out, Advertised{
 			Entry: e, Facts: m.factsOf(e, contexts), Unsupported: unsupported[e.Ref.ID] != nil,
-			Recipes: m.recipeNames(e.Ref.ID),
+			Recipes: m.recipeNames(e.Ref.ID), KnownFailures: m.knownFailuresOf(e),
 		})
 	}
 	return out, nil

@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/engine"
 	"github.com/bambash/spork/internal/fleet"
 	"github.com/bambash/spork/internal/gateway"
@@ -45,6 +46,25 @@ func TestGatewayModelOfCarriesTheMark(t *testing.T) {
 	plain := gatewayModelOf(fleet.Advertised{Entry: fleet.ModelEntry{Engine: engine.LlamaCpp, Ref: engine.ModelRef{ID: "gguf-osprey-1a2b3c4d"}}})
 	if plain.Unsupported {
 		t.Error("the gateway model has a mark without an unsupported model")
+	}
+}
+
+// TestGatewayModelOfCarriesTheKnownFailures checks that the codes of the known
+// failures of the fleet reach the model list, and that a model without one has
+// none.
+func TestGatewayModelOfCarriesTheKnownFailures(t *testing.T) {
+	withFailure := gatewayModelOf(fleet.Advertised{
+		Entry: fleet.ModelEntry{Engine: engine.Basalt, Ref: engine.ModelRef{ID: "library-example-pack", Name: "example-pack"}},
+		KnownFailures: []apitypes.CatalogKnownFailure{
+			{Code: apitypes.CatalogFailureLongPrompt, EngineVersion: "0.10.0", MemoryKind: apitypes.MachineMemoryDiscrete},
+		},
+	})
+	if want := []string{"long_prompt"}; !reflect.DeepEqual(withFailure.KnownFailures, want) {
+		t.Errorf("KnownFailures = %v, want %v", withFailure.KnownFailures, want)
+	}
+	plain := gatewayModelOf(fleet.Advertised{Entry: fleet.ModelEntry{Engine: engine.Basalt, Ref: engine.ModelRef{ID: "library-example-pack"}}})
+	if plain.KnownFailures != nil {
+		t.Errorf("KnownFailures = %v, want none", plain.KnownFailures)
 	}
 }
 
