@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "version": 10,
+  "version": 11,
   "families": [
     {
       "id": "qwen4-35b-a3b",
@@ -232,15 +232,7 @@
             }
           ],
           "note": "",
-          "note_provenance": null,
-          "known_failures": [
-            {
-              "code": "long_prompt",
-              "engine_version": "0.10.0",
-              "memory_kind": "discrete",
-              "provenance": { "field_note": "FN-86", "source": "" }
-            }
-          ]
+          "note_provenance": null
         }
       ]
     },

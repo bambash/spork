@@ -227,30 +227,15 @@ func TestEmbeddedCatalogKeepsTheCaveatOfTheNotes(t *testing.T) {
 	}
 }
 
-// The only known failure of the catalog is the long-prompt fault of Mistral 5
-// Nano on a GPU with memory of its own (FN-86). A measurement without the fault
-// removes the entry, and then this test changes with it.
-func TestEmbeddedCatalogKnownFailures(t *testing.T) {
-	type entry struct {
-		variant, version string
-		code             apitypes.CatalogFailure
-		kind             apitypes.MachineMemoryKind
-	}
-	var got []entry
+// The catalog holds no known failure. The long-prompt fault of Mistral 5 Nano
+// on a GPU with memory of its own (FN-86) was measured gone with a later engine
+// (FN-104). A new entry needs a measurement, and then this test names it.
+func TestEmbeddedCatalogHoldsNoKnownFailure(t *testing.T) {
 	for _, f := range embedded(t).Families {
 		for _, v := range f.Variants {
-			for _, k := range v.KnownFailures {
-				got = append(got, entry{v.ID, k.EngineVersion, k.Code, k.MemoryKind})
+			if len(v.KnownFailures) != 0 {
+				t.Errorf("variant %s has known failures %+v, want none", v.ID, v.KnownFailures)
 			}
-		}
-	}
-	want := []entry{{"mistral-5-nano-mxfp4", "0.10.0", apitypes.CatalogFailureLongPrompt, apitypes.MachineMemoryDiscrete}}
-	if len(got) != len(want) {
-		t.Fatalf("the catalog holds %d known failures, want %d: %+v", len(got), len(want), got)
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Errorf("known failure %d = %+v, want %+v", i, got[i], want[i])
 		}
 	}
 }
