@@ -7,8 +7,8 @@
 // header or for the value of a key, so none can reach the log, the files or the API.
 //
 // The history has one file for each day in UTC, usage-YYYY-MM-DD.jsonl,
-// with one JSON line for each model and hour. A file is written whole, in
-// one step, at most once a minute and at Close. The files of the days
+// with one JSON line for each model, hour and key ID. A file is written whole,
+// in one step, at most once a minute and at Close. The files of the days
 // before the retention are removed at the start and at each write.
 package usage
 

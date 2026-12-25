@@ -22,7 +22,7 @@ type Usage interface {
 	// Requests returns the request log, newest first.
 	Requests() apitypes.UsageRequestsResponse
 	// History returns the totals of each model in each hour from from up to
-	// to.
+	// to, and the totals of each key over that span.
 	History(from, to time.Time) (apitypes.UsageHistoryResponse, error)
 	// Clear removes the request log and the usage history.
 	Clear() error

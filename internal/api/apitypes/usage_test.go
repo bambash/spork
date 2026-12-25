@@ -2,6 +2,7 @@ package apitypes
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 )
@@ -19,12 +20,34 @@ func TestUsageWireForm(t *testing.T) {
 		t.Errorf("request:\n got %s\nwant %s", request, wantRequest)
 	}
 
-	history, err := json.Marshal(UsageHistoryResponse{Enabled: true, RetentionDays: 400, Hours: []UsageHour{}})
+	history, err := json.Marshal(UsageHistoryResponse{Enabled: true, RetentionDays: 400, Hours: []UsageHour{}, Keys: []UsageKeyTotals{}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := `{"enabled":true,"retention_days":400,"hours":[]}`; string(history) != want {
+	if want := `{"enabled":true,"retention_days":400,"hours":[],"keys":[]}`; string(history) != want {
 		t.Errorf("history:\n got %s\nwant %s", history, want)
+	}
+}
+
+func TestUsageKeyTotalsWireForm(t *testing.T) {
+	id := "a1a1a1a1a1a1"
+	empty := ""
+	for _, tt := range []struct {
+		name string
+		id   *string
+		want string
+	}{
+		{"a key", &id, `"key_id":"a1a1a1a1a1a1"`},
+		{"no key", &empty, `"key_id":""`},
+		{"not recorded", nil, `"key_id":null`},
+	} {
+		row, err := json.Marshal(UsageKeyTotals{KeyID: tt.id, Requests: 2})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(string(row), `{`+tt.want+`,"requests":2,`) {
+			t.Errorf("%s: row = %s, want %s first", tt.name, row, tt.want)
+		}
 	}
 }
 

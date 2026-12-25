@@ -173,7 +173,7 @@ var plainStoreWriters = []plainWriter{
 		"internal/tlscert/manager.go Manager.loadOrMakeAuthority: writeCert(m.files.CA, certPEM(a.der))",
 		"internal/tlscert/manager.go Manager.issue: writeCert(m.files.Cert, certPEM(leaf.Certificate[0]))",
 	}},
-	{allowedWriter{"internal/usage/history.go", "writeDay", []string{"store.WriteFileAtomic(path, buf.Bytes(), 0o600)"}, "the usage history holds numbers for each model and hour"}, "internal/api/apitypes.UsageHour", nil},
+	{allowedWriter{"internal/usage/history.go", "writeDay", []string{"store.WriteFileAtomic(path, buf.Bytes(), 0o600)"}, "the usage history holds numbers for each model, hour and key ID, and a key ID is random and no part of a key"}, "internal/usage.savedRow", nil},
 }
 
 // repoRoot returns the root of the repository: the folder that holds go.mod,

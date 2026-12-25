@@ -78,6 +78,19 @@ func TestUsageHistoryReadsTheSpanOfTheQuery(t *testing.T) {
 	}
 }
 
+func TestUsageHistoryAnswersTheKeys(t *testing.T) {
+	id := "a1a1a1a1a1a1"
+	fake := &fakeUsage{history: apitypes.UsageHistoryResponse{Enabled: true, RetentionDays: 400,
+		Keys: []apitypes.UsageKeyTotals{{KeyID: &id, Requests: 2}}}}
+	h, session := usageHarness(t, fake)
+	rec := h.serve(request(http.MethodGet, "/api/v1/usage/history", withBearer(session)))
+	wantStatus(t, rec, http.StatusOK)
+	got := decode[apitypes.UsageHistoryResponse](t, rec)
+	if len(got.Keys) != 1 || got.Keys[0].KeyID == nil || *got.Keys[0].KeyID != id || got.Keys[0].Requests != 2 {
+		t.Errorf("keys = %+v, want the one row of the service", got.Keys)
+	}
+}
+
 func TestUsageHistoryDefaultsToTheLastThirtyDays(t *testing.T) {
 	fake := &fakeUsage{}
 	h, session := usageHarness(t, fake)

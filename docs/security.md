@@ -245,7 +245,7 @@ Spork keeps each conversation that a client saves through `/api/v1/chats`. This 
   path, the instance, the status, the time, the size of the answer, and the ID of the key. It holds no header, no query, no body, no prompt, and no reply. The log is rotated at `logs.max_size_mb`.
 - **The engine logs**: what each engine prints, which is up to the engine. Spork masks the engine key in the lines that it
   shows. The gateway passes only the query name `beta` to an engine, so no other part of a request's query reaches an engine or its log.
-- **The usage history**, in `history\`: for each model and hour, the number of requests, tokens, and timings. It keeps no text. `history.enabled` turns it off, and the **Usage** page, which **Home** links to, clears it.
+- **The usage history**, in `history\`: for each hour, model, and API key, the number of requests, tokens, and timings. It holds the ID of a key, which is random, and never its name or its value. `history.enabled` turns it off, and the **Usage** page, which **Home** links to, clears it.
 
 `spork doctor` and its JSON form show folder paths. Read them before you share them.
 

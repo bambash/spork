@@ -394,3 +394,4 @@ internal/prep.stateFile.Running *running
 internal/proc.Identity.Created int64
 internal/proc.Identity.Group string
 internal/proc.Identity.PID int
+internal/usage.savedRow.KeyID *string

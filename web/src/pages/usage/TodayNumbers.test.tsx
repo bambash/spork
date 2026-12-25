@@ -12,7 +12,7 @@ import type { TodayUsage } from "./usageDays";
 /** The result of the read of today, as the page holds it. */
 function read(hours: UsageHour[], enabled = true): UseQueryResult<TodayUsage> {
   return {
-    data: { from: 0, answer: { enabled, retention_days: 400, hours } },
+    data: { from: 0, answer: { enabled, retention_days: 400, hours, keys: [] } },
     isError: false,
     error: null,
     isPending: false,
@@ -79,7 +79,7 @@ describe("TodayNumbers", () => {
     // A half-hour zone starts the read at 23:30 of the day before. The heading shows that start.
     const from = new Date(2026, 2, 10, 23, 30).getTime();
     const hours = [fakeUsageHour({ requests: 1 })];
-    const data = { from, answer: { enabled: true, retention_days: 400, hours } };
+    const data = { from, answer: { enabled: true, retention_days: 400, hours, keys: [] } };
     render(<TodayNumbers today={{ data, isError: false, error: null, isPending: false } as unknown as UseQueryResult<TodayUsage>} />);
     expect(screen.getByText("Since 23:30, every request through Spork")).toBeInTheDocument();
   });
