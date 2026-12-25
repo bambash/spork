@@ -366,6 +366,9 @@ func TestUsageKeepsTheKeyIDAndNotItsValue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if len(entries) == 0 {
+		t.Fatal("no history file was written, so the scan read no file")
+	}
 	for _, e := range entries {
 		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
 		if err != nil {
@@ -387,7 +390,11 @@ func TestUsageKeepsTheKeyIDAndNotItsValue(t *testing.T) {
 	}
 	text.Write(logJSON)
 	text.Write(historyJSON)
-	text.WriteString(logs.String())
+	gatewayLog := logs.String()
+	if gatewayLog == "" {
+		t.Fatal("the gateway log is empty, so the scan read no gateway log")
+	}
+	text.WriteString(gatewayLog)
 
 	all := text.String()
 	for _, secret := range []string{
