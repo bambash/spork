@@ -1370,7 +1370,7 @@ export class FakeDaemon {
         return this.#usage(() => {
           this.usageHistoryQueries.push(url.searchParams);
           const hours = this.usageHoursInSpan ? this.#hoursInSpan(url.searchParams) : this.usageHours;
-          return json(200, { enabled: this.usageHistoryEnabled, retention_days: 400, hours });
+          return json(200, { enabled: this.usageHistoryEnabled, retention_days: 400, hours, keys: [] });
         });
       case "GET /api/v1/settings/gateway":
         return this.#service(this.gatewaySettingsService, "gateway", () => json(200, this.gatewaySettings));

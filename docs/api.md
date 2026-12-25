@@ -631,7 +631,20 @@ when the list is empty.
 
 ### Fields of the usage history
 
-`GET /api/v1/usage/history` returns the totals of each model in each hour. The fields below count replies without token counts, and streamed replies with a speed. An hour that an older build wrote has `0` in each of them.
+`GET /api/v1/usage/history` returns two lists for the span:
+
+- `hours`: the totals of each model in each hour, over all API keys.
+- `keys`: the totals of each API key over the whole span, over all models. The rows add up to the totals of `hours`.
+
+A row of `keys` has the counts of a row of `hours`, and `key_id`:
+
+| `key_id` | Meaning |
+|---|---|
+| An ID | The ID of the API key. A revoked key keeps its ID. |
+| `""` | The requests without a key. |
+| `null` | The requests that an earlier version saved. That version did not record the key. |
+
+The fields below are in both lists. They count replies without token counts, and streamed replies with a speed. An hour that an older build wrote has `0` in each of them.
 
 | Field | Meaning |
 |---|---|

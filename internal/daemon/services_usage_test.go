@@ -410,4 +410,18 @@ func TestUsageKeepsTheKeyIDAndNotItsValue(t *testing.T) {
 	if !strings.Contains(all, first.ID) || !strings.Contains(all, second.ID) {
 		t.Error("the scan did not read the key IDs, so the check proves nothing")
 	}
+	// The history names each key by its ID, so the two keys with one name stay
+	// apart, and the name is left out of the files.
+	if len(history.Keys) != 3 {
+		t.Errorf("keys in the history = %d rows, want 3: two keys and the requests without a key", len(history.Keys))
+	}
+	for _, e := range entries {
+		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), "team-key") {
+			t.Errorf("%s holds the key name", e.Name())
+		}
+	}
 }

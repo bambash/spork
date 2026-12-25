@@ -55,7 +55,7 @@ func TestTheDayRowsJoinBeforeTheReadReturns(t *testing.T) {
 	if !settled || err != nil {
 		t.Fatalf("Retry = %v, %v; want the day read", settled, err)
 	}
-	row := d.rows[rowKey{base.Truncate(time.Hour).Unix(), "tern-9b"}]
+	row := d.rows[rowKey{hourKey{base.Truncate(time.Hour).Unix(), "tern-9b"}, keyRef{recorded: true}}]
 	if row == nil || row.Requests != 2 {
 		t.Errorf("the row when the read returns = %+v, want 2 requests: the file's and the run's", row)
 	}

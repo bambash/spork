@@ -214,6 +214,9 @@ func TestHistoryOffWritesNothing(t *testing.T) {
 	if h.Enabled || len(h.Hours) != 0 {
 		t.Errorf("History = enabled %v with %d hours, want off and none", h.Enabled, len(h.Hours))
 	}
+	if h.Keys == nil || len(h.Keys) != 0 {
+		t.Errorf("Keys = %v, want an empty list and not nil", h.Keys)
+	}
 	if got := len(rec.Requests().Requests); got != 10 {
 		t.Errorf("requests in the log = %d, want 10", got)
 	}
@@ -342,20 +345,46 @@ func TestReadsTheLinesOfAnOlderBuild(t *testing.T) {
 	if row := h.Hours[0]; row.UncountedRequests != 0 || row.DecodeRequests != 0 || row.DecodeTokens != 0 || row.DecodeSeconds != 0 {
 		t.Errorf("old row = %+v, want the new fields at 0", row)
 	}
+	// The line of the old build has no key: it is not recorded, and it is
+	// not counted as a request without a key.
+	if len(h.Keys) != 1 || h.Keys[0].KeyID != nil || h.Keys[0].Requests != 4 {
+		t.Fatalf("keys = %+v, want one row that is not recorded, with 4 requests", h.Keys)
+	}
 
 	rec.Add(usage.Record{Time: base, Model: "m1", Route: "/v1/chat/completions", Status: 200, Stream: true,
-		TokensKnown: true, OutputTokens: 5, FirstByte: time.Second, Total: 3 * time.Second})
+		TokensKnown: true, OutputTokens: 5, FirstByte: time.Second, Total: 3 * time.Second,
+		KeyID: "a1a1a1a1a1a1"})
 	h, err = rec.History(base.Add(-time.Hour), base.Add(time.Hour))
 	if err != nil {
 		t.Fatalf("History: %v", err)
 	}
 	row := h.Hours[0]
-	if row.Requests != 5 || row.OutputTokens != 35 {
-		t.Errorf("requests %d and output %d, want 5 and 35", row.Requests, row.OutputTokens)
+	if len(h.Hours) != 1 || row.Requests != 5 || row.OutputTokens != 35 {
+		t.Errorf("hours = %+v, want one row with 5 requests and 35 output tokens", h.Hours)
 	}
 	if row.DecodeRequests != 1 || row.DecodeTokens != 4 || row.DecodeSeconds != 2 {
 		t.Errorf("decode = %d, %d, %v; want 1, 4, 2", row.DecodeRequests, row.DecodeTokens, row.DecodeSeconds)
 	}
+	wantKeys := func(h apitypes.UsageHistoryResponse) {
+		t.Helper()
+		if len(h.Keys) != 2 || h.Keys[0].KeyID == nil || *h.Keys[0].KeyID != "a1a1a1a1a1a1" ||
+			h.Keys[0].Requests != 1 || h.Keys[1].KeyID != nil || h.Keys[1].Requests != 4 {
+			t.Errorf("keys = %+v, want the ID with 1 request and the old row, not recorded, with 4", h.Keys)
+		}
+	}
+	wantKeys(h)
+	if err := rec.Close(context.Background()); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	again := newRecorder(t, dir, true, 400, c)
+	h, err = again.History(base.Add(-time.Hour), base.Add(time.Hour))
+	if err != nil {
+		t.Fatalf("History after a restart: %v", err)
+	}
+	if len(h.Hours) != 1 || h.Hours[0].Requests != 5 {
+		t.Errorf("hours after a restart = %+v, want one row with 5 requests", h.Hours)
+	}
+	wantKeys(h)
 }
 
 // TestAnOlderBuildReadsTheNewLines checks that a line with the new keys
@@ -365,13 +394,19 @@ func TestAnOlderBuildReadsTheNewLines(t *testing.T) {
 	c := &clock{now: base}
 	rec := newRecorder(t, dir, true, 400, c)
 	rec.Add(usage.Record{Time: base, Model: "m1", Route: "/v1/chat/completions", Status: 200, Stream: true,
-		TokensKnown: true, PromptTokens: 3, OutputTokens: 5, FirstByte: time.Second, Total: 3 * time.Second})
+		TokensKnown: true, PromptTokens: 3, OutputTokens: 5, FirstByte: time.Second, Total: 3 * time.Second,
+		KeyID: "a1a1a1a1a1a1"})
+	rec.Add(usage.Record{Time: base, Model: "m1", Route: "/v1/chat/completions", Status: 200,
+		TokensKnown: true, PromptTokens: 3, OutputTokens: 5, Total: time.Second, KeyID: "b2b2b2b2b2b2"})
 	if err := rec.Close(context.Background()); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
 	data, err := os.ReadFile(filepath.Join(dir, "usage-2031-03-04.jsonl"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if n := len(bytes.Split(bytes.TrimSpace(data), []byte("\n"))); n != 2 {
+		t.Fatalf("the file has %d lines, want one for each key", n)
 	}
 	type oldRow struct {
 		Hour         time.Time `json:"hour"`
@@ -383,12 +418,19 @@ func TestAnOlderBuildReadsTheNewLines(t *testing.T) {
 		OutputTokens int64     `json:"output_tokens"`
 		Seconds      float64   `json:"seconds"`
 	}
-	var row oldRow
-	if err := json.Unmarshal(bytes.TrimSpace(data), &row); err != nil {
-		t.Fatalf("old struct does not read the new line: %v", err)
+	var requests int64
+	for line := range bytes.Lines(bytes.TrimSpace(data)) {
+		var row oldRow
+		if err := json.Unmarshal(line, &row); err != nil {
+			t.Fatalf("old struct does not read the new line: %v", err)
+		}
+		if row.Model != "m1" || row.OutputTokens != 5 {
+			t.Errorf("old struct read %+v", row)
+		}
+		requests += row.Requests
 	}
-	if row.Model != "m1" || row.Requests != 1 || row.OutputTokens != 5 {
-		t.Errorf("old struct read %+v", row)
+	if requests != 2 {
+		t.Errorf("requests of the lines = %d, want 2", requests)
 	}
 }
 
@@ -400,17 +442,19 @@ func TestHistoryFilesHoldOnlyCounts(t *testing.T) {
 	rec := newRecorder(t, dir, true, 400, c)
 	rec.Add(usage.Record{
 		Time: base, Model: "mirepoix-9b", Engine: "fake", Route: "/v1/chat/completions", Status: 200,
-		TokensKnown: true, PromptTokens: 3, OutputTokens: 2, Total: time.Second, KeyName: "team-key",
+		TokensKnown: true, PromptTokens: 3, OutputTokens: 2, Total: time.Second,
+		KeyName: "team-key", KeyID: "a1b2c3d4e5f6",
 	})
 	if err := rec.Close(context.Background()); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
 
 	want := []string{
-		"errors", "hour", "model", "output_tokens", "prompt_tokens", "cached_tokens", "requests", "seconds",
-		"uncounted_requests", "decode_requests", "decode_tokens", "decode_seconds",
+		"errors", "hour", "key_id", "model", "output_tokens", "prompt_tokens", "cached_tokens", "requests",
+		"seconds", "uncounted_requests", "decode_requests", "decode_tokens", "decode_seconds",
 	}
 	slices.Sort(want)
+	sawID := false
 	for _, name := range fileNames(t, dir) {
 		data, err := os.ReadFile(filepath.Join(dir, name))
 		if err != nil {
@@ -419,6 +463,7 @@ func TestHistoryFilesHoldOnlyCounts(t *testing.T) {
 		if strings.Contains(string(data), "team-key") {
 			t.Errorf("%s holds the key name", name)
 		}
+		sawID = sawID || strings.Contains(string(data), `"key_id":"a1b2c3d4e5f6"`)
 		for line := range strings.SplitSeq(strings.TrimSpace(string(data)), "\n") {
 			var row map[string]any
 			if err := json.Unmarshal([]byte(line), &row); err != nil {
@@ -433,6 +478,9 @@ func TestHistoryFilesHoldOnlyCounts(t *testing.T) {
 				t.Errorf("%s: keys = %v, want %v", name, keys, want)
 			}
 		}
+	}
+	if !sawID {
+		t.Error("no history file holds the key ID")
 	}
 }
 
@@ -759,5 +807,215 @@ func TestClearDropsADayThatWasNotRead(t *testing.T) {
 	second.Add(oneRequest(base.Add(2*time.Minute), "tern-9b"))
 	if got := requestsOf(t, second, "tern-9b"); got != 1 {
 		t.Errorf("the requests after Clear = %d, want 1", got)
+	}
+}
+
+// quietOptions returns options for a recorder in dir with the history on.
+func quietOptions(dir string, c *clock) usage.Options {
+	return usage.Options{
+		Dir:           dir,
+		Enabled:       true,
+		RetentionDays: 400,
+		Now:           c.Now,
+		Logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+}
+
+// keyCount adds up the requests of the key rows.
+func keyCount(keys []apitypes.UsageKeyTotals) int64 {
+	var n int64
+	for _, k := range keys {
+		n += k.Requests
+	}
+	return n
+}
+
+// TestHistoryByKeyCoversMoreThanTheLogAndARestart proves that the totals by key
+// hold every request of the span, and not only the last requests of the log.
+func TestHistoryByKeyCoversMoreThanTheLogAndARestart(t *testing.T) {
+	dir := t.TempDir()
+	c := &clock{now: base}
+	opts := quietOptions(dir, c)
+	opts.Requests = 2
+	rec, err := usage.New(opts)
+	if err != nil {
+		t.Fatalf("build the recorder: %v", err)
+	}
+	hour := base.Truncate(time.Hour)
+	for i := range 600 {
+		model := "m1"
+		if i%4 >= 2 {
+			model = "m2"
+		}
+		key := []string{"", "a1a1a1a1a1a1", "b2b2b2b2b2b2"}[i%3]
+		rec.Add(usage.Record{
+			Time: hour.Add(time.Duration(i%2)*time.Hour + time.Duration(i)*time.Second), Model: model,
+			Route: "/v1/chat/completions", Status: 200, TokensKnown: true, PromptTokens: 3,
+			OutputTokens: 5, Total: time.Second, KeyID: key,
+		})
+	}
+	if err := rec.Close(context.Background()); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	again, err := usage.New(quietOptions(dir, c))
+	if err != nil {
+		t.Fatalf("build the recorder after a restart: %v", err)
+	}
+	h, err := again.History(hour.Add(-time.Hour), hour.Add(3*time.Hour))
+	if err != nil {
+		t.Fatalf("History: %v", err)
+	}
+	if len(h.Keys) != 3 || keyCount(h.Keys) != 600 {
+		t.Errorf("keys = %d rows with %d requests, want 3 rows with 600", len(h.Keys), keyCount(h.Keys))
+	}
+	if n := len(again.Requests().Requests); n != 0 {
+		t.Errorf("the request log after a restart holds %d requests, want none", n)
+	}
+}
+
+// TestTwoKeysWithOneNameHaveTwoRows proves that a row is named by the ID of its
+// key, so two keys with one name stay apart.
+func TestTwoKeysWithOneNameHaveTwoRows(t *testing.T) {
+	dir := t.TempDir()
+	c := &clock{now: base}
+	rec := newRecorder(t, dir, true, 400, c)
+	for _, id := range []string{"b2b2b2b2b2b2", "a1a1a1a1a1a1"} {
+		rec.Add(usage.Record{Time: base, Model: "m1", Route: "/v1/chat/completions", Status: 200,
+			TokensKnown: true, PromptTokens: 3, OutputTokens: 5, Total: time.Second,
+			KeyName: "team-key", KeyID: id})
+	}
+	h, err := rec.History(base.Add(-time.Hour), base.Add(time.Hour))
+	if err != nil {
+		t.Fatalf("History: %v", err)
+	}
+	if len(h.Keys) != 2 || h.Keys[0].KeyID == nil || *h.Keys[0].KeyID != "a1a1a1a1a1a1" ||
+		h.Keys[1].KeyID == nil || *h.Keys[1].KeyID != "b2b2b2b2b2b2" {
+		t.Fatalf("keys = %+v, want one row for each ID, in ID order", h.Keys)
+	}
+	for _, k := range h.Keys {
+		if k.Requests != 1 {
+			t.Errorf("requests of %s = %d, want 1", *k.KeyID, k.Requests)
+		}
+	}
+}
+
+// sums holds the ten counts that a row of the answer has, to compare the two
+// lists of the answer.
+type sums struct {
+	requests, errors, prompt, cached, output, uncounted, decodeRequests, decodeTokens int64
+	seconds, decodeSeconds                                                            float64
+}
+
+func sumOfHours(hours []apitypes.UsageHour) sums {
+	var s sums
+	for _, h := range hours {
+		s.requests += h.Requests
+		s.errors += h.Errors
+		s.prompt += h.PromptTokens
+		s.cached += h.CachedTokens
+		s.output += h.OutputTokens
+		s.uncounted += h.UncountedRequests
+		s.decodeRequests += h.DecodeRequests
+		s.decodeTokens += h.DecodeTokens
+		s.seconds += h.Seconds
+		s.decodeSeconds += h.DecodeSeconds
+	}
+	return s
+}
+
+func sumOfKeys(keys []apitypes.UsageKeyTotals) sums {
+	var s sums
+	for _, k := range keys {
+		s.requests += k.Requests
+		s.errors += k.Errors
+		s.prompt += k.PromptTokens
+		s.cached += k.CachedTokens
+		s.output += k.OutputTokens
+		s.uncounted += k.UncountedRequests
+		s.decodeRequests += k.DecodeRequests
+		s.decodeTokens += k.DecodeTokens
+		s.seconds += k.Seconds
+		s.decodeSeconds += k.DecodeSeconds
+	}
+	return s
+}
+
+// TestKeysAddUpToTheHours proves that the rows by key add up to the rows by
+// hour, in memory and after a restart, with an old line in the file.
+func TestKeysAddUpToTheHours(t *testing.T) {
+	dir := t.TempDir()
+	hour := base.Truncate(time.Hour)
+	// A line of an earlier version, which kept no key, is in the day file.
+	old := `{"hour":"` + hour.Format(time.RFC3339) + `","model":"m1","requests":3,"errors":0,"prompt_tokens":30,"cached_tokens":0,"output_tokens":9,"seconds":0.75}` + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "usage-2031-03-04.jsonl"), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := &clock{now: base}
+	rec := newRecorder(t, dir, true, 400, c)
+	reqs := []usage.Record{
+		{Time: hour, Model: "m1", Route: "/v1/chat/completions", Status: 200, TokensKnown: true,
+			PromptTokens: 10, CachedTokens: 2, OutputTokens: 5, Total: 250 * time.Millisecond, KeyID: "a1a1a1a1a1a1"},
+		{Time: hour, Model: "m1", Route: "/v1/chat/completions", Status: 200, TokensKnown: true,
+			PromptTokens: 10, OutputTokens: 5, Total: 250 * time.Millisecond, KeyID: "a1a1a1a1a1a1"},
+		{Time: hour, Model: "m1", Route: "/v1/chat/completions", Status: 500, Total: 500 * time.Millisecond},
+		{Time: hour, Model: "m2", Route: "/v1/chat/completions", Status: 200, Total: 500 * time.Millisecond, KeyID: "b2b2b2b2b2b2"},
+		{Time: hour.Add(time.Hour), Model: "m1", Route: "/v1/chat/completions", Status: 200, Stream: true,
+			TokensKnown: true, OutputTokens: 6, FirstByte: 500 * time.Millisecond, Total: time.Second, KeyID: "a1a1a1a1a1a1"},
+		{Time: hour.Add(time.Hour), Model: "m2", Route: "/v1/chat/completions", Status: 404, TokensKnown: true,
+			OutputTokens: 1, Total: 250 * time.Millisecond, KeyID: "b2b2b2b2b2b2"},
+	}
+	for _, r := range reqs {
+		rec.Add(r)
+	}
+	check := func(label string, r *usage.Recorder) {
+		t.Helper()
+		h, err := r.History(hour.Add(-time.Hour), hour.Add(3*time.Hour))
+		if err != nil {
+			t.Fatalf("%s: History: %v", label, err)
+		}
+		if byHour, byKey := sumOfHours(h.Hours), sumOfKeys(h.Keys); byHour != byKey {
+			t.Errorf("%s: the rows by hour add up to %+v, the rows by key to %+v", label, byHour, byKey)
+		}
+		if got := sumOfKeys(h.Keys).requests; got != 9 {
+			t.Errorf("%s: requests by key = %d, want 9", label, got)
+		}
+	}
+	check("in memory", rec)
+	if err := rec.Close(context.Background()); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	check("after a restart", newRecorder(t, dir, true, 400, c))
+}
+
+// TestHistoryStartsAtTheFirstKeptDay proves that the answer has no row of a day
+// before the retention, even when its file is still on disk.
+func TestHistoryStartsAtTheFirstKeptDay(t *testing.T) {
+	dir := t.TempDir()
+	c := &clock{now: base}
+	rec := newRecorder(t, dir, true, 1, c)
+	// New removes the files before the retention, so these files are written
+	// after it.
+	line := func(at time.Time, requests int) string {
+		return `{"hour":"` + at.Format(time.RFC3339) + `","model":"m1","requests":` + fmt.Sprint(requests) +
+			`,"errors":0,"prompt_tokens":0,"cached_tokens":0,"output_tokens":0,"seconds":0,"key_id":"a1a1a1a1a1a1"}` + "\n"
+	}
+	old := base.AddDate(0, 0, -2)
+	kept := base.AddDate(0, 0, -1)
+	if err := os.WriteFile(filepath.Join(dir, "usage-"+old.Format("2006-01-02")+".jsonl"), []byte(line(old, 7)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "usage-"+kept.Format("2006-01-02")+".jsonl"), []byte(line(kept, 2)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h, err := rec.History(old.Add(-time.Hour), base.Add(time.Hour))
+	if err != nil {
+		t.Fatalf("History: %v", err)
+	}
+	if got := sumOfKeys(h.Keys).requests; got != 2 {
+		t.Errorf("requests by key = %d, want 2: the day before the retention is left out", got)
+	}
+	if got := sumOfHours(h.Hours).requests; got != 2 {
+		t.Errorf("requests by hour = %d, want 2", got)
 	}
 }

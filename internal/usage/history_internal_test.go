@@ -104,3 +104,42 @@ func TestAddRowAddsEveryField(t *testing.T) {
 		t.Fatalf("the test found %d counts in UsageHour, want at least 10", len(counts))
 	}
 }
+
+// TestKeyTotalsCopyEveryCount proves that keyTotals copies each count of a row,
+// so that a count that is left out fails here.
+func TestKeyTotalsCopyEveryCount(t *testing.T) {
+	var sum apitypes.UsageHour
+	v := reflect.ValueOf(&sum).Elem()
+	counts := 0
+	for i := range v.NumField() {
+		switch f := v.Field(i); f.Kind() {
+		case reflect.Int64:
+			f.SetInt(int64(100 + i))
+			counts++
+		case reflect.Float64:
+			f.SetFloat(float64(100 + i))
+			counts++
+		}
+	}
+	if counts < 10 {
+		t.Fatalf("the row has %d counts, want at least 10", counts)
+	}
+	got := reflect.ValueOf(keyTotals(keyRef{id: "a1a1a1a1a1a1", recorded: true}, sum))
+	for i := range v.NumField() {
+		name := v.Type().Field(i).Name
+		want := v.Field(i)
+		switch want.Kind() {
+		case reflect.Int64, reflect.Float64:
+		default:
+			continue
+		}
+		g := got.FieldByName(name)
+		if !g.IsValid() {
+			t.Errorf("UsageKeyTotals has no field %s", name)
+			continue
+		}
+		if g.Interface() != want.Interface() {
+			t.Errorf("%s = %v, want %v", name, g.Interface(), want.Interface())
+		}
+	}
+}
