@@ -68,8 +68,10 @@
 // prep_running and Retry-After of 60 seconds. A load that the pin of the loaded
 // model refuses gets the class model_pinned and no Retry-After. One that the
 // fit check refuses gets the class model_wont_fit and no Retry-After, and the
-// loaded model stays. While the fleet remembers that the last load of the
-// model failed and nothing has changed, a request for it gets that answer at
+// loaded model stays. One that a known failure of the model refuses gets the
+// class model_known_failure, by the same rules. While the fleet remembers that
+// the last load of the model failed and nothing has changed, a request for it
+// gets that answer at
 // once, without Retry-After, and nothing is loaded or unloaded. A refusal of
 // the class out_of_memory is the exception: it has a Retry-After with the
 // seconds until the next try. A request for the loaded model, or with no model
