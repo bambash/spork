@@ -218,7 +218,7 @@ From version 0.7.0, an error of the engine during a request has the code `engine
 
 - With Basalt, the **Models** page shows how often the engine failed since the load. It shows what the engine said when the text is plain. Otherwise, it points to the engine log.
 - With Basalt, `spork ps` shows `ready (engine stopped)` or `ready (engine starts again)`.
-- With Basalt v0.10.0, Mistral 5 Nano MXFP4 ends a request with a prompt of 500 words in an error, on a WSL2 machine with an RTX 5080 (16 GB of GPU memory) ([FN-86](field-notes.md)).
+- With Basalt v0.10.0, Mistral 5 Nano MXFP4 ends a request with a prompt of 500 words in an error, on a WSL2 machine with an RTX 5080 (16 GB of GPU memory) ([FN-86](field-notes.md)). With Basalt v0.11.0 on the same machine, prompts of 500 and 5,000 words work ([FN-104](field-notes.md)).
 
 ## An unload is not confirmed
 

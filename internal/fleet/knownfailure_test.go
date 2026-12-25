@@ -1,7 +1,9 @@
 package fleet
 
 import (
+	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/bambash/spork/internal/api/apitypes"
@@ -10,20 +12,53 @@ import (
 	"github.com/bambash/spork/internal/machine"
 )
 
-// knownFailuresInTheList returns the known failures that the model list of a
-// fleet gives to each model, by the ID of the model. The fleet has the catalog
-// of the build and one library pack that has the facts of a catalog variant.
-func knownFailuresInTheList(t *testing.T, change func(*Deps)) map[string][]apitypes.CatalogKnownFailure {
+// failingPackID is the ID of the invented pack of failingPack.
+const failingPackID = "library-example-pack"
+
+// failingPack returns a catalog with one invented pack, and the library entry
+// that has the facts of that pack. The catalog holds a long-prompt failure of
+// the pack on discrete memory. It goes through catalog.Parse, so the tests
+// match the model as the daemon does.
+func failingPack(t *testing.T) (*catalog.Catalog, ModelEntry) {
 	t.Helper()
-	cat, err := catalog.Embedded(catalog.Names{
+	geom := fit.Geometry{Layers: 32, KVLayers: 32, KVHeads: 2, KeyDim: 128, ValueDim: 128}
+	variant, entry := basaltPackPair(failingPackID, "MXFP4", 8_000_000_000, 131072, geom)
+	source := apitypes.CatalogProvenance{Source: "Example notes"}
+	variant.EngineProvenance = source
+	variant.Download.Repo = "example-org/Example-14B-Basalt"
+	variant.Download.Revision = strings.Repeat("a", 40)
+	variant.Download.Choice = "pack:Example-14B-MXFP4.basalt"
+	variant.Download.Provenance = source
+	variant.KnownFailures = []apitypes.CatalogKnownFailure{{
+		Code: apitypes.CatalogFailureLongPrompt, EngineVersion: "0.10.0",
+		MemoryKind: apitypes.MachineMemoryDiscrete, Provenance: source,
+	}}
+	data, err := json.Marshal(apitypes.Catalog{
+		SchemaVersion: catalog.SchemaVersion,
+		Version:       1,
+		Families: []apitypes.CatalogFamily{{
+			ID: "example-14b", Name: "Example 14B", Variants: []apitypes.CatalogVariant{variant},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("encode the catalog: %v", err)
+	}
+	cat, err := catalog.Parse(data, catalog.Names{
 		RepoID:   func(string) bool { return true },
 		FilePath: func(string) bool { return true },
 	})
 	if err != nil {
-		t.Fatalf("the embedded catalog: %v", err)
+		t.Fatalf("parse the catalog: %v", err)
 	}
-	geom := fit.Geometry{Layers: 72, KVLayers: 72, KVHeads: 1, KeyDim: 256, ValueDim: 192}
-	_, entry := basaltPackPair("library-mistral-5-nano", "MXFP4", 59214119810, 1048576, geom)
+	return cat, entry
+}
+
+// knownFailuresInTheList returns the known failures that the model list of a
+// fleet gives to each model, by the ID of the model. The fleet has the catalog
+// and the library pack of failingPack.
+func knownFailuresInTheList(t *testing.T, change func(*Deps)) map[string][]apitypes.CatalogKnownFailure {
+	t.Helper()
+	cat, entry := failingPack(t)
 	h, _ := mixedHarness(t, []ModelEntry{entry}, func(d *Deps) { d.KnownFailures = cat.KnownFailures }, change)
 	list, err := h.m.Advertised(t.Context())
 	if err != nil {
@@ -41,7 +76,6 @@ func knownFailuresInTheList(t *testing.T, change func(*Deps)) map[string][]apity
 // the failure was measured on. A model without a kept profile gets none, and so
 // does a demo model.
 func TestTheModelListKnowsTheFailuresOfThisKindOfMemory(t *testing.T) {
-	const pack = "library-mistral-5-nano"
 	noProfile := func(d *Deps) {
 		d.MachineKept = func() (machine.Profile, bool) { return machine.Profile{}, false }
 	}
@@ -58,7 +92,7 @@ func TestTheModelListKnowsTheFailuresOfThisKindOfMemory(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got := knownFailuresInTheList(t, tt.change)
-			failures := got[pack]
+			failures := got[failingPackID]
 			if len(failures) != len(tt.want) {
 				t.Fatalf("the pack has %d known failures, want %d: %+v", len(failures), len(tt.want), failures)
 			}
@@ -68,7 +102,7 @@ func TestTheModelListKnowsTheFailuresOfThisKindOfMemory(t *testing.T) {
 				}
 			}
 			for id, failures := range got {
-				if id != pack && len(failures) != 0 {
+				if id != failingPackID && len(failures) != 0 {
 					t.Errorf("model %s has known failures %+v, want none", id, failures)
 				}
 			}
@@ -294,19 +328,11 @@ func TestThePinAndTheFitRefuseBeforeTheKnownFailure(t *testing.T) {
 	})
 }
 
-// TestTheCatalogPackWithAKnownFailureIsRefusedOnItsKindOfMemory: the embedded
+// TestTheCatalogPackWithAKnownFailureIsRefusedOnItsKindOfMemory: a parsed
 // catalog holds the failure of the pack. On discrete memory the load is
 // refused, and on unified memory it passes.
 func TestTheCatalogPackWithAKnownFailureIsRefusedOnItsKindOfMemory(t *testing.T) {
-	cat, err := catalog.Embedded(catalog.Names{
-		RepoID:   func(string) bool { return true },
-		FilePath: func(string) bool { return true },
-	})
-	if err != nil {
-		t.Fatalf("the embedded catalog: %v", err)
-	}
-	geom := fit.Geometry{Layers: 72, KVLayers: 72, KVHeads: 1, KeyDim: 256, ValueDim: 192}
-	_, entry := basaltPackPair("library-mistral-5-nano", "MXFP4", 59214119810, 1048576, geom)
+	cat, entry := failingPack(t)
 	run := func(t *testing.T, kind apitypes.MachineMemoryKind) error {
 		h, _ := mixedHarness(t, []ModelEntry{entry}, func(d *Deps) {
 			d.KnownFailures = cat.KnownFailures
