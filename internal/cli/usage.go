@@ -35,15 +35,12 @@ type usageDeps struct {
 
 const (
 	codeUsageHistoryOff = "usage_history_off"
-	codeUsageLogShort   = "usage_log_short"
+	codeUsageNoKeys     = "usage_no_keys"
 	usageByModel        = "model"
 	usageByKey          = "key"
 	defaultUsageSince   = "24h"
 	// maxUsageDays is the longest span, the longest retention that the config takes.
 	maxUsageDays = 36500
-	// usageReadTries is how often the log and the history are read again when
-	// a request ended between the two reads.
-	usageReadTries = 3
 	// usageTimeLayout is a time for people, in local time.
 	usageTimeLayout = "2006-01-02 15:04"
 )
@@ -78,8 +75,7 @@ func newUsageCmd(deps *usageDeps) *cobra.Command {
 		Short: "Show the requests and tokens by model or by key",
 		Long: "Show the requests and the tokens that the gateway served, by model or by API key.\n" +
 			"Spork must be running. The totals cover whole hours, as on the Usage page.\n\n" +
-			"--by key reads the request log, which holds the last requests since Spork started.\n" +
-			"When the log does not hold every request of the span, the command prints no totals.",
+			"--by key shows a key by its name and its ID, and a revoked key by its ID.",
 		Args:              usageArgs(0, 0),
 		ValidArgsFunction: cobra.NoFileCompletions,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -145,28 +141,16 @@ func (s *usageSums) addHour(h apitypes.UsageHour) {
 	s.decodeSeconds += h.DecodeSeconds
 }
 
-// addRequest adds one request of the log. Its decode parts follow the rule of
-// the usage history: the output tokens after the first, over the time from
-// the first byte to the end.
-func (s *usageSums) addRequest(r apitypes.UsageRequest) {
-	s.Requests++
-	if r.Status >= 400 {
-		s.Errors++
-	}
-	if r.PromptTokens != nil {
-		s.PromptTokens += *r.PromptTokens
-	}
-	if r.CachedTokens != nil {
-		s.CachedTokens += *r.CachedTokens
-	}
-	if r.OutputTokens != nil {
-		s.OutputTokens += *r.OutputTokens
-	}
-	if r.DecodeTokensPerSecond != nil && r.OutputTokens != nil && r.FirstTokenSeconds != nil {
-		s.decodeRequests++
-		s.decodeTokens += *r.OutputTokens - 1
-		s.decodeSeconds += r.TotalSeconds - *r.FirstTokenSeconds
-	}
+// addKey adds the totals of one key over the span.
+func (s *usageSums) addKey(k apitypes.UsageKeyTotals) {
+	s.Requests += k.Requests
+	s.Errors += k.Errors
+	s.PromptTokens += k.PromptTokens
+	s.CachedTokens += k.CachedTokens
+	s.OutputTokens += k.OutputTokens
+	s.decodeRequests += k.DecodeRequests
+	s.decodeTokens += k.DecodeTokens
+	s.decodeSeconds += k.DecodeSeconds
 }
 
 // settle sets the speed from the sums. The sums are divided once, as the Usage
@@ -186,9 +170,11 @@ type usageModelRow struct {
 
 // usageKeyRow is one key of spork usage --by key.
 type usageKeyRow struct {
-	// KeyName is empty for the requests without a key.
+	// KeyName is the name of the key today. It is empty for a revoked key, for
+	// the requests without a key, and for the requests whose key is not recorded.
 	KeyName string `json:"key_name"`
-	// KeyID is null when no one key of today fits the name (D1610-2).
+	// KeyID is empty for the requests without a key, and null for the requests
+	// whose key is not recorded (D1732-2).
 	KeyID *string `json:"key_id"`
 	usageSums
 }
@@ -219,7 +205,8 @@ type usageLine struct {
 	sums  usageSums
 }
 
-// runUsage prints the totals of the span, by model or by key.
+// runUsage prints the totals of the span, by model or by key. Both come from one
+// read of the usage history.
 func runUsage(ctx context.Context, deps *usageDeps, by string, since time.Duration, asJSON bool, stdout, stderr io.Writer) error {
 	layout, err := deps.layout()
 	if err != nil {
@@ -234,36 +221,6 @@ func runUsage(ctx context.Context, deps *usageDeps, by string, since time.Durati
 	to := deps.now().UTC()
 	from := to.Add(-since).Truncate(time.Hour)
 
-	if by == usageByKey {
-		log, capacity, history, short, start, err := readUsageByKey(ctx, api, from, to)
-		if err != nil {
-			return err
-		}
-		if !history.Enabled {
-			return usageHistoryOff()
-		}
-		if short != nil {
-			return usageShortError(start, to, capacity, log, *short)
-		}
-		if err := retentionNote(stderr, from, to, history.RetentionDays); err != nil {
-			return err
-		}
-		keys, total, err := usageKeyRows(ctx, api, log)
-		if err != nil {
-			return err
-		}
-		uncounted := usageUncounted(history.Hours)
-		if asJSON {
-			return writeJSON(stdout, usageKeysDoc{By: by, From: start.UTC(), To: to, Total: total,
-				UncountedRequests: uncounted, Keys: keys})
-		}
-		lines := make([]usageLine, 0, len(keys))
-		for _, k := range keys {
-			lines = append(lines, usageLine{label: usageKeyText(k.KeyName, k.KeyID), sums: k.usageSums})
-		}
-		return writeUsageText(stdout, "KEY", lines, total, start, uncounted)
-	}
-
 	history, err := bounded(ctx, func(c context.Context) (apitypes.UsageHistoryResponse, error) {
 		return api.UsageHistory(c, from, to)
 	})
@@ -273,10 +230,16 @@ func runUsage(ctx context.Context, deps *usageDeps, by string, since time.Durati
 	if !history.Enabled {
 		return usageHistoryOff()
 	}
+	if by == usageByKey && len(history.Keys) == 0 && len(history.Hours) > 0 {
+		return usageNoKeys()
+	}
 	if err := retentionNote(stderr, from, to, history.RetentionDays); err != nil {
 		return err
 	}
 	start := clampStart(from, to, history.RetentionDays)
+	if by == usageByKey {
+		return printUsageKeys(ctx, api, history.Keys, start, to, asJSON, stdout)
+	}
 	history.Hours = hoursFrom(history.Hours, start)
 	models, total := usageModelRows(history.Hours)
 	uncounted := usageUncounted(history.Hours)
@@ -289,6 +252,68 @@ func runUsage(ctx context.Context, deps *usageDeps, by string, since time.Durati
 		lines = append(lines, usageLine{label: plain(m.Model), sums: m.usageSums})
 	}
 	return writeUsageText(stdout, "MODEL", lines, total, start, uncounted)
+}
+
+// printUsageKeys prints the totals by key, as a table or as JSON.
+func printUsageKeys(ctx context.Context, api usageAPI, keys []apitypes.UsageKeyTotals, start, to time.Time, asJSON bool, stdout io.Writer) error {
+	names, err := usageKeyNames(ctx, api, keys)
+	if err != nil {
+		return err
+	}
+	rows, total, uncounted := usageKeyRows(keys, names)
+	if asJSON {
+		return writeJSON(stdout, usageKeysDoc{By: usageByKey, From: start.UTC(), To: to, Total: total,
+			UncountedRequests: uncounted, Keys: rows})
+	}
+	lines := make([]usageLine, 0, len(rows))
+	for _, k := range rows {
+		lines = append(lines, usageLine{label: usageRowLabel(k), sums: k.usageSums})
+	}
+	return writeUsageText(stdout, "KEY", lines, total, start, uncounted)
+}
+
+// usageKeyNames reads the keys of the gateway, for their names, when a row has
+// the ID of a key. A revoked key is not in the list, so its row shows its ID.
+func usageKeyNames(ctx context.Context, api usageAPI, keys []apitypes.UsageKeyTotals) (map[string]string, error) {
+	names := map[string]string{}
+	named := false
+	for _, k := range keys {
+		if k.KeyID != nil && *k.KeyID != "" {
+			named = true
+			break
+		}
+	}
+	if !named {
+		return names, nil
+	}
+	list, err := bounded(ctx, api.GatewayKeys)
+	if err != nil {
+		return nil, apiError(err)
+	}
+	for _, k := range list {
+		names[k.ID] = k.Name
+	}
+	return names, nil
+}
+
+// usageRowLabel is a row of --by key for people.
+func usageRowLabel(r usageKeyRow) string {
+	switch {
+	case r.KeyID == nil:
+		return "not recorded"
+	case *r.KeyID == "":
+		return "-"
+	case r.KeyName == "":
+		return plain(*r.KeyID) + " (revoked)"
+	}
+	return usageKeyText(r.KeyName, *r.KeyID)
+}
+
+// usageNoKeys is the refusal of a daemon that gives no totals by key: a daemon
+// of an earlier version still runs after an update.
+func usageNoKeys() error {
+	return serveError{exit: ExitError, code: codeUsageNoKeys,
+		message: "The Spork that runs is an earlier version, which gives no totals by key. Run spork restart, then run the command again."}
 }
 
 // usageHistoryOff is the refusal of a daemon whose usage history is off.
@@ -368,49 +393,32 @@ func usageModelRows(hours []apitypes.UsageHour) ([]usageModelRow, usageSums) {
 	return rows, total
 }
 
-// usageKeyRows adds up the requests of the log by key name, and the whole span.
-// A key ID is set only when usageKeyID is sure of it. The keys are read only
-// when a row has a key name.
-func usageKeyRows(ctx context.Context, api usageAPI, log []apitypes.UsageRequest) ([]usageKeyRow, usageSums, error) {
-	byName := map[string]*usageKeyRow{}
-	oldest := map[string]time.Time{}
+// usageKeyRows gives one row for each key of the history, with the name that
+// names gives its ID. It adds up the total of the span, and the replies without
+// token counts. The rows are never nil.
+func usageKeyRows(keys []apitypes.UsageKeyTotals, names map[string]string) ([]usageKeyRow, usageSums, int64) {
+	rows := make([]usageKeyRow, 0, len(keys))
 	var total usageSums
-	named := false
-	for _, r := range log {
-		row := byName[r.KeyName]
-		if row == nil {
-			row = &usageKeyRow{KeyName: r.KeyName}
-			byName[r.KeyName] = row
-			oldest[r.KeyName] = r.At
+	var uncounted int64
+	for _, k := range keys {
+		row := usageKeyRow{KeyID: k.KeyID}
+		if k.KeyID != nil && *k.KeyID != "" {
+			row.KeyName = names[*k.KeyID]
 		}
-		if r.At.Before(oldest[r.KeyName]) {
-			oldest[r.KeyName] = r.At
-		}
-		if r.KeyName != "" {
-			named = true
-		}
-		row.addRequest(r)
-		total.addRequest(r)
-	}
-	var keys []apitypes.GatewayKey
-	if named {
-		var err error
-		keys, err = bounded(ctx, api.GatewayKeys)
-		if err != nil {
-			return nil, usageSums{}, apiError(err)
-		}
-	}
-	rows := make([]usageKeyRow, 0, len(byName))
-	for name, row := range byName {
-		row.KeyID = usageKeyID(keys, name, oldest[name])
+		row.addKey(k)
 		row.settle()
-		rows = append(rows, *row)
+		total.addKey(k)
+		uncounted += k.UncountedRequests
+		rows = append(rows, row)
 	}
-	slices.SortFunc(rows, func(a, b usageKeyRow) int {
-		return compareUsage(a.KeyName, a.usageSums, b.KeyName, b.usageSums)
-	})
 	total.settle()
-	return rows, total, nil
+	slices.SortFunc(rows, func(a, b usageKeyRow) int {
+		if c := compareUsage(a.KeyName, a.usageSums, b.KeyName, b.usageSums); c != 0 {
+			return c
+		}
+		return cmp.Compare(usageRowLabel(a), usageRowLabel(b))
+	})
+	return rows, total, uncounted
 }
 
 // compareUsage orders two rows: the most prompt and output tokens first, then
@@ -429,102 +437,6 @@ func usageUncounted(hours []apitypes.UsageHour) int64 {
 		n += h.UncountedRequests
 	}
 	return n
-}
-
-// readUsageByKey reads the request log and then the history, which counts every
-// request. The log is read first: a request that ends between the two reads
-// then makes the log look short, and never complete. The reads are made again
-// for that case. short is the last hour of which the log lacks a request.
-// start is the start of the span that the totals cover: from, or the first kept
-// day when from is earlier. The log and the hours are kept from start on.
-func readUsageByKey(ctx context.Context, api usageAPI, from, to time.Time) (
-	log []apitypes.UsageRequest, capacity int, history apitypes.UsageHistoryResponse, short *time.Time, start time.Time, err error) {
-	for range usageReadTries {
-		answer, err := bounded(ctx, api.UsageRequests)
-		if err != nil {
-			return nil, 0, apitypes.UsageHistoryResponse{}, nil, from, apiError(err)
-		}
-		history, err = bounded(ctx, func(c context.Context) (apitypes.UsageHistoryResponse, error) {
-			return api.UsageHistory(c, from, to)
-		})
-		if err != nil {
-			return nil, 0, apitypes.UsageHistoryResponse{}, nil, from, apiError(err)
-		}
-		start = clampStart(from, to, history.RetentionDays)
-		history.Hours = hoursFrom(history.Hours, start)
-		log, capacity = usageInSpan(answer.Requests, start, to), answer.Capacity
-		short = shortHour(log, history.Hours)
-		if !history.Enabled || short == nil {
-			break
-		}
-	}
-	return log, capacity, history, short, start, nil
-}
-
-// usageInSpan keeps the requests that the history route counts for the span:
-// it compares the start of the hour, not the time of the request.
-func usageInSpan(requests []apitypes.UsageRequest, from, to time.Time) []apitypes.UsageRequest {
-	var out []apitypes.UsageRequest
-	for _, r := range requests {
-		if h := r.At.UTC().Truncate(time.Hour); !h.Before(from) && h.Before(to) {
-			out = append(out, r)
-		}
-	}
-	return out
-}
-
-// shortHour returns the last hour in which the history counts more requests of
-// a model than the log holds, or nil when the log holds them all.
-func shortHour(log []apitypes.UsageRequest, hours []apitypes.UsageHour) *time.Time {
-	type place struct {
-		hour  int64
-		model string
-	}
-	have := map[place]int64{}
-	for _, r := range log {
-		have[place{r.At.UTC().Truncate(time.Hour).Unix(), r.Model}]++
-	}
-	var last *time.Time
-	for _, h := range hours {
-		if have[place{h.Hour.Unix(), h.Model}] < h.Requests && (last == nil || h.Hour.After(*last)) {
-			at := h.Hour.UTC()
-			last = &at
-		}
-	}
-	return last
-}
-
-// usageShortError is the refusal of --by key when the log lacks a request of the
-// span. It names a shorter span that is complete, when the log holds one.
-func usageShortError(from, to time.Time, capacity int, log []apitypes.UsageRequest, short time.Time) error {
-	msg := fmt.Sprintf("The request log does not hold every request since %s, so Spork cannot add up the requests of each key. The log holds the last %d requests since Spork started.",
-		from.Local().Format(usageTimeLayout), capacity)
-	start := short.Add(time.Hour)
-	offer, since := false, ""
-	if usageLogReaches(log, start) {
-		if hours := int(to.Truncate(time.Hour).Sub(start) / time.Hour); hours > 0 {
-			offer, since = true, strconv.Itoa(hours)+"h"
-		} else if !to.Add(-time.Minute).Before(start) {
-			offer, since = true, "1m"
-		}
-	}
-	if offer {
-		msg += fmt.Sprintf(" It is complete since %s. Run spork usage --by key --since %s.",
-			start.Local().Format(usageTimeLayout), since)
-	} else {
-		msg += " Run spork usage for the totals by model, or spork usage requests for the last requests."
-	}
-	return serveError{exit: ExitError, code: codeUsageLogShort, message: msg}
-}
-
-// usageLogReaches reports whether the log holds a request at or after start.
-func usageLogReaches(log []apitypes.UsageRequest, start time.Time) bool {
-	for _, r := range log {
-		if !r.At.Before(start) {
-			return true
-		}
-	}
-	return false
 }
 
 // writeUsageText prints the table for people, the span line, and the line of

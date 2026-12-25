@@ -460,7 +460,7 @@ spork engines rm basalt 0.9.0
 ```
 spork usage
 spork usage --since 7d
-spork usage --by key --since 2h
+spork usage --by key --since 7d
 spork usage requests -n 5
 ```
 
@@ -471,6 +471,17 @@ MODEL         REQUESTS  ERRORS  PROMPT TOKENS  OUTPUT TOKENS  REPLY SPEED
 sourdough-7b  42        1       128,400        9,310          61 tok/s
 tern-9b       3         0       1,200          240            -
 TOTAL         45        1       129,600        9,550          61 tok/s
+Since 2031-03-03 13:00, in whole hours.
+```
+
+`spork usage --by key` prints one row for each API key:
+
+```
+KEY                       REQUESTS  ERRORS  PROMPT TOKENS  OUTPUT TOKENS  REPLY SPEED
+ci-runner (a1b2c3d4e5f6)  2         1       1,000          300            50 tok/s
+-                         1         0       200            40             39 tok/s
+0d0d0d0d0d0d (revoked)    1         0       50             10             18 tok/s
+TOTAL                     4         1       1,250          350            46 tok/s
 Since 2031-03-03 13:00, in whole hours.
 ```
 
@@ -489,12 +500,14 @@ TIME                 KEY                       MODEL         PROMPT TOKENS  OUTP
 - `ERRORS` counts the requests with a status of 400 or higher.
 - `REPLY SPEED` is the output tokens after the first token of each streamed reply, divided by the time that they took. `-` means that no reply has a speed.
 - `KEY` is the name of the API key and its ID. No command prints the value of a key, a prompt, or a reply.
-- `-` in `KEY` means a request without a key, such as a chat in the workbench.
-- Spork records the name of a key, and not its ID. A name without an ID means that the key was revoked, that two keys have the name, or that the key is newer than the request. Keys with the same name share one row.
-- When a revoked key and a current key had the same name, a row can show the ID of the current key for the requests of the revoked key.
-- `--by key` reads the request log, which holds the last 500 requests since Spork started. When the log lacks a request of the span, the command prints no totals and ends with 1 and `[usage_log_short]`. The message names a shorter span when one is complete.
+- `-` in `KEY` means the requests without a key, such as a chat in the workbench.
+- `(revoked)` after an ID means that the key no longer exists. The history keeps the ID of a key, and not its name.
+- `not recorded` in `KEY` means the requests that an earlier version of Spork saved. That version did not record the key.
+- Two keys with the same name have two rows.
+- `[usage_no_keys]` means that an earlier version of Spork still runs after an update. Run `spork restart`.
 - When the setting `history.enabled` is off, `spork usage` ends with 1 and `[usage_history_off]`. `spork usage requests` still works.
 - With `--json`, `spork usage` prints `by`, `from`, `to`, `total`, `uncounted_requests`, and the list `models` or `keys`. `uncounted_requests` counts the replies without token counts, whose tokens are in no total.
+- In a row of `keys`, `key_id` is empty for the requests without a key, and `null` when the key is not recorded. `key_name` is empty for a revoked key.
 - With `--json`, times are in RFC 3339 in UTC, and a value that is not known is `null`.
 - A span without a request prints one line and ends with 0.
 

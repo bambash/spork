@@ -12,40 +12,17 @@ import (
 	"github.com/bambash/spork/internal/api/apitypes"
 )
 
-// usageKeyID returns the ID of the key that a request used, or nil when it is
-// not certain. A record holds the name of a key and not its ID, and two keys
-// can share a name. So the ID counts only when one key of today has the name,
-// and that key is not younger than the request (D1610-2).
-func usageKeyID(keys []apitypes.GatewayKey, name string, at time.Time) *string {
-	if name == "" {
-		return nil
-	}
-	var found *apitypes.GatewayKey
-	for i := range keys {
-		if keys[i].Name != name {
-			continue
-		}
-		if found != nil {
-			return nil
-		}
-		found = &keys[i]
-	}
-	if found == nil || found.CreatedAt.After(at) {
-		return nil
-	}
-	return &found.ID
-}
-
-// usageKeyText is a key for people: its name and its ID, its name alone when
-// the ID is not known, or a dash for a request without a key.
-func usageKeyText(name string, id *string) string {
+// usageKeyText is a key for people: its name and its ID, or a dash for a
+// request without a key. A daemon of an earlier version gives no ID, and the
+// name then stands alone.
+func usageKeyText(name, id string) string {
 	switch {
-	case name == "":
+	case name == "" && id == "":
 		return "-"
-	case id == nil:
+	case id == "":
 		return plain(name)
 	}
-	return plain(name) + " (" + plain(*id) + ")"
+	return plain(name) + " (" + plain(id) + ")"
 }
 
 // newUsageRequestsCmd returns spork usage requests. A nil deps means the real
@@ -75,21 +52,14 @@ func newUsageRequestsCmd(deps *usageDeps) *cobra.Command {
 	return cmd
 }
 
-// usageRequestEntry is one request of the list, with the ID of its key when it
-// is known (D1610-2).
-type usageRequestEntry struct {
-	apitypes.UsageRequest
-	KeyID *string `json:"key_id"`
-}
-
 // usageRequestsDoc is the JSON of spork usage requests.
 type usageRequestsDoc struct {
-	Requests []usageRequestEntry `json:"requests"`
-	Capacity int                 `json:"capacity"`
+	Requests []apitypes.UsageRequest `json:"requests"`
+	Capacity int                     `json:"capacity"`
 }
 
-// runUsageRequests prints the newest requests of the log. The keys are read
-// only when a printed request has a key name.
+// runUsageRequests prints the newest requests of the log. The record of each
+// request holds the name and the ID of its key.
 func runUsageRequests(ctx context.Context, deps *usageDeps, count int, asJSON bool, stdout io.Writer) error {
 	layout, err := deps.layout()
 	if err != nil {
@@ -109,37 +79,19 @@ func runUsageRequests(ctx context.Context, deps *usageDeps, count int, asJSON bo
 	if len(picked) > count {
 		picked = picked[:count]
 	}
-	var keys []apitypes.GatewayKey
-	for _, r := range picked {
-		if r.KeyName != "" {
-			keys, err = bounded(ctx, api.GatewayKeys)
-			if err != nil {
-				return apiError(err)
-			}
-			break
-		}
-	}
-	entries := make([]usageRequestEntry, 0, len(picked))
-	for _, r := range picked {
-		entries = append(entries, usageRequestEntry{
-			UsageRequest: r,
-			KeyID:        usageKeyID(keys, r.KeyName, r.At),
-		})
-	}
-
 	if asJSON {
-		for i := range entries {
-			entries[i].At = entries[i].At.UTC()
+		for i := range picked {
+			picked[i].At = picked[i].At.UTC()
 		}
-		return writeJSON(stdout, usageRequestsDoc{Requests: entries, Capacity: answer.Capacity})
+		return writeJSON(stdout, usageRequestsDoc{Requests: picked, Capacity: answer.Capacity})
 	}
-	if len(entries) == 0 {
+	if len(picked) == 0 {
 		_, err := fmt.Fprintln(stdout, "The request log is empty.")
 		return err
 	}
 	tw := newTable(stdout)
 	fmt.Fprintln(tw, "TIME\tKEY\tMODEL\tPROMPT TOKENS\tOUTPUT TOKENS\tDURATION\tRESULT")
-	for _, e := range entries {
+	for _, e := range picked {
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 			e.At.Local().Format(time.DateTime),
 			usageKeyText(e.KeyName, e.KeyID),
@@ -162,7 +114,7 @@ func usageCountText(n *int64) string {
 }
 
 // usageResultText writes the status of a request, then its code when it has one.
-func usageResultText(e usageRequestEntry) string {
+func usageResultText(e apitypes.UsageRequest) string {
 	text := strconv.Itoa(e.Status)
 	if e.Code != "" {
 		text += " " + plain(e.Code)
