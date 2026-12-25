@@ -93,13 +93,14 @@ func checkOfficialLabels(t *testing.T, change func(*Deps), sample func(at time.T
 	if err != nil {
 		t.Fatalf("the embedded catalog: %v", err)
 	}
-	// The rules of the GPU-only weights and of the loaded size get the numbers of
-	// the catalog. A machine with its own memory takes the first; a machine whose
+	// The rules of the GPU-only weights, of the loaded size and of the measured
+	// cache get the numbers of the catalog (D1749). A machine with its own memory takes the first; a machine whose
 	// GPU shares its memory takes the second (D1294-2).
 	withNumber := func(d *Deps) {
 		change(d)
 		d.GPUOnlyBytes = cat.GPUOnlyBytes
 		d.LoadBytes = cat.LoadBytes
+		d.CacheReads = cat.CacheReads
 	}
 	h, samples := fitHarness(t, []engine.ID{engine.Basalt}, nil, keptCopy(t, engine.Basalt), withNumber)
 	*samples = append(*samples, sample(h.clock.Now()))

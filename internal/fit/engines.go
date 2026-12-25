@@ -58,6 +58,9 @@ func (st *evalState) placeBasalt() placement {
 	}
 
 	kv := st.cacheTerm(TermKVCache, gpuTok, st.tokensOK)
+	if b, ok := st.measuredCache(); ok && kv.Known && b < kv.Bytes {
+		kv = known(TermKVCache, b, SourceEstimate, "")
+	}
 	atStart := false
 	if pl != nil && pl.KVCacheBytes != nil {
 		kv = known(TermKVCache, *pl.KVCacheBytes, SourceEngine, "")

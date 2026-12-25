@@ -769,7 +769,39 @@ export interface CatalogMemory {
    */
   load_bytes: number /* int64 */;
   /**
+   * CacheReads are the measured sizes of the conversation cache, from the
+   * shortest conversation to the longest, at most 4. The field is left out
+   * when the catalog knows none. The fit check then uses the cache shape.
+   */
+  cache_reads?: CatalogCacheRead[];
+  /**
    * Provenance is the source of the facts.
+   */
+  provenance: CatalogProvenance;
+}
+/**
+ * CatalogCacheRead is one measured size of the conversation cache of a variant,
+ * on a machine whose GPU shares its memory.
+ */
+export interface CatalogCacheRead {
+  /**
+   * Tokens is the length of the conversation.
+   */
+  tokens: number /* int64 */;
+  /**
+   * Slots is the number of requests that the load could run at once.
+   */
+  slots: number /* int64 */;
+  /**
+   * Bytes is the rise of the GPU memory of the engine over the load.
+   */
+  bytes: number /* int64 */;
+  /**
+   * EngineVersion is the version of the engine of the measurement.
+   */
+  engine_version: string;
+  /**
+   * Provenance is the source of the measurement.
    */
   provenance: CatalogProvenance;
 }

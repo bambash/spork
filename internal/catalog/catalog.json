@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "version": 9,
+  "version": 10,
   "families": [
     {
       "id": "qwen4-35b-a3b",
@@ -212,6 +212,11 @@
           "memory": {
             "context_tokens": 1048576, "layers": 72, "kv_layers": 72, "kv_heads": 1,
             "key_dim": 256, "value_dim": 192, "latent_dim": 0,
+            "cache_reads": [
+              { "tokens": 199883, "slots": 4, "bytes": 3640655872, "engine_version": "0.11.0", "provenance": { "field_note": "FN-103", "source": "" } },
+              { "tokens": 364761, "slots": 4, "bytes": 6282018816, "engine_version": "0.11.0", "provenance": { "field_note": "FN-103", "source": "" } },
+              { "tokens": 999311, "slots": 1, "bytes": 8901320704, "engine_version": "0.11.0", "provenance": { "field_note": "FN-103", "source": "" } }
+            ],
             "provenance": { "field_note": "", "source": "Metadata of the pack at the pinned revision" }
           },
           "measurements": [

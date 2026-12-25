@@ -148,6 +148,8 @@ func largestFor(in Input, c Coefficients, name string) ContextFit {
 // or when even 256 tokens are too many. The cache types are those of the input,
 // so for Basalt with no kv setting they are the assumed default. Only the cache
 // grows with the context, so the search is exact.
+// Where the catalog holds a measured cache, the search uses it up to the measured
+// length (D1749).
 func SoftCacheContext(in Input, c Coefficients) (int64, bool) {
 	launch, ok := LaunchContext(in, c)
 	if !ok {
@@ -181,7 +183,8 @@ func SoftCacheContext(in Input, c Coefficients) (int64, bool) {
 // ConversationRoom returns the longest conversation whose cache fits beside the
 // weights, when that is shorter than the launch context. The second value is
 // false when a conversation of the whole launch context fits, and when
-// SoftCacheContext has no answer.
+// SoftCacheContext has no answer. Where the catalog holds a measured cache, the
+// search uses it up to the measured length (D1749).
 func ConversationRoom(in Input, c Coefficients) (int64, bool) {
 	launch, ok := LaunchContext(in, c)
 	if !ok || wholeCacheFits(in, c, launch) {

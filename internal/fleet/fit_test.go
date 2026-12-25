@@ -971,3 +971,75 @@ func TestFitReadsTheDiskOfTheModels(t *testing.T) {
 		})
 	}
 }
+
+// mistralCacheReads are the measured sizes of the catalog for Mistral 5 Nano
+// MXFP4, the three points of D1749.
+func mistralCacheReads(fit.Model) []fit.CacheRead {
+	return []fit.CacheRead{
+		{Tokens: 199883, Slots: 4, Bytes: 3640655872},
+		{Tokens: 364761, Slots: 4, Bytes: 6282018816},
+		{Tokens: 999311, Slots: 1, Bytes: 8901320704},
+	}
+}
+
+// TestFitBasaltNamesTheMeasuredConversation checks the longest conversation of
+// Mistral 5 Nano MXFP4 on a machine with a 96 GiB share, a commit charge of 45
+// GiB and a cap of 8 GiB (D1749). The steps of the search are multiples of 256.
+//
+// With one slot, the first two points do not hold a conversation longer than
+// 364,761 tokens, so the search uses the third point up to 999,311 tokens. The
+// cache is then 8.29 GiB, and the commit sum is 45 + 55.1 + 2 + 1.5 + 2 + 8.29 =
+// 113.9 GiB, under the threshold of 120.2 GiB. Above 999,311 tokens the estimate
+// of 64,512 bytes for each token is over 60 GiB, so the longest step is 999,168.
+//
+// With four slots, a conversation of up to 364,761 tokens uses the first two
+// points. Above that, the estimate counts four conversations, and it does not
+// fit. The longest step is 364,544.
+func TestFitBasaltNamesTheMeasuredConversation(t *testing.T) {
+	_, entry := basaltPackPair("demo-mistral-5-nano", "MXFP4", 59214119810, 1048576,
+		fit.Geometry{Layers: 72, KVLayers: 72, KVHeads: 1, KeyDim: 256, ValueDim: 192})
+	run := func(t *testing.T, reads bool, options map[string]any) apitypes.FitAnswer {
+		t.Helper()
+		change := func(d *Deps) {
+			splitChange(96, 31222)(d)
+			if reads {
+				d.CacheReads = mistralCacheReads
+			}
+		}
+		h, samples := fitHarness(t, []engine.ID{engine.Basalt}, []ModelEntry{entry}, keptCopy(t, engine.Basalt), change)
+		sample := splitSample(h.clock.Now(), 96, 31222, 12, 129536)
+		sample.Memory.CommitChargeBytes = ptrInt(45 * fitGiBTest)
+		*samples = append(*samples, sample)
+		got, err := h.m.Fit(t.Context(), entry.Ref.ID, options)
+		if err != nil || got.Verdict == nil || got.Shown == nil {
+			t.Fatalf("fit: %v, %+v", err, got)
+		}
+		return got
+	}
+	cases := []struct {
+		name    string
+		options map[string]any
+		tokens  int64
+	}{
+		{"one slot", map[string]any{"resident-budget-gib": 8}, 999168},
+		{"four slots", map[string]any{"resident-budget-gib": 8, "max-running": 4}, 364544},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := run(t, true, tc.options)
+			if got.Verdict.Label != apitypes.FitLabelFits {
+				t.Errorf("label %q, want fits; reasons %v", got.Verdict.Label, got.Verdict.Reasons)
+			}
+			if tokens := got.Shown.Tokens; tokens == nil || *tokens != tc.tokens {
+				t.Errorf("tokens %v, want %d", tokens, tc.tokens)
+			}
+			without := run(t, false, tc.options)
+			if without.Verdict.Label != got.Verdict.Label {
+				t.Errorf("label without the measured sizes %q, want %q", without.Verdict.Label, got.Verdict.Label)
+			}
+			if tokens := without.Shown.Tokens; tokens == nil || *tokens >= tc.tokens {
+				t.Errorf("tokens without the measured sizes %v, want fewer than %d", tokens, tc.tokens)
+			}
+		})
+	}
+}

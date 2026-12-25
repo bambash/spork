@@ -52,4 +52,18 @@ func TestCatalogWireForm(t *testing.T) {
 	if string(m) != wantMemory {
 		t.Errorf("memory:\n got %s\nwant %s", m, wantMemory)
 	}
+
+	r, err := json.Marshal(CatalogMemory{ContextTokens: 32768, Layers: 32, KVLayers: 8, KVHeads: 8,
+		KeyDim: 128, ValueDim: 128, CacheReads: []CatalogCacheRead{{Tokens: 16384, Slots: 4, Bytes: 1073741824,
+			EngineVersion: "0.11.0", Provenance: CatalogProvenance{FieldNote: "FN-103"}}},
+		Provenance: CatalogProvenance{Source: "Example notes"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantReads := `{"context_tokens":32768,"layers":32,"kv_layers":8,"kv_heads":8,"key_dim":128,"value_dim":128,` +
+		`"latent_dim":0,"gpu_only_bytes":0,"load_bytes":0,"cache_reads":[{"tokens":16384,"slots":4,"bytes":1073741824,` +
+		`"engine_version":"0.11.0","provenance":{"field_note":"FN-103","source":""}}],"provenance":{"field_note":"","source":"Example notes"}}`
+	if string(r) != wantReads {
+		t.Errorf("memory with cache reads:\n got %s\nwant %s", r, wantReads)
+	}
 }

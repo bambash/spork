@@ -687,6 +687,42 @@
         ],
         "type": "object"
       },
+      "CatalogCacheRead": {
+        "description": "CatalogCacheRead is one measured size of the conversation cache of a variant, on a machine whose GPU shares its memory.",
+        "properties": {
+          "bytes": {
+            "description": "Bytes is the rise of the GPU memory of the engine over the load.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "engine_version": {
+            "description": "EngineVersion is the version of the engine of the measurement.",
+            "type": "string"
+          },
+          "provenance": {
+            "$ref": "#/components/schemas/CatalogProvenance",
+            "description": "Provenance is the source of the measurement."
+          },
+          "slots": {
+            "description": "Slots is the number of requests that the load could run at once.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "tokens": {
+            "description": "Tokens is the length of the conversation.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "tokens",
+          "slots",
+          "bytes",
+          "engine_version",
+          "provenance"
+        ],
+        "type": "object"
+      },
       "CatalogDownload": {
         "description": "CatalogDownload is the source of a variant: one choice of one repo of the Hub at one commit.",
         "properties": {
@@ -843,6 +879,13 @@
       "CatalogMemory": {
         "description": "CatalogMemory holds the context length and the cache shape of a variant, as the library reads them from its files. A label before a download then agrees with the label after it.",
         "properties": {
+          "cache_reads": {
+            "description": "CacheReads are the measured sizes of the conversation cache, from the shortest conversation to the longest, at most 4. The field is left out when the catalog knows none. The fit check then uses the cache shape.",
+            "items": {
+              "$ref": "#/components/schemas/CatalogCacheRead"
+            },
+            "type": "array"
+          },
           "context_tokens": {
             "description": "ContextTokens is the context length that the model states.",
             "format": "int64",

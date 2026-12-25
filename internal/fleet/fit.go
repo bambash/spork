@@ -249,6 +249,9 @@ func (m *Manager) fitCheck(entry ModelEntry, fe fit.Engine, resolved engine.Opti
 		if m.fitLoadBytes != nil {
 			in.Model.LoadBytes = m.fitLoadBytes(in.Model)
 		}
+		if m.fitCacheReads != nil {
+			in.CacheReads = m.fitCacheReads(in.Model)
+		}
 		if m.fitMachineKept != nil {
 			profile, ok := m.fitMachineKept()
 			in.Machine.DedicatedGPU = ok && profile.MemoryKind == apitypes.MachineMemoryDiscrete

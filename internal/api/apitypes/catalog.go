@@ -114,7 +114,26 @@ type CatalogMemory struct {
 	// smaller than the files. It is 0 when it is not known. The fit check then
 	// uses the size of the files.
 	LoadBytes int64 `json:"load_bytes"`
+	// CacheReads are the measured sizes of the conversation cache, from the
+	// shortest conversation to the longest, at most 4. The field is left out
+	// when the catalog knows none. The fit check then uses the cache shape.
+	CacheReads []CatalogCacheRead `json:"cache_reads,omitempty"`
 	// Provenance is the source of the facts.
+	Provenance CatalogProvenance `json:"provenance"`
+}
+
+// CatalogCacheRead is one measured size of the conversation cache of a variant,
+// on a machine whose GPU shares its memory.
+type CatalogCacheRead struct {
+	// Tokens is the length of the conversation.
+	Tokens int64 `json:"tokens"`
+	// Slots is the number of requests that the load could run at once.
+	Slots int64 `json:"slots"`
+	// Bytes is the rise of the GPU memory of the engine over the load.
+	Bytes int64 `json:"bytes"`
+	// EngineVersion is the version of the engine of the measurement.
+	EngineVersion string `json:"engine_version"`
+	// Provenance is the source of the measurement.
 	Provenance CatalogProvenance `json:"provenance"`
 }
 

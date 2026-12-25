@@ -435,6 +435,44 @@ func (st *evalState) cacheBytes(tokens int64) (int64, bool) {
 	return b, ok
 }
 
+// measuredCache returns the smallest measured cache of a conversation that is
+// at least as long as the launch context. A longer conversation holds at least
+// as much, so the value is an upper bound. It returns false above the longest
+// measured length, and wherever the sizes were not measured: outside the search
+// for the conversation that fits, on a machine other than Windows with a shared
+// GPU, with a plan, with a resident cache, with a pool held from the start, and
+// with a cache type that a person set (D1749).
+func (st *evalState) measuredCache() (int64, bool) {
+	s := st.s
+	if !st.wholeCache || !st.sharedWindows() || st.plan != nil ||
+		!s.KVGrows || s.KVResidentTokens != 0 || s.KType != "" || s.VType != "" {
+		return 0, false
+	}
+	ctx, ok := st.launchContext()
+	if !ok {
+		return 0, false
+	}
+	slots := s.MaxRunning
+	if slots == 0 {
+		slots = st.ec.DefaultMaxRunning
+	}
+	var least int64
+	for _, r := range st.in.CacheReads {
+		if r.Tokens <= 0 || r.Slots <= 0 || r.Bytes <= 0 {
+			continue
+		}
+		tokens := ctx
+		if slots > r.Slots {
+			// More slots than the measured load: count every slot.
+			tokens = satMul(ctx, slots)
+		}
+		if tokens <= r.Tokens && (least == 0 || r.Bytes < least) {
+			least = r.Bytes
+		}
+	}
+	return least, least > 0
+}
+
 // coefTerm returns a term of a coefficient in MiB. Its source comes from the
 // provenance of the coefficient.
 func (st *evalState) coefTerm(code TermCode, c Coefficient) Term {

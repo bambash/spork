@@ -423,6 +423,121 @@ func TestLoadBytesNeedsTheSameModel(t *testing.T) {
 	}
 }
 
+// basaltCacheCatalog returns the test catalog as a Basalt variant with the
+// measured cache reads of the test. Its measurements name llamacpp, so it has
+// none.
+func basaltCacheCatalog() apitypes.Catalog {
+	c := validCatalog()
+	v := variantOf(&c)
+	v.Engine, v.Format = "basalt", "basalt_pack"
+	v.Download.Choice = "pack:heron-7b.basalt"
+	v.Measurements = nil
+	v.Memory.CacheReads = []apitypes.CatalogCacheRead{
+		cacheRead(16384, 4, 3_000_000_000),
+		cacheRead(32768, 4, 6_000_000_000),
+	}
+	return c
+}
+
+// cacheRead returns a valid measured cache read with an invented source.
+func cacheRead(tokens, slots, bytes int64) apitypes.CatalogCacheRead {
+	return apitypes.CatalogCacheRead{
+		Tokens: tokens, Slots: slots, Bytes: bytes, EngineVersion: "0.11.0",
+		Provenance: apitypes.CatalogProvenance{FieldNote: "FN-103"},
+	}
+}
+
+// TestCacheReadsNeedTheSameModel checks that the measured cache of a variant is
+// given only to a model with the same facts, and never to a model that is not
+// in the catalog (D1749).
+func TestCacheReadsNeedTheSameModel(t *testing.T) {
+	cat, err := Parse(encode(t, basaltCacheCatalog()), testNames())
+	if err != nil {
+		t.Fatal(err)
+	}
+	same := fit.Model{
+		Format: "basalt_pack", SizeBytes: 4_400_000_000, Quant: "Q4_K_M", ContextTokens: 32768,
+		Geometry: fit.Geometry{Layers: 32, KVLayers: 8, KVHeads: 8, KeyDim: 128, ValueDim: 128},
+	}
+	want := []fit.CacheRead{{Tokens: 16384, Slots: 4, Bytes: 3_000_000_000}, {Tokens: 32768, Slots: 4, Bytes: 6_000_000_000}}
+	if got := cat.CacheReads(same); !reflect.DeepEqual(got, want) {
+		t.Fatalf("the same model gives %+v, want %+v", got, want)
+	}
+	var none *Catalog
+	if got := none.CacheReads(same); got != nil {
+		t.Errorf("a nil catalog gives %+v, want nil", got)
+	}
+	changes := map[string]func(m *fit.Model){
+		"format":       func(m *fit.Model) { m.Format = "gguf" },
+		"quantization": func(m *fit.Model) { m.Quant = "Q5_K_M" },
+		"size":         func(m *fit.Model) { m.SizeBytes++ },
+		"context":      func(m *fit.Model) { m.ContextTokens = 4096 },
+		"layers":       func(m *fit.Model) { m.Geometry.Layers = 33 },
+	}
+	for name, change := range changes {
+		m := same
+		change(&m)
+		if got := cat.CacheReads(m); got != nil {
+			t.Errorf("a changed %s gives %+v, want nil", name, got)
+		}
+	}
+	// The returned slice is a copy: a caller cannot change the catalog.
+	got := cat.CacheReads(same)
+	got[0].Bytes = 1
+	if again := cat.CacheReads(same); again[0].Bytes != 3_000_000_000 {
+		t.Errorf("a change of the answer reached the catalog: %d", again[0].Bytes)
+	}
+}
+
+// TestCacheReadsAreChecked checks each refusal of the measured cache reads.
+func TestCacheReadsAreChecked(t *testing.T) {
+	const path = "families[0].variants[0].memory.cache_reads"
+	tests := []struct {
+		name   string
+		change func(c *apitypes.Catalog)
+		path   string
+	}{
+		{"more than four reads", func(c *apitypes.Catalog) {
+			reads := []apitypes.CatalogCacheRead{}
+			for i := int64(1); i <= 5; i++ {
+				reads = append(reads, cacheRead(i*1000, 4, i*1_000_000_000))
+			}
+			variantOf(c).Memory.CacheReads = reads
+		}, path},
+		{"a read on an engine other than Basalt", func(c *apitypes.Catalog) {
+			v := variantOf(c)
+			v.Engine, v.Format, v.Download.Choice = "llamacpp", "gguf", "gguf:heron-7b-Q4_K_M.gguf"
+			v.Memory.CacheReads = []apitypes.CatalogCacheRead{cacheRead(16384, 4, 3_000_000_000)}
+		}, path},
+		{"a length of zero", func(c *apitypes.Catalog) { variantOf(c).Memory.CacheReads[0].Tokens = 0 }, path + "[0].tokens"},
+		{"a length above the context", func(c *apitypes.Catalog) { variantOf(c).Memory.CacheReads[1].Tokens = 32769 }, path + "[1].tokens"},
+		{"a length not above the one before", func(c *apitypes.Catalog) { variantOf(c).Memory.CacheReads[1].Tokens = 16384 }, path + "[1].tokens"},
+		{"zero slots", func(c *apitypes.Catalog) { variantOf(c).Memory.CacheReads[0].Slots = 0 }, path + "[0].slots"},
+		{"65 slots", func(c *apitypes.Catalog) { variantOf(c).Memory.CacheReads[0].Slots = 65 }, path + "[0].slots"},
+		{"zero bytes", func(c *apitypes.Catalog) { variantOf(c).Memory.CacheReads[0].Bytes = 0 }, path + "[0].bytes"},
+		{"bytes above the limit", func(c *apitypes.Catalog) { variantOf(c).Memory.CacheReads[0].Bytes = maxSizeBytes + 1 }, path + "[0].bytes"},
+		{"bytes below the one before", func(c *apitypes.Catalog) { variantOf(c).Memory.CacheReads[1].Bytes = 1_000_000_000 }, path + "[1].bytes"},
+		{"an engine version with a space", func(c *apitypes.Catalog) { variantOf(c).Memory.CacheReads[0].EngineVersion = "0.11 beta" }, path + "[0].engine_version"},
+		{"a read without a source", func(c *apitypes.Catalog) { variantOf(c).Memory.CacheReads[0].Provenance = apitypes.CatalogProvenance{} }, path + "[0].provenance"},
+		{"a read with a field note that is not an ID", func(c *apitypes.Catalog) {
+			variantOf(c).Memory.CacheReads[0].Provenance = apitypes.CatalogProvenance{FieldNote: "note 103"}
+		}, path + "[0].provenance.field_note"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := basaltCacheCatalog()
+			tt.change(&c)
+			_, err := Parse(encode(t, c), testNames())
+			if err == nil {
+				t.Fatal("Parse took the catalog")
+			}
+			if want := "catalog: " + tt.path + ":"; !strings.Contains(err.Error(), want) {
+				t.Errorf("error = %q, want it to name %q", err, want)
+			}
+		})
+	}
+}
+
 func TestParseRefusesAnUnknownField(t *testing.T) {
 	raw := encode(t, validCatalog())
 	tests := []struct{ name, before, after string }{

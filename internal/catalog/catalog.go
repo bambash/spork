@@ -43,6 +43,7 @@ const (
 	maxVariants           = 16
 	maxMeasurements       = 8
 	maxKnownFailures      = 4
+	maxCacheReads         = 4
 	maxSpeeds             = 8
 	maxIDBytes            = 64
 	maxNameBytes          = 80
@@ -196,6 +197,31 @@ func (c *Catalog) LoadBytes(m fit.Model) int64 {
 	return 0
 }
 
+// CacheReads returns the measured sizes of the conversation cache of a model of
+// the catalog, from the shortest conversation to the longest. It returns nil for
+// any other model, which means not known. The model must match the variant as
+// GPUOnlyBytes does (D1749).
+func (c *Catalog) CacheReads(m fit.Model) []fit.CacheRead {
+	if c == nil {
+		return nil
+	}
+	for _, f := range c.data.Families {
+		for _, v := range f.Variants {
+			if v.Download == nil || v.Memory == nil || len(v.Memory.CacheReads) == 0 {
+				continue
+			}
+			if sameModel(v, m) {
+				out := make([]fit.CacheRead, 0, len(v.Memory.CacheReads))
+				for _, r := range v.Memory.CacheReads {
+					out = append(out, fit.CacheRead{Tokens: r.Tokens, Slots: r.Slots, Bytes: r.Bytes})
+				}
+				return out
+			}
+		}
+	}
+	return nil
+}
+
 // sameModel reports whether the model m has the facts of the variant v, as the
 // fleet reads them from the catalog: the same fields, with the same values.
 func sameModel(v apitypes.CatalogVariant, m fit.Model) bool {
@@ -290,6 +316,7 @@ func (k *checker) variant(path string, v *apitypes.CatalogVariant) {
 		if v.Memory.LoadBytes > 0 && v.Memory.LoadBytes < v.Memory.GPUOnlyBytes {
 			k.fail(path+".memory.load_bytes", "is %d, less than the %d GPU-only bytes", v.Memory.LoadBytes, v.Memory.GPUOnlyBytes)
 		}
+		k.cacheReads(path+".memory.cache_reads", v)
 	}
 	if v.Measurements == nil {
 		v.Measurements = []apitypes.CatalogMeasurement{}
@@ -309,6 +336,41 @@ func (k *checker) variant(path string, v *apitypes.CatalogVariant) {
 		k.fail(path+".note_provenance", "is set, but note makes no claim")
 	case v.NoteProvenance != nil:
 		k.provenance(path+".note_provenance", *v.NoteProvenance)
+	}
+}
+
+// cacheReads checks the measured sizes of the conversation cache of a variant:
+// at most maxCacheReads, for Basalt, each conversation longer than the one
+// before and inside the context, with a larger size, and each with the version
+// of the engine and a source (D1749).
+func (k *checker) cacheReads(path string, v *apitypes.CatalogVariant) {
+	reads := v.Memory.CacheReads
+	if len(reads) > maxCacheReads {
+		k.fail(path, "has %d entries, more than %d", len(reads), maxCacheReads)
+	}
+	if len(reads) > 0 && v.Engine != "basalt" {
+		k.fail(path, "is set for the engine %q, and only Basalt measures it", v.Engine)
+	}
+	for i, r := range reads {
+		at := fmt.Sprintf("%s[%d]", path, i)
+		if r.Tokens < 1 || r.Tokens > v.Memory.ContextTokens {
+			k.fail(at+".tokens", "is %d, want 1 to %d", r.Tokens, v.Memory.ContextTokens)
+		}
+		if i > 0 && r.Tokens <= reads[i-1].Tokens {
+			k.fail(at+".tokens", "is %d, not more than the %d of the entry before", r.Tokens, reads[i-1].Tokens)
+		}
+		if r.Slots < 1 || r.Slots > 64 {
+			k.fail(at+".slots", "is %d, want 1 to 64", r.Slots)
+		}
+		if r.Bytes < 1 || r.Bytes > maxSizeBytes {
+			k.fail(at+".bytes", "is %d, want 1 to %d", r.Bytes, maxSizeBytes)
+		} else if i > 0 && r.Bytes < reads[i-1].Bytes {
+			k.fail(at+".bytes", "is %d, less than the %d of the entry before", r.Bytes, reads[i-1].Bytes)
+		}
+		if len(r.EngineVersion) > maxEngineVersionBytes || !versionPattern.MatchString(r.EngineVersion) {
+			k.fail(at+".engine_version", "%q is not the version of an engine", r.EngineVersion)
+		}
+		k.provenance(at+".provenance", r.Provenance)
 	}
 }
 
