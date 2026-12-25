@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.11.0](https://github.com/bambash/spork/compare/v0.10.0...v0.11.0) (2026-12-25)
+
+
+### Features
+
+* **cli:** show the usage by key for any span ([#757](https://github.com/bambash/spork/issues/757)) ([e90fb4d](https://github.com/bambash/spork/commit/e90fb4d17e6f946bacb3506551d2eb03a1b56ff0)), refs [#732](https://github.com/bambash/spork/issues/732)
+* **fit:** use the size that the engine loads, not the size of the file ([#746](https://github.com/bambash/spork/issues/746)) ([773403c](https://github.com/bambash/spork/commit/773403c6f440fb96ca50e83534890e2d474f86d3))
+* **gateway:** list the known failures of a model on this machine ([#753](https://github.com/bambash/spork/issues/753)) ([e71e4f7](https://github.com/bambash/spork/commit/e71e4f73d0223188cd632abc409e8b4b6d5c69bb))
+* **usage:** keep the ID of the key in the request log ([#751](https://github.com/bambash/spork/issues/751)) ([f88995f](https://github.com/bambash/spork/commit/f88995fbfeb844b69327a87ad2795931887bc67b))
+* **usage:** save the usage of each key in the history ([#756](https://github.com/bambash/spork/issues/756)) ([c40e716](https://github.com/bambash/spork/commit/c40e71608da0b27c3151afc9337deabba1bdbc11))
+* **web:** show the GPU memory that the loaded model holds ([#744](https://github.com/bambash/spork/issues/744)) ([cd7cfd1](https://github.com/bambash/spork/commit/cd7cfd1411eae68be83491567b085aefb24dd7ff))
+
+
+### Fixes
+
+* **fit:** use the measured conversation cache of a Basalt pack ([#755](https://github.com/bambash/spork/issues/755)) ([425f7f3](https://github.com/bambash/spork/commit/425f7f3160a77928f45c65e0d94d7d3a9d44371a)), refs [#749](https://github.com/bambash/spork/issues/749)
+* **fleet:** keep the loaded model when the requested one has a known failure ([#754](https://github.com/bambash/spork/issues/754)) ([3bf5fd3](https://github.com/bambash/spork/commit/3bf5fd3da2d080ceb4bb68370c898a76b9327804)), refs [#557](https://github.com/bambash/spork/issues/557)
+
 ## [0.10.0](https://github.com/bambash/spork/compare/v0.9.0...v0.10.0) (2026-12-24)
 
 
