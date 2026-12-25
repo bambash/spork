@@ -211,6 +211,18 @@ func TestRepoSendsTheTokenToTheHub(t *testing.T) {
 	}
 }
 
+func TestRepoSendsALongTokenWhole(t *testing.T) {
+	token := longToken(870)
+	srv := newTestServer(t, map[string]http.HandlerFunc{repoPath: jsonAnswer(ggufRepoAnswer)})
+	c := newTestClient(t, srv.Server, token, nil)
+	if _, err := c.Repo(context.Background(), "mapleworks/heron-7b-gguf", ""); err != nil {
+		t.Fatalf("Repo: %v", err)
+	}
+	if h := srv.seen()[0].Header.Get("Authorization"); h != "Bearer "+token {
+		t.Errorf("Authorization holds %d bytes, want the bearer of the 870-byte token", len(h))
+	}
+}
+
 func TestNoTokenMeansNoHeader(t *testing.T) {
 	for _, token := range []string{"", "has space"} {
 		srv := newTestServer(t, map[string]http.HandlerFunc{repoPath: jsonAnswer(ggufRepoAnswer)})
