@@ -10,7 +10,8 @@ import (
 )
 
 // UsageHistory returns the totals of each model in each hour from the hour of
-// from up to to. A nil list in the answer is an empty list here.
+// from up to to, and the totals of each key over that span. A nil list in the
+// answer is an empty list here.
 func (c *Client) UsageHistory(ctx context.Context, from, to time.Time) (apitypes.UsageHistoryResponse, error) {
 	query := url.Values{}
 	query.Set(apitypes.UsageFromParameter, from.UTC().Format(time.RFC3339Nano))
@@ -21,6 +22,9 @@ func (c *Client) UsageHistory(ctx context.Context, from, to time.Time) (apitypes
 	}
 	if out.Hours == nil {
 		out.Hours = []apitypes.UsageHour{}
+	}
+	if out.Keys == nil {
+		out.Keys = []apitypes.UsageKeyTotals{}
 	}
 	return out, nil
 }

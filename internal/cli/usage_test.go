@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"reflect"
 	"strings"
@@ -30,6 +31,7 @@ type fakeUsage struct {
 	failure      error
 	logReads     int
 	historyReads int
+	keyReads     int
 	spans        [][2]time.Time
 }
 
@@ -54,7 +56,7 @@ func (f *fakeUsage) UsageHistory(_ context.Context, from, to time.Time) (apitype
 	}
 	h := pick(f.histories, f.historyReads)
 	f.historyReads++
-	out := apitypes.UsageHistoryResponse{Enabled: h.Enabled, RetentionDays: h.RetentionDays, Hours: []apitypes.UsageHour{}}
+	out := apitypes.UsageHistoryResponse{Enabled: h.Enabled, RetentionDays: h.RetentionDays, Hours: []apitypes.UsageHour{}, Keys: h.Keys}
 	for _, x := range h.Hours {
 		if !x.Hour.Before(from) && x.Hour.Before(to) {
 			out.Hours = append(out.Hours, x)
@@ -77,6 +79,7 @@ func (f *fakeUsage) UsageRequests(context.Context) (apitypes.UsageRequestsRespon
 func (f *fakeUsage) GatewayKeys(context.Context) ([]apitypes.GatewayKey, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.keyReads++
 	if f.failure != nil {
 		return nil, f.failure
 	}
@@ -123,10 +126,10 @@ func f64(v float64) *float64 { return &v }
 
 // okRequest is a request of the log that got a reply with its counts. The
 // decode speed is set when the reply streamed and it has more than one token.
-func okRequest(at time.Time, model, key string, prompt, output int64, first, total float64) apitypes.UsageRequest {
+func okRequest(at time.Time, model, key, keyID string, prompt, output int64, first, total float64) apitypes.UsageRequest {
 	r := apitypes.UsageRequest{At: at, Model: model, Engine: "fake", API: apitypes.UsageAPIOpenAIChat, Status: 200,
 		PromptTokens: i64(prompt), CachedTokens: i64(0), OutputTokens: i64(output), FirstTokenSeconds: f64(first),
-		TotalSeconds: total, KeyName: key}
+		TotalSeconds: total, KeyName: key, KeyID: keyID}
 	if output > 1 && total > first {
 		r.DecodeTokensPerSecond = f64(float64(output-1) / (total - first))
 	}
@@ -134,23 +137,15 @@ func okRequest(at time.Time, model, key string, prompt, output int64, first, tot
 }
 
 // errRequest is a request that failed before it had a reply with counts.
-func errRequest(at time.Time, model, key, code string) apitypes.UsageRequest {
+func errRequest(at time.Time, model, key, keyID, code string) apitypes.UsageRequest {
 	return apitypes.UsageRequest{At: at, Model: model, Engine: "fake", API: apitypes.UsageAPIOpenAIChat, Status: 503,
-		Code: code, TotalSeconds: 0.5, KeyName: key}
+		Code: code, TotalSeconds: 0.5, KeyName: key, KeyID: keyID}
 }
 
-// usageKeyLog is the request log of the key fixture, newest first. The times
-// are dyadic, so that the speeds add up exactly in any order.
-func usageKeyLog() []apitypes.UsageRequest {
-	return []apitypes.UsageRequest{
-		okRequest(utcAt(4, 13, 10, 0), "tern-9b", "old-job", 50, 10, 0.25, 0.75),
-		okRequest(utcAt(4, 13, 5, 0), "tern-9b", "", 200, 40, 0.25, 1.25),
-		errRequest(utcAt(4, 12, 20, 0), "sourdough-7b", "ci-runner", "model_load_failed"),
-		okRequest(utcAt(4, 12, 10, 0), "sourdough-7b", "ci-runner", 1000, 300, 0.5, 6.5),
-	}
-}
+// idp is an ID of a key, for a field that can be null.
+func idp(id string) *string { return &id }
 
-// usageKeyHours is the usage history of usageKeyLog: each hour agrees with the log.
+// usageKeyHours is the usage history of the key fixture, by model.
 func usageKeyHours() []apitypes.UsageHour {
 	return []apitypes.UsageHour{
 		{Hour: utcAt(4, 12, 0, 0), Model: "sourdough-7b", Requests: 2, Errors: 1, PromptTokens: 1000,
@@ -160,23 +155,29 @@ func usageKeyHours() []apitypes.UsageHour {
 	}
 }
 
-// usageKeys are the keys of the gateway in the key fixture. old-job is revoked.
+// usageKeys are the keys of the gateway in the key fixture. old-job is revoked,
+// so it has no entry.
 func usageKeys() []apitypes.GatewayKey {
 	return []apitypes.GatewayKey{{ID: "a1b2c3d4e5f6", Name: "ci-runner", Scope: apitypes.GatewayScopeInference,
 		CreatedAt: utcAt(1, 9, 0, 0)}}
 }
 
-// usageKeyFake is the key fixture. With short, the history counts one more
-// request of sourdough-7b at 10:00 than the log holds.
-func usageKeyFake(short bool) *fakeUsage {
-	hours := usageKeyHours()
-	if short {
-		hours = append([]apitypes.UsageHour{{Hour: utcAt(4, 10, 0, 0), Model: "sourdough-7b", Requests: 1,
-			PromptTokens: 100, OutputTokens: 10}}, hours...)
+// usageKeyTotals are the totals by key of usageKeyHours: the ID of ci-runner,
+// the requests without a key, and the ID of the revoked key. The rows add up to
+// the hours.
+func usageKeyTotals() []apitypes.UsageKeyTotals {
+	return []apitypes.UsageKeyTotals{
+		{KeyID: idp("a1b2c3d4e5f6"), Requests: 2, Errors: 1, PromptTokens: 1000, OutputTokens: 300,
+			DecodeRequests: 1, DecodeTokens: 299, DecodeSeconds: 6.0},
+		{KeyID: idp(""), Requests: 1, PromptTokens: 200, OutputTokens: 40, DecodeRequests: 1, DecodeTokens: 39, DecodeSeconds: 1.0},
+		{KeyID: idp("0d0d0d0d0d0d"), Requests: 1, PromptTokens: 50, OutputTokens: 10, DecodeRequests: 1, DecodeTokens: 9, DecodeSeconds: 0.5},
 	}
+}
+
+// usageKeyFake is the key fixture: the history by model and by key.
+func usageKeyFake() *fakeUsage {
 	return &fakeUsage{
-		logs:      []apitypes.UsageRequestsResponse{{Requests: usageKeyLog(), Capacity: 500}},
-		histories: []apitypes.UsageHistoryResponse{{Enabled: true, RetentionDays: 400, Hours: hours}},
+		histories: []apitypes.UsageHistoryResponse{{Enabled: true, RetentionDays: 400, Hours: usageKeyHours(), Keys: usageKeyTotals()}},
 		keys:      usageKeys(),
 	}
 }
@@ -319,22 +320,26 @@ func TestUsageByIsChecked(t *testing.T) {
 	}
 }
 
-// TestUsageByKeyTable checks the rows of the key fixture: a key, a revoked key
-// and a request without a key. The totals equal those of --by model.
+// TestUsageByKeyTable checks the rows of the key fixture: a key, a request
+// without a key and a revoked key. The totals equal those of --by model.
 func TestUsageByKeyTable(t *testing.T) {
-	got := runUsageCLI(t, usageTestDeps(usageKeyFake(false)), "--by", "key")
+	got := runUsageCLI(t, usageTestDeps(usageKeyFake()), "--by", "key")
 	got.wantCode(t, ExitOK)
 	lines := strings.Split(strings.TrimSuffix(got.stdout, "\n"), "\n")
 	if len(lines) != 6 {
 		t.Fatalf("lines = %d, want 6 (header, three keys, total, span)\n%s", len(lines), got.stdout)
 	}
+	cellsInOrder(t, lines[0], "KEY", "REQUESTS", "ERRORS", "PROMPT TOKENS", "OUTPUT TOKENS", "REPLY SPEED")
 	cellsInOrder(t, lines[1], "ci-runner (a1b2c3d4e5f6)", "2", "1", "1,000", "300", "50 tok/s")
 	cellsInOrder(t, lines[2], "-", "1", "0", "200", "40", "39 tok/s")
-	cellsInOrder(t, lines[3], "old-job", "1", "0", "50", "10", "18 tok/s")
+	cellsInOrder(t, lines[3], "0d0d0d0d0d0d (revoked)", "1", "0", "50", "10", "18 tok/s")
 	cellsInOrder(t, lines[4], "TOTAL", "4", "1", "1,250", "350", "46 tok/s")
+	if want := "Since " + localStamp(utcAt(3, 13, 0, 0)) + ", in whole hours."; lines[5] != want {
+		t.Errorf("span line = %q, want %q", lines[5], want)
+	}
 
-	byKey := runUsageCLI(t, usageTestDeps(usageKeyFake(false)), "--by", "key", "--json")
-	byModel := runUsageCLI(t, usageTestDeps(usageKeyFake(false)), "--by", "model", "--json")
+	byKey := runUsageCLI(t, usageTestDeps(usageKeyFake()), "--by", "key", "--json")
+	byModel := runUsageCLI(t, usageTestDeps(usageKeyFake()), "--by", "model", "--json")
 	byKey.wantCode(t, ExitOK)
 	byModel.wantCode(t, ExitOK)
 	var k, m map[string]any
@@ -347,136 +352,120 @@ func TestUsageByKeyTable(t *testing.T) {
 	if !reflect.DeepEqual(k["total"], m["total"]) {
 		t.Errorf("total by key = %v, by model = %v; want equal", k["total"], m["total"])
 	}
+
+	// One reply of the span gave no token counts. Both views count it, and
+	// --by key prints the line of it.
+	uncounted := func() *fakeUsage {
+		f := usageKeyFake()
+		f.histories[0].Hours[1].UncountedRequests = 1
+		f.histories[0].Keys[1].UncountedRequests = 1
+		return f
+	}
+	for _, args := range [][]string{{"--by", "key", "--json"}, {"--by", "model", "--json"}} {
+		got := runUsageCLI(t, usageTestDeps(uncounted()), args...)
+		got.wantCode(t, ExitOK)
+		var doc struct {
+			Uncounted int64 `json:"uncounted_requests"`
+		}
+		if err := json.Unmarshal([]byte(got.stdout), &doc); err != nil {
+			t.Fatalf("decode: %v\n%s", err, got.stdout)
+		}
+		if doc.Uncounted != 1 {
+			t.Errorf("args %v: uncounted_requests = %d, want 1", args, doc.Uncounted)
+		}
+	}
+	text := runUsageCLI(t, usageTestDeps(uncounted()), "--by", "key")
+	text.wantCode(t, ExitOK)
+	if !strings.HasSuffix(text.stdout, "One reply gave no token counts.\n") {
+		t.Errorf("stdout = %q, want the line of one reply without token counts at the end", text.stdout)
+	}
 }
 
-// TestUsageByKeyRefusesAShortLog checks that a log without every request of the
-// span prints no totals, ends with 1, and names the span that is complete.
-func TestUsageByKeyRefusesAShortLog(t *testing.T) {
-	for _, args := range [][]string{{"--by", "key"}, {"--by", "key", "--json"}} {
-		got := runUsageCLI(t, usageTestDeps(usageKeyFake(true)), args...)
-		wantUsageExit(t, got, ExitError)
-		if got.stdout != "" {
-			t.Errorf("stdout = %q, want none", got.stdout)
+// TestUsageByKeyJSON checks the rows of --by key in JSON: the key name and the
+// key ID of each row, and the exact keys of a row.
+func TestUsageByKeyJSON(t *testing.T) {
+	got := runUsageCLI(t, usageTestDeps(usageKeyFake()), "--by", "key", "--json")
+	got.wantCode(t, ExitOK)
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(got.stdout), &doc); err != nil {
+		t.Fatalf("decode: %v\n%s", err, got.stdout)
+	}
+	assertKeys(t, doc, "by", "from", "to", "total", "uncounted_requests", "keys")
+	if doc["by"] != "key" {
+		t.Errorf("by = %v, want key", doc["by"])
+	}
+	rows, ok := doc["keys"].([]any)
+	if !ok || len(rows) != 3 {
+		t.Fatalf("keys = %#v, want three rows", doc["keys"])
+	}
+	want := []struct {
+		name string
+		id   any
+	}{{"ci-runner", "a1b2c3d4e5f6"}, {"", ""}, {"", "0d0d0d0d0d0d"}}
+	for i, w := range want {
+		row := rows[i].(map[string]any)
+		if i == 0 {
+			assertKeys(t, row, "key_name", "key_id", "requests", "errors", "prompt_tokens", "cached_tokens", "output_tokens", "decode_tokens_per_second")
 		}
-		if !strings.Contains(got.stderr, "[usage_log_short]") {
-			t.Errorf("stderr = %q, want usage_log_short", got.stderr)
-		}
-		if !strings.Contains(got.stderr, "--since 2h") {
-			t.Errorf("stderr = %q, want the span --since 2h", got.stderr)
-		}
-		if want := "since " + localStamp(utcAt(4, 11, 0, 0)) + ". Run spork usage --by key --since 2h."; !strings.Contains(got.stderr, want) {
-			t.Errorf("stderr = %q, want it to hold %q", got.stderr, want)
+		if row["key_name"] != w.name || row["key_id"] != w.id {
+			t.Errorf("row %d = name %v and ID %v, want %q and %v", i, row["key_name"], row["key_id"], w.name, w.id)
 		}
 	}
 }
 
-// TestUsageByKeySuggestionIsComplete checks that the span the message offers
-// runs with no refusal.
-func TestUsageByKeySuggestionIsComplete(t *testing.T) {
-	runUsageCLI(t, usageTestDeps(usageKeyFake(true)), "--by", "key", "--since", "2h").wantCode(t, ExitOK)
-}
-
-// TestUsageByKeyShortInThisHour checks that no span is offered when the short
-// hour is the current one, because no complete span starts after it.
-func TestUsageByKeyShortInThisHour(t *testing.T) {
+// TestUsageByKeyTwoKeysWithOneName checks that two keys with one name have two
+// rows, each with its own ID.
+func TestUsageByKeyTwoKeysWithOneName(t *testing.T) {
 	f := &fakeUsage{
-		logs: []apitypes.UsageRequestsResponse{{Requests: usageKeyLog()[:2], Capacity: 500}},
-		histories: []apitypes.UsageHistoryResponse{{Enabled: true, RetentionDays: 400, Hours: []apitypes.UsageHour{
-			{Hour: utcAt(4, 13, 0, 0), Model: "tern-9b", Requests: 3, PromptTokens: 300, OutputTokens: 60},
+		histories: []apitypes.UsageHistoryResponse{{Enabled: true, RetentionDays: 400, Hours: usageKeyHours(), Keys: []apitypes.UsageKeyTotals{
+			{KeyID: idp("a1b2c3d4e5f6"), Requests: 1, PromptTokens: 100, OutputTokens: 10},
+			{KeyID: idp("0f0f0f0f0f0f"), Requests: 1, PromptTokens: 900, OutputTokens: 290},
 		}}},
+		keys: []apitypes.GatewayKey{
+			{ID: "a1b2c3d4e5f6", Name: "ci-runner", CreatedAt: utcAt(1, 9, 0, 0)},
+			{ID: "0f0f0f0f0f0f", Name: "ci-runner", CreatedAt: utcAt(2, 9, 0, 0)},
+		},
 	}
 	got := runUsageCLI(t, usageTestDeps(f), "--by", "key")
-	wantUsageExit(t, got, ExitError)
-	if strings.Contains(got.stderr, "--since") {
-		t.Errorf("stderr = %q, want no span offered", got.stderr)
-	}
-	if !strings.Contains(got.stderr, "spork usage requests for the last requests") {
-		t.Errorf("stderr = %q, want the sentence without a span", got.stderr)
-	}
-}
-
-// TestUsageByKeyReadsAgain checks that a request which ends between the two
-// reads is found on the next read, and that the command then succeeds.
-func TestUsageByKeyReadsAgain(t *testing.T) {
-	full := usageKeyLog()
-	f := &fakeUsage{
-		logs: []apitypes.UsageRequestsResponse{
-			{Requests: full[:3], Capacity: 500},
-			{Requests: full, Capacity: 500},
-		},
-		histories: []apitypes.UsageHistoryResponse{
-			{Enabled: true, RetentionDays: 400, Hours: usageKeyHours()},
-			{Enabled: true, RetentionDays: 400, Hours: usageKeyHours()},
-		},
-		keys: usageKeys(),
-	}
-	runUsageCLI(t, usageTestDeps(f), "--by", "key").wantCode(t, ExitOK)
-	if f.logReads != 2 || f.historyReads != 2 {
-		t.Errorf("reads = %d log and %d history, want 2 and 2", f.logReads, f.historyReads)
-	}
-}
-
-// TestUsageByKeyCountsTheHourOfARequest checks that a request earlier than
-// now minus the span counts when its hour is in the span, and that a request
-// in an earlier hour does not.
-func TestUsageByKeyCountsTheHourOfARequest(t *testing.T) {
-	f := &fakeUsage{
-		logs: []apitypes.UsageRequestsResponse{{Requests: []apitypes.UsageRequest{
-			okRequest(utcAt(3, 13, 10, 0), "sourdough-7b", "ci-runner", 100, 10, 0.25, 0.75),
-			okRequest(utcAt(3, 12, 50, 0), "sourdough-7b", "ci-runner", 100, 10, 0.25, 0.75),
-		}, Capacity: 500}},
-		histories: []apitypes.UsageHistoryResponse{{Enabled: true, RetentionDays: 400, Hours: []apitypes.UsageHour{
-			{Hour: utcAt(3, 13, 0, 0), Model: "sourdough-7b", Requests: 1, PromptTokens: 100, OutputTokens: 10},
-		}}},
-		keys: usageKeys(),
-	}
-	got := runUsageCLI(t, usageTestDeps(f), "--by", "key", "--json")
 	got.wantCode(t, ExitOK)
-	var doc struct {
-		Keys []struct {
-			Requests int64 `json:"requests"`
-		} `json:"keys"`
+	lines := strings.Split(strings.TrimSuffix(got.stdout, "\n"), "\n")
+	if len(lines) != 5 {
+		t.Fatalf("lines = %d, want 5 (header, two keys, total, span)\n%s", len(lines), got.stdout)
 	}
-	if err := json.Unmarshal([]byte(got.stdout), &doc); err != nil {
-		t.Fatal(err)
+	cellsInOrder(t, lines[1], "ci-runner (0f0f0f0f0f0f)", "1", "900", "290")
+	cellsInOrder(t, lines[2], "ci-runner (a1b2c3d4e5f6)", "1", "100", "10")
+}
+
+// TestUsageByKeyNotRecorded checks that the rows of an earlier version read
+// not recorded, and that no key list is read for them.
+func TestUsageByKeyNotRecorded(t *testing.T) {
+	f := &fakeUsage{histories: []apitypes.UsageHistoryResponse{{Enabled: true, RetentionDays: 400, Hours: usageKeyHours(), Keys: []apitypes.UsageKeyTotals{
+		{KeyID: nil, Requests: 3, PromptTokens: 300, OutputTokens: 30},
+		{KeyID: idp(""), Requests: 1, PromptTokens: 50, OutputTokens: 5},
+	}}}}
+	got := runUsageCLI(t, usageTestDeps(f), "--by", "key")
+	got.wantCode(t, ExitOK)
+	lines := strings.Split(strings.TrimSuffix(got.stdout, "\n"), "\n")
+	if len(lines) != 5 {
+		t.Fatalf("lines = %d, want 5\n%s", len(lines), got.stdout)
 	}
-	if len(doc.Keys) != 1 || doc.Keys[0].Requests != 1 {
-		t.Errorf("keys = %+v, want one key with one request", doc.Keys)
+	cellsInOrder(t, lines[1], "not recorded", "3", "0", "300", "30")
+	cellsInOrder(t, lines[2], "-", "1", "0", "50", "5")
+	if f.keyReads != 0 {
+		t.Errorf("the key list was read %d times, want none", f.keyReads)
 	}
 }
 
-// TestUsageKeyID checks when a key ID is shown for a name (D1610-2).
-func TestUsageKeyID(t *testing.T) {
-	one := usageKeys()
-	twoSameName := append(usageKeys(), apitypes.GatewayKey{ID: "0f0f0f0f0f0f", Name: "ci-runner", CreatedAt: utcAt(2, 9, 0, 0)})
-	young := []apitypes.GatewayKey{{ID: "9a9a9a9a9a9a", Name: "fresh", CreatedAt: utcAt(4, 13, 0, 0)}}
-	at := utcAt(4, 12, 0, 0)
-	tests := []struct {
-		name string
-		keys []apitypes.GatewayKey
-		key  string
-		at   time.Time
-		want string
-	}{
-		{"one key of the name", one, "ci-runner", at, "a1b2c3d4e5f6"},
-		{"two keys with one name", twoSameName, "ci-runner", at, ""},
-		{"no key of the name", one, "old-job", at, ""},
-		{"no name", one, "", at, ""},
-		{"a key younger than the request", young, "fresh", at, ""},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := usageKeyID(tt.keys, tt.key, tt.at)
-			if tt.want == "" {
-				if got != nil {
-					t.Errorf("ID = %q, want none", *got)
-				}
-				return
-			}
-			if got == nil || *got != tt.want {
-				t.Errorf("ID = %v, want %q", got, tt.want)
-			}
-		})
+// TestUsageByKeyFromAnEarlierDaemon checks that a daemon with hours and no keys
+// is refused with usage_no_keys, in both forms, and that it prints nothing.
+func TestUsageByKeyFromAnEarlierDaemon(t *testing.T) {
+	for _, args := range [][]string{{"--by", "key"}, {"--by", "key", "--json"}} {
+		f := &fakeUsage{histories: []apitypes.UsageHistoryResponse{{Enabled: true, RetentionDays: 400, Hours: usageKeyHours()}}}
+		got := runUsageCLI(t, usageTestDeps(f), args...)
+		wantUsageExit(t, got, ExitError)
+		if got.stdout != "" || !strings.Contains(got.stderr, "[usage_no_keys]") {
+			t.Errorf("args %v: stdout %q, stderr %q; want no stdout and usage_no_keys", args, got.stdout, got.stderr)
+		}
 	}
 }
 
@@ -485,7 +474,6 @@ func TestUsageKeyID(t *testing.T) {
 func TestUsageHistoryOff(t *testing.T) {
 	for _, args := range [][]string{{}, {"--by", "key"}} {
 		f := &fakeUsage{
-			logs:      []apitypes.UsageRequestsResponse{{Requests: usageKeyLog(), Capacity: 500}},
 			histories: []apitypes.UsageHistoryResponse{{Enabled: false, RetentionDays: 400}},
 			keys:      usageKeys(),
 		}
@@ -643,9 +631,9 @@ func assertKeys(t *testing.T, obj map[string]any, keys ...string) {
 func requestsFake() *fakeUsage {
 	return &fakeUsage{
 		logs: []apitypes.UsageRequestsResponse{{Capacity: 500, Requests: []apitypes.UsageRequest{
-			okRequest(utcAt(4, 13, 20, 11), "sourdough-7b", "ci-runner", 1204, 310, 0.5, 6.2),
-			errRequest(utcAt(4, 13, 18, 40), "sourdough-7b", "", "model_load_failed"),
-			okRequest(utcAt(4, 13, 10, 0), "tern-9b", "old-job", 50, 10, 0.25, 0.75),
+			okRequest(utcAt(4, 13, 20, 11), "sourdough-7b", "ci-runner", "a1b2c3d4e5f6", 1204, 310, 0.5, 6.2),
+			errRequest(utcAt(4, 13, 18, 40), "sourdough-7b", "", "", "model_load_failed"),
+			okRequest(utcAt(4, 13, 10, 0), "tern-9b", "old-job", "0d0d0d0d0d0d", 50, 10, 0.25, 0.75),
 		}}},
 		keys: usageKeys(),
 	}
@@ -663,7 +651,7 @@ func TestUsageRequests(t *testing.T) {
 	cellsInOrder(t, lines[0], "TIME", "KEY", "MODEL", "PROMPT TOKENS", "OUTPUT TOKENS", "DURATION", "RESULT")
 	cellsInOrder(t, lines[1], localDay(utcAt(4, 13, 20, 11)), "ci-runner (a1b2c3d4e5f6)", "sourdough-7b", "1,204", "310", "6.2 s", "200")
 	cellsInOrder(t, lines[2], localDay(utcAt(4, 13, 18, 40)), "-", "sourdough-7b", "-", "-", "0.5 s", "503 model_load_failed")
-	cellsInOrder(t, lines[3], localDay(utcAt(4, 13, 10, 0)), "old-job", "tern-9b", "50", "10", "0.8 s", "200")
+	cellsInOrder(t, lines[3], localDay(utcAt(4, 13, 10, 0)), "old-job (0d0d0d0d0d0d)", "tern-9b", "50", "10", "0.8 s", "200")
 
 	two := runUsageCLI(t, usageTestDeps(requestsFake()), "requests", "-n", "2")
 	two.wantCode(t, ExitOK)
@@ -695,7 +683,7 @@ func TestUsageRequestsCount(t *testing.T) {
 }
 
 // TestUsageRequestsJSON checks that a time with an offset prints in UTC, and
-// that key_id is a string or null.
+// that key_id is the ID of the key, or an empty string without a key.
 func TestUsageRequestsJSON(t *testing.T) {
 	at := time.Date(2031, 3, 4, 15, 20, 11, 0, time.FixedZone("UTC+2", 2*3600))
 	f := requestsFake()
@@ -718,11 +706,14 @@ func TestUsageRequestsJSON(t *testing.T) {
 	if doc.Requests[0]["key_id"] != "a1b2c3d4e5f6" {
 		t.Errorf("key_id = %v, want the ID of ci-runner", doc.Requests[0]["key_id"])
 	}
-	if doc.Requests[1]["key_id"] != nil {
-		t.Errorf("key_id of a request without a key = %v, want null", doc.Requests[1]["key_id"])
+	if doc.Requests[1]["key_id"] != "" {
+		t.Errorf("key_id of a request without a key = %v, want an empty string", doc.Requests[1]["key_id"])
 	}
-	if doc.Requests[2]["key_id"] != nil {
-		t.Errorf("key_id of a revoked key = %v, want null", doc.Requests[2]["key_id"])
+	if doc.Requests[2]["key_id"] != "0d0d0d0d0d0d" {
+		t.Errorf("key_id of a revoked key = %v, want its ID", doc.Requests[2]["key_id"])
+	}
+	if f.keyReads != 0 {
+		t.Errorf("the key list was read %d times, want none", f.keyReads)
 	}
 }
 
@@ -743,7 +734,7 @@ func TestUsageDaemonErrors(t *testing.T) {
 	for _, tt := range tests {
 		for _, args := range commands {
 			t.Run(tt.name+" "+strings.Join(args, " "), func(t *testing.T) {
-				f := usageKeyFake(false)
+				f := usageKeyFake()
 				f.failure = tt.err
 				got := runUsageCLI(t, usageTestDeps(f), args...)
 				wantUsageExit(t, got, tt.wantExit)
@@ -762,11 +753,14 @@ func TestUsageNamesAreSafe(t *testing.T) {
 	key := "ci\x1brunner"
 	f := &fakeUsage{
 		logs: []apitypes.UsageRequestsResponse{{Capacity: 500, Requests: []apitypes.UsageRequest{
-			okRequest(utcAt(4, 12, 10, 0), model, key, 10, 5, 0.25, 1.25),
+			okRequest(utcAt(4, 12, 10, 0), model, key, "a1b2c3d4e5f6", 10, 5, 0.25, 1.25),
 		}}},
 		histories: []apitypes.UsageHistoryResponse{{Enabled: true, RetentionDays: 400, Hours: []apitypes.UsageHour{
 			{Hour: utcAt(4, 12, 0, 0), Model: model, Requests: 1, PromptTokens: 10, OutputTokens: 5},
+		}, Keys: []apitypes.UsageKeyTotals{
+			{KeyID: idp("a1b2c3d4e5f6"), Requests: 1, PromptTokens: 10, OutputTokens: 5},
 		}}},
+		keys: []apitypes.GatewayKey{{ID: "a1b2c3d4e5f6", Name: key, CreatedAt: utcAt(1, 9, 0, 0)}},
 	}
 	for _, args := range [][]string{{}, {"--by", "key"}, {"requests"}} {
 		got := runUsageCLI(t, usageTestDeps(f), args...)
@@ -852,8 +846,9 @@ func streamedChat(addr, key, prompt string) (string, error) {
 }
 
 // TestUsageAgainstDemoDaemon runs the usage commands against a demo daemon of
-// this process, after one streamed chat with a key. No output holds the key
-// value, the prompt or the reply.
+// this process, after one streamed chat with each of two keys of one name. No
+// output holds a key value, the prompt or a reply. Then the second key is
+// revoked, and its row shows its ID.
 func TestUsageAgainstDemoDaemon(t *testing.T) {
 	const prompt = "sentinel-prompt-83"
 	d := startTestDaemon(t)
@@ -864,40 +859,46 @@ func TestUsageAgainstDemoDaemon(t *testing.T) {
 	}
 	defer c.Close()
 	ctx := context.Background()
-	var created apitypes.GatewayKeyCreated
-	if err := c.Do(ctx, http.MethodPost, "/api/v1/gateway/keys",
-		apitypes.GatewayKeyCreateRequest{Name: "ci-runner", Scope: apitypes.GatewayScopeInferenceModels}, &created); err != nil {
-		t.Fatalf("create the key: %v", err)
+	var created [2]apitypes.GatewayKeyCreated
+	for i := range created {
+		if err := c.Do(ctx, http.MethodPost, "/api/v1/gateway/keys",
+			apitypes.GatewayKeyCreateRequest{Name: "ci-runner", Scope: apitypes.GatewayScopeInferenceModels}, &created[i]); err != nil {
+			t.Fatalf("create key %d: %v", i, err)
+		}
 	}
 	info, err := client.ReadRunInfo(d.layout)
 	if err != nil {
 		t.Fatal(err)
 	}
-	reply, err := streamedChat(info.GatewayAddr, created.Value, prompt)
-	if err != nil {
-		t.Fatalf("the chat request failed: %v", err)
-	}
-	if len(reply) < 8 {
-		t.Fatalf("the reply is %d bytes, too short for a real check", len(reply))
+	var replies [2]string
+	for i := range created {
+		reply, err := streamedChat(info.GatewayAddr, created[i].Value, prompt)
+		if err != nil {
+			t.Fatalf("the chat request %d failed: %v", i, err)
+		}
+		if len(reply) < 8 {
+			t.Fatalf("the reply %d is %d bytes, too short for a real check", i, len(reply))
+		}
+		replies[i] = reply
 	}
 
-	// The record comes after the reply. Wait until the log holds it.
+	// The record comes after the reply. Wait until the log holds both.
 	deadline := time.Now().Add(processWait)
 	for {
 		answer, err := c.UsageRequests(ctx)
 		if err != nil {
 			t.Fatalf("read the request log: %v", err)
 		}
-		if len(answer.Requests) >= 1 {
+		if len(answer.Requests) >= 2 {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("the request log holds no request")
+			t.Fatal("the request log holds fewer than two requests")
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
 
-	keyID := created.Key.ID
+	secrets := []string{created[0].Value, created[1].Value, prompt, replies[0], replies[1]}
 	for _, args := range [][]string{
 		{}, {"--json"},
 		{"--by", "key"}, {"--by", "key", "--json"},
@@ -907,7 +908,7 @@ func TestUsageAgainstDemoDaemon(t *testing.T) {
 		if got.code != ExitOK {
 			t.Fatalf("args %v: exit code = %d, want 0\nstdout:\n%s\nstderr:\n%s", args, got.code, got.stdout, got.stderr)
 		}
-		for _, secret := range []string{created.Value, prompt, reply} {
+		for _, secret := range secrets {
 			if strings.Contains(got.stdout+got.stderr, secret) {
 				t.Errorf("args %v: the output holds a secret, a prompt or a reply", args)
 			}
@@ -916,31 +917,75 @@ func TestUsageAgainstDemoDaemon(t *testing.T) {
 			t.Errorf("args %v: the output names neither the model nor the key: %q", args, got.stdout)
 		}
 	}
+
+	ids := [2]string{created[0].Key.ID, created[1].Key.ID}
 	byKey := runUsageCLI(t, nil, "--by", "key")
 	byKey.wantCode(t, ExitOK)
-	if !strings.Contains(byKey.stdout, "ci-runner ("+keyID+")") {
-		t.Errorf("by key shows %q, want the name and the ID of the key", byKey.stdout)
+	for _, id := range ids {
+		if !strings.Contains(byKey.stdout, "ci-runner ("+id+")") {
+			t.Errorf("by key shows %q, want the name and the ID %s", byKey.stdout, id)
+		}
+	}
+	byKeyJSON := runUsageCLI(t, nil, "--by", "key", "--json")
+	byModelJSON := runUsageCLI(t, nil, "--by", "model", "--json")
+	byKeyJSON.wantCode(t, ExitOK)
+	byModelJSON.wantCode(t, ExitOK)
+	sameTotals(t, byKeyJSON.stdout, byModelJSON.stdout)
+
+	if err := c.Do(ctx, http.MethodDelete, "/api/v1/gateway/keys/"+ids[1], nil, nil); err != nil {
+		t.Fatalf("revoke the second key: %v", err)
+	}
+	revoked := runUsageCLI(t, nil, "--by", "key")
+	revoked.wantCode(t, ExitOK)
+	if !strings.Contains(revoked.stdout, ids[1]+" (revoked)") {
+		t.Errorf("by key after the revoke shows %q, want %s (revoked)", revoked.stdout, ids[1])
 	}
 	list := runUsageCLI(t, nil, "requests")
 	list.wantCode(t, ExitOK)
-	if !strings.Contains(list.stdout, "ci-runner ("+keyID+")") || !strings.Contains(list.stdout, "200") {
+	if !strings.Contains(list.stdout, "ci-runner ("+ids[0]+")") || !strings.Contains(list.stdout, "200") {
 		t.Errorf("requests shows %q, want the key and the status 200", list.stdout)
 	}
 }
 
+// sameTotals checks that the totals of two --json documents agree: the counts
+// exactly, and the speed within a small tolerance, since the order of a sum of
+// floats can differ.
+func sameTotals(t *testing.T, a, b string) {
+	t.Helper()
+	type doc struct {
+		Total             usageSums `json:"total"`
+		UncountedRequests int64     `json:"uncounted_requests"`
+	}
+	var x, y doc
+	if err := json.Unmarshal([]byte(a), &x); err != nil {
+		t.Fatalf("decode: %v\n%s", err, a)
+	}
+	if err := json.Unmarshal([]byte(b), &y); err != nil {
+		t.Fatalf("decode: %v\n%s", err, b)
+	}
+	if x.Total.Requests != y.Total.Requests || x.Total.Errors != y.Total.Errors ||
+		x.Total.PromptTokens != y.Total.PromptTokens || x.Total.CachedTokens != y.Total.CachedTokens ||
+		x.Total.OutputTokens != y.Total.OutputTokens || x.UncountedRequests != y.UncountedRequests {
+		t.Errorf("totals by key %+v, by model %+v; want equal counts", x, y)
+	}
+	if (x.Total.DecodeTokensPerSecond == nil) != (y.Total.DecodeTokensPerSecond == nil) ||
+		(x.Total.DecodeTokensPerSecond != nil && math.Abs(*x.Total.DecodeTokensPerSecond-*y.Total.DecodeTokensPerSecond) > 1e-6) {
+		t.Errorf("speed by key %v, by model %v; want equal", x.Total.DecodeTokensPerSecond, y.Total.DecodeTokensPerSecond)
+	}
+}
+
 // TestUsageByKeyStopsAtTheKeptDays checks that a span which starts before the
-// kept days counts only the kept days, for both values of --by. The request log
-// still holds an older request, and it is in no total. The start is the first
-// kept day, at midnight UTC.
+// kept days counts only the kept days, for both values of --by. The daemon
+// gives the rows of the kept hours only. The start is the first kept day, at
+// midnight UTC.
 func TestUsageByKeyStopsAtTheKeptDays(t *testing.T) {
 	newFake := func() *fakeUsage {
 		return &fakeUsage{
-			logs: []apitypes.UsageRequestsResponse{{Capacity: 500, Requests: []apitypes.UsageRequest{
-				okRequest(utcAt(3, 13, 10, 0), "sourdough-7b", "ci-runner", 100, 10, 0.25, 0.75),
-				okRequest(utcAt(2, 12, 0, 0), "sourdough-7b", "ci-runner", 700, 70, 0.25, 0.75),
-			}}},
 			histories: []apitypes.UsageHistoryResponse{{Enabled: true, RetentionDays: 1, Hours: []apitypes.UsageHour{
 				{Hour: utcAt(3, 13, 0, 0), Model: "sourdough-7b", Requests: 1, PromptTokens: 100, OutputTokens: 10,
+					DecodeRequests: 1, DecodeTokens: 9, DecodeSeconds: 0.5},
+			}, Keys: []apitypes.UsageKeyTotals{
+				{KeyID: idp("a1b2c3d4e5f6"), Requests: 1, PromptTokens: 100, OutputTokens: 10,
 					DecodeRequests: 1, DecodeTokens: 9, DecodeSeconds: 0.5},
 			}}},
 			keys: usageKeys(),

@@ -98,7 +98,7 @@ func TestUsageCallsTurnNullIntoAnEmptyList(t *testing.T) {
 	now := time.Date(2031, 3, 4, 13, 0, 0, 0, time.UTC)
 
 	mu.Lock()
-	answer = `{"enabled":false,"retention_days":30,"hours":null}`
+	answer = `{"enabled":false,"retention_days":30,"hours":null,"keys":null}`
 	mu.Unlock()
 	h, err := c.UsageHistory(ctx, now, now.Add(time.Hour))
 	if err != nil {
@@ -106,6 +106,9 @@ func TestUsageCallsTurnNullIntoAnEmptyList(t *testing.T) {
 	}
 	if h.Hours == nil || len(h.Hours) != 0 {
 		t.Errorf("hours = %#v, want an empty list", h.Hours)
+	}
+	if h.Keys == nil || len(h.Keys) != 0 {
+		t.Errorf("keys = %#v, want an empty list", h.Keys)
 	}
 
 	mu.Lock()
