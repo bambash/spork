@@ -7874,7 +7874,7 @@
         "type": "object"
       },
       "UsageRequest": {
-        "description": "UsageRequest is one entry of the request log: a request that the gateway passed to a model. It holds counts, times and names. It never holds a text of the prompt or of the reply, a header or a key.",
+        "description": "UsageRequest is one entry of the request log: a request that the gateway passed to a model. It holds counts, times and names. It never holds a text of the prompt or of the reply, a header or the value of a key.",
         "properties": {
           "api": {
             "$ref": "#/components/schemas/UsageAPI",
@@ -7914,6 +7914,10 @@
               "number",
               "null"
             ]
+          },
+          "key_id": {
+            "description": "KeyID is the ID of that key, as the list of the keys shows it. It is empty for a request without a key. A key that was revoked keeps its ID here.",
+            "type": "string"
           },
           "key_name": {
             "description": "KeyName is the name of the gateway key of the request. It is empty for a request without a key.",
@@ -7970,7 +7974,8 @@
           "first_token_seconds",
           "total_seconds",
           "decode_tokens_per_second",
-          "key_name"
+          "key_name",
+          "key_id"
         ],
         "type": "object"
       },

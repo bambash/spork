@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -242,5 +245,169 @@ func TestUsageObserverKeepsTheFirstTokenOfAToolCall(t *testing.T) {
 				t.Errorf("speed = %v, want none for a tool call first", *row.DecodeTokensPerSecond)
 			}
 		})
+	}
+}
+
+// TestUsageKeepsTheKeyIDAndNotItsValue sends requests over a real listener,
+// with two keys that have one name and with no key. The request log keeps the
+// ID of each key, and no value of a key reaches the log, the files or the API.
+func TestUsageKeepsTheKeyIDAndNotItsValue(t *testing.T) {
+	now := time.Date(2031, 3, 4, 5, 0, 0, 0, time.UTC)
+	clock := fixedClock{at: now}
+
+	engineSrv := gatewaytest.NewEngine(t, "mirepoix-9b", gatewaytest.Key)
+	engineSrv.Clock.Free()
+
+	keys := gateway.NewKeys(gateway.KeysOptions{Dir: t.TempDir(), Logger: slog.New(slog.DiscardHandler)})
+	first, firstValue, err := keys.Create("team-key", gateway.ScopeInference)
+	if err != nil {
+		t.Fatalf("create the first key: %v", err)
+	}
+	second, secondValue, err := keys.Create("team-key", gateway.ScopeInference)
+	if err != nil {
+		t.Fatalf("create the second key: %v", err)
+	}
+
+	dir := t.TempDir()
+	rec, err := usage.New(usage.Options{
+		Dir:           dir,
+		Enabled:       true,
+		RetentionDays: 400,
+		Now:           func() time.Time { return now },
+		Logger:        slog.New(slog.DiscardHandler),
+	})
+	if err != nil {
+		t.Fatalf("build the recorder: %v", err)
+	}
+
+	targets := usageTargets{list: []gateway.Target{{
+		InstanceID: "inst-1",
+		ModelID:    "lib/mirepoix-9b",
+		Names:      []string{"mirepoix-9b"},
+		Endpoint:   engine.Endpoint{BaseURL: engineSrv.Server.URL, Key: engine.NewSecret(gatewaytest.Key)},
+	}}}
+	var logs syncBuffer
+	gw, err := gateway.New(gateway.Options{
+		Targets:  targets,
+		Keys:     keys,
+		Observer: usageObserver{rec: rec, instances: usageInstances{}},
+		Clock:    clock,
+		Logger:   slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+	})
+	if err != nil {
+		t.Fatalf("build the gateway: %v", err)
+	}
+
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	serveErr := make(chan error, 1)
+	go func() { serveErr <- gw.Serve([]net.Listener{l}) }()
+
+	client := &http.Client{Timeout: 30 * time.Second}
+	for _, value := range []string{firstValue, secondValue} {
+		req, err := http.NewRequest(http.MethodPost, "http://"+l.Addr().String()+"/v1/chat/completions",
+			strings.NewReader(quinceBody(false, false)))
+		if err != nil {
+			t.Fatalf("build the request: %v", err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+value)
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("send the request: %v", err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d, want 200", resp.StatusCode)
+		}
+	}
+
+	// A request without a key comes from the workbench, which is not a caller.
+	rw := httptest.NewRecorder()
+	gw.Internal().ServeHTTP(rw, httptest.NewRequest(http.MethodPost, "http://workbench.invalid/v1/chat/completions",
+		strings.NewReader(quinceBody(false, false))))
+	if rw.Code != http.StatusOK {
+		t.Fatalf("request without a key: status = %d: %s", rw.Code, rw.Body)
+	}
+
+	// Shutdown waits for the handlers, so each record exists after it.
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := gw.Shutdown(shutdownCtx); err != nil {
+		t.Fatalf("shut down the gateway: %v", err)
+	}
+	if err := <-serveErr; err != nil && !errors.Is(err, http.ErrServerClosed) {
+		t.Fatalf("serve: %v", err)
+	}
+	if err := rec.Close(shutdownCtx); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	logged := rec.Requests().Requests
+	if len(logged) != 3 {
+		t.Fatalf("requests in the log = %d, want 3", len(logged))
+	}
+	counts := map[string]int{}
+	for _, r := range logged {
+		counts[r.KeyID]++
+	}
+	if counts[first.ID] != 1 || counts[second.ID] != 1 || counts[""] != 1 {
+		t.Errorf("key IDs in the log = %v, want one each of %q, %q and empty", counts, first.ID, second.ID)
+	}
+	if first.ID == second.ID {
+		t.Errorf("two keys have the same ID %q", first.ID)
+	}
+
+	var text strings.Builder
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) == 0 {
+		t.Fatal("no history file was written, so the scan read no file")
+	}
+	for _, e := range entries {
+		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		text.Write(data)
+	}
+	logJSON, err := json.Marshal(logged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	history, err := rec.History(now.Add(-time.Hour), now.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	historyJSON, err := json.Marshal(history)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text.Write(logJSON)
+	text.Write(historyJSON)
+	gatewayLog := logs.String()
+	if gatewayLog == "" {
+		t.Fatal("the gateway log is empty, so the scan read no gateway log")
+	}
+	text.WriteString(gatewayLog)
+
+	all := text.String()
+	for _, secret := range []string{
+		firstValue, secondValue,
+		strings.TrimPrefix(firstValue, gateway.KeyPrefix),
+		strings.TrimPrefix(secondValue, gateway.KeyPrefix),
+	} {
+		if strings.Contains(all, secret) {
+			t.Errorf("the history, the log or the API holds a value of a key")
+		}
+	}
+	// The scan must see the IDs, or it proves nothing.
+	if !strings.Contains(all, first.ID) || !strings.Contains(all, second.ID) {
+		t.Error("the scan did not read the key IDs, so the check proves nothing")
 	}
 }

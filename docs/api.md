@@ -621,6 +621,8 @@ when the list is empty.
 |---|---|
 | `status` | The status of the reply. A reply that broke off has `502`. A stream in which the engine failed has `500`, although the client got the status `200`. |
 | `code` | The code of the gateway for a request that failed, such as `engine_error`. The field is empty for a request with no such code. The code `reply_aborted` means that the reply broke off. On `/v1/responses`, the reply can hold another code, such as `server_error`. |
+| `key_name` | The name of the API key of the request. The field is empty for a request without a key. |
+| `key_id` | The ID of that key. The field is empty for a request without a key. A revoked key keeps its ID here. The log never holds the value of a key. |
 
 ### Fields of the usage history
 
