@@ -194,6 +194,7 @@ Other answers:
   - Load the model on the **Models** page: a load that a person starts always tries.
 - **`model_load_failed`** with the class `model_pinned` from the gateway: no load ran, because the loaded model is pinned. Unpin or unload it on the **Models** page.
 - **`model_load_failed`** with the class `model_wont_fit` from the gateway: no load ran, because the requested model has the fit label **Will not fit**. The loaded model stays. Follow the step in the message.
+- **`model_load_failed`** with the class `model_known_failure` from the gateway: no load ran, because the requested model has a known failure on this kind of GPU memory. The loaded model stays. To use the requested model anyway, load it on the **Models** page.
 - **`model_load_failed`** with the class `stop_unconfirmed` from the gateway: no load ran. See
   [An unload is not confirmed](#an-unload-is-not-confirmed).
 - **`model_not_on_demand`** from the gateway: the model belongs to an engine that does not load on

@@ -215,15 +215,17 @@ func (m *Manager) checkKeptSupport(ctx context.Context, modelID string) error {
 // PrepareLoad checks that the pin lets a load on demand of the model unload the
 // model that runs, finds the engine copy that the load takes, and checks that
 // the copy knows the architecture of the model and that the model does not have
-// the label "will not fit". The gateway calls it before it waits for the
-// replies of the model that runs, so a load that cannot start disturbs no
-// reply. It can search for a copy, which runs a program of the copy, and the
-// search result is kept for the start. It starts and stops no engine.
+// the label "will not fit" and has no known failure on this kind of GPU memory.
+// The gateway calls it before it waits for the replies of the model that runs,
+// so a load that cannot start disturbs no reply. It can search for a copy,
+// which runs a program of the copy, and the search result is kept for the
+// start. It starts and stops no engine.
 //
 // It returns the error with the code model_pinned when the model that runs is
 // pinned. It returns the unsupported *LoadError, marked, when the copy does not
 // know the architecture, the *LoadError of checkDemandFit when the model will
-// not fit, and the error of the start when no copy or no model is found. It
+// not fit, the *LoadError of checkDemandKnownFailure when the model has a known
+// failure here, and the error of the start when no copy or no model is found. It
 // returns nil when the fleet cannot tell. Swap and the start check again,
 // because the pin, the copy and the settings can change after this call.
 func (m *Manager) PrepareLoad(ctx context.Context, want Want) error {
@@ -250,8 +252,13 @@ func (m *Manager) PrepareLoad(ctx context.Context, want Want) error {
 	if m.checkSupport(ctx, found) != nil {
 		return unsupportedLoadError(want.Model, m.clock.Now())
 	}
-	// The fit comes last: the search above keeps the copy that it reads.
-	return m.checkDemandFit(ctx, want)
+	// The fit comes after the search above, which keeps the copy that it reads.
+	// It comes before the known failure: a model that will not fit does not
+	// load by hand either.
+	if err := m.checkDemandFit(ctx, want); err != nil {
+		return err
+	}
+	return m.checkDemandKnownFailure(ctx, want)
 }
 
 // keptTarget returns the model, its adapter and the kept copy of its engine.

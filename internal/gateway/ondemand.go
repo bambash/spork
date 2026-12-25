@@ -65,6 +65,16 @@ const (
 	// of the fleet follows it.
 	wontFitText = "With its launch settings, the model in the model field does not fit on the machine that runs Spork, " +
 		"so Spork did not unload the loaded model."
+	// knownFailureClass is the class of a load that a known failure of the
+	// model on this kind of GPU memory refuses. No load ran, and nothing was
+	// unloaded (D1557).
+	knownFailureClass = "model_known_failure"
+	// knownFailureText is the first part of the message of that refusal. The
+	// reason of the fleet and knownFailureStep follow it.
+	knownFailureText = "Spork knows a failure of the model in the model field on this kind of GPU memory, " +
+		"so it did not unload the loaded model."
+	knownFailureStep = " To use the model anyway, load it on the Models page of the Spork workbench, " +
+		"then send the request again."
 	// unconfirmedClass is the class of a load that is refused while the end of
 	// an earlier engine is not confirmed. No load ran.
 	unconfirmedClass = "stop_unconfirmed"
@@ -162,11 +172,12 @@ type Fleet interface {
 	CheckLoad(ctx context.Context, want Want) error
 	// PrepareLoad checks that a load of the model may unload the model that
 	// runs, finds the engine copy that the load takes, and checks that the copy
-	// can load the model and that the model can fit. It can take seconds, and it
+	// can load the model, that the model can fit, and that the model has no
+	// known failure on this kind of GPU memory. It can take seconds, and it
 	// starts and stops no engine. It returns a *LoadFailure when the copy cannot
-	// load the model or when the model will not fit, another error when the
-	// load cannot start or a pin refuses it, and nil when the fleet cannot
-	// tell. Swap checks again.
+	// load the model, when the model will not fit, or when it has a known
+	// failure here, another error when the load cannot start or a pin refuses
+	// it, and nil when the fleet cannot tell. Swap checks again.
 	PrepareLoad(ctx context.Context, want Want) error
 	// AliasOwners returns the IDs of every model whose facts hold the short name
 	// name. The facts of a removed model can be among them, so the gateway
@@ -296,13 +307,15 @@ func (e *endedInstance) Unwrap() error { return e.err }
 // LoadFailure is the error of a load on demand whose failure the fleet can
 // name: the engine failed before the model was ready, the fleet did not
 // try the load because the same load failed a short time before, the pin of
-// the loaded model refused the load, or the model will not fit. The daemon
+// the loaded model refused the load, the model will not fit, or the model has
+// a known failure on this kind of GPU memory. The daemon
 // builds it from the error of the fleet. Every field is safe to show to a
 // client: none holds a path, a host name or a line of the engine log.
 type LoadFailure struct {
 	// Class is why the engine ended, such as "refused_setting". A refusal for
-	// a pin has the class model_pinned, and one for the fit has the class
-	// model_wont_fit.
+	// a pin has the class model_pinned, one for the fit has the class
+	// model_wont_fit, and one for a known failure has the class
+	// model_known_failure (D1557).
 	Class string
 	// Code is the failure code of the fleet, such as "engine_exited".
 	Code string
@@ -661,6 +674,9 @@ func (d *Demand) run(l *load) {
 		case errors.As(err, &failed) && failed.Class == wontFitClass:
 			// No load ran and nothing was unloaded, so this is no failure.
 			d.log.Info("a load on demand was refused: the model does not fit", append(attrs, "reason", failed.Reason)...)
+		case errors.As(err, &failed) && failed.Class == knownFailureClass:
+			// No load ran and nothing was unloaded, so this is no failure.
+			d.log.Info("a load on demand was refused: the model has a known failure on this kind of GPU memory", append(attrs, "reason", failed.Reason)...)
 		case errors.As(err, &failed) && failed.Class == unconfirmedClass:
 			// No load ran. The same answer comes until an unload works.
 			d.log.Info("a load on demand was refused: the end of an earlier engine is not confirmed", append(attrs, "error", err.Error())...)
@@ -698,8 +714,8 @@ func (d *Demand) swap(want Want) error {
 		return err
 	}
 	// Only a load beside a ready model drains. The pin, the engine copy, the
-	// architecture and the fit are checked before the drain, so a load that
-	// they refuse drains nothing.
+	// architecture, the fit and the known failures are checked before the
+	// drain, so a load that they refuse drains nothing.
 	replace := d.otherReady(want)
 	if replace != "" {
 		if err := d.fleet.PrepareLoad(ctx, want); err != nil {
@@ -985,6 +1001,9 @@ func failedLoadProblem(f *LoadFailure) problem {
 	}
 	if f.Class == wontFitClass {
 		return problem{http.StatusServiceUnavailable, codeLoadFailed, wontFitText + reason}
+	}
+	if f.Class == knownFailureClass {
+		return problem{http.StatusServiceUnavailable, codeLoadFailed, knownFailureText + reason + knownFailureStep}
 	}
 	if f.Class == unconfirmedClass {
 		return problem{http.StatusServiceUnavailable, codeLoadFailed, unconfirmedText}

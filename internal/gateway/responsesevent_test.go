@@ -366,3 +366,31 @@ func TestAStopDuringAResponsesReplyContinuesTheNumbers(t *testing.T) {
 		})
 	}
 }
+
+// TestAKnownFailureEndsAResponsesStream: a known failure refuses a load of
+// /v1/responses. A stream ends with the two events, and the failure fields are
+// in the nested error only, with no failed_at.
+func TestAKnownFailureEndsAResponsesStream(t *testing.T) {
+	f := newFakeFleet(t, modelAlpha, modelBeta)
+	f.freeAll()
+	f.run(modelAlpha.ID, "inst-alpha")
+	f.change(func(f *fakeFleet) { f.prepareErr = errKnownFailure })
+	r, _ := demandRig(t, f)
+
+	resp, body := r.send(http.MethodPost, "/v1/responses", responsesBody("beta-3b", false))
+	if resp.StatusCode != http.StatusServiceUnavailable || !strings.Contains(body, `"code":"model_load_failed"`) {
+		t.Errorf("plain: status %d, want 503 and model_load_failed: %s", resp.StatusCode, body)
+	}
+
+	resp, body = r.send(http.MethodPost, "/v1/responses", responsesBody("beta-3b", true))
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status %d, want 200 for a stream: %s", resp.StatusCode, body)
+	}
+	const extra = `,"failure_class":"model_known_failure","failure_code":"model_known_failure"`
+	checkResponsesEnd(t, body, responsesEnd(0, `"server_error"`, "server_error", "server_error", knownFailureMessage, extra))
+	for _, text := range []string{"model_load_failed", "[DONE]", "failed_at"} {
+		if strings.Contains(body, text) {
+			t.Errorf("the body holds %q, which the events of this refusal do not have", text)
+		}
+	}
+}

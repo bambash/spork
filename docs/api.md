@@ -157,6 +157,8 @@ settings:
 
 When no model is loaded, Spork loads the requested model without this check.
 
+Spork also checks the requested model for a known failure on the kind of GPU memory of this machine. When the catalog has one and another model is loaded, the request gets `model_load_failed` with the class `model_known_failure`, and the loaded model stays. When no model is loaded, Spork loads the requested model.
+
 While the model loads:
 
 - A request with `"stream": true` gets the status 200 at once, a comment line
@@ -290,7 +292,7 @@ Anthropic paths:
 | `no_model_running` | 503 | No model is loaded. |
 | `model_loading` | 503 | The model is still loading. |
 | `model_busy` | 503 | A swap of the model is about to happen, another load has the place, or the loaded model still answers another request. |
-| `model_load_failed` | 503 | The load on demand failed, a model conversion runs, the loaded model is pinned, the requested model does not fit, or Spork could not confirm that an earlier engine ended. The error adds `failure_class`, `failure_code`, and `failed_at` when Spork can name the failure. The class `model_pinned` means that the loaded model is pinned; it has no `failed_at`. The class `model_wont_fit` means that the requested model has the fit label **Will not fit**, so Spork did not unload the loaded model; it has no `failed_at`. The class `prep_running` means that a model conversion runs. The class `model_not_supported` means that the engine does not know the architecture of the model. The class `stop_unconfirmed` means that Spork could not confirm that an earlier engine ended; it has no `failed_at`. |
+| `model_load_failed` | 503 | The load on demand failed, a model conversion runs, the loaded model is pinned, the requested model does not fit, the requested model has a known failure, or Spork could not confirm that an earlier engine ended. The error adds `failure_class`, `failure_code`, and `failed_at` when Spork can name the failure. The class `model_pinned` means that the loaded model is pinned; it has no `failed_at`. The class `model_wont_fit` means that the requested model has the fit label **Will not fit**, so Spork did not unload the loaded model; it has no `failed_at`. The class `model_known_failure` means that the requested model has a known failure on the kind of GPU memory of this machine, so Spork did not unload the loaded model; it has no `failed_at`. The class `prep_running` means that a model conversion runs. The class `model_not_supported` means that the engine does not know the architecture of the model. The class `stop_unconfirmed` means that Spork could not confirm that an earlier engine ended; it has no `failed_at`. |
 | `gateway_stopping` | 503 | Spork is stopping. |
 | `gateway_busy` | 503 | The request bodies in flight leave no room within 256 MiB. A body larger than 1 MiB can use only 224 MiB of it. Send the request again after the time in `Retry-After`. |
 
@@ -311,6 +313,8 @@ a person unpins or unloads the loaded model.
 `model_load_failed` with the class `model_wont_fit` carries no `Retry-After`. The message gives the
 reason and the next step. The same answer comes until a person changes the launch settings of the
 requested model or unloads the loaded model.
+
+`model_load_failed` with the class `model_known_failure` carries no `Retry-After`. The same answer comes until a person loads the requested model or unloads the loaded model.
 
 `model_load_failed` with the class `stop_unconfirmed` carries no `Retry-After`. The same answer comes until
 an unload of the earlier model works. The answer names no model.
