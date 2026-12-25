@@ -8827,7 +8827,7 @@ export interface UsageRequestsResponse {
   capacity: number /* int */;
 }
 /**
- * UsageHour is the totals of one model in one hour.
+ * UsageHour is the totals of one model in one hour, over all keys.
  */
 export interface UsageHour {
   /**
@@ -8889,12 +8889,68 @@ export interface UsageHour {
   decode_seconds: number /* float64 */;
 }
 /**
+ * UsageKeyTotals is the totals of one gateway key over the whole span.
+ */
+export interface UsageKeyTotals {
+  /**
+   * KeyID is the ID of the key, as the list of the keys shows it. It is
+   * empty for the requests without a key. It is null for the requests that
+   * an earlier version of Spork saved, which kept no key. The ID of a revoked
+   * key stays.
+   */
+  key_id: string | null;
+  /**
+   * Requests counts the requests.
+   */
+  requests: number /* int64 */;
+  /**
+   * Errors counts the requests whose status was 400 or higher.
+   */
+  errors: number /* int64 */;
+  /**
+   * PromptTokens counts the prompt tokens, the cached ones included.
+   */
+  prompt_tokens: number /* int64 */;
+  /**
+   * CachedTokens counts the prompt tokens that came from the cache.
+   */
+  cached_tokens: number /* int64 */;
+  /**
+   * OutputTokens counts the tokens of the replies.
+   */
+  output_tokens: number /* int64 */;
+  /**
+   * Seconds is the sum of the total times of the requests.
+   */
+  seconds: number /* float64 */;
+  /**
+   * UncountedRequests counts the replies without token counts, by the rule
+   * of UsageHour.
+   */
+  uncounted_requests: number /* int64 */;
+  /**
+   * DecodeRequests counts the streamed replies that DecodeTokens and
+   * DecodeSeconds cover.
+   */
+  decode_requests: number /* int64 */;
+  /**
+   * DecodeTokens is the sum of the output tokens after the first of each of
+   * these replies.
+   */
+  decode_tokens: number /* int64 */;
+  /**
+   * DecodeSeconds is the sum of the times from the first token to the end of
+   * each of these replies.
+   */
+  decode_seconds: number /* float64 */;
+}
+/**
  * UsageHistoryResponse is the answer of GET /api/v1/usage/history.
  */
 export interface UsageHistoryResponse {
   /**
    * Enabled says whether the history is on (the setting history.enabled).
-   * When it is off, Hours is empty.
+   * When it is off, Hours and Keys are empty.
    */
   enabled: boolean;
   /**
@@ -8906,6 +8962,13 @@ export interface UsageHistoryResponse {
    * first, and by model within an hour.
    */
   hours: UsageHour[];
+  /**
+   * Keys holds the totals of each gateway key over the whole span, for all
+   * models. The requests without a key come first, then the keys by ID, then
+   * the requests whose key is not recorded. The rows add up to the totals of
+   * Hours.
+   */
+  keys: UsageKeyTotals[];
 }
 
 //////////

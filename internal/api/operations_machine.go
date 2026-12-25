@@ -34,6 +34,7 @@ var machineOperations = map[string]operation{
 	},
 	"GET /api/v1/usage/history": {
 		id: "usageHistory", summary: "Read the hourly usage totals of a span.",
+		note: "The field keys holds the totals of each API key over the whole span, by the ID of the key.",
 		query: []Parameter{
 			{Name: apitypes.UsageFromParameter, Description: "The start of the span, in RFC 3339. Leave it out to start 30 days before the end.", Type: "string"},
 			{Name: apitypes.UsageToParameter, Description: "The end of the span, in RFC 3339. Leave it out for now.", Type: "string"},

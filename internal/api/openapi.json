@@ -7816,13 +7816,20 @@
         "description": "UsageHistoryResponse is the answer of GET /api/v1/usage/history.",
         "properties": {
           "enabled": {
-            "description": "Enabled says whether the history is on (the setting history.enabled). When it is off, Hours is empty.",
+            "description": "Enabled says whether the history is on (the setting history.enabled). When it is off, Hours and Keys are empty.",
             "type": "boolean"
           },
           "hours": {
             "description": "Hours holds the totals of each model in each hour of the span, oldest first, and by model within an hour.",
             "items": {
               "$ref": "#/components/schemas/UsageHour"
+            },
+            "type": "array"
+          },
+          "keys": {
+            "description": "Keys holds the totals of each gateway key over the whole span, for all models. The requests without a key come first, then the keys by ID, then the requests whose key is not recorded. The rows add up to the totals of Hours.",
+            "items": {
+              "$ref": "#/components/schemas/UsageKeyTotals"
             },
             "type": "array"
           },
@@ -7835,12 +7842,13 @@
         "required": [
           "enabled",
           "retention_days",
-          "hours"
+          "hours",
+          "keys"
         ],
         "type": "object"
       },
       "UsageHour": {
-        "description": "UsageHour is the totals of one model in one hour.",
+        "description": "UsageHour is the totals of one model in one hour, over all keys.",
         "properties": {
           "cached_tokens": {
             "description": "CachedTokens counts the prompt tokens that came from the cache.",
@@ -7903,6 +7911,80 @@
         "required": [
           "hour",
           "model",
+          "requests",
+          "errors",
+          "prompt_tokens",
+          "cached_tokens",
+          "output_tokens",
+          "seconds",
+          "uncounted_requests",
+          "decode_requests",
+          "decode_tokens",
+          "decode_seconds"
+        ],
+        "type": "object"
+      },
+      "UsageKeyTotals": {
+        "description": "UsageKeyTotals is the totals of one gateway key over the whole span.",
+        "properties": {
+          "cached_tokens": {
+            "description": "CachedTokens counts the prompt tokens that came from the cache.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "decode_requests": {
+            "description": "DecodeRequests counts the streamed replies that DecodeTokens and DecodeSeconds cover.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "decode_seconds": {
+            "description": "DecodeSeconds is the sum of the times from the first token to the end of each of these replies.",
+            "type": "number"
+          },
+          "decode_tokens": {
+            "description": "DecodeTokens is the sum of the output tokens after the first of each of these replies.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "errors": {
+            "description": "Errors counts the requests whose status was 400 or higher.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "key_id": {
+            "description": "KeyID is the ID of the key, as the list of the keys shows it. It is empty for the requests without a key. It is null for the requests that an earlier version of Spork saved, which kept no key. The ID of a revoked key stays.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "output_tokens": {
+            "description": "OutputTokens counts the tokens of the replies.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "prompt_tokens": {
+            "description": "PromptTokens counts the prompt tokens, the cached ones included.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "requests": {
+            "description": "Requests counts the requests.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "seconds": {
+            "description": "Seconds is the sum of the total times of the requests.",
+            "type": "number"
+          },
+          "uncounted_requests": {
+            "description": "UncountedRequests counts the replies without token counts, by the rule of UsageHour.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key_id",
           "requests",
           "errors",
           "prompt_tokens",
@@ -25187,6 +25269,7 @@
     },
     "/api/v1/usage/history": {
       "get": {
+        "description": "The field keys holds the totals of each API key over the whole span, by the ID of the key.",
         "operationId": "usageHistory",
         "parameters": [
           {

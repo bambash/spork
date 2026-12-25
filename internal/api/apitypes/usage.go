@@ -87,7 +87,7 @@ type UsageRequestsResponse struct {
 	Capacity int `json:"capacity"`
 }
 
-// UsageHour is the totals of one model in one hour.
+// UsageHour is the totals of one model in one hour, over all keys.
 type UsageHour struct {
 	// Hour is the start of the hour, in UTC.
 	Hour time.Time `json:"hour"`
@@ -124,14 +124,52 @@ type UsageHour struct {
 	DecodeSeconds float64 `json:"decode_seconds"`
 }
 
+// UsageKeyTotals is the totals of one gateway key over the whole span.
+type UsageKeyTotals struct {
+	// KeyID is the ID of the key, as the list of the keys shows it. It is
+	// empty for the requests without a key. It is null for the requests that
+	// an earlier version of Spork saved, which kept no key. The ID of a revoked
+	// key stays.
+	KeyID *string `json:"key_id" tstype:"string | null,required"`
+	// Requests counts the requests.
+	Requests int64 `json:"requests"`
+	// Errors counts the requests whose status was 400 or higher.
+	Errors int64 `json:"errors"`
+	// PromptTokens counts the prompt tokens, the cached ones included.
+	PromptTokens int64 `json:"prompt_tokens"`
+	// CachedTokens counts the prompt tokens that came from the cache.
+	CachedTokens int64 `json:"cached_tokens"`
+	// OutputTokens counts the tokens of the replies.
+	OutputTokens int64 `json:"output_tokens"`
+	// Seconds is the sum of the total times of the requests.
+	Seconds float64 `json:"seconds"`
+	// UncountedRequests counts the replies without token counts, by the rule
+	// of UsageHour.
+	UncountedRequests int64 `json:"uncounted_requests"`
+	// DecodeRequests counts the streamed replies that DecodeTokens and
+	// DecodeSeconds cover.
+	DecodeRequests int64 `json:"decode_requests"`
+	// DecodeTokens is the sum of the output tokens after the first of each of
+	// these replies.
+	DecodeTokens int64 `json:"decode_tokens"`
+	// DecodeSeconds is the sum of the times from the first token to the end of
+	// each of these replies.
+	DecodeSeconds float64 `json:"decode_seconds"`
+}
+
 // UsageHistoryResponse is the answer of GET /api/v1/usage/history.
 type UsageHistoryResponse struct {
 	// Enabled says whether the history is on (the setting history.enabled).
-	// When it is off, Hours is empty.
+	// When it is off, Hours and Keys are empty.
 	Enabled bool `json:"enabled"`
 	// RetentionDays is how many days of history are kept.
 	RetentionDays int `json:"retention_days"`
 	// Hours holds the totals of each model in each hour of the span, oldest
 	// first, and by model within an hour.
 	Hours []UsageHour `json:"hours"`
+	// Keys holds the totals of each gateway key over the whole span, for all
+	// models. The requests without a key come first, then the keys by ID, then
+	// the requests whose key is not recorded. The rows add up to the totals of
+	// Hours.
+	Keys []UsageKeyTotals `json:"keys"`
 }

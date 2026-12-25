@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -26,9 +27,9 @@ const (
 	dayLayout  = "2006-01-02"
 )
 
-// day is the totals of one day, by model and hour.
+// day is the totals of one day, by model, hour and key.
 type day struct {
-	rows map[rowKey]*apitypes.UsageHour
+	rows map[rowKey]*savedRow
 	// dirty says that the totals changed since the file was written.
 	dirty bool
 	// file is the history file of the day. A damaged file is replaced by the
@@ -36,20 +37,79 @@ type day struct {
 	file *store.File
 }
 
-// rowKey names one row: the start of the hour as Unix seconds, and the
-// model.
-type rowKey struct {
+// savedRow is one line of a history file: the totals of one model and one key
+// in one hour.
+type savedRow struct {
+	apitypes.UsageHour
+	// KeyID is the ID of the key, and empty for the requests without a key. It
+	// is null in a line of an earlier version, which kept no key.
+	KeyID *string `json:"key_id"`
+}
+
+// ref returns the key of the row.
+func (r savedRow) ref() keyRef {
+	if r.KeyID == nil {
+		return keyRef{}
+	}
+	return keyRef{id: *r.KeyID, recorded: true}
+}
+
+// keyRef names a key in a map. recorded is false for a row of an earlier
+// version, whose key is not known. It is true with an empty ID for a request
+// without a key.
+type keyRef struct {
+	id       string
+	recorded bool
+}
+
+// wire returns the ID as the file and the API write it.
+func (k keyRef) wire() *string {
+	if !k.recorded {
+		return nil
+	}
+	return ptr(k.id)
+}
+
+// compareRefs orders the requests without a key first, then the keys by ID,
+// then the requests whose key is not recorded.
+func compareRefs(a, b keyRef) int {
+	if a.recorded != b.recorded {
+		if a.recorded {
+			return -1
+		}
+		return 1
+	}
+	return strings.Compare(a.id, b.id)
+}
+
+// hourKey names one row of the answer: the start of the hour as Unix seconds,
+// and the model.
+type hourKey struct {
 	hour  int64
 	model string
 }
 
-// sorted returns the rows, oldest first and by model within an hour.
-func (d *day) sorted() []apitypes.UsageHour {
-	out := make([]apitypes.UsageHour, 0, len(d.rows))
+// rowKey names one saved row: the hour, the model and the key.
+type rowKey struct {
+	hourKey
+	key keyRef
+}
+
+// sorted returns the rows, oldest first, then by model, then by key.
+func (d *day) sorted() []savedRow {
+	out := make([]savedRow, 0, len(d.rows))
 	for _, row := range d.rows {
 		out = append(out, *row)
 	}
-	sortHours(out)
+	slices.SortFunc(out, func(a, b savedRow) int {
+		if c := a.Hour.Compare(b.Hour); c != 0 {
+			return c
+		}
+		if c := strings.Compare(a.Model, b.Model); c != 0 {
+			return c
+		}
+		return compareRefs(a.ref(), b.ref())
+	})
 	return out
 }
 
@@ -64,9 +124,9 @@ func (d *day) join(data []byte) error {
 		return err
 	}
 	for _, row := range rows {
-		key := rowKey{row.Hour.Unix(), row.Model}
+		key := rowKey{hourKey{row.Hour.Unix(), row.Model}, row.ref()}
 		if dst, ok := d.rows[key]; ok {
-			addRow(dst, row)
+			addRow(&dst.UsageHour, row.UsageHour)
 			continue
 		}
 		d.rows[key] = &row
@@ -120,10 +180,11 @@ func (r *Recorder) addHourLocked(rec Record) {
 	at := rec.Time.UTC()
 	d := r.dayLocked(at.Format(dayLayout))
 	hour := at.Truncate(time.Hour)
-	key := rowKey{hour.Unix(), rec.Model}
+	ref := keyRef{id: rec.KeyID, recorded: true}
+	key := rowKey{hourKey{hour.Unix(), rec.Model}, ref}
 	row := d.rows[key]
 	if row == nil {
-		row = &apitypes.UsageHour{Hour: hour, Model: rec.Model}
+		row = &savedRow{UsageHour: apitypes.UsageHour{Hour: hour, Model: rec.Model}, KeyID: ref.wire()}
 		d.rows[key] = row
 	}
 	row.Requests = addSat(row.Requests, 1)
@@ -156,7 +217,7 @@ func (r *Recorder) dayLocked(name string) *day {
 		return d
 	}
 	d := &day{
-		rows: map[rowKey]*apitypes.UsageHour{},
+		rows: map[rowKey]*savedRow{},
 		file: r.dayFile(name),
 	}
 	r.days[name] = d
@@ -226,10 +287,16 @@ func unreadErr(err error) bool {
 	return errors.As(err, &unread)
 }
 
+// keptFrom is the first day that the retention keeps, at midnight UTC.
+func (r *Recorder) keptFrom(now time.Time) time.Time {
+	y, m, d := now.UTC().AddDate(0, 0, -r.retention).Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+}
+
 // pruneLocked removes the files and the totals of the days before the
 // retention.
 func (r *Recorder) pruneLocked(now time.Time) error {
-	cutoff := now.UTC().AddDate(0, 0, -r.retention).Format(dayLayout)
+	cutoff := r.keptFrom(now).Format(dayLayout)
 	for name := range r.days {
 		if name < cutoff {
 			delete(r.days, name)
@@ -281,8 +348,8 @@ func (r *Recorder) dayNames() ([]string, error) {
 // readDay reads the rows of a history file that is not in memory, with one try
 // and no wait. A file that is gone has no rows. A file that cannot be read is a
 // *store.NotReadError. A damaged file is an error, and it stays as it is.
-func (r *Recorder) readDay(name string) ([]apitypes.UsageHour, error) {
-	var rows []apitypes.UsageHour
+func (r *Recorder) readDay(name string) ([]savedRow, error) {
+	var rows []savedRow
 	_, err := r.dayFile(name).Retry(func(data []byte) (err error) {
 		rows, err = parseDay(data)
 		return err
@@ -299,14 +366,14 @@ func (r *Recorder) readDay(name string) ([]apitypes.UsageHour, error) {
 }
 
 // parseDay decodes the lines of a history file. It holds no name of the file.
-func parseDay(data []byte) ([]apitypes.UsageHour, error) {
-	var rows []apitypes.UsageHour
+func parseDay(data []byte) ([]savedRow, error) {
+	var rows []savedRow
 	for line := range bytes.Lines(data) {
 		line = bytes.TrimSpace(line)
 		if len(line) == 0 {
 			continue
 		}
-		var row apitypes.UsageHour
+		var row savedRow
 		if err := json.Unmarshal(line, &row); err != nil {
 			return nil, err
 		}
@@ -335,13 +402,18 @@ func writeDay(file *store.File, d *day) error {
 }
 
 // History returns the totals of each model in each hour from the hour of
-// from up to to, oldest first. With the history off it has no hours. A day in
-// memory whose file is not read is an error: a sum without that file looks
-// like a loss.
+// from up to to, oldest first, and the totals of each key over that span. With
+// the history off it has no hours and no keys. A day in memory whose file is
+// not read is an error: a sum without that file looks like a loss.
 func (r *Recorder) History(from, to time.Time) (apitypes.UsageHistoryResponse, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	out := apitypes.UsageHistoryResponse{Enabled: r.enabled, RetentionDays: r.retention, Hours: []apitypes.UsageHour{}}
+	out := apitypes.UsageHistoryResponse{
+		Enabled:       r.enabled,
+		RetentionDays: r.retention,
+		Hours:         []apitypes.UsageHour{},
+		Keys:          []apitypes.UsageKeyTotals{},
+	}
 	if !r.enabled {
 		return out, nil
 	}
@@ -352,15 +424,21 @@ func (r *Recorder) History(from, to time.Time) (apitypes.UsageHistoryResponse, e
 	for name := range r.days {
 		names = append(names, name)
 	}
-	first, last := from.UTC().Format(dayLayout), to.UTC().Format(dayLayout)
 	lower := from.UTC().Truncate(time.Hour)
+	// A day before the retention can still have its file until the next write.
+	if kept := r.keptFrom(r.now()); lower.Before(kept) {
+		lower = kept
+	}
+	first, last := lower.Format(dayLayout), to.UTC().Format(dayLayout)
+	hours := map[hourKey]*apitypes.UsageHour{}
+	keys := map[keyRef]*apitypes.UsageHour{}
 	seen := map[string]bool{}
 	for _, name := range names {
 		if seen[name] || name < first || name > last {
 			continue
 		}
 		seen[name] = true
-		var rows []apitypes.UsageHour
+		var rows []savedRow
 		if d, ok := r.days[name]; ok {
 			r.settleDayLocked(d, false)
 			if err := d.file.Unread(); err != nil {
@@ -371,13 +449,48 @@ func (r *Recorder) History(from, to time.Time) (apitypes.UsageHistoryResponse, e
 			return out, err
 		}
 		for _, row := range rows {
-			if !row.Hour.Before(lower) && row.Hour.Before(to) {
-				out.Hours = append(out.Hours, row)
+			if row.Hour.Before(lower) || !row.Hour.Before(to) {
+				continue
 			}
+			addTo(hours, hourKey{row.Hour.Unix(), row.Model}, row.UsageHour)
+			addTo(keys, row.ref(), row.UsageHour)
 		}
 	}
+	for _, sum := range hours {
+		out.Hours = append(out.Hours, *sum)
+	}
 	sortHours(out.Hours)
+	for _, ref := range slices.SortedFunc(maps.Keys(keys), compareRefs) {
+		out.Keys = append(out.Keys, keyTotals(ref, *keys[ref]))
+	}
 	return out, nil
+}
+
+// addTo adds a row to the sum under its key.
+func addTo[K comparable](sums map[K]*apitypes.UsageHour, key K, row apitypes.UsageHour) {
+	if sum, ok := sums[key]; ok {
+		addRow(sum, row)
+		return
+	}
+	sums[key] = &row
+}
+
+// keyTotals returns the totals of one key. The hour and the model of a sum by
+// key mean nothing, so they are not copied.
+func keyTotals(ref keyRef, sum apitypes.UsageHour) apitypes.UsageKeyTotals {
+	return apitypes.UsageKeyTotals{
+		KeyID:             ref.wire(),
+		Requests:          sum.Requests,
+		Errors:            sum.Errors,
+		PromptTokens:      sum.PromptTokens,
+		CachedTokens:      sum.CachedTokens,
+		OutputTokens:      sum.OutputTokens,
+		Seconds:           sum.Seconds,
+		UncountedRequests: sum.UncountedRequests,
+		DecodeRequests:    sum.DecodeRequests,
+		DecodeTokens:      sum.DecodeTokens,
+		DecodeSeconds:     sum.DecodeSeconds,
+	}
 }
 
 // NotClearedError says that a clear left files of the history. The request
