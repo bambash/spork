@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.11.1](https://github.com/bambash/spork/compare/v0.11.0...v0.11.1) (2026-12-25)
+
+
+### Fixes
+
+* **catalog:** remove the known failure of Mistral 5 Nano on a GPU with memory of its own ([#763](https://github.com/bambash/spork/issues/763)) ([1698843](https://github.com/bambash/spork/commit/16988430e642bb88765e01f1514a83bd599e905b)), refs [#761](https://github.com/bambash/spork/issues/761)
+* **hub:** accept a Hugging Face token longer than 512 characters ([#760](https://github.com/bambash/spork/issues/760)) ([d4d5b67](https://github.com/bambash/spork/commit/d4d5b67d0c89a4b9cd1da57c22f616e69519a83d)), refs [#758](https://github.com/bambash/spork/issues/758)
+
 ## [0.11.0](https://github.com/bambash/spork/compare/v0.10.0...v0.11.0) (2026-12-25)
 
 
