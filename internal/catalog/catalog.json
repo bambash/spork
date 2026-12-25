@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "version": 8,
+  "version": 9,
   "families": [
     {
       "id": "qwen4-35b-a3b",
@@ -117,7 +117,20 @@
             "gpu_only_bytes": 17541002328,
             "provenance": { "field_note": "", "source": "Metadata and tensor table of the pack at the pinned revision; Basalt v0.10.0 model list" }
           },
-          "measurements": [],
+          "measurements": [
+            {
+              "device": "an RTX Spark",
+              "engine": "basalt",
+              "engine_version": "0.11.0",
+              "memory_kind": "unified",
+              "provenance": { "field_note": "FN-101", "source": "" },
+              "speeds": [
+                { "workload": "conversation", "tokens_per_second": 51.4, "tokens_per_second_high": 0 },
+                { "workload": "structured", "tokens_per_second": 59.2, "tokens_per_second_high": 0 },
+                { "workload": "prose", "tokens_per_second": 38.8, "tokens_per_second_high": 0 }
+              ]
+            }
+          ],
           "note": "",
           "note_provenance": null
         }
@@ -157,6 +170,18 @@
               "provenance": { "field_note": "FN-86", "source": "" },
               "speeds": [
                 { "workload": "conversation", "tokens_per_second": 9, "tokens_per_second_high": 12 }
+              ]
+            },
+            {
+              "device": "an RTX Spark",
+              "engine": "basalt",
+              "engine_version": "0.11.0",
+              "memory_kind": "unified",
+              "provenance": { "field_note": "FN-101", "source": "" },
+              "speeds": [
+                { "workload": "conversation", "tokens_per_second": 75.6, "tokens_per_second_high": 0 },
+                { "workload": "structured", "tokens_per_second": 91.7, "tokens_per_second_high": 0 },
+                { "workload": "prose", "tokens_per_second": 59.9, "tokens_per_second_high": 0 }
               ]
             }
           ],
