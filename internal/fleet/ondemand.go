@@ -49,7 +49,8 @@ func (m *Manager) Servable(ctx context.Context) ([]ModelEntry, error) {
 // workbench is never cut; any other instance makes Swap fail with the code
 // busy. It never evicts an instance of a pinned model (code model_pinned) or
 // one that answers a gateway request (code busy). It evicts nothing for a
-// model that will not fit (see checkDemandFit). The fleet holds one
+// model that will not fit (see checkDemandFit), or that has a known failure
+// on this kind of GPU memory (see checkDemandKnownFailure). The fleet holds one
 // instance at a time, so the instance to evict is the least recently used
 // one there is. It stops the instance it evicts with the stop reason swap,
 // after the start of the new model is reserved.
@@ -121,6 +122,9 @@ func (m *Manager) Swap(ctx context.Context, want Want, replace string) (apitypes
 			return apitypes.Instance{}, errBusy(active.ID)
 		}
 		if err := m.checkDemandFit(ctx, want); err != nil {
+			return apitypes.Instance{}, err
+		}
+		if err := m.checkDemandKnownFailure(ctx, want); err != nil {
 			return apitypes.Instance{}, err
 		}
 		note.evict = active.ID

@@ -137,6 +137,12 @@ Before a swap, Spork checks the [memory fit](#check-the-memory-fit) of the reque
 To load a model with the label **Will not fit** anyway, unload the loaded model on the **Models**
 page, and then load the other one.
 
+Some models have a known failure on one kind of GPU memory. For example, a model can answer short prompts and fail on a long one.
+
+- When another model is loaded, a request for such a model gets the error `model_load_failed` with the class `model_known_failure`. The loaded model stays.
+- When no model is loaded, the request loads the model.
+- To use the model anyway, load it on the **Models** page or with `spork load MODEL --replace`. To keep it loaded, pin it.
+
 While the model loads:
 
 - A streaming request gets keep-alive comments every 5 seconds, and then the reply.

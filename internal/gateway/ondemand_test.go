@@ -2205,3 +2205,117 @@ func (f *fakeFleet) runRecipe(modelID, recipe, instanceID string) {
 	target := f.targetLocked(instanceID, modelID, recipe)
 	f.running = &target
 }
+
+// errKnownFailure is the refusal of a load whose model has a known failure on
+// this kind of GPU memory. It is marked, and it has no time: no load ran.
+var errKnownFailure = &gateway.LoadFailure{
+	Class: "model_known_failure", Code: "model_known_failure",
+	Reason: "The model answers short prompts, and the engine fails on a long one. This was measured with Basalt 0.10.0.",
+	Marked: true,
+}
+
+// knownFailureMessage is the message of that refusal. It names no model.
+const knownFailureMessage = "Spork knows a failure of the model in the model field on this kind of GPU memory, " +
+	"so it did not unload the loaded model. The model answers short prompts, and the engine fails on a long one. " +
+	"This was measured with Basalt 0.10.0. To use the model anyway, load it on the Models page of the Spork workbench, " +
+	"then send the request again."
+
+// TestAModelWithAKnownFailureIsRefusedAndTheLoadedModelStays: the refusal of a
+// known failure is the same from the preparation and from the swap, in both API
+// shapes and in a stream. It logs a refusal and no failed load, and the loaded
+// model answers after it.
+func TestAModelWithAKnownFailureIsRefusedAndTheLoadedModelStays(t *testing.T) {
+	cases := []struct {
+		name string
+		set  func(f *fakeFleet)
+	}{
+		{"the preparation", func(f *fakeFleet) { f.prepareErr = errKnownFailure }},
+		{"the swap", func(f *fakeFleet) { f.swapErr = errKnownFailure }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeFleet(t, modelAlpha, modelBeta)
+			f.freeAll()
+			f.run(modelAlpha.ID, "inst-alpha")
+			f.change(tc.set)
+			var logs logBuffer
+			r, _ := demandRig(t, f, func(o *gateway.DemandOptions) {
+				o.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+			})
+
+			resp, body := r.send(http.MethodPost, "/v1/chat/completions", chatBody("beta-3b", false, 4))
+			if resp.StatusCode != http.StatusServiceUnavailable {
+				t.Fatalf("plain: status %d, want 503: %s", resp.StatusCode, body)
+			}
+			if ra := resp.Header.Get("Retry-After"); ra != "" {
+				t.Errorf("plain: Retry-After = %q, want none: a retry does not change the answer", ra)
+			}
+			if msg, _, code := openAIError(t, body); code != "model_load_failed" || msg != knownFailureMessage {
+				t.Errorf("plain: code %q and message %q, want model_load_failed and %q", code, msg, knownFailureMessage)
+			}
+			if class, code, at := failureFieldsOf(t, body); class != "model_known_failure" || code != "model_known_failure" || at != "" {
+				t.Errorf("plain: failure fields = %q, %q, failed_at %q; want model_known_failure, model_known_failure and none", class, code, at)
+			}
+
+			resp, body = r.send(http.MethodPost, "/v1/messages", messagesBody("beta-3b", false, 4))
+			if resp.StatusCode != http.StatusServiceUnavailable {
+				t.Errorf("Anthropic: status %d, want 503: %s", resp.StatusCode, body)
+			}
+			if msg, _ := anthropicError(t, body); msg != knownFailureMessage {
+				t.Errorf("Anthropic: message = %q, want %q", msg, knownFailureMessage)
+			}
+
+			resp, body = r.send(http.MethodPost, "/v1/chat/completions", chatBody("beta-3b", true, 4))
+			if resp.StatusCode != http.StatusOK || !strings.Contains(body, knownFailureMessage) ||
+				!strings.Contains(body, `"failure_class":"model_known_failure"`) {
+				t.Errorf("stream: status %d, want 200 with the refusal as an event: %s", resp.StatusCode, body)
+			}
+
+			if _, stopped := f.counts(); len(stopped) != 0 {
+				t.Errorf("stopped %v, want none", stopped)
+			}
+			if resp, _ := r.send(http.MethodPost, "/v1/chat/completions", chatBody("alpha-7b", false, 4)); resp.StatusCode != http.StatusOK {
+				t.Errorf("the loaded model: status %d, want 200", resp.StatusCode)
+			}
+			got := logs.String()
+			if !strings.Contains(got, "a load on demand was refused: the model has a known failure") || strings.Contains(got, "a load on demand failed") {
+				t.Errorf("the log must hold the refusal and no failed load: %s", got)
+			}
+		})
+	}
+}
+
+// TestAModelWithAKnownFailureDrainsNothing: the refusal comes while the loaded
+// model still answers a request, so the swap waited for no reply.
+func TestAModelWithAKnownFailureDrainsNothing(t *testing.T) {
+	f := newFakeFleet(t, modelAlpha, modelBeta)
+	f.run(modelAlpha.ID, "inst-alpha")
+	f.change(func(f *fakeFleet) { f.prepareErr = errKnownFailure })
+	clk, releaseDrain := newDrainClock(t)
+	r, d := demandRig(t, f, func(o *gateway.DemandOptions) {
+		o.Clock = clk
+		o.Poll = drainPoll
+		o.DrainWait = time.Hour
+	})
+	t.Cleanup(releaseDrain)
+	url := r.base + "/v1/chat/completions"
+
+	alpha := postAsync(t, url, "", chatBody("alpha-7b", false, 4))
+	gatewaytest.Eventually(t, "the request of the loaded model is in flight", func() bool { return d.InFlight("inst-alpha") == 1 })
+	beta := receive(t, postAsync(t, url, "", chatBody("beta-3b", false, 4)), "the answer of the refused load")
+	if beta.status != http.StatusServiceUnavailable || !strings.Contains(beta.body, knownFailureMessage) {
+		t.Errorf("status %d, want 503 with the refusal: %s", beta.status, beta.body)
+	}
+	select {
+	case <-clk.entered:
+		t.Error("the swap drained the loaded model for a load that a known failure refuses")
+	default:
+	}
+	f.freeAll()
+	if got := receive(t, alpha, "the reply of the loaded model"); got.status != http.StatusOK {
+		t.Errorf("the loaded model: status %d, want 200: %s", got.status, got.body)
+	}
+	if swaps, stopped := f.counts(); swaps != 0 || len(stopped) != 0 {
+		t.Errorf("%d swaps, stopped %v; want none", swaps, stopped)
+	}
+}

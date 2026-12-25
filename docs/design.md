@@ -447,8 +447,8 @@ reads a good state file. When the file cannot be moved, the daemon does not star
   the model that runs, of any engine, unless it is pinned or answers a request: pin a
   model that must stay. Before the gateway waits for the replies of that model, the
   fleet checks its pin, finds the engine copy, checks that the copy can load the
-  new model, and checks that the new model does not have the label "will not fit"
-  (section 6.2).
+  new model, and checks that the new model does not have the label "will not fit" and has no known
+  failure on this kind of GPU memory (section 6.2).
   A load that this check refuses waits for no reply, and the model that runs takes
   requests all the time. While that model drains, a key of the scope `inference` gets
   503 `model_busy` for it.
@@ -487,6 +487,7 @@ reads a good state file. When the file cannot be moved, the daemon does not star
   a stream, and nothing is loaded or unloaded. A refusal of the class `out_of_memory` has a `Retry-After` with the seconds until the next try (D1697).
   A refusal for a pin has the class `model_pinned`, no `failed_at` and no `Retry-After` (D126).
   A refusal for the fit has the class `model_wont_fit`, and it has neither of them too (D1508).
+  A refusal for a known failure has the class `model_known_failure`, by the same rules (D1557).
   A stream that waits has the status 200 already, so it gets the error as its last event. The log
   hold the status 503 (D1458). The usage record exists when the load had an instance. A load
   that ends before it has one is in the log only.
@@ -878,7 +879,7 @@ Model knowledge is **data, not code**: a versioned catalog with a schema.
   defaults, the memory facts, measured speeds, and the provenance of each claim
   (device, memory share, driver, engine version, date).
 - The memory facts of a variant are its context length and cache shape, as the metadata of its files states them. They can also hold the size of the weights that the engine must keep in the GPU memory. A variant without them gets no label before a download. They can also hold the size that the engine loads, when it is smaller than the files (D1294-2).
-- A variant can name a known failure: its code, the engine version, the kind of GPU memory and the source. The entry is removed when a later engine version is measured without the fault (D1517-2).
+- A variant can name a known failure: its code, the engine version, the kind of GPU memory and the source. The entry is removed when a later engine version is measured without the fault (D1517-2). It refuses a load on demand that would unload another model, and no other load (D1557).
 - A rule matches on architecture, quantisation, engine and engine capabilities. It sets
   recipe values and gives the reason. Each rule says whether it was verified on hardware.
 - The catalog ships inside the binary. A newer signed copy can be fetched. A broken
@@ -988,7 +989,9 @@ classified reason and the log tail.
   `gateway.on_demand_engines`, Basalt by default. It unloads the model that runs, of any
   engine, by the eviction rule above, so a pin protects a model that must stay. The pin
   is checked before the gateway waits for replies, and again in the swap. The fit of the new
-  model is checked at the same two places, and only "will not fit" refuses the load (D1508).
+  model is checked at the same two places, and only "will not fit" refuses the load (D1508). A known failure
+  of the new model on this kind of GPU memory refuses the load at the same places, when another model
+  would be unloaded (D1557).
   The model and the recipe name a load on demand. The loaded model with another recipe is swapped
   by the same rules: the pin, the fit with the settings of the recipe, and the wait for replies
   (D1440-2).
