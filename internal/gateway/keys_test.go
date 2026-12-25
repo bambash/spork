@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -35,6 +36,51 @@ func mustCreate(t *testing.T, k *gateway.Keys, name string, scope gateway.Scope)
 		t.Fatalf("Create(%q): %v", name, err)
 	}
 	return info, value
+}
+
+// TestAKeyIDIsNoPartOfTheValue fixes the random bytes of two stores. The
+// first 6 bytes make the ID and the other 48 make the value, the salt and
+// the hash.
+func TestAKeyIDIsNoPartOfTheValue(t *testing.T) {
+	base := make([]byte, 54)
+	for i := range base {
+		base[i] = byte(i + 1)
+	}
+	sameIDOtherValue := slices.Clone(base)
+	for i := 6; i < len(sameIDOtherValue); i++ {
+		sameIDOtherValue[i] ^= 0xff
+	}
+	sameValueOtherID := slices.Clone(base)
+	for i := range 6 {
+		sameValueOtherID[i] ^= 0xff
+	}
+
+	create := func(t *testing.T, random []byte) (gateway.KeyInfo, string) {
+		t.Helper()
+		k := gateway.NewKeys(gateway.KeysOptions{
+			Dir:    t.TempDir(),
+			Rand:   bytes.NewReader(random),
+			Logger: slog.New(slog.DiscardHandler),
+		})
+		return mustCreate(t, k, "team-key", gateway.ScopeInference)
+	}
+
+	a, aValue := create(t, base)
+	b, bValue := create(t, sameIDOtherValue)
+	c, cValue := create(t, sameValueOtherID)
+
+	if a.ID != b.ID {
+		t.Errorf("keys with the same first 6 random bytes have IDs %q and %q, want equal", a.ID, b.ID)
+	}
+	if aValue == bValue {
+		t.Errorf("keys with different random bytes after the first 6 have the same value")
+	}
+	if a.ID == c.ID {
+		t.Errorf("keys with different first 6 random bytes have the same ID %q", a.ID)
+	}
+	if aValue != cValue {
+		t.Errorf("keys with the same bytes after the first 6 have different values")
+	}
 }
 
 func keyCode(err error) gateway.Code {

@@ -1039,6 +1039,7 @@ func (u usageObserver) Observe(f gateway.Finished) {
 		WaitedForLoad: f.WaitedForLoad,
 		LoadWait:      f.LoadWait,
 		KeyName:       f.KeyName,
+		KeyID:         f.KeyID,
 	})
 }
 

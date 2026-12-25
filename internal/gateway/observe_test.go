@@ -223,8 +223,8 @@ func TestObserverSeesNoTextOfARequest(t *testing.T) {
 
 	// Code holds a code of the gateway only, never a text of the engine. It is
 	// empty for a request that succeeded.
-	if got := stringFields(reflect.TypeOf(gateway.Finished{})); !slices.Equal(got, []string{"InstanceID", "Route", "Code", "KeyName"}) {
-		t.Errorf("string fields of gateway.Finished = %v, want InstanceID, Route, Code, KeyName", got)
+	if got := stringFields(reflect.TypeOf(gateway.Finished{})); !slices.Equal(got, []string{"InstanceID", "Route", "Code", "KeyName", "KeyID"}) {
+		t.Errorf("string fields of gateway.Finished = %v, want InstanceID, Route, Code, KeyName, KeyID", got)
 	}
 	if records[0].Code != "" {
 		t.Errorf("the record of a request that succeeded has the code %q, want none", records[0].Code)
@@ -390,7 +390,7 @@ func TestAPanickingObserverChangesNoReply(t *testing.T) {
 // recorded with the key's name, and the record holds no value of the key.
 func TestObserverNamesTheKeyNotItsValue(t *testing.T) {
 	k := gateway.NewKeys(gateway.KeysOptions{Dir: t.TempDir(), Logger: slog.New(slog.DiscardHandler)})
-	_, value := mustCreate(t, k, "team-key", gateway.ScopeInference)
+	info, value := mustCreate(t, k, "team-key", gateway.ScopeInference)
 	obs := &observed{}
 	r, _ := oneEngine(t, keyed(k), func(o *gateway.Options) { o.Observer = obs })
 
@@ -405,8 +405,25 @@ func TestObserverNamesTheKeyNotItsValue(t *testing.T) {
 	if records[0].KeyName != "team-key" {
 		t.Errorf("KeyName = %q, want team-key", records[0].KeyName)
 	}
+	if records[0].KeyID != info.ID {
+		t.Errorf("KeyID = %q, want the ID of the key %q", records[0].KeyID, info.ID)
+	}
 	dump := fmt.Sprintf("%#v", records[0])
 	if strings.Contains(dump, value) || strings.Contains(dump, gateway.KeyPrefix) {
 		t.Errorf("the record holds a key value: %s", dump)
+	}
+}
+
+// A request without a key has no key ID and no key name.
+func TestObserverHasNoKeyForARequestWithoutAKey(t *testing.T) {
+	obs := &observed{}
+	r, _ := oneEngine(t, func(o *gateway.Options) { o.Observer = obs })
+
+	if st, body := r.send(http.MethodPost, "/v1/chat/completions", chatBody(model, false, 4)); st.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d: %s", st.StatusCode, body)
+	}
+	gatewaytest.Eventually(t, "the record of the request", func() bool { return len(obs.all()) == 1 })
+	if f := obs.all()[0]; f.KeyName != "" || f.KeyID != "" {
+		t.Errorf("KeyName = %q, KeyID = %q; want both empty for a request without a key", f.KeyName, f.KeyID)
 	}
 }

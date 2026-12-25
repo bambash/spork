@@ -28,7 +28,7 @@ const (
 
 // UsageRequest is one entry of the request log: a request that the gateway
 // passed to a model. It holds counts, times and names. It never holds a
-// text of the prompt or of the reply, a header or a key.
+// text of the prompt or of the reply, a header or the value of a key.
 type UsageRequest struct {
 	// At is when the gateway received the request.
 	At time.Time `json:"at"`
@@ -73,6 +73,10 @@ type UsageRequest struct {
 	// KeyName is the name of the gateway key of the request. It is empty for
 	// a request without a key.
 	KeyName string `json:"key_name"`
+	// KeyID is the ID of that key, as the list of the keys shows it. It is
+	// empty for a request without a key. A key that was revoked keeps its ID
+	// here.
+	KeyID string `json:"key_id"`
 }
 
 // UsageRequestsResponse is the answer of GET /api/v1/usage/requests.
