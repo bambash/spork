@@ -352,6 +352,33 @@ func TestUsageByKeyTable(t *testing.T) {
 	if !reflect.DeepEqual(k["total"], m["total"]) {
 		t.Errorf("total by key = %v, by model = %v; want equal", k["total"], m["total"])
 	}
+
+	// One reply of the span gave no token counts. Both views count it, and
+	// --by key prints the line of it.
+	uncounted := func() *fakeUsage {
+		f := usageKeyFake()
+		f.histories[0].Hours[1].UncountedRequests = 1
+		f.histories[0].Keys[1].UncountedRequests = 1
+		return f
+	}
+	for _, args := range [][]string{{"--by", "key", "--json"}, {"--by", "model", "--json"}} {
+		got := runUsageCLI(t, usageTestDeps(uncounted()), args...)
+		got.wantCode(t, ExitOK)
+		var doc struct {
+			Uncounted int64 `json:"uncounted_requests"`
+		}
+		if err := json.Unmarshal([]byte(got.stdout), &doc); err != nil {
+			t.Fatalf("decode: %v\n%s", err, got.stdout)
+		}
+		if doc.Uncounted != 1 {
+			t.Errorf("args %v: uncounted_requests = %d, want 1", args, doc.Uncounted)
+		}
+	}
+	text := runUsageCLI(t, usageTestDeps(uncounted()), "--by", "key")
+	text.wantCode(t, ExitOK)
+	if !strings.HasSuffix(text.stdout, "One reply gave no token counts.\n") {
+		t.Errorf("stdout = %q, want the line of one reply without token counts at the end", text.stdout)
+	}
 }
 
 // TestUsageByKeyJSON checks the rows of --by key in JSON: the key name and the
