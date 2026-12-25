@@ -512,6 +512,7 @@ reads a good state file. When the file cannot be moved, the daemon does not star
     `supported_parameters` is `["reasoning"]`, and `reasoning_levels` lists the levels
     that the owner set. Spork does not know whether an engine serves tool calls, so the
     list never names `tools`.
+  - `known_failures`: the codes of the known failures of the model on the kind of GPU memory of this machine (D1517-2). It is left out when there is none.
 - The owner sets the longest reply, images, reasoning and the reasoning levels of each
   model on the Models page (`GET/PUT/DELETE /api/v1/models/{id}/facts`), kept in
   `state\model-facts.json`: at most 512 models and 256 KiB, the oldest change leaves

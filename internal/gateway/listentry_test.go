@@ -95,11 +95,33 @@ func TestTheModelListStatesTheFactsThatAHarnessReads(t *testing.T) {
 	e = byID["bare-1b"]
 	for _, key := range []string{
 		"context_length", "context_window", "max_output_tokens", "max_completion_tokens",
-		"top_provider", "reasoning", "supported_parameters", "reasoning_levels",
+		"top_provider", "reasoning", "supported_parameters", "reasoning_levels", "known_failures",
 	} {
 		wantKey(t, e, key, "")
 	}
 	wantKey(t, e, "architecture", `{"input_modalities":["text"],"output_modalities":["text"]}`)
+}
+
+// TestTheModelListNamesTheKnownFailures checks that the codes of the known
+// failures of a model are listed, loaded or not, and that a model without one
+// has no key.
+func TestTheModelListNamesTheKnownFailures(t *testing.T) {
+	pack := gateway.Model{
+		ID: "lib/pack-5b", Name: "pack-5b", Engine: "fake", Format: "gguf",
+		KnownFailures: []string{"long_prompt"},
+	}
+	f := newFakeFleet(t, pack, modelAlpha)
+	r, _ := demandRig(t, f)
+	_, _, raw := listModels(t, r)
+	byID := entriesByID(raw)
+	wantKey(t, byID["pack-5b"], "known_failures", `["long_prompt"]`)
+	wantKey(t, byID["alpha-7b"], "known_failures", "")
+
+	loaded := newFakeFleet(t, pack, modelAlpha)
+	loaded.run(pack.ID, "inst-pack")
+	r, _ = demandRig(t, loaded)
+	_, _, raw = listModels(t, r)
+	wantKey(t, entriesByID(raw)["pack-5b"], "known_failures", `["long_prompt"]`)
 }
 
 func TestAnEntryKeepsEveryKeyOfItsOldShape(t *testing.T) {

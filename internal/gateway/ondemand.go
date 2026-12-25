@@ -123,6 +123,10 @@ type Model struct {
 	// Recipes are the names of the recipes of the model. The model list
 	// states them for a model that it shows.
 	Recipes []string
+	// KnownFailures are the codes of the failures that the catalog records for
+	// the model on the kind of GPU memory of this machine, such as
+	// "long_prompt". The model list states them.
+	KnownFailures []string
 }
 
 // Fleet is what load on demand asks of the fleet. The daemon adapts the

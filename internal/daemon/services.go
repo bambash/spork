@@ -689,15 +689,17 @@ func buildFleet(w *wiring) (*fleet.Manager, error) {
 	}
 	w.keptMachine = &machineRecord{read: w.services.Machine.Read}
 	// The catalog is read once, here, and the catalog route uses it later. The
-	// fleet asks it for the weights that the engine keeps in the GPU memory. A
-	// catalog that does not parse gives the fleet no lookup, so no label
-	// changes.
+	// fleet asks it for the weights that the engine keeps in the GPU memory, and
+	// for the known failures of a model. A catalog that does not parse gives the
+	// fleet no lookup, so no label changes.
 	cat, catErr := catalog.Embedded(catalog.Names{RepoID: hubclient.ValidRepoID, FilePath: hubclient.ValidFilePath})
 	w.catalog, w.catalogErr = cat, catErr
 	var gpuOnly, loadBytes func(fit.Model) int64
+	var knownFailures func(fit.Model) []apitypes.CatalogKnownFailure
 	if cat != nil {
 		gpuOnly = cat.GPUOnlyBytes
 		loadBytes = cat.LoadBytes
+		knownFailures = cat.KnownFailures
 	}
 	mgr, err := fleet.New(fleet.Deps{
 		Engines:     registry,
@@ -721,6 +723,7 @@ func buildFleet(w *wiring) (*fleet.Manager, error) {
 		MachineKept:     w.keptMachine.Kept,
 		GPUOnlyBytes:    gpuOnly,
 		LoadBytes:       loadBytes,
+		KnownFailures:   knownFailures,
 		HeldMemory:      heldMemory(w.demo, w.log),
 	})
 	if err != nil {

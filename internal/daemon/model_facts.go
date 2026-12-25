@@ -28,5 +28,8 @@ func gatewayModelOf(a fleet.Advertised) gateway.Model {
 		reasons := *a.Facts.Reasoning
 		m.Reasoning = &reasons
 	}
+	for _, f := range a.KnownFailures {
+		m.KnownFailures = append(m.KnownFailures, string(f.Code))
+	}
 	return m
 }

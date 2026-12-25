@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -152,6 +153,27 @@ func (c *Catalog) GPUOnlyBytes(m fit.Model) int64 {
 		}
 	}
 	return 0
+}
+
+// KnownFailures returns the known failures of a model of the catalog, for
+// every kind of GPU memory. It returns none for any other model. A model is
+// matched as GPUOnlyBytes does it. The caller keeps the entries of its own
+// kind of memory (D1517-2).
+func (c *Catalog) KnownFailures(m fit.Model) []apitypes.CatalogKnownFailure {
+	if c == nil {
+		return nil
+	}
+	for _, f := range c.data.Families {
+		for _, v := range f.Variants {
+			if len(v.KnownFailures) == 0 || v.Download == nil || v.Memory == nil {
+				continue
+			}
+			if sameModel(v, m) {
+				return slices.Clone(v.KnownFailures)
+			}
+		}
+	}
+	return nil
 }
 
 // LoadBytes returns the size of the weights that the engine loads, for a model

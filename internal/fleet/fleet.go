@@ -160,6 +160,9 @@ type Deps struct {
 	// LoadBytes returns the size of the weights that the engine loads, when the
 	// catalog holds a smaller one than the files, or 0. Nil means not known.
 	LoadBytes func(fit.Model) int64
+	// KnownFailures returns the known failures of a model of the catalog, for
+	// every kind of GPU memory. Nil means that none is known.
+	KnownFailures func(fit.Model) []apitypes.CatalogKnownFailure
 	// Hold keeps new gateway requests away from an instance until release is
 	// called. A load that replaces the instance calls it before it counts the
 	// requests in flight. It is called with no lock of the Manager held. Nil
@@ -354,7 +357,9 @@ type Manager struct {
 	fitMachineKept func() (machine.Profile, bool)
 	fitGPUOnly     func(fit.Model) int64
 	fitLoadBytes   func(fit.Model) int64
-	fitEvaluate    func(fit.Input, fit.Coefficients) fit.Verdict
+	// knownFailures is Deps.KnownFailures. knownFailuresOf reads it.
+	knownFailures func(fit.Model) []apitypes.CatalogKnownFailure
+	fitEvaluate   func(fit.Input, fit.Coefficients) fit.Verdict
 	// fitGap, when it is set, runs in the gap of a start that works out its
 	// reading, with the lock released. Tests use it to ask the routes meanwhile.
 	fitGap func()
@@ -573,6 +578,7 @@ func New(deps Deps) (*Manager, error) {
 	m.fitMachineKept = deps.MachineKept
 	m.fitGPUOnly = deps.GPUOnlyBytes
 	m.fitLoadBytes = deps.LoadBytes
+	m.knownFailures = deps.KnownFailures
 	m.fitEvaluate = fit.Evaluate
 	// The watchers outlive every call that starts one, so no context of a
 	// caller covers them.
