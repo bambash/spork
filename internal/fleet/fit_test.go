@@ -993,8 +993,12 @@ func mistralCacheReads(fit.Model) []fit.CacheRead {
 // of 64,512 bytes for each token is over 60 GiB, so the longest step is 999,168.
 //
 // With four slots, a conversation of up to 364,761 tokens uses the first two
-// points. Above that, the estimate counts four conversations, and it does not
-// fit. The longest step is 364,544.
+// points. The third point is for one slot, so it does not apply, and above
+// 364,761 tokens no point applies. The estimate does not fit there. The longest
+// step is 364,544.
+
+// The values hold for a commit charge of 45 GiB of 126.5 GiB. A higher charge
+// gives shorter lengths.
 func TestFitBasaltNamesTheMeasuredConversation(t *testing.T) {
 	_, entry := basaltPackPair("demo-mistral-5-nano", "MXFP4", 59214119810, 1048576,
 		fit.Geometry{Layers: 72, KVLayers: 72, KVHeads: 1, KeyDim: 256, ValueDim: 192})

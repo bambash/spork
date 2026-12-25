@@ -57,9 +57,9 @@ func TestCacheReadIsNeverUnderTheMeasurement(t *testing.T) {
 }
 
 // TestCacheReadChoosesThePointBySlots checks which measured size a load uses.
-// A load with at most the slots of a point compares one conversation with it;
-// a load with more slots counts the context once for each slot, and then a
-// point is used only when it is long enough for that.
+// A load with at most the slots of a point compares one conversation with it.
+// A load with more slots than a point does not use it, because no such load
+// was measured.
 func TestCacheReadChoosesThePointBySlots(t *testing.T) {
 	cases := []struct {
 		name          string
@@ -70,6 +70,10 @@ func TestCacheReadChoosesThePointBySlots(t *testing.T) {
 		{"1 slot at 999,311 tokens uses the third point", 999311, 1, 8901320704},
 		{"4 slots at 999,311 tokens keeps the estimate", 999311, 4, 0},
 		{"1 slot at 364,761 tokens uses the second point", 364761, 1, 6282018816},
+		{"2 slots at 199,883 tokens use the first point", 199883, 2, 3640655872},
+		{"2 slots at 364,761 tokens use the second point", 364761, 2, 6282018816},
+		{"2 slots at 999,311 tokens keep the estimate", 999311, 2, 0},
+		{"8 slots at 199,883 tokens keep the estimate", 199883, 8, 0},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -109,8 +113,9 @@ func TestCacheReadHoldsOnlyUpToTheMeasuredLength(t *testing.T) {
 	}
 }
 
-// TestCacheReadHoldsOnlyWhereItWasMeasured changes one condition at a time. Each
-// change gives the verdict that the same load gives with no measured sizes.
+// TestCacheReadHoldsOnlyWhereItWasMeasured changes one condition at a time. The
+// load of 199,883 tokens uses a point, so each change must remove that use: the
+// verdict then equals the verdict with no measured sizes.
 func TestCacheReadHoldsOnlyWhereItWasMeasured(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -120,18 +125,20 @@ func TestCacheReadHoldsOnlyWhereItWasMeasured(t *testing.T) {
 		{"the kind of memory is not known", func(in *Input) { in.Machine.SharedGPU = false }},
 		{"Linux", func(in *Input) { in.Machine.System = SystemLinux }},
 		{"the pool is held from the start", func(in *Input) { in.Settings.KVGrows = false }},
-		{"a resident cache", func(in *Input) { in.Settings.KVResidentTokens = 4096 }},
+		{"a resident cache", func(in *Input) { in.Settings.KVResidentTokens = 131072 }},
 		{"a plan of the engine", func(in *Input) { in.Plan = &EnginePlan{GPUFree: true} }},
 		{"a key type that a person set", func(in *Input) { in.Settings.KType = "fp16" }},
 		{"a value type that a person set", func(in *Input) { in.Settings.VType = "fp16" }},
-		{"8 slots at 199,883 tokens", func(in *Input) {
-			in.Settings.ContextTokens = 199883
-			in.Settings.MaxRunning = 8
-		}},
+		{"a drafter that a setting changes", func(in *Input) { in.Settings.DrafterChanged = true }},
+		{"8 slots", func(in *Input) { in.Settings.MaxRunning = 8 }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			in := measuredPack()
+			in.Settings.ContextTokens = 199883
+			if reflect.DeepEqual(evaluate(in, testCoefficients(), true), evaluate(withoutReads(in), testCoefficients(), true)) {
+				t.Fatal("the load does not use a point before the change, so the case proves nothing")
+			}
 			tc.change(&in)
 			got := evaluate(in, testCoefficients(), true)
 			want := evaluate(withoutReads(in), testCoefficients(), true)
@@ -145,9 +152,14 @@ func TestCacheReadHoldsOnlyWhereItWasMeasured(t *testing.T) {
 // TestCacheReadNeverChangesAVerdict checks that no label and no longest context
 // of the grid of TestStartPoolNeverMakesALabelWorse changes with the measured
 // sizes: the search for the conversation that fits is the only reader (D1294,
-// D1508).
+// D1508). It runs the grid also with a point below the 3 GiB pool, which would
+// change a verdict if a label read it.
 func TestCacheReadNeverChangesAVerdict(t *testing.T) {
 	c := testCoefficients()
+	readSets := [][]CacheRead{
+		measuredPack().CacheReads,
+		{{Tokens: 1 << 20, Slots: 64, Bytes: 1 << 30}},
+	}
 	for _, sizeGiB := range []int64{1, 18, 32, 55, 86, 90, 123, 241} {
 		for _, kvLayers := range []int64{1, 5, 40, 63} {
 			for _, capGiB := range []int64{0, 8, 12, 16} {
@@ -157,13 +169,15 @@ func TestCacheReadNeverChangesAVerdict(t *testing.T) {
 						in.Settings.ContextTokens = tokens
 						in.Machine.CommitLimitBytes = ptr(limitGiB * 1024 * mib)
 						in.Machine.SharedGPU = true
-						with := in
-						with.CacheReads = measuredPack().CacheReads
-						if got, want := Evaluate(with, c), Evaluate(in, c); !reflect.DeepEqual(got, want) {
-							t.Fatalf("%d GiB, %d KV layers, cap %d, limit %d GiB, %d tokens: the verdict changed", sizeGiB, kvLayers, capGiB, limitGiB, tokens)
-						}
-						if got, want := LargestContext(with, c), LargestContext(in, c); !reflect.DeepEqual(got, want) {
-							t.Fatalf("%d GiB, %d KV layers, cap %d, limit %d GiB, %d tokens: the longest contexts changed", sizeGiB, kvLayers, capGiB, limitGiB, tokens)
+						for _, reads := range readSets {
+							with := in
+							with.CacheReads = reads
+							if got, want := Evaluate(with, c), Evaluate(in, c); !reflect.DeepEqual(got, want) {
+								t.Fatalf("%d GiB, %d KV layers, cap %d, limit %d GiB, %d tokens: the verdict changed", sizeGiB, kvLayers, capGiB, limitGiB, tokens)
+							}
+							if got, want := LargestContext(with, c), LargestContext(in, c); !reflect.DeepEqual(got, want) {
+								t.Fatalf("%d GiB, %d KV layers, cap %d, limit %d GiB, %d tokens: the longest contexts changed", sizeGiB, kvLayers, capGiB, limitGiB, tokens)
+							}
 						}
 					}
 				}

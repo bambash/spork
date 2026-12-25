@@ -12,8 +12,8 @@ measured size and the estimate from the cache shape counts.
 
 A conversation longer than every measured one keeps the estimate from the cache shape. The rule runs
 only on Windows with a GPU that shares its memory, with a pool that grows, and with no engine plan, no
-`kv-resident` and no `kv` setting. With more slots than the measured load, the length counts once for
-each slot.
+`kv-resident`, no `kv` setting and no drafter setting that changes the drafter. A load with more slots
+than a measurement does not use it, because no such load was measured.
 
 No label reads the measured sizes, so no load is refused or allowed because of them (D1508).
 

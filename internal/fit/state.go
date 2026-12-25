@@ -440,12 +440,14 @@ func (st *evalState) cacheBytes(tokens int64) (int64, bool) {
 // as much, so the value is an upper bound. It returns false above the longest
 // measured length, and wherever the sizes were not measured: outside the search
 // for the conversation that fits, on a machine other than Windows with a shared
-// GPU, with a plan, with a resident cache, with a pool held from the start, and
-// with a cache type that a person set (D1749).
+// GPU, with a plan, with a resident cache, with a pool held from the start, with
+// a cache type that a person set, and with a drafter that a setting changes
+// (D1749). A load with more slots than a measurement does not use it.
 func (st *evalState) measuredCache() (int64, bool) {
 	s := st.s
 	if !st.wholeCache || !st.sharedWindows() || st.plan != nil ||
-		!s.KVGrows || s.KVResidentTokens != 0 || s.KType != "" || s.VType != "" {
+		!s.KVGrows || s.KVResidentTokens != 0 || s.KType != "" || s.VType != "" ||
+		s.DrafterChanged {
 		return 0, false
 	}
 	ctx, ok := st.launchContext()
@@ -461,12 +463,11 @@ func (st *evalState) measuredCache() (int64, bool) {
 		if r.Tokens <= 0 || r.Slots <= 0 || r.Bytes <= 0 {
 			continue
 		}
-		tokens := ctx
 		if slots > r.Slots {
-			// More slots than the measured load: count every slot.
-			tokens = satMul(ctx, slots)
+			// No load with more slots was measured, so the point does not apply.
+			continue
 		}
-		if tokens <= r.Tokens && (least == 0 || r.Bytes < least) {
+		if ctx <= r.Tokens && (least == 0 || r.Bytes < least) {
 			least = r.Bytes
 		}
 	}
