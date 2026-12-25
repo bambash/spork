@@ -21,8 +21,10 @@ const (
 	maxTaskBytes = 64
 	// maxFilePathBytes is the longest path of a file in a repo.
 	maxFilePathBytes = 1024
-	// maxTokenBytes is the longest token.
-	maxTokenBytes = 512
+	// maxTokenBytes is the longest token. It is the size of the token file
+	// that is read (maxTokenFileBytes), because the Hub can give a token
+	// longer than 512 characters.
+	maxTokenBytes = 4096
 )
 
 var (
@@ -118,8 +120,8 @@ func taskOf(task string) string {
 	return ""
 }
 
-// validToken reports whether token can be sent in a header: 1 to 512
-// printable ASCII characters without a space.
+// validToken reports whether token can be sent in a header: printable ASCII
+// characters without a space, and no longer than maxTokenBytes.
 func validToken(token string) bool {
 	if token == "" || len(token) > maxTokenBytes {
 		return false

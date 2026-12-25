@@ -62,6 +62,108 @@ func TestReadToken(t *testing.T) {
 	}
 }
 
+// longToken returns an invented token of n bytes that starts with "hf_".
+func longToken(n int) string {
+	return "hf_" + strings.Repeat("a", n-3)
+}
+
+func TestReadTokenAcceptsTheLengthsUpToTheLimit(t *testing.T) {
+	home := t.TempDir()
+	homeToken := filepath.Join(home, ".cache", "huggingface", "token")
+	for _, n := range []int{512, 513, 870, 4096} {
+		token := longToken(n)
+		if got := ReadToken(fakePlaces(map[string]string{"HF_TOKEN": token}, home, nil)); got != token {
+			t.Errorf("HF_TOKEN of %d bytes: ReadToken returned %d bytes, want the token", n, len(got))
+		}
+		if got := ReadToken(fakePlaces(nil, home, map[string]string{homeToken: token})); got != token {
+			t.Errorf("token file of %d bytes: ReadToken returned %d bytes, want the token", n, len(got))
+		}
+	}
+}
+
+func TestReadTokenRefusesATokenOverTheLimit(t *testing.T) {
+	home := t.TempDir()
+	homeToken := filepath.Join(home, ".cache", "huggingface", "token")
+	token := longToken(4097)
+	if got := ReadToken(fakePlaces(map[string]string{"HF_TOKEN": token}, home, nil)); got != "" {
+		t.Errorf("HF_TOKEN of 4097 bytes: ReadToken = %d bytes, want none", len(got))
+	}
+	if got := ReadToken(fakePlaces(nil, home, map[string]string{homeToken: token})); got != "" {
+		t.Errorf("token file of 4097 bytes: ReadToken = %d bytes, want none", len(got))
+	}
+}
+
+func TestReadTokenRefusesAnInvalidLongToken(t *testing.T) {
+	home := t.TempDir()
+	body := strings.Repeat("a", 850)
+	tests := []struct {
+		name  string
+		token string
+	}{
+		{"a space in the middle", "hf_" + body + " " + body},
+		{"a byte 0x7f", "hf_" + body + "\x7f" + body},
+		{"a character outside ASCII", "hf_" + body + "é" + body},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := ReadToken(fakePlaces(map[string]string{"HF_TOKEN": tt.token}, home, nil)); got != "" {
+				t.Errorf("ReadToken = %d bytes, want none", len(got))
+			}
+		})
+	}
+}
+
+func TestReadTokenFileOfTheLimitWithANewline(t *testing.T) {
+	// readSmallFile refuses a file over maxTokenFileBytes, so a token of
+	// 4,096 characters followed by a newline is not read from a file.
+	// The newline is part of the file, not of the token.
+	dir := t.TempDir()
+	path := filepath.Join(dir, "token")
+	places := func(file string) TokenPlaces {
+		return TokenPlaces{
+			Getenv: func(name string) string {
+				if name == tokenPathEnv {
+					return file
+				}
+				return ""
+			},
+			UserHomeDir: func() (string, error) { return dir, nil },
+			ReadFile:    readSmallFile,
+		}
+	}
+	if err := os.WriteFile(path, []byte(longToken(4096)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := ReadToken(places(path)); got != "" {
+		t.Errorf("file of 4096 characters and a newline: ReadToken = %d bytes, want none", len(got))
+	}
+	if err := os.WriteFile(path, []byte(longToken(4096)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := ReadToken(places(path)); got != longToken(4096) {
+		t.Errorf("file of 4096 characters: ReadToken = %d bytes, want the token", len(got))
+	}
+}
+
+func TestValidTokenLimit(t *testing.T) {
+	tests := []struct {
+		name  string
+		token string
+		want  bool
+	}{
+		{"4096 characters", longToken(4096), true},
+		{"4097 characters", longToken(4097), false},
+		{"empty", "", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := validToken(tt.token); got != tt.want {
+				t.Errorf("validToken = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestReadSmallFileRefusesAFolder(t *testing.T) {
 	if _, err := readSmallFile(t.TempDir(), maxTokenFileBytes); err == nil {
 		t.Error("readSmallFile of a folder succeeded, want an error")
