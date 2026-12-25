@@ -167,6 +167,53 @@ func TestEmbeddedSpeedsOnA16GBGPU(t *testing.T) {
 	}
 }
 
+// The speeds of two packs on an RTX Spark with Basalt 0.11.0 (FN-101). Each
+// pack holds one measurement of that kind, with the three speeds of its
+// benchmark and no range.
+func TestEmbeddedSpeedsOnAnRTXSpark(t *testing.T) {
+	type speeds struct{ conversation, structured, prose float64 }
+	want := map[string]speeds{
+		"qwen3.8-flash-next-nvfp4-dq6-k": {conversation: 75.6, structured: 91.7, prose: 59.9},
+		"muse-glimmer-1.5-nvfp4":         {conversation: 51.4, structured: 59.2, prose: 38.8},
+	}
+	for id, w := range want {
+		var found []apitypes.CatalogMeasurement
+		for _, f := range embedded(t).Families {
+			for _, v := range f.Variants {
+				if v.ID != id {
+					continue
+				}
+				for _, m := range v.Measurements {
+					if m.Provenance.FieldNote == "FN-101" {
+						found = append(found, m)
+					}
+				}
+			}
+		}
+		if len(found) != 1 {
+			t.Errorf("variant %s: %d measurements of FN-101, want 1", id, len(found))
+			continue
+		}
+		m := found[0]
+		if m.Device != "an RTX Spark" || m.EngineVersion != "0.11.0" || m.MemoryKind != apitypes.MachineMemoryUnified {
+			t.Errorf("variant %s: measurement %+v, want an RTX Spark, engine version 0.11.0, kind unified", id, m)
+		}
+		got := map[apitypes.CatalogWorkload]float64{}
+		for _, s := range m.Speeds {
+			if s.TokensPerSecondHigh != 0 {
+				t.Errorf("variant %s: %s has a range, want one value", id, s.Workload)
+			}
+			got[s.Workload] = s.TokensPerSecond
+		}
+		if len(m.Speeds) != 3 ||
+			got[apitypes.CatalogWorkloadConversation] != w.conversation ||
+			got[apitypes.CatalogWorkloadStructured] != w.structured ||
+			got[apitypes.CatalogWorkloadProse] != w.prose {
+			t.Errorf("variant %s: speeds %+v, want conversation %g, structured %g, prose %g", id, m.Speeds, w.conversation, w.structured, w.prose)
+		}
+	}
+}
+
 // The field notes mark one row of the reference speeds as larger than
 // memory. A reader of the speeds needs that caveat.
 func TestEmbeddedCatalogKeepsTheCaveatOfTheNotes(t *testing.T) {
