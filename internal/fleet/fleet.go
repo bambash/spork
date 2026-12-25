@@ -163,6 +163,9 @@ type Deps struct {
 	// KnownFailures returns the known failures of a model of the catalog, for
 	// every kind of GPU memory. Nil means that none is known.
 	KnownFailures func(fit.Model) []apitypes.CatalogKnownFailure
+	// CacheReads returns the measured sizes of the conversation cache, or nil.
+	// Nil means not known.
+	CacheReads func(fit.Model) []fit.CacheRead
 	// Hold keeps new gateway requests away from an instance until release is
 	// called. A load that replaces the instance calls it before it counts the
 	// requests in flight. It is called with no lock of the Manager held. Nil
@@ -357,6 +360,7 @@ type Manager struct {
 	fitMachineKept func() (machine.Profile, bool)
 	fitGPUOnly     func(fit.Model) int64
 	fitLoadBytes   func(fit.Model) int64
+	fitCacheReads  func(fit.Model) []fit.CacheRead
 	// knownFailures is Deps.KnownFailures. knownFailuresOf reads it.
 	knownFailures func(fit.Model) []apitypes.CatalogKnownFailure
 	fitEvaluate   func(fit.Input, fit.Coefficients) fit.Verdict
@@ -578,6 +582,7 @@ func New(deps Deps) (*Manager, error) {
 	m.fitMachineKept = deps.MachineKept
 	m.fitGPUOnly = deps.GPUOnlyBytes
 	m.fitLoadBytes = deps.LoadBytes
+	m.fitCacheReads = deps.CacheReads
 	m.knownFailures = deps.KnownFailures
 	m.fitEvaluate = fit.Evaluate
 	// The watchers outlive every call that starts one, so no context of a

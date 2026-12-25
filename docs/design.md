@@ -855,7 +855,7 @@ On Linux the GPU memory, RAM, and disk limits apply. The commit limit applies on
 Basalt sizes its RAM tier itself when no cap is set. The fit model then leaves the tier unknown, and the label is at most tight. One case is measured: one pack of 61.9 GB loaded at the 80 GB split with no cap, and its weights fit on the GPU (FN-46). The rule extends this to smaller packs with the same conditions. The fit model counts the tier as the most RAM that a recorded load locked, as a soft term, so it can make a label tight but never will not fit. A resident cache keeps the tier unknown.
 
 The label rates the load, not the longest conversation. On Windows with a GPU that shares its memory, a Basalt cache that grows with the conversations counts as the pool that a load takes, at most 3 GiB (FN-47, D1294). On every other machine the fit counts the cache of the whole context.
-On the same machines, a Basalt pack whose catalog entry gives the size that the engine loads places that size instead of the file size (D1294-2).
+On the same machines, a Basalt pack whose catalog entry gives the size that the engine loads places that size instead of the file size (D1294-2). On the same machines, the search for the longest conversation that fits uses the measured cache of the catalog, up to the longest measured conversation, for a load with no more slots than the measurement (D1749).
 
 Basalt keeps a part of some packs in RAM, and it keeps all text weights of other packs in the GPU memory. The catalog gives the least size of those weights for a pack where it is known. On a GPU with its own memory, a pack whose number is larger than the GPU memory will not fit. For any other pack, and on a machine that shares its memory, the rule does not run (D1459).
 
@@ -878,7 +878,7 @@ Model knowledge is **data, not code**: a versioned catalog with a schema.
 - An entry names a family, its variants, where to download them, the engine and recipe
   defaults, the memory facts, measured speeds, and the provenance of each claim
   (device, memory share, driver, engine version, date).
-- The memory facts of a variant are its context length and cache shape, as the metadata of its files states them. They can also hold the size of the weights that the engine must keep in the GPU memory. A variant without them gets no label before a download. They can also hold the size that the engine loads, when it is smaller than the files (D1294-2).
+- The memory facts of a variant are its context length and cache shape, as the metadata of its files states them. They can also hold the size of the weights that the engine must keep in the GPU memory. A variant without them gets no label before a download. They can also hold the size that the engine loads, when it is smaller than the files (D1294-2). They can also hold measured sizes of the conversation cache (D1749).
 - A variant can name a known failure: its code, the engine version, the kind of GPU memory and the source. The entry is removed when a later engine version is measured without the fault (D1517-2). It refuses a load on demand that would unload another model, and no other load (D1557).
 - A rule matches on architecture, quantisation, engine and engine capabilities. It sets
   recipe values and gives the reason. Each rule says whether it was verified on hardware.

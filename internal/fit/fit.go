@@ -20,6 +20,19 @@ type Input struct {
 	Machine  Machine
 	// Plan is the engine's own plan of the load, or nil when there is none.
 	Plan *EnginePlan
+	// CacheReads are the measured sizes of the cache of this model. Only the
+	// search for the conversation that fits reads them, never a label (D1749).
+	CacheReads []CacheRead
+}
+
+// CacheRead is one measured size of a conversation cache.
+type CacheRead struct {
+	// Tokens is the length of the conversation.
+	Tokens int64
+	// Slots is the number of slots of the load.
+	Slots int64
+	// Bytes is the rise of the GPU memory of the engine over the load.
+	Bytes int64
 }
 
 // Model holds the facts of a model that the fit model uses.

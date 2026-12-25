@@ -696,10 +696,12 @@ func buildFleet(w *wiring) (*fleet.Manager, error) {
 	w.catalog, w.catalogErr = cat, catErr
 	var gpuOnly, loadBytes func(fit.Model) int64
 	var knownFailures func(fit.Model) []apitypes.CatalogKnownFailure
+	var cacheReads func(fit.Model) []fit.CacheRead
 	if cat != nil {
 		gpuOnly = cat.GPUOnlyBytes
 		loadBytes = cat.LoadBytes
 		knownFailures = cat.KnownFailures
+		cacheReads = cat.CacheReads
 	}
 	mgr, err := fleet.New(fleet.Deps{
 		Engines:     registry,
@@ -724,6 +726,7 @@ func buildFleet(w *wiring) (*fleet.Manager, error) {
 		GPUOnlyBytes:    gpuOnly,
 		LoadBytes:       loadBytes,
 		KnownFailures:   knownFailures,
+		CacheReads:      cacheReads,
 		HeldMemory:      heldMemory(w.demo, w.log),
 	})
 	if err != nil {

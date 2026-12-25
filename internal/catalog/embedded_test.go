@@ -2,6 +2,7 @@ package catalog_test
 
 import (
 	"os"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -264,7 +265,12 @@ func TestEmbeddedCatalogHoldsTheMemoryFactsOfThePacks(t *testing.T) {
 		"qwen4-35b-a3b-mxfp8":            {ContextTokens: 1048576, Layers: 40, KVLayers: 10, KVHeads: 2, KeyDim: 256, ValueDim: 256},
 		"muse-glimmer-1.5-nvfp4":         {ContextTokens: 1048576, Layers: 52, KVLayers: 52, KVHeads: 2, KeyDim: 128, ValueDim: 128, GPUOnlyBytes: 17541002328},
 		"qwen3.8-flash-next-nvfp4-dq6-k": {ContextTokens: 262144, Layers: 48, KVLayers: 12, KVHeads: 2, KeyDim: 256, ValueDim: 256, LoadBytes: 75967234048},
-		"mistral-5-nano-mxfp4":           {ContextTokens: 1048576, Layers: 72, KVLayers: 72, KVHeads: 1, KeyDim: 256, ValueDim: 192},
+		"mistral-5-nano-mxfp4": {ContextTokens: 1048576, Layers: 72, KVLayers: 72, KVHeads: 1, KeyDim: 256, ValueDim: 192,
+			CacheReads: []apitypes.CatalogCacheRead{
+				{Tokens: 199883, Slots: 4, Bytes: 3640655872, EngineVersion: "0.11.0"},
+				{Tokens: 364761, Slots: 4, Bytes: 6282018816, EngineVersion: "0.11.0"},
+				{Tokens: 999311, Slots: 1, Bytes: 8901320704, EngineVersion: "0.11.0"},
+			}},
 	}
 	found := map[string]bool{}
 	for _, f := range embedded(t).Families {
@@ -287,7 +293,10 @@ func TestEmbeddedCatalogHoldsTheMemoryFactsOfThePacks(t *testing.T) {
 			found[v.ID] = true
 			got := *v.Memory
 			got.Provenance = apitypes.CatalogProvenance{}
-			if got != w {
+			for i := range got.CacheReads {
+				got.CacheReads[i].Provenance = apitypes.CatalogProvenance{}
+			}
+			if !reflect.DeepEqual(got, w) {
 				t.Errorf("%s memory = %+v, want %+v", v.ID, got, w)
 			}
 		}
@@ -321,6 +330,9 @@ func TestEmbeddedCatalogCitesFieldNotesThatExist(t *testing.T) {
 			}
 			if v.Memory != nil {
 				add(v.Memory.Provenance)
+				for _, r := range v.Memory.CacheReads {
+					add(r.Provenance)
+				}
 			}
 			for _, m := range v.Measurements {
 				add(m.Provenance)
@@ -339,6 +351,28 @@ func TestEmbeddedCatalogCitesFieldNotesThatExist(t *testing.T) {
 	for _, id := range cited {
 		if !strings.Contains(string(notes), "| "+id+" |") {
 			t.Errorf("the catalog cites %s, which the field notes do not have", id)
+		}
+	}
+}
+
+// TestEmbeddedCacheReadsAreBelowTheCacheShape checks that each measured size is
+// at most the size that the cache shape gives for its length: the layers that
+// keep a cache, the key and value heads, and two bytes for each value. A read
+// above that size means that the shape is not careful for the pack, and the
+// pack needs its own fix (D1749).
+func TestEmbeddedCacheReadsAreBelowTheCacheShape(t *testing.T) {
+	for _, f := range embedded(t).Families {
+		for _, v := range f.Variants {
+			if v.Memory == nil {
+				continue
+			}
+			m := v.Memory
+			perToken := m.KVLayers * m.KVHeads * (m.KeyDim + m.ValueDim) * 2
+			for _, r := range m.CacheReads {
+				if shape := r.Tokens * perToken; r.Bytes > shape {
+					t.Errorf("%s: a measured %d bytes for %d tokens is above the cache shape of %d bytes", v.ID, r.Bytes, r.Tokens, shape)
+				}
+			}
 		}
 	}
 }
