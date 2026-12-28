@@ -1487,7 +1487,7 @@ func loadModel(ctx context.Context, deps *serveDeps, api fleetAPI, model modelRe
 	if o.recipe != "" {
 		line = fmt.Sprintf("%s is ready with the recipe %q. Clients call it as %s.", displayName(final), o.recipe, plain(final.ServedName))
 	}
-	if final.LoadSeconds != nil {
+	if !attached && final.LoadSeconds != nil {
 		line += fmt.Sprintf(" It loaded in %.1f s.", *final.LoadSeconds)
 	}
 	fmt.Fprintln(result, line)
