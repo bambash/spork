@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.11.2](https://github.com/bambash/spork/compare/v0.11.1...v0.11.2) (2026-12-30)
+
+
+### Fixes
+
+* **integrations:** keep the path of a settings folder out of every log line ([#770](https://github.com/bambash/spork/issues/770)) ([d39a716](https://github.com/bambash/spork/commit/d39a716718ea13f5989f48acbfbe96f9f722f167)), refs [#477](https://github.com/bambash/spork/issues/477)
+* **usage:** keep paths out of the clear and prune errors, and name what a clear emptied ([#768](https://github.com/bambash/spork/issues/768)) ([beb6776](https://github.com/bambash/spork/commit/beb6776ed3dfa2bc60ec3c083f95fa4fd6e8d693)), refs [#485](https://github.com/bambash/spork/issues/485)
+* **web:** keep the Bench page as wide as the window, and tell two runs apart in Side by side ([#769](https://github.com/bambash/spork/issues/769)) ([ca201b6](https://github.com/bambash/spork/commit/ca201b6dc22383e4acd56227bf008cf2c25dc8b3)), refs [#492](https://github.com/bambash/spork/issues/492)
+* **web:** move the view for a link to the engine that the address names ([#767](https://github.com/bambash/spork/issues/767)) ([c819cc0](https://github.com/bambash/spork/commit/c819cc0449b4a095359dedbfed849f54ab123a0b)), refs [#479](https://github.com/bambash/spork/issues/479)
+
 ## [0.11.1](https://github.com/bambash/spork/compare/v0.11.0...v0.11.1) (2026-12-25)
 
 
