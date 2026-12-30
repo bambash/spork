@@ -1,14 +1,23 @@
 /* The page reads top to bottom: what runs, the last result, the history,
-   and the comparison. */
+   and the comparison. The one column can shrink under its longest word, so a
+   long name never makes the page wider than the window. */
 .bench {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-6);
   max-width: var(--content-max);
 }
 
 .result {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-5);
+}
+
+/* The line that names the machine: a GPU or product name with no place to break still wraps. */
+.measured {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .actions {

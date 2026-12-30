@@ -44,7 +44,7 @@ function RunResult({ run }: { readonly run: BenchRun }) {
   const first = run.cases[0];
   return (
     <div className={styles.result}>
-      <p>{measuredOn(t, run)}</p>
+      <p className={styles.measured}>{measuredOn(t, run)}</p>
       <Disclosure label={t("bench.machine.details")}>
         <LeaderList items={machineFacts(t, run.machine)} unknownText={t("bench.fact.notRecorded")} />
       </Disclosure>
@@ -188,8 +188,8 @@ function CompareTable({ a, b }: { readonly a: BenchRun; readonly b: BenchRun }) 
     t(side === "first" ? "bench.col.first" : "bench.col.second", { metric: t(key) });
   return (
     <div className={styles.result}>
-      <p>{t("bench.compare.firstLine", { line: measuredOn(t, a) })}</p>
-      <p>{t("bench.compare.secondLine", { line: measuredOn(t, b) })}</p>
+      <p className={styles.measured}>{t("bench.compare.firstLine", { line: measuredOn(t, a) })}</p>
+      <p className={styles.measured}>{t("bench.compare.secondLine", { line: measuredOn(t, b) })}</p>
       <MachineMark comparison={machineDifferences(t, a.machine, b.machine)} />
       <Table caption={t("bench.table.compare")} showCaption>
         <THead>

@@ -24,7 +24,7 @@ import {
   type BenchTarget,
 } from "../../api/types.gen";
 import type { StringKey, Translate } from "../../strings";
-import { formatAmount, formatDate, sizeText } from "../../ui/format";
+import { formatAmount, sizeText } from "../../ui/format";
 import { usePageVisible } from "../../vitals/vitalsData";
 
 /** How often the page reads the list while a run measures, in milliseconds. */
@@ -96,10 +96,26 @@ export function reportChoices(results: readonly BenchSummary[]): BenchSummary[] 
   return results.filter((result) => result.state === BenchDone).slice(0, REPORT_MAX_RUNS);
 }
 
-/** Returns the label of a saved run in a list of choices. */
+const choiceTime = new Intl.DateTimeFormat("en", {
+  year: "numeric",
+  month: "short",
+  day: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hourCycle: "h23",
+});
+
+/**
+ * Returns the label of a saved run in a list of choices. The start of the run
+ * in local time comes first, to the second: "Jan 2, 2026, 05:06:07". A narrow
+ * select cuts the end of the label, and the start is what tells two runs of
+ * one day and one model apart.
+ */
 export function choiceLabel(t: Translate, result: BenchSummary): string {
-  const date = formatDate(new Date(result.started_at)) ?? t("reading.none");
-  return [date, result.target.model_name || result.target.model, engineText(result.target), result.id].join(" · ");
+  const started = new Date(result.started_at);
+  const time = Number.isNaN(started.getTime()) ? t("reading.none") : choiceTime.format(started);
+  return [time, result.target.model_name || result.target.model, engineText(result.target), result.id].join(" · ");
 }
 
 /** Returns a speed with its unit, or the words for a speed that was not measured. */
