@@ -493,11 +493,12 @@ func keyTotals(ref keyRef, sum apitypes.UsageHour) apitypes.UsageKeyTotals {
 	}
 }
 
-// NotClearedError says that a clear left files of the history. The request
-// log is empty, and every other day is gone. Files are names in the home
-// folder, such as history\usage-2031-03-04.jsonl. Files is empty when the
-// folder of the history could not be listed: then no file was deleted, and
-// the days that stay are not known. Err holds no path.
+// NotClearedError says that a clear did not delete every day of the history.
+// The request log is empty. Files names each file that stays, as a name in
+// the home folder such as history\usage-2031-03-04.jsonl, and every other day
+// is gone. Files is empty when the folder of the history could not be listed:
+// then no file was deleted, and the days that stay are not known. Err holds no
+// path.
 type NotClearedError struct {
 	Files []string
 	Err   error
