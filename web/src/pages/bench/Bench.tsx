@@ -306,7 +306,7 @@ export function Bench() {
   } else if (ready) {
     startPart = (
       <div className={styles.actions}>
-        <p>{t("bench.willMeasure", { model: ready.model_name || ready.model, engine: ready.engine_name })}</p>
+        <p className={styles.measured}>{t("bench.willMeasure", { model: ready.model_name || ready.model, engine: ready.engine_name })}</p>
         <Button variant="primary" busy={start.isPending} onClick={() => start.mutate()}>
           {t("action.startBench")}
         </Button>

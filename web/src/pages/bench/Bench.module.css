@@ -14,9 +14,10 @@
   gap: var(--space-5);
 }
 
-/* The line that names the machine: a GPU or product name with no place to break still wraps. */
+/* A line that names the machine or the model: a name with no place to break still wraps, also in a row that wraps its items. */
 .measured {
   margin: 0;
+  min-width: 0;
   overflow-wrap: anywhere;
 }
 
@@ -51,12 +52,15 @@
   overflow-wrap: anywhere;
 }
 
+/* A fieldset is as wide as its longest word unless its smallest width is set. A choice names a model, so it breaks a long name. */
 .choices {
   display: grid;
   gap: var(--space-2);
+  min-width: 0;
   margin: 0;
   padding: 0;
   border: 0;
+  overflow-wrap: anywhere;
 }
 
 .reportText {

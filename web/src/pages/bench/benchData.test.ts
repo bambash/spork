@@ -13,6 +13,7 @@ import {
   caseLabel,
   choiceLabel,
   compareRows,
+  engineText,
   machineDifferences,
   machineFacts,
   type MachineFact,
@@ -386,8 +387,12 @@ describe("choiceLabel", () => {
   test("starts with the start of the run to the second, then the model, the engine and the ID", () => {
     const label = choiceLabel(literal, morning);
     expect(label).toMatch(/^[A-Z][a-z]{2} \d{1,2}, \d{4}, \d{2}:\d{2}:\d{2} · /);
-    expect(label.endsWith(` · ${morning.id}`)).toBe(true);
-    expect(label).toContain(morning.target.model_name || morning.target.model);
+    const parts = label.split(" · ");
+    expect(parts.slice(1)).toEqual([
+      morning.target.model_name || morning.target.model,
+      engineText(morning.target),
+      morning.id,
+    ]);
   });
 
   test("tells two runs of one day and one model apart in the part that a narrow select shows", () => {
