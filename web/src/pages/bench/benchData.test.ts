@@ -11,7 +11,9 @@ import {
   archText,
   BENCH_POLL_MS,
   caseLabel,
+  choiceLabel,
   compareRows,
+  engineText,
   machineDifferences,
   machineFacts,
   type MachineFact,
@@ -342,6 +344,67 @@ describe("machineDifferences", () => {
     const result = machineDifferences(literal, oldMachine, { ...oldMachine, gpu: "Example GPU 8" });
     expect(result.kind).toBe("machine");
     expect(result.incomplete).toBe(true);
+  });
+
+  test("finds the same machine when one run has no maker and the product is the same", () => {
+    const result = machineDifferences(literal, sharedLaptop, { ...sharedLaptop, maker: "" });
+    expect(result).toEqual({ kind: "same", differences: [], incomplete: false });
+  });
+
+  test("compares no WSL2 mark when one run holds none", () => {
+    const noMark: BenchMachine = { ...sharedLaptop };
+    delete (noMark as { wsl2?: boolean }).wsl2;
+    expect(machineDifferences(literal, { ...sharedLaptop, wsl2: true }, noMark)).toEqual({
+      kind: "same",
+      differences: [],
+      incomplete: false,
+    });
+  });
+
+  test("ignores a GPU memory that is less than 2 % apart, and marks one that is more", () => {
+    const base = { ...sharedLaptop, gpu_memory_share_bytes: 100 * GIB };
+    expect(machineDifferences(literal, base, { ...base, gpu_memory_share_bytes: 99 * GIB }).kind).toBe("same");
+    const apart = machineDifferences(literal, base, { ...base, gpu_memory_share_bytes: 97 * GIB });
+    expect(apart.kind).toBe("setup");
+    expect(apart.differences.map((d) => d.label)).toEqual(["GPU memory"]);
+  });
+
+  test("finds a different setup, and no other device, for a WSL2 run with no maker and no product against a Windows run", () => {
+    const wsl2 = { ...sharedLaptop, maker: "", product: "", os: "linux", wsl2: true };
+    const result = machineDifferences(literal, wsl2, sharedLaptop);
+    expect(result.kind).toBe("setup");
+    expect(result.differences).toEqual([
+      { label: "System", first: "Linux under WSL2, Arm64", second: "Windows, Arm64" },
+    ]);
+    expect(result.incomplete).toBe(false);
+  });
+});
+
+describe("choiceLabel", () => {
+  const morning = benchSummaryOf(fakeBenchRun({ id: "b-20260102-090000-0a0b0c0d", started_at: "2026-01-02T09:00:00Z" }));
+  const later = benchSummaryOf(fakeBenchRun({ id: "b-20260102-090107-0a0b0c0e", started_at: "2026-01-02T09:01:07Z" }));
+
+  test("starts with the start of the run to the second, then the model, the engine and the ID", () => {
+    const label = choiceLabel(literal, morning);
+    expect(label).toMatch(/^[A-Z][a-z]{2} \d{1,2}, \d{4}, \d{2}:\d{2}:\d{2} · /);
+    const parts = label.split(" · ");
+    expect(parts.slice(1)).toEqual([
+      morning.target.model_name || morning.target.model,
+      engineText(morning.target),
+      morning.id,
+    ]);
+  });
+
+  test("tells two runs of one day and one model apart in the part that a narrow select shows", () => {
+    // A select at 360 px shows about 30 characters. The time ends at character 21.
+    const shown = (label: string): string => label.slice(0, 21);
+    expect(morning.target).toEqual(later.target);
+    expect(shown(choiceLabel(literal, morning))).not.toBe(shown(choiceLabel(literal, later)));
+  });
+
+  test("says that the time is not known for a start that cannot be read", () => {
+    const label = choiceLabel(literal, { ...morning, started_at: "not a time" });
+    expect(label.startsWith(`${literal("reading.none")} · `)).toBe(true);
   });
 });
 
