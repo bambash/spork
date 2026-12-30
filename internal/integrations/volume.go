@@ -87,12 +87,12 @@ func nearestExisting(path string) (string, error) {
 func (s *Service) volumeOf(id, path string) volumeRights {
 	existing, err := nearestExisting(path)
 	if err != nil {
-		s.log.Debug("an integration cannot find the volume of its settings file", "integration", id, "path", path, "error", err)
+		s.log.Debug("an integration cannot find the volume of its settings file", "integration", id, "error", causeOf(err))
 		return rightsUnproven
 	}
 	v, err := s.rights.volume(existing)
 	if err != nil {
-		s.log.Debug("an integration cannot read the volume of its settings file", "integration", id, "path", path, "error", err)
+		s.log.Debug("an integration cannot read the volume of its settings file", "integration", id, "error", causeOf(err))
 		return rightsUnproven
 	}
 	return v

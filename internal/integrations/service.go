@@ -112,6 +112,9 @@ type Service struct {
 	now      func() time.Time
 	random   io.Reader
 	log      *slog.Logger
+	// remove deletes the copy of a settings file. It is os.Remove, and a test
+	// replaces it.
+	remove   func(path string) error
 	readOnly bool
 	journal  journal
 	// rights reads and restores the access rights of a settings file.
@@ -167,6 +170,7 @@ func New(deps Deps) (*Service, error) {
 	if s.log == nil {
 		s.log = slog.Default()
 	}
+	s.remove = os.Remove
 	for _, t := range deps.Tools {
 		if t.ID == "" || t.Title == "" || len(t.File) == 0 || t.Edits == nil || t.TestTarget == nil {
 			return nil, fmt.Errorf("build the integrations: the tool %q needs an ID, a title, a file, edits and a test target", t.ID)
@@ -228,7 +232,7 @@ func (s *Service) look(t Tool) (view, error) {
 	if exists {
 		content, err := readLimited(path)
 		if err != nil {
-			s.log.Debug("an integration cannot read its settings file", "integration", t.ID, "path", path, "error", err)
+			s.log.Debug("an integration cannot read its settings file", "integration", t.ID, "error", causeOf(err))
 			v.state, v.reason = apitypes.IntegrationManual, "Spork cannot read the settings file, so it does not change it. Copy the settings below by hand."
 			return v, nil
 		}
@@ -263,7 +267,7 @@ func (s *Service) look(t Tool) (view, error) {
 	// change every table and key of the tool in this file. The context length
 	// is set, so the trial also writes the key that a real edit writes.
 	if _, err := applyEdits(t.Format, v.content, t.Edits(Settings{Key: SnippetKey, Model: SnippetModel, ContextLength: 1})); err != nil {
-		s.log.Debug("an integration cannot edit its settings file", "integration", t.ID, "path", path, "error", err)
+		s.log.Debug("an integration cannot edit its settings file", "integration", t.ID, "error", causeOf(err))
 		v.state, v.reason = apitypes.IntegrationManual, cannotChange(err)
 		return v, nil
 	}
@@ -562,9 +566,17 @@ func (s *Service) Apply(ctx context.Context, id, token string) (apitypes.Integra
 	// undo holds the steps that put things back, run in reverse on a
 	// failure.
 	var undo []func()
+	// copyKept is the sentence for a copy that a failed apply could not
+	// remove. The copy holds the content of the settings file, so the answer
+	// says where it is.
+	copyKept := ""
 	fail := func(err error) error {
 		for i := len(undo) - 1; i >= 0; i-- {
 			undo[i]()
+		}
+		var known *Error
+		if copyKept != "" && errors.As(err, &known) {
+			return &Error{Code: known.Code, Message: known.Message + " " + copyKept}
 		}
 		return err
 	}
@@ -578,7 +590,7 @@ func (s *Service) Apply(ctx context.Context, id, token string) (apitypes.Integra
 		if backup, err = s.writeBackup(v.path, v.content); err != nil {
 			return apitypes.IntegrationResult{}, fail(s.copyFailure(t, err))
 		}
-		undo = append(undo, func() { _ = os.Remove(backup) })
+		undo = append(undo, func() { copyKept = s.removeCopy(id, backup) })
 	}
 	if t.KeyInFile {
 		if err := s.proveOwnerOnly(t, v.path, backup); err != nil {
@@ -640,7 +652,7 @@ func (s *Service) Apply(ctx context.Context, id, token string) (apitypes.Integra
 	if v.applied && v.entry.Backup != "" {
 		notes = append(notes, fmt.Sprintf("The copy from the earlier setup stays at %s.", v.entry.Backup))
 	}
-	s.log.InfoContext(ctx, "an integration was applied", "integration", id, "path", v.path, "key", entry.KeyID)
+	s.log.InfoContext(ctx, "an integration was applied", "integration", id, "key", entry.KeyID)
 	return s.result(ctx, t, notes)
 }
 
@@ -679,6 +691,20 @@ func (s *Service) writeBackup(path string, content []byte) (string, error) {
 	return name, nil
 }
 
+// removeCopy removes the copy of a settings file that Spork made before a
+// change. The copy holds the content of the file, which can hold a key. When
+// the copy cannot be removed, the log gets a line without its path, and
+// removeCopy returns a sentence for the person that names the copy. It
+// returns "" when the copy is gone.
+func (s *Service) removeCopy(id, backup string) string {
+	err := s.remove(backup)
+	if err == nil || errors.Is(err, os.ErrNotExist) {
+		return ""
+	}
+	s.log.Warn("an integration could not remove the copy of its settings file, so the copy stays", "integration", id, "error", causeOf(err))
+	return fmt.Sprintf("Spork could not delete its copy of the old file. The copy stays at %s. It holds the old content of the file, so delete it by hand.", backup)
+}
+
 // putBack puts the file of a view back as it was: its old content, or no
 // file.
 func (s *Service) putBack(v view, rights string) {
@@ -691,7 +717,7 @@ func (s *Service) putBack(v view, rights string) {
 		err = os.Remove(v.path)
 	}
 	if err != nil {
-		s.log.Warn("an integration could not put its file back after a failed apply", "integration", v.tool.ID, "path", v.path, "error", err)
+		s.log.Warn("an integration could not put its file back after a failed apply", "integration", v.tool.ID, "error", causeOf(err))
 	}
 }
 
@@ -745,7 +771,7 @@ func (s *Service) Undo(ctx context.Context, id string) (apitypes.IntegrationResu
 		return apitypes.IntegrationResult{}, &Error{Code: apitypes.CodeIntegrationFileChanged, Message: msg}
 	}
 	s.removeLeftovers(id, path)
-	lost := ""
+	lost, kept := "", ""
 	if entry.Created {
 		if err := os.Remove(path); err != nil {
 			return apitypes.IntegrationResult{}, fmt.Errorf("remove %s: %w", path, err)
@@ -775,11 +801,14 @@ func (s *Service) Undo(ctx context.Context, id string) (apitypes.IntegrationResu
 		default:
 			lost = s.restoreRights(id, path, record, old)
 		}
-		_ = os.Remove(entry.Backup)
+		kept = s.removeCopy(id, entry.Backup)
 	}
 	notes := []string{}
 	if lost != "" {
 		notes = append(notes, lost)
+	}
+	if kept != "" {
+		notes = append(notes, kept)
 	}
 	if entry.KeyID != "" {
 		if n := s.revoke(ctx, entry.KeyID, entry.KeyName); n != "" {
@@ -789,7 +818,7 @@ func (s *Service) Undo(ctx context.Context, id string) (apitypes.IntegrationResu
 	if err := s.journal.remove(id); err != nil {
 		return apitypes.IntegrationResult{}, fmt.Errorf("remove %s from the integrations journal: %w", t.Title, err)
 	}
-	s.log.InfoContext(ctx, "an integration was undone", "integration", id, "path", path, "key", entry.KeyID)
+	s.log.InfoContext(ctx, "an integration was undone", "integration", id, "key", entry.KeyID)
 	return s.result(ctx, t, notes)
 }
 

@@ -70,7 +70,7 @@ const rightsClosed = "Spork did not put back the old access rights of the settin
 func (s *Service) closedNote(id, path, note string) string {
 	owner, err := s.rights.ownerOnly(path)
 	if err != nil {
-		s.log.Warn("the access rights of an integration file cannot be checked", "integration", id, "path", path, "error", err)
+		s.log.Warn("the access rights of an integration file cannot be checked", "integration", id, "error", causeOf(err))
 	}
 	if err != nil || !owner {
 		return rightsNotKnown
@@ -83,7 +83,7 @@ func (s *Service) closedNote(id, path, note string) string {
 func (s *Service) recordRights(id, path string) (record string, ok bool) {
 	record, err := s.rights.record(path)
 	if err != nil {
-		s.log.Warn("the access rights of an integration file cannot be read", "integration", id, "path", path, "error", err)
+		s.log.Warn("the access rights of an integration file cannot be read", "integration", id, "error", causeOf(err))
 		return "", false
 	}
 	return record, true
@@ -105,7 +105,7 @@ func (s *Service) restoreRights(id, path, record string, content []byte) string 
 	if err == nil {
 		return ""
 	}
-	s.log.Warn("the access rights of an integration file cannot be put back", "integration", id, "path", path, "error", err)
+	s.log.Warn("the access rights of an integration file cannot be put back", "integration", id, "error", causeOf(err))
 	if errors.Is(err, errRightsNotKnown) {
 		return rightsNotKnown
 	}
@@ -130,7 +130,7 @@ func (s *Service) undoRecord(id, path, first, now string, known bool) string {
 	}
 	owner, err := s.rights.ownerOnly(path)
 	if err != nil {
-		s.log.Warn("the access rights of an integration file cannot be compared", "integration", id, "path", path, "error", err)
+		s.log.Warn("the access rights of an integration file cannot be compared", "integration", id, "error", causeOf(err))
 		return ownerOnlyRecord
 	}
 	if owner {
@@ -204,7 +204,7 @@ func (s *Service) removeLeftovers(id, path string) {
 		return
 	}
 	if err != nil {
-		s.log.Warn("the leftover files of an integration cannot be listed", "integration", id, "path", path, "error", err)
+		s.log.Warn("the leftover files of an integration cannot be listed", "integration", id, "error", causeOf(err))
 		return
 	}
 	if removed > 0 {
