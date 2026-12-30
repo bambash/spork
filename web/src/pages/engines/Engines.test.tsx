@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { Link, Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
@@ -1745,6 +1746,8 @@ describe("a link to the engine that the address already names", () => {
 
   test("moves for a link that changes the version only, and keeps the history entry of that link", async () => {
     const { row, history } = await renderWithLinks();
+    // A browser renders the new address after the handler of the link and before the click reaches the window. jsdom does not, so the test renders there.
+    document.addEventListener("click", () => flushSync(() => undefined), { once: true });
     await userEvent.setup().click(screen.getByRole("link", { name: "Other version" }));
 
     await waitFor(() => expect(row).toHaveFocus());

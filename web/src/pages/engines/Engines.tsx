@@ -624,6 +624,8 @@ export function Engines() {
   const [followed, setFollowed] = useState(0);
   // True from such a link until its move: the move is the person's own, also at an address that Back or Forward reached.
   const followedNow = useRef(false);
+  // The address that the page shows, for the listener of the links. The listener stays in place while the address changes.
+  const shown = useRef({ base, path, search });
 
   // The folders open for a link to #folders, and for a link on a card of an engine that is not found.
   const hashOpens = (): boolean => window.location.hash === "#folders";
@@ -647,6 +649,7 @@ export function Engines() {
 
   useEffect(() => {
     drawnRef.current = drawn;
+    shown.current = { base, path, search };
   });
 
   // The page listens for the person's own input after the first move of an address. The listeners go when the address changes, or after the second move.
@@ -664,6 +667,8 @@ export function Engines() {
 
   // A link to the engine that the address already names. The router would add a second history entry for the address of now and
   // move nothing, so the page stops that step and moves the view itself (D1479). A link that changes the version keeps its step.
+  // The browser renders the new address between the two listeners of one click, so the effect must not run again for an address
+  // that keeps the engine: new listeners would not know the click that the old ones hold.
   useEffect(() => {
     if (askedId === null) {
       return;
@@ -672,7 +677,8 @@ export function Engines() {
     // The capture phase runs before the router sees the click, so the router leaves a stopped click alone.
     const onCapture = (event: MouseEvent): void => {
       const address = followedLink(event);
-      if (address === null || address.hash !== "" || address.pathname !== base + path) {
+      const now = shown.current;
+      if (address === null || address.hash !== "" || address.pathname !== now.base + now.path) {
         return;
       }
       if (engineAddressOf(address.search)?.engine !== askedId) {
@@ -680,7 +686,7 @@ export function Engines() {
       }
       held = event;
       // With a part of the page in the address, the link still leads to another address.
-      if (window.location.hash === "" && sameQuery(address.search, search)) {
+      if (window.location.hash === "" && sameQuery(address.search, now.search)) {
         event.preventDefault();
       }
     };
@@ -699,7 +705,7 @@ export function Engines() {
       window.removeEventListener("click", onCapture, true);
       window.removeEventListener("click", onBubble);
     };
-  }, [askedId, base, path, search]);
+  }, [askedId]);
 
   // The app moves the focus to the title in an effect that runs after this one. The microtask runs after both.
   useEffect(() => {
