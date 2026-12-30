@@ -9,6 +9,7 @@ import (
 	"syscall"
 
 	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/store"
 )
 
 // volumeRights says whether a volume keeps the access rights of a file.
@@ -87,12 +88,12 @@ func nearestExisting(path string) (string, error) {
 func (s *Service) volumeOf(id, path string) volumeRights {
 	existing, err := nearestExisting(path)
 	if err != nil {
-		s.log.Debug("an integration cannot find the volume of its settings file", "integration", id, "path", path, "error", err)
+		s.log.Debug("an integration cannot find the volume of its settings file", "integration", id, "error", causeOf(err))
 		return rightsUnproven
 	}
 	v, err := s.rights.volume(existing)
 	if err != nil {
-		s.log.Debug("an integration cannot read the volume of its settings file", "integration", id, "path", path, "error", err)
+		s.log.Debug("an integration cannot read the volume of its settings file", "integration", id, "error", causeOf(err))
 		return rightsUnproven
 	}
 	return v
@@ -139,13 +140,36 @@ func (s *Service) copyFailure(t Tool, err error) error {
 	return noProof(t)
 }
 
-// causeOf returns the system error inside err as text. The text around it can
-// hold the path of a file, so an error without a system error gives a fixed
-// text.
+// fixedCauses are the errors of this package whose text is fixed and names no
+// file. A log line can hold them as they are. errRightsNotKnown is not in the
+// list: it often wraps a cause that says more, so it comes last in causeOf.
+var fixedCauses = []error{
+	errUnknownRecord, errNotWritten,
+	errHasAccessList, errGroupNotKept, errModeDiffers,
+}
+
+// causeOf returns the cause of err as text for a log line: an error of this
+// package with a fixed text, a file of Spork that cannot be read, or the
+// system error inside err. The text around it can hold the path of a file, so
+// any other error gives a fixed text.
 func causeOf(err error) string {
+	for _, fixed := range fixedCauses {
+		if errors.Is(err, fixed) {
+			return fixed.Error()
+		}
+	}
+	// The error names the file by its name in the home folder of Spork, and
+	// its cause holds no path.
+	var unread *store.NotReadError
+	if errors.As(err, &unread) {
+		return unread.Error()
+	}
 	var errno syscall.Errno
 	if errors.As(err, &errno) {
 		return errno.Error()
+	}
+	if errors.Is(err, errRightsNotKnown) {
+		return errRightsNotKnown.Error()
 	}
 	return "not a system error"
 }
