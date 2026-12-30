@@ -423,6 +423,8 @@ While Spork cannot read a day of the usage history, a view that includes the day
 
 If another program holds the file, the day stays. The **Usage** page then names the file, and Spork deletes each other day that it can.
 
+If Spork cannot read the folder of the usage history, every day stays, and the **Usage** page says so. The request log is empty. Check that your account can read the `history` folder in the home folder of Spork, then select **Clear usage** again.
+
 While `run\password.json` cannot be read, a workbench on another device, a sign-in with the
 password, and a login code from another device get this code. No session ends. The workbench on
 the machine that runs Spork still works.
