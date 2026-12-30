@@ -585,8 +585,14 @@ func (s *Service) Apply(ctx context.Context, id, token string) (apitypes.Integra
 		// could not name the copy. The cause goes to the log, and the answer
 		// gets a code and the sentence.
 		s.log.WarnContext(ctx, "an integration could not be applied, and the copy of its settings file stays", "integration", id, "error", causeOf(err))
+		why := "The daemon log has the cause."
+		var unread *store.NotReadError
+		if errors.As(err, &unread) {
+			// The answer for a file that cannot be read names the file. This answer takes its place, so it names the file too.
+			why = fmt.Sprintf("Spork cannot read its file %s. Another program may hold the file. Wait a minute, then set up %s again.", unread.File, t.Title)
+		}
 		return &Error{Code: apitypes.CodeIntegrationCannotApply,
-			Message: fmt.Sprintf("Spork could not set up %s. The daemon log has the cause. %s", t.Title, copyKept)}
+			Message: fmt.Sprintf("Spork could not set up %s. %s %s", t.Title, why, copyKept)}
 	}
 	dirs, err := ensureDirs(s.home, t.File)
 	if err != nil {

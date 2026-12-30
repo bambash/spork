@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/store"
 )
 
 // logMethods are the methods of a logger that write a line.
@@ -23,6 +24,8 @@ var logMethods = map[string]bool{
 	"Debug": true, "DebugContext": true, "Info": true, "InfoContext": true,
 	"Warn": true, "WarnContext": true, "Error": true, "ErrorContext": true,
 	"Log": true, "LogAttrs": true,
+	// A logger that carries attributes writes them on every line, where the rule cannot see them.
+	"With": true, "WithGroup": true,
 }
 
 // logKeys are the attributes that a log line of the package can hold. None of
@@ -97,6 +100,7 @@ func TestLogFaultsFindsEachForm(t *testing.T) {
 		{"a formatted message", `s.log.Warn(fmt.Sprintf("cannot read %s", path))`, "message"},
 		{"the default logger", `slog.Default().Warn("a file cannot be read", "path", path)`, "attribute"},
 		{"a logger under another name", `log.Warn("a file cannot be read", "error", err)`, "causeOf"},
+		{"a logger that carries a path", `s.log.With("path", path)`, "carries"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -134,6 +138,9 @@ func logFaults(call *ast.CallExpr) []string {
 	}
 	if len(args) == 0 {
 		return []string{"the log line has no message"}
+	}
+	if method := call.Fun.(*ast.SelectorExpr).Sel.Name; method == "With" || method == "WithGroup" {
+		return []string{"a logger that carries an attribute on every line is not allowed"}
 	}
 	message, ok := literal(args[0])
 	if !ok {
@@ -296,6 +303,17 @@ func TestCauseOfKeepsTheFixedErrors(t *testing.T) {
 		if got := causeOf(wrapped); got != fixed.Error() {
 			t.Errorf("causeOf(%v) = %q, want %q", wrapped, got, fixed.Error())
 		}
+	}
+	both := fmt.Errorf("%w: %w", errRightsNotKnown, syscall.EACCES)
+	if got := causeOf(both); got != syscall.EACCES.Error() {
+		t.Errorf("causeOf(%v) = %q, want the system error behind the rights that are not known", both, got)
+	}
+	if got := causeOf(errRightsNotKnown); got != errRightsNotKnown.Error() {
+		t.Errorf("causeOf of the rights that are not known = %q, want its text", got)
+	}
+	unread := &store.NotReadError{File: `state\keys.json`, Err: syscall.EACCES}
+	if got := causeOf(fmt.Errorf("create the key in a-private-folder: %w", unread)); got != unread.Error() {
+		t.Errorf("causeOf of a file that cannot be read = %q, want %q", got, unread.Error())
 	}
 	if got := causeOf(errors.New("line 1 of a-private-folder is not valid")); got != "not a system error" {
 		t.Errorf("causeOf of another error = %q, want the fixed text", got)
