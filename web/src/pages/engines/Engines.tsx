@@ -1,6 +1,6 @@
 import type { UseQueryResult } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { useLocation, useSearch } from "wouter";
+import { useLocation, useRouter, useSearch } from "wouter";
 
 import { useMeta } from "../../api/provider";
 import {
@@ -545,6 +545,31 @@ function goToEngine(id: string, focus = true): void {
 }
 
 /**
+ * Returns the address of the link that a click follows in this window, or null
+ * when the click follows none: another button, a modifier key, a link that
+ * opens elsewhere, or a click that something else has handled.
+ */
+function followedLink(event: MouseEvent): URL | null {
+  if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) {
+    return null;
+  }
+  const anchor = event.target instanceof Element ? event.target.closest("a[href]") : null;
+  if (!(anchor instanceof HTMLAnchorElement) || anchor.hasAttribute("download")) {
+    return null;
+  }
+  if (anchor.target !== "" && anchor.target !== "_self") {
+    return null;
+  }
+  const address = new URL(anchor.href, window.location.href);
+  return address.origin === window.location.origin ? address : null;
+}
+
+/** Reports whether two queries hold the same names and values in the same order. */
+function sameQuery(a: string, b: string): boolean {
+  return new URLSearchParams(a).toString() === new URLSearchParams(b).toString();
+}
+
+/**
  * The Engines tab: the recommended engine first, with its one primary
  * action, then the other engines as rows, then the engine folders, closed
  * until a person opens them. An address that names an engine opens its row
@@ -558,7 +583,8 @@ export function Engines() {
   const meta = useMeta();
   const metaRead = meta.isFetched;
   const folders = useEngineFolders();
-  const [, navigate] = useLocation();
+  const [path, navigate] = useLocation();
+  const { base } = useRouter();
   const search = useSearch();
   const asked = engineAddressOf(search);
   const copyActions = meta.data?.features.includes(ENGINE_COPIES_FEATURE) ?? false;
@@ -594,6 +620,10 @@ export function Engines() {
   const interacted = useRef(false);
   const waitingSettle = useRef(false);
   const stopWatching = useRef<() => void>(() => undefined);
+  // The links that a person followed to the engine that the address already names. Such a link changes no engine, so the count starts the move.
+  const [followed, setFollowed] = useState(0);
+  // True from such a link until its move: the move is the person's own, also at an address that Back or Forward reached.
+  const followedNow = useRef(false);
 
   // The folders open for a link to #folders, and for a link on a card of an engine that is not found.
   const hashOpens = (): boolean => window.location.hash === "#folders";
@@ -630,19 +660,61 @@ export function Engines() {
     });
     stopWatching.current = remove;
     return remove;
-  }, [askedId]);
+  }, [askedId, followed]);
+
+  // A link to the engine that the address already names. The router would add a second history entry for the address of now and
+  // move nothing, so the page stops that step and moves the view itself (D1479). A link that changes the version keeps its step.
+  useEffect(() => {
+    if (askedId === null) {
+      return;
+    }
+    let held: Event | null = null;
+    // The capture phase runs before the router sees the click, so the router leaves a stopped click alone.
+    const onCapture = (event: MouseEvent): void => {
+      const address = followedLink(event);
+      if (address === null || address.hash !== "" || address.pathname !== base + path) {
+        return;
+      }
+      if (engineAddressOf(address.search)?.engine !== askedId) {
+        return;
+      }
+      held = event;
+      // With a part of the page in the address, the link still leads to another address.
+      if (window.location.hash === "" && sameQuery(address.search, search)) {
+        event.preventDefault();
+      }
+    };
+    // The move waits for the handlers of the link, such as the one that closes the notifications and gives the focus back.
+    const onBubble = (event: MouseEvent): void => {
+      if (held !== event) {
+        return;
+      }
+      held = null;
+      followedNow.current = true;
+      setFollowed((count) => count + 1);
+    };
+    window.addEventListener("click", onCapture, true);
+    window.addEventListener("click", onBubble);
+    return () => {
+      window.removeEventListener("click", onCapture, true);
+      window.removeEventListener("click", onBubble);
+    };
+  }, [askedId, base, path, search]);
 
   // The app moves the focus to the title in an effect that runs after this one. The microtask runs after both.
   useEffect(() => {
     if (askedId === null || window.location.hash === "#folders") {
+      followedNow.current = false;
       return;
     }
     waitingSettle.current = false;
     let live = true;
     queueMicrotask(() => {
       if (live) {
-        // Back and Forward keep the scroll of the browser, and the focus stays where it is (D1429).
-        if (historyStep.current) {
+        // Back and Forward keep the scroll of the browser, and the focus stays where it is (D1429). A link that the person followed moves.
+        const own = followedNow.current;
+        followedNow.current = false;
+        if (historyStep.current && !own) {
           stopWatching.current();
           return;
         }
@@ -658,7 +730,7 @@ export function Engines() {
     return () => {
       live = false;
     };
-  }, [askedId, loaded, historyStep]);
+  }, [askedId, loaded, historyStep, followed]);
 
   // The second move: the reads of every engine have settled, and the person has not taken over the page.
   useEffect(() => {

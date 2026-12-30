@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { Router } from "wouter";
+import { Link, Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 
 import { ApiProvider } from "../../api/provider";
@@ -200,8 +200,13 @@ function holdReleases(daemon: FakeDaemon, engine: string) {
   return holdRead(daemon, engine, "releases");
 }
 
-/** Renders the page signed in through the given fetch, at the given address. */
-async function renderHeld(daemon: FakeDaemon, fetch: (input: string, init: RequestInit) => Promise<Response>, path: string) {
+/** Renders the page signed in through the given fetch, at the given address. The content before the page stands for the rest of the app. */
+async function renderHeld(
+  daemon: FakeDaemon,
+  fetch: (input: string, init: RequestInit) => Promise<Response>,
+  path: string,
+  before: ReactNode = null,
+) {
   window.localStorage.setItem(SESSION_KEY, daemon.newSession());
   current = testApi(daemon, { fetch });
   current.api.start();
@@ -211,6 +216,7 @@ async function renderHeld(daemon: FakeDaemon, fetch: (input: string, init: Reque
     <Router hook={location.hook}>
       <PrefsProvider>
         <ApiProvider api={current.api}>
+          {before}
           <Engines />
         </ApiProvider>
       </PrefsProvider>
@@ -227,7 +233,7 @@ async function settledCard(): Promise<void> {
 }
 
 /** An address that opens llama.cpp, with the release reads of the recommended engine held. Invented values. */
-async function renderHeldAddress(path = "/models/engines?engine=llamacpp") {
+async function renderHeldAddress(path = "/models/engines?engine=llamacpp", before: ReactNode = null) {
   const daemon = machineDaemon();
   daemon.meta = { ...fakeMeta, features: [...fakeMeta.features, "engine_install"] };
   // A checked list with no release: the card then says so once its read has come.
@@ -235,8 +241,8 @@ async function renderHeldAddress(path = "/models/engines?engine=llamacpp") {
   // llama.cpp has a channel, so its row reads its releases: an empty list is a read that works.
   daemon.engineReleases.llamacpp = llamaReleases([]);
   const held = holdReleases(daemon, "basalt");
-  await renderHeld(daemon, held.fetch, path);
-  return held;
+  const { history } = await renderHeld(daemon, held.fetch, path, before);
+  return { ...held, history };
 }
 
 describe("the address moves the view once more when the page settles", () => {
@@ -1673,6 +1679,99 @@ describe("the target of an address", () => {
 
     await user.click(screen.getByRole("button", { name: "Engine folders", expanded: false }));
     expect(row).not.toHaveAttribute("data-arrived");
+  });
+});
+
+describe("a link to the engine that the address already names", () => {
+  // jsdom has no layout, so the scroll is a spy on the element, as in the address tests above.
+  const scroll = vi.fn();
+  const element = Element.prototype as { scrollIntoView?: unknown };
+
+  beforeEach(() => {
+    element.scrollIntoView = scroll;
+  });
+
+  afterEach(() => {
+    delete element.scrollIntoView;
+    scroll.mockClear();
+  });
+
+  /**
+   * Renders the page at the address of llama.cpp, with links outside the page
+   * as a notification has them. It returns when both moves of the address are
+   * over and the focus has left the row, so a later move comes from a link.
+   */
+  async function renderWithLinks() {
+    const held = await renderHeldAddress(
+      "/models/engines?engine=llamacpp",
+      <>
+        <Link href="/models/engines?engine=llamacpp">Same engine</Link>
+        <Link href="/models/engines?engine=llamacpp&version=b2">Other version</Link>
+        <Link href="/models/engines?engine=vllm">Other engine</Link>
+      </>,
+    );
+    const row = await screen.findByRole("button", { name: /^llama\.cpp/ });
+    await waitFor(() => expect(row).toHaveFocus());
+    held.release();
+    await waitFor(() => expect(scroll).toHaveBeenCalledTimes(2));
+    await settledCard();
+    screen.getByRole("button", { name: /Engine folders/ }).focus();
+    scroll.mockClear();
+    return { row, history: held.history };
+  }
+
+  test("brings the row into view, gives it the focus, and adds no history entry", async () => {
+    const { row, history } = await renderWithLinks();
+    await userEvent.setup().click(screen.getByRole("link", { name: "Same engine" }));
+
+    await waitFor(() => expect(row).toHaveFocus());
+    expect(scroll).toHaveBeenCalledTimes(1);
+    expect(row).toHaveAttribute("data-arrived");
+    expect(history).toEqual(["/models/engines?engine=llamacpp"]);
+  });
+
+  test("moves again for each press of the link", async () => {
+    const { row, history } = await renderWithLinks();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("link", { name: "Same engine" }));
+    await waitFor(() => expect(row).toHaveFocus());
+    screen.getByRole("button", { name: /Engine folders/ }).focus();
+    await user.click(screen.getByRole("link", { name: "Same engine" }));
+
+    await waitFor(() => expect(row).toHaveFocus());
+    expect(scroll).toHaveBeenCalledTimes(2);
+    expect(history).toEqual(["/models/engines?engine=llamacpp"]);
+  });
+
+  test("moves for a link that changes the version only, and keeps the history entry of that link", async () => {
+    const { row, history } = await renderWithLinks();
+    await userEvent.setup().click(screen.getByRole("link", { name: "Other version" }));
+
+    await waitFor(() => expect(row).toHaveFocus());
+    expect(scroll).toHaveBeenCalledTimes(1);
+    expect(history).toEqual(["/models/engines?engine=llamacpp", "/models/engines?engine=llamacpp&version=b2"]);
+  });
+
+  test("leaves a link to another engine to the router", async () => {
+    const { history } = await renderWithLinks();
+    await userEvent.setup().click(screen.getByRole("link", { name: "Other engine" }));
+
+    await waitFor(() => expect(screen.getByRole("button", { name: /^vLLM/ })).toHaveFocus());
+    expect(history).toEqual(["/models/engines?engine=llamacpp", "/models/engines?engine=vllm"]);
+  });
+
+  test("leaves a press with a modifier key to the browser", async () => {
+    const { row, history } = await renderWithLinks();
+    // jsdom would follow the link. The page has seen the press by then.
+    window.addEventListener("click", (event) => event.preventDefault(), { once: true });
+    fireEvent.click(screen.getByRole("link", { name: "Same engine" }), { ctrlKey: true });
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(row).not.toHaveFocus();
+    expect(scroll).not.toHaveBeenCalled();
+    expect(history).toEqual(["/models/engines?engine=llamacpp"]);
   });
 });
 
