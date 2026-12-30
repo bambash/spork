@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"maps"
 	"math"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -311,8 +310,9 @@ func (r *Recorder) pruneLocked(now time.Time) error {
 		if name >= cutoff {
 			continue
 		}
-		if err := os.Remove(r.path(name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			errs = append(errs, fmt.Errorf("remove old usage history: %w", err))
+		if err := r.remove(r.path(name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			// The error of the system holds the full path. The name of the file says which day stays.
+			errs = append(errs, fmt.Errorf("remove old usage history %s: %w", filePrefix+name+fileSuffix, store.Cause(err)))
 		}
 	}
 	return errors.Join(errs...)
@@ -324,7 +324,7 @@ func (r *Recorder) dayNames() ([]string, error) {
 	if r.dir == "" {
 		return nil, nil
 	}
-	entries, err := os.ReadDir(r.dir)
+	entries, err := r.readDir(r.dir)
 	if err != nil {
 		return nil, fmt.Errorf("list the usage history: %w", store.Cause(err))
 	}
@@ -493,29 +493,54 @@ func keyTotals(ref keyRef, sum apitypes.UsageHour) apitypes.UsageKeyTotals {
 	}
 }
 
-// NotClearedError says that a clear left files of the history. The request
-// log is empty, and every other day is gone. Files are names in the home
-// folder, such as history\usage-2031-03-04.jsonl. Err holds no path.
+// NotClearedError says that a clear did not delete every day of the history.
+// The request log is empty. Files names each file that stays, as a name in
+// the home folder such as history\usage-2031-03-04.jsonl, and every other day
+// is gone. Files is empty when the folder of the history could not be listed:
+// then no file was deleted, and the days that stay are not known. Err holds no
+// path.
 type NotClearedError struct {
 	Files []string
 	Err   error
 }
 
-// Error names the number of files that stay and the cause.
+// Error names the number of files that stay, the first file and its cause.
+// The other files have a cause each, often the same one, so the line of the
+// request log names one.
 func (e *NotClearedError) Error() string {
-	return fmt.Sprintf("clear the usage history: %d files stay: %v", len(e.Files), e.Err)
+	cause := e.Err
+	var joined interface{ Unwrap() []error }
+	if errors.As(e.Err, &joined) && len(joined.Unwrap()) > 0 {
+		cause = joined.Unwrap()[0]
+	}
+	switch len(e.Files) {
+	case 0:
+		return fmt.Sprintf("clear the usage history: no file was deleted: %v", cause)
+	case 1:
+		return fmt.Sprintf("clear the usage history: the file %s stays: %v", e.Files[0], cause)
+	default:
+		return fmt.Sprintf("clear the usage history: %d files stay, the first is %s: %v", len(e.Files), e.Files[0], cause)
+	}
 }
 
 // Unwrap returns the cause of the files that stay.
 func (e *NotClearedError) Unwrap() error { return e.Err }
 
-// KeptFiles returns the names of the files that stay, in the order of the days.
-func (e *NotClearedError) KeptFiles() []string { return e.Files }
+// KeptFiles returns the names of the files that stay, in the order of the
+// days. The list is empty, and not nil, when the folder could not be listed.
+func (e *NotClearedError) KeptFiles() []string {
+	if e.Files == nil {
+		return []string{}
+	}
+	return e.Files
+}
 
 // Clear empties the request log and removes every history file, also a day that
 // was not read: the person asked to delete the history. A file that the system
 // does not let go stays. Clear still removes the other files, and then it returns
-// a *NotClearedError that names each file that stays. It works with the history
+// a *NotClearedError that names each file that stays. When the folder cannot be
+// listed, the request log and the totals in memory are empty, no file is
+// deleted, and the *NotClearedError names no file. It works with the history
 // off too, for files that an earlier start left.
 func (r *Recorder) Clear() error {
 	r.mu.Lock()
@@ -528,7 +553,7 @@ func (r *Recorder) Clear() error {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
-		return err
+		return &NotClearedError{Err: err}
 	}
 	var kept []string
 	var causes []error

@@ -96,8 +96,15 @@ func (s *Server) handleUsageClear(w http.ResponseWriter, r *http.Request) {
 
 // notClearedMessage is the message of a clear that left files of the usage
 // history. It names the first file, and the number of files when there are
-// more than one.
+// more than one. With no file, the folder of the history could not be listed:
+// the message says that the request log is empty and that every day stays.
 func notClearedMessage(files []string) string {
+	if len(files) == 0 {
+		return "Spork emptied the request log. It could not read the folder of the usage history in its home folder," +
+			" so it deleted no day of the history." +
+			" Another program may hold the folder, or your account may not have the right to read it." +
+			" Close that program, or check the access rights, and clear the usage again."
+	}
 	const start = "Spork emptied the request log and deleted each day of the usage history that it could."
 	if len(files) == 1 {
 		return start + " It could not delete the file " + files[0] + " in its home folder." +

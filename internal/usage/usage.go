@@ -191,9 +191,12 @@ type Recorder struct {
 	log       *slog.Logger
 	// readFile reads a history file. Nil means the system.
 	readFile func(path string) ([]byte, error)
-	// remove deletes a history file in a clear. It is os.Remove, and a test
-	// replaces it.
+	// remove deletes a history file, in a clear and when a day is older than
+	// the retention. It is os.Remove, and a test replaces it.
 	remove func(path string) error
+	// readDir lists the history folder. It is os.ReadDir, and a test replaces
+	// it.
+	readDir func(name string) ([]os.DirEntry, error)
 
 	mu sync.Mutex
 	// ring holds the last requests. next is the place of the next one, and
@@ -221,6 +224,7 @@ func New(opts Options) (*Recorder, error) {
 		log:       opts.Logger,
 		readFile:  opts.ReadFile,
 		remove:    os.Remove,
+		readDir:   os.ReadDir,
 		days:      map[string]*day{},
 	}
 	if r.retention <= 0 {

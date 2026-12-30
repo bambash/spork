@@ -185,6 +185,28 @@ func TestUsageClearNamesTheFileThatStays(t *testing.T) {
 	}
 }
 
+// TestUsageClearOfAFolderThatCannotBeListed proves that a clear which could not
+// list the folder of the history answers 503 with the code usage_not_cleared,
+// an empty detail.files, and a message that says what was emptied.
+func TestUsageClearOfAFolderThatCannotBeListed(t *testing.T) {
+	fake := &fakeUsage{err: keptError{[]string{}}}
+	h, session := usageHarness(t, fake)
+	info := wantError(t, h.serve(request(http.MethodPost, "/api/v1/usage/clear", withBearer(session))),
+		http.StatusServiceUnavailable, apitypes.CodeUsageNotCleared)
+	if files, ok := info.Detail["files"].([]any); !ok || len(files) != 0 {
+		t.Errorf("detail.files = %#v, want an empty list", info.Detail["files"])
+	}
+	for _, want := range []string{
+		"Spork emptied the request log.",
+		"It could not read the folder of the usage history",
+		"it deleted no day of the history",
+	} {
+		if !strings.Contains(info.Message, want) {
+			t.Errorf("message = %q, want it to hold %q", info.Message, want)
+		}
+	}
+}
+
 func TestUsageWithoutTheServiceIsNotAvailable(t *testing.T) {
 	h, session := usageHarness(t, nil)
 	for _, route := range []struct{ method, path string }{
