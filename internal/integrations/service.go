@@ -574,11 +574,19 @@ func (s *Service) Apply(ctx context.Context, id, token string) (apitypes.Integra
 		for i := len(undo) - 1; i >= 0; i-- {
 			undo[i]()
 		}
+		if copyKept == "" {
+			return err
+		}
 		var known *Error
-		if copyKept != "" && errors.As(err, &known) {
+		if errors.As(err, &known) {
 			return &Error{Code: known.Code, Message: known.Message + " " + copyKept}
 		}
-		return err
+		// An error without a code gets a fixed message from the API, which
+		// could not name the copy. The cause goes to the log, and the answer
+		// gets a code and the sentence.
+		s.log.WarnContext(ctx, "an integration could not be applied, and the copy of its settings file stays", "integration", id, "error", causeOf(err))
+		return &Error{Code: apitypes.CodeIntegrationCannotApply,
+			Message: fmt.Sprintf("Spork could not set up %s. The daemon log has the cause. %s", t.Title, copyKept)}
 	}
 	dirs, err := ensureDirs(s.home, t.File)
 	if err != nil {
@@ -702,7 +710,7 @@ func (s *Service) removeCopy(id, backup string) string {
 		return ""
 	}
 	s.log.Warn("an integration could not remove the copy of its settings file, so the copy stays", "integration", id, "error", causeOf(err))
-	return fmt.Sprintf("Spork could not delete its copy of the old file. The copy stays at %s. It holds the old content of the file, so delete it by hand.", backup)
+	return fmt.Sprintf("Spork could not delete its copy of the old file. The copy stays at %s, and it holds the old content of the file.", backup)
 }
 
 // putBack puts the file of a view back as it was: its old content, or no
@@ -729,7 +737,7 @@ func (s *Service) revoke(ctx context.Context, id, name string) string {
 	if err == nil || (errors.As(err, &ge) && ge.Code == gateway.CodeKeyNotFound) {
 		return ""
 	}
-	s.log.WarnContext(ctx, "an integration could not revoke its API key", "key", id, "error", err)
+	s.log.WarnContext(ctx, "an integration could not revoke its API key", "key", id, "error", causeOf(err))
 	return fmt.Sprintf("Spork could not revoke the API key %q. Revoke it on the Settings page.", name)
 }
 

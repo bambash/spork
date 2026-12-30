@@ -4,7 +4,9 @@ Date: 2026-12-30
 
 ## Decision
 
-Adds to D1389. No log line of `internal/integrations` has an attribute for a path, and each error that such a line logs goes through `causeOf`, which gives the system error alone. A test reads the code of the package and fails when either rule breaks. When Spork cannot remove its copy of a settings file, the log gets a line without the path, and the answer names the copy: a note after an undo, and the message of the refusal after an apply that failed.
+Adds to D1389. A log line of `internal/integrations` has a fixed message and only the attributes `integration`, `error`, `key` and `count`. Each error that such a line logs goes through `causeOf`, which gives the system error or an error of the package with a fixed text. A test reads the code of the package and fails when a line has another form.
+
+When Spork cannot remove its copy of a settings file, the log gets a line without the path, and the answer names the copy. After an undo, the answer has a note. After an apply that failed, the answer has a code and the sentence, also when the failure had no code of its own.
 
 ## Why
 

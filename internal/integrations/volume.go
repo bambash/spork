@@ -139,10 +139,22 @@ func (s *Service) copyFailure(t Tool, err error) error {
 	return noProof(t)
 }
 
-// causeOf returns the system error inside err as text. The text around it can
-// hold the path of a file, so an error without a system error gives a fixed
-// text.
+// fixedCauses are the errors of this package whose text is fixed and names no
+// file. A log line can hold them as they are.
+var fixedCauses = []error{
+	errUnknownRecord, errRightsNotKnown, errNotWritten,
+	errHasAccessList, errGroupNotKept, errModeDiffers,
+}
+
+// causeOf returns the cause of err as text for a log line: an error of this
+// package with a fixed text, or the system error inside err. The text around
+// it can hold the path of a file, so any other error gives a fixed text.
 func causeOf(err error) string {
+	for _, fixed := range fixedCauses {
+		if errors.Is(err, fixed) {
+			return fixed.Error()
+		}
+	}
 	var errno syscall.Errno
 	if errors.As(err, &errno) {
 		return errno.Error()
