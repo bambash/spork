@@ -2881,7 +2881,9 @@ export const CodeStateUnreadable = "state_unreadable";
 /**
  * CodeUsageNotCleared: a clear of the usage history left at least one
  * file. The request log is empty, and the other days are gone. Detail
- * holds "files", the names in the home folder. The status is 503.
+ * holds "files", the names in the home folder. The list is empty when
+ * the folder of the history could not be listed: then no day is gone.
+ * The status is 503.
  */
 export const CodeUsageNotCleared = "usage_not_cleared";
 
