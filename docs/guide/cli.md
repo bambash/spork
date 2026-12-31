@@ -143,6 +143,7 @@ Loading Sourdough 7B: 97% loading tensors
 ```
 
 When the model is ready, `spork load` prints this on standard output.
+The command shows the load time only if it starts the load.
 
 ```
 Sourdough 7B is ready. Clients call it as sourdough-7b. It loaded in 12.4 s.

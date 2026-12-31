@@ -655,7 +655,8 @@ func TestLoadAlreadyReadyStartsNothing(t *testing.T) {
 	if started, _, _ := f.calls(); len(started) != 0 {
 		t.Errorf("starts = %+v, want none", started)
 	}
-	if !strings.Contains(got.stdout, "Mirepoix 9B is already loaded.\n") {
+	want := "Mirepoix 9B is already loaded.\nMirepoix 9B is ready. Clients call it as mirepoix-9b.\n"
+	if got.stdout != want {
 		t.Errorf("stdout = %q", got.stdout)
 	}
 }
@@ -669,6 +670,9 @@ func TestLoadAttachesToALoadingInstance(t *testing.T) {
 	got.wantCode(t, ExitOK)
 	if started, _, _ := f.calls(); len(started) != 0 {
 		t.Errorf("starts = %+v, want none", started)
+	}
+	if got.stdout != "Mirepoix 9B is ready. Clients call it as mirepoix-9b.\n" {
+		t.Errorf("stdout = %q", got.stdout)
 	}
 }
 
